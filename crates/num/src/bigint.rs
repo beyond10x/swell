@@ -36,10 +36,13 @@
 //! meet few distinct lengths at each level and evaluate each once. Every operator in them
 //! saturates or is checked, and a count above `u64::MAX` is `u64::MAX`.
 
+pub mod bitwise;
 pub mod div;
 pub mod mul;
 pub mod number;
+pub mod pow;
 pub mod radix;
+pub mod shift;
 pub mod text;
 
 use alloc::vec::Vec;
@@ -48,6 +51,7 @@ use core::fmt;
 
 use crate::nat::Nat;
 
+pub use bitwise::{Bitwise, as_int_n, as_n_bits, as_n_cost, as_uint_n, bitwise_bits, bitwise_cost};
 pub use div::{div_bits, div_cost, rem_bits, rem_cost};
 #[doc(hidden)]
 pub use mul::{
@@ -56,9 +60,15 @@ pub use mul::{
 };
 pub use mul::{mul_bits, mul_cost};
 pub use number::{cmp_f64_cost, from_f64_cost, to_f64_cost};
+pub use pow::{Power, pow_bits, pow_cost};
+#[doc(hidden)]
+pub use pow::{pow_bits_of, pow_cost_with_steps};
 pub use radix::{from_radix_digits_bits, from_radix_digits_cost, to_radix_cost, to_radix_len};
 #[doc(hidden)]
 pub use radix::{from_radix_digits_cost_with_steps, to_radix_cost_with_steps};
+pub use shift::{shift_bits, shift_cost};
+#[doc(hidden)]
+pub use shift::{shift_bits_of, shift_cost_of};
 pub use text::{
     Scanned, literal_value, scan_literal, scan_string, scanned_value, string_to_bigint,
 };
