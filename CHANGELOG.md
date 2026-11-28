@@ -424,6 +424,18 @@ Every number below comes from the gate, `task check`, on the released commit.
   cases of `test/language/global-code/` pass by it). A namespace import,
   `export * as` and a top-level `await` are held until their stories (`HOLDS`); `import()`
   and `import.meta` stay refused. Nothing compiles or runs a module yet.
+- `import(...)` and `import.meta` are parsed whole (`story:import-call-and-import-meta-syntax`):
+  `swell_syntax::ast::Expr::ImportCall` with its specifier and its optional second argument,
+  and `Expr::ImportMeta`. Their errors are answered: no argument, a spread argument or a
+  third argument in an ImportCall, `new import(...)`, `import` or `meta` written with an
+  escape, `import.meta` outside the Module goal (a Script, eval code, the parameters and
+  the body of a `Function`), and either as a target of an assignment, an update, a
+  for-in/of head or a destructuring pattern. Both are held until the stories that run them
+  (`HOLDS` gains `dynamic import` and `import.meta`), so a source with an error beside one
+  of them answers that error, where it answered the refusal. By it the 152 cases of the
+  story's list pass in their 291 runs, 130 of the cases anew (the story's part run). One
+  level of a nest of `import(` counts as 7 levels of `parser_nesting`, a level of a call
+  as 6.
 
 ### Changed
 
