@@ -1,6 +1,6 @@
 module locals 0 strict tla -
-  slot 0 function "f"
-  slot 1 function "g"
+  slot 0 function "f" plain
+  slot 1 function "g" plain
   export "f" slot 0
   declare 0 slot 0
   declare 1 slot 1

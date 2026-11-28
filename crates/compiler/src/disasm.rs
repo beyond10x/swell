@@ -25,6 +25,7 @@
 //! ```text
 //! module locals <n>[ strict] tla <slot>|-              [[HasTLA]]: the slot of the activation, or -
 //!   slot <i> import|import-namespace|var|function|let|const|class|default "<name>"
+//!            plain|lexical|const                       (on the same line)
 //!   request <i> "<specifier>"[ with "<key>" "<value>" ...]
 //!   import request <r> "<name>"|namespace slot <i>     each ImportEntry
 //!   export "<name>" slot <i>                           each local ExportEntry
@@ -32,6 +33,14 @@
 //!   export * request <r>                               each star ExportEntry
 //!   declare <function> slot <i>                        each function InitializeEnvironment makes
 //! ```
+//!
+//! The last word of a `slot` line is the mark of the slot's name in the module environment's
+//! table entry, which says how InitializeEnvironment
+//! (`#sec-source-text-module-record-initialize-environment`) makes the binding: `plain` is
+//! created initialized (a `var` to undefined, a function to its function object), so no access
+//! to it is checked; `lexical` is created uninitialized and every access to it is checked until
+//! the body initializes it; `const` is `lexical` and also immutable, so an assignment to it
+//! throws.
 //!
 //! A string constant is written in double quotes, with `"`, `\` and every code unit outside
 //! printable ASCII escaped (`\u{XXXX}`); a Number by `Number::toString`. Instruction and jump
@@ -216,11 +225,20 @@ fn module_part(out: &mut String, code: &Code, module: &ModuleCode) {
             ModuleSlot::Class => "class",
             ModuleSlot::Default => "default",
         };
-        let name = match names.and_then(|names| names.get(i)) {
-            Some(name) => string(code, name.name()),
-            None => format!("<no name {i}>"),
+        let (name, mark) = match names.and_then(|names| names.get(i)) {
+            Some(name) => (
+                string(code, name.name()),
+                if name.is_constant() {
+                    "const"
+                } else if name.is_lexical() {
+                    "lexical"
+                } else {
+                    "plain"
+                },
+            ),
+            None => (format!("<no name {i}>"), "-"),
         };
-        let _ = writeln!(out, "  slot {i} {kind} {name}");
+        let _ = writeln!(out, "  slot {i} {kind} {name} {mark}");
     }
     for (i, request) in module.requests.iter().enumerate() {
         let _ = write!(out, "  request {i} {}", string(code, request.specifier));

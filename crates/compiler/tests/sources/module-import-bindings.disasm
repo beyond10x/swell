@@ -1,9 +1,9 @@
 module locals 0 strict tla -
-  slot 0 import "a"
-  slot 1 import "b"
-  slot 2 import "d"
-  slot 3 import "e"
-  slot 4 var "v"
+  slot 0 import "a" const
+  slot 1 import "b" const
+  slot 2 import "d" const
+  slot 3 import "e" const
+  slot 4 var "v" plain
   request 0 "m"
   request 1 "n" with "type" "json"
   import request 0 "default" slot 0

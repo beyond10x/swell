@@ -1,5 +1,5 @@
 module locals 0 strict tla -
-  slot 0 default "*default*"
+  slot 0 default "*default*" plain
   export "default" slot 0
   declare 0 slot 0
   0000 0:0 Undefined

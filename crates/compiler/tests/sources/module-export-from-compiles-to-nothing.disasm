@@ -1,5 +1,5 @@
 module locals 0 strict tla -
-  slot 0 var "e"
+  slot 0 var "e" plain
   request 0 "m"
   request 1 "n"
   export "e" slot 0

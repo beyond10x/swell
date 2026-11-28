@@ -68,6 +68,16 @@ fn compile_source(source: &Source) -> Result<Code, String> {
 /// The slots of a module's environment in slot order, each its kind and its name: the kinds of
 /// `Code::module` beside the names of its `scopes` entry, one name per kind.
 fn module_slots(code: &Code) -> Result<Vec<(ModuleSlot, String)>, String> {
+    Ok(marked_slots(code)?
+        .into_iter()
+        .map(|(kind, name, _, _)| (kind, name))
+        .collect())
+}
+
+/// [`module_slots`] with the marks of each name in the `scopes` entry, as
+/// `#sec-source-text-module-record-initialize-environment` makes the binding: lexical (created
+/// uninitialized, every access checked until the body initializes it) and constant (immutable).
+fn marked_slots(code: &Code) -> Result<Vec<(ModuleSlot, String, bool, bool)>, String> {
     let module = code.module.as_ref().ok_or("no module part in the code")?;
     let names = code
         .scopes
@@ -84,7 +94,14 @@ fn module_slots(code: &Code) -> Result<Vec<(ModuleSlot, String)>, String> {
         .slots
         .iter()
         .zip(names)
-        .map(|(kind, name)| (*kind, string(code, name.name())))
+        .map(|(kind, name)| {
+            (
+                *kind,
+                string(code, name.name()),
+                name.is_lexical(),
+                name.is_constant(),
+            )
+        })
         .collect())
 }
 
@@ -1179,7 +1196,9 @@ fn a_module_binds_nothing_on_the_global_object() {
 }
 
 /// The layout of the module environment (`docs/design/engine.md`, "Module records", item 3):
-/// the import bindings first, in the order of the ImportEntries, then the other names. Against
+/// the import bindings first, in the order of the ImportEntries, then the `var` names in the
+/// order of their first declaration, then the lexically declared names in source order, so in
+/// `let c; var a;` the `var` has the lower slot. Against
 /// the draft's lists (`#sec-module-semantics`, `#sec-source-text-module-record-initialize-environment`,
 /// the sources `module_scope_against_the_draft_lists` of `swell-syntax` reads): the `var` slots
 /// are VarDeclaredNames, without the top-level function declarations that `Module::scope`
@@ -1211,6 +1230,16 @@ fn an_import_slot_comes_before_every_local_slot() {
     let module = code.module.as_ref().unwrap();
     let imports: Vec<(u32, u32)> = module.imports.iter().map(|i| (i.request, i.slot)).collect();
     assert_eq!(imports, [(0, 0), (1, 1), (1, 2)]);
+    // A lexical declaration before a `var`: the `var` still has the lower slot, and the `var`
+    // names keep the order of their first declaration.
+    assert_eq!(
+        module_slots(&compile_module_text("let c; var b; var a; var b;").unwrap()).unwrap(),
+        [
+            slot(ModuleSlot::Var, "b"),
+            slot(ModuleSlot::Var, "a"),
+            slot(ModuleSlot::Let, "c"),
+        ]
+    );
 
     type Row = (
         &'static str,
@@ -1448,4 +1477,439 @@ fn export_default_names_an_anonymous_function_default() {
     );
     assert_eq!(module.local_exports[0].slot, 0);
     assert!(function(&code, "default").is_err());
+}
+
+/// InitializeEnvironment, steps 7, 21 and 24, form by form: the kind of each slot and whether
+/// it starts uninitialized (CreateMutableBinding or CreateImmutableBinding without
+/// InitializeBinding: a `let`, `const`, class and the `*default*` of an expression or of a
+/// nameless class) and is immutable (`const`, an import). A `var` is initialized to undefined
+/// (step 21.a.i.2), a function and a nameless default function to their function object
+/// (step 24.b.iii), so neither starts uninitialized.
+#[test]
+fn slot_marks_follow_initialize_environment() {
+    use ModuleSlot as K;
+    type Row = (
+        &'static str,
+        &'static [(ModuleSlot, &'static str, bool, bool)],
+    );
+    let rows: &[Row] = &[
+        ("var a; var a;", &[(K::Var, "a", false, false)]),
+        (
+            "let a; const b = 1; class C {}",
+            &[
+                (K::Let, "a", true, false),
+                (K::Const, "b", true, true),
+                (K::Class, "C", true, false),
+            ],
+        ),
+        (
+            "function f() {} function* g() {} async function h() {} async function* i() {}",
+            &[
+                (K::Function, "f", false, false),
+                (K::Function, "g", false, false),
+                (K::Function, "h", false, false),
+                (K::Function, "i", false, false),
+            ],
+        ),
+        (
+            "{ var a; function b() {} } for (var i = 0; ;) break;",
+            &[(K::Var, "a", false, false), (K::Var, "i", false, false)],
+        ),
+        (
+            r#"import a from "m"; import { b, c as d, default as e, "s" as f } from "m"; import "n";"#,
+            &[
+                (K::Import, "a", true, true),
+                (K::Import, "b", true, true),
+                (K::Import, "d", true, true),
+                (K::Import, "e", true, true),
+                (K::Import, "f", true, true),
+            ],
+        ),
+        (
+            "export var a, b; export let c; export const d = 1; export function f() {} export class C {}",
+            &[
+                (K::Var, "a", false, false),
+                (K::Var, "b", false, false),
+                (K::Let, "c", true, false),
+                (K::Const, "d", true, true),
+                (K::Function, "f", false, false),
+                (K::Class, "C", true, false),
+            ],
+        ),
+        (
+            "export default 1;",
+            &[(K::Default, "*default*", true, false)],
+        ),
+        (
+            "var a; export default a = 1;",
+            &[
+                (K::Var, "a", false, false),
+                (K::Default, "*default*", true, false),
+            ],
+        ),
+        (
+            "export default function () {}",
+            &[(K::Default, "*default*", false, false)],
+        ),
+        (
+            "export default function f() {}",
+            &[(K::Function, "f", false, false)],
+        ),
+        (
+            "export default class {}",
+            &[(K::Default, "*default*", true, false)],
+        ),
+        ("export default class C {}", &[(K::Class, "C", true, false)]),
+        (
+            "export default (class {});",
+            &[(K::Default, "*default*", true, false)],
+        ),
+        (
+            "export default async function () {}",
+            &[(K::Default, "*default*", false, false)],
+        ),
+        (
+            "export default function* () {}",
+            &[(K::Default, "*default*", false, false)],
+        ),
+        (
+            "export default async function* () {}",
+            &[(K::Default, "*default*", false, false)],
+        ),
+    ];
+    for (text, expected) in rows {
+        let code = compile_module_text(text).unwrap();
+        let expected: Vec<(ModuleSlot, String, bool, bool)> = expected
+            .iter()
+            .map(|(k, n, l, c)| (*k, n.to_string(), *l, *c))
+            .collect();
+        assert_eq!(marked_slots(&code).unwrap(), expected, "{text:?}");
+    }
+}
+
+/// `#sec-exports-runtime-semantics-evaluation`, `export Declaration`: "Return ? Evaluation of
+/// Declaration", so `export let a = 1` initializes `a`, `export const`, `export var` and
+/// `export class` store into their slots as the declaration without `export` does.
+#[test]
+fn an_exported_declaration_compiles_as_the_declaration() {
+    let plain = compile_module_text("let a = 1; const b = 2; var c = 3; class C {}").unwrap();
+    let exported = compile_module_text(
+        "export let a = 1; export const b = 2; export var c = 3; export class C {}",
+    )
+    .unwrap();
+    assert_eq!(
+        exported.instructions,
+        plain.instructions,
+        "{}",
+        disassemble(&exported)
+    );
+    for slot in 0..4 {
+        assert!(
+            exported
+                .instructions
+                .contains(&Instruction::SetEnv { hops: 0, slot }),
+            "slot {slot}: {}",
+            disassemble(&exported)
+        );
+    }
+}
+
+/// A class binding is uninitialized until its ClassDefinitionEvaluation ends
+/// (`#sec-runtime-semantics-bindingclassdeclarationevaluation`): a function InitializeEnvironment
+/// instantiates and the body calls before the class reads it checked.
+#[test]
+fn a_class_read_from_a_hoisted_function_is_checked() {
+    let code = compile_module_text("f(); class C {} function f() { return C; }").unwrap();
+    let f = function(&code, "f").unwrap();
+    assert!(
+        f.instructions
+            .contains(&Instruction::GetEnvChecked { hops: 0, slot: 0 }),
+        "{}",
+        disassemble(&code)
+    );
+}
+
+/// A top-level read of a `let` or `const` inside its own declaration runs before the binding
+/// is initialized, so it is checked: `let x = x;` and the forward read of `const a = b, b = 1;`
+/// throw a ReferenceError.
+#[test]
+fn a_read_inside_its_own_declaration_is_checked() {
+    let code = compile_module_text("let x = x;").unwrap();
+    assert!(
+        code.instructions
+            .contains(&Instruction::GetEnvChecked { hops: 0, slot: 0 }),
+        "{}",
+        disassemble(&code)
+    );
+    let code = compile_module_text("const a = b, b = 1;").unwrap();
+    assert!(
+        code.instructions
+            .contains(&Instruction::GetEnvChecked { hops: 0, slot: 1 }),
+        "{}",
+        disassemble(&code)
+    );
+}
+
+/// IsAnonymousFunctionDefinition: `(0, function () {})` is a comma expression, not a function
+/// definition, so its function keeps the empty name; a nameless default class with an own
+/// static `name` method is named `default` first and the method defined over it afterwards
+/// (ClassDefinitionEvaluation: SetFunctionName before the elements).
+#[test]
+fn default_naming_only_for_an_anonymous_function_definition() {
+    let code = compile_module_text("export default (0, function () {});").unwrap();
+    assert!(
+        function(&code, "default").is_err(),
+        "{}",
+        disassemble(&code)
+    );
+    assert!(function(&code, "").is_ok(), "{}", disassemble(&code));
+    let code = compile_module_text("export default class { static name() {} }").unwrap();
+    let ctor = function(&code, "default").unwrap();
+    assert_eq!(ctor.kind, swell_syntax::ast::FunctionKind::ClassConstructor);
+    let make = code
+        .instructions
+        .iter()
+        .position(|i| matches!(i, Instruction::MakeClassConstructor { .. }))
+        .unwrap();
+    let define = code
+        .instructions
+        .iter()
+        .position(|i| matches!(i, Instruction::DefineClassMethod(_)))
+        .unwrap();
+    assert!(make < define, "{}", disassemble(&code));
+}
+
+/// `#sec-module-environment-records`: an import binding is immutable, so every form of
+/// assignment to it compiles to the throw of `AssignConstEnv` on its slot, after the value is
+/// evaluated (PutValue after the right-hand side), and never to a plain store.
+#[test]
+fn every_assignment_to_an_import_throws_after_its_value() {
+    let forms = [
+        "a = g();",
+        "a += g();",
+        "a++;",
+        "--a;",
+        "[a] = [g()];",
+        "({ a } = { a: g() });",
+        "for (a of [g()]) ;",
+        "for (a in { k: g() }) ;",
+        "a ??= g();",
+        "a ||= g();",
+        "a &&= g();",
+        "function h() { a = g(); }",
+        "(() => { a = g(); });",
+    ];
+    for form in forms {
+        let text = format!("import {{ a }} from \"m\"; function g() {{}} {form}");
+        let code = compile_module_text(&text).unwrap();
+        let mut seen = false;
+        for (name, instructions) in bodies(&code) {
+            let assign = instructions
+                .iter()
+                .position(|i| *i == Instruction::AssignConstEnv { hops: 0, slot: 0 });
+            assert!(
+                !instructions.iter().any(|i| matches!(
+                    i,
+                    Instruction::SetEnv { hops: 0, slot: 0 }
+                        | Instruction::SetEnvChecked { hops: 0, slot: 0 }
+                )),
+                "{form}: {name}: {}",
+                disassemble(&code)
+            );
+            if let Some(assign) = assign {
+                seen = true;
+                let call = instructions
+                    .iter()
+                    .position(|i| matches!(i, Instruction::Call(_)));
+                assert!(
+                    call.is_some_and(|call| call < assign)
+                        || form.contains("++")
+                        || form.contains("--"),
+                    "{form}: {name}: the value after the throw: {}",
+                    disassemble(&code)
+                );
+            }
+        }
+        assert!(seen, "{form}: no AssignConstEnv: {}", disassemble(&code));
+    }
+}
+
+/// Every top-level name of a module resolves to its slot from every depth (a function, an
+/// arrow, a method, a field initializer, a static block, a default parameter, a labelled
+/// statement), a nested binding of the same name shadows it, and a name the module does not
+/// bind is looked up in the global environment.
+#[test]
+fn top_level_names_resolve_to_their_slots_from_every_depth() {
+    let code = compile_module_text(
+        "let x = 1; function f() { return x; } (() => x); \
+         class K { m() { return x; } static s = x; static { x; } g = x; } \
+         function g(p = x) {} l: x; undefinedName; globalThis; typeof notDeclared;",
+    )
+    .unwrap();
+    for (name, instructions) in bodies(&code) {
+        for i in instructions {
+            if let Instruction::GetGlobal(k) | Instruction::TypeofGlobal(k) = i {
+                let global = string(&code, *k);
+                assert!(
+                    ["undefinedName", "globalThis", "notDeclared"].contains(&global.as_str()),
+                    "{name}: {global}: {}",
+                    disassemble(&code)
+                );
+            }
+        }
+    }
+    for name in ["f", "m", "g"] {
+        let f = function(&code, name).unwrap();
+        assert!(
+            f.instructions
+                .contains(&Instruction::GetEnvChecked { hops: 0, slot: 0 }),
+            "{name}: {}",
+            disassemble(&code)
+        );
+    }
+    let code = compile_module_text(
+        "let x = 1; { let x = 2; (() => x); } try {} catch (x) { x; } function h(x) { return x; }",
+    )
+    .unwrap();
+    let h = function(&code, "h").unwrap();
+    assert!(
+        !h.instructions.iter().any(|i| matches!(
+            i,
+            Instruction::GetEnv { .. } | Instruction::GetEnvChecked { .. }
+        )),
+        "{}",
+        disassemble(&code)
+    );
+}
+
+/// A script and eval code have no module part.
+#[test]
+fn a_script_and_eval_code_have_no_module_part() {
+    assert!(
+        compile("var x; function f() {} let y;")
+            .unwrap()
+            .module
+            .is_none()
+    );
+    assert!(compile_eval_code("var x; let y;").unwrap().module.is_none());
+}
+
+/// The one test of the namespace paths (`ModuleSlot::NamespaceImport`,
+/// `ModuleImportName::Namespace` and their lines of the disassembly): an ImportEntry whose
+/// [[ImportName]] is namespace-object and an indirect ExportEntry of a namespace
+/// (`export * as ns from`), put into a parsed tree in place of a named entry, because the parser
+/// still refuses both forms. The sources of `story:module-namespace-objects` are the first to
+/// reach these paths. The slot is an immutable namespace slot and both entries print
+/// `namespace`.
+#[test]
+fn namespace_entries_compile_where_no_source_reaches() {
+    use swell_syntax::ast::{ExportImportName, ImportName};
+    let mut module = parse_module(
+        &units(r#"import { ns } from "m"; export { x as y } from "m"; ns;"#),
+        ParseOptions { max_nesting: LIMIT },
+    )
+    .unwrap();
+    module.import_entries[0].import_name = ImportName::Namespace;
+    module.indirect_export_entries[0].import_name = Some(ExportImportName::Namespace);
+    let code = compile_module(&module).unwrap();
+    assert_eq!(
+        marked_slots(&code).unwrap(),
+        [(ModuleSlot::NamespaceImport, "ns".to_string(), true, true)]
+    );
+    let text = disassemble(&code);
+    assert!(
+        text.contains("  slot 0 import-namespace \"ns\" const\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  import request 0 namespace slot 0\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  export \"y\" request 0 namespace\n"),
+        "{text}"
+    );
+}
+
+/// A specifier and an export name with a line terminator, a quote, a lone surrogate and a
+/// non-ASCII character: each line of the module part stays one line.
+#[test]
+fn module_part_lines_stay_one_line() {
+    let code = compile_module_text(r#"import "a\nb\"c\uD800é "; var v; export { v as "q\" é" };"#)
+        .unwrap();
+    let text = disassemble(&code);
+    let lines: Vec<&str> = text.lines().take(4).collect();
+    assert_eq!(
+        lines,
+        [
+            "module locals 0 strict tla -",
+            "  slot 0 var \"v\" plain",
+            "  request 0 \"a\\u{000A}b\\\"c\\u{D800}\\u{00E9}\\u{2028}\"",
+            "  export \"q\\\"\\u{2028}\\u{00E9}\" slot 0",
+        ],
+        "{text}"
+    );
+}
+
+/// A ledger with a memory limit that records the most it held.
+#[derive(Default, Debug)]
+struct LimitLedger {
+    held: usize,
+    high: usize,
+    limit: usize,
+}
+
+impl swell_syntax::ledger::Ledger for LimitLedger {
+    fn charge(&mut self, bytes: usize) -> Result<(), swell_syntax::ledger::Stop> {
+        let held = self.held + bytes;
+        if held > self.limit {
+            return Err(swell_syntax::ledger::Stop::OverBudget);
+        }
+        self.held = held;
+        self.high = self.high.max(held);
+        Ok(())
+    }
+    fn credit(&mut self, bytes: usize) {
+        self.held -= bytes;
+    }
+    fn poll(&mut self) -> Result<(), swell_syntax::ledger::Stop> {
+        Ok(())
+    }
+}
+
+/// A module of 10,000 imports and one of 10,000 exports under a ledger whose limit is a fifth
+/// of what the step holds unlimited: the step ends with `Stopped(OverBudget)`, never held more
+/// than the limit, and credited everything.
+#[test]
+fn ten_thousand_entries_stop_at_a_small_memory_limit() {
+    let names: Vec<String> = (0..10_000).map(|i| format!("a{i}")).collect();
+    let imports = format!("import {{ {} }} from \"m\";", names.join(", "));
+    let exports = format!(
+        "var {}; export {{ {} }};",
+        names.join(", "),
+        names.join(", ")
+    );
+    for text in [imports, exports] {
+        let module = parse_module(&units(&text), ParseOptions { max_nesting: LIMIT }).unwrap();
+        let mut ledger = LimitLedger {
+            limit: usize::MAX,
+            ..LimitLedger::default()
+        };
+        let code = swell_compiler::compile_module_with(&module, &mut ledger).unwrap();
+        assert_eq!(ledger.held, code.charged);
+        let full = ledger.high;
+        let mut ledger = LimitLedger {
+            limit: full / 5,
+            ..LimitLedger::default()
+        };
+        let answer = swell_compiler::compile_module_with(&module, &mut ledger);
+        assert_eq!(
+            answer.err(),
+            Some(swell_compiler::CompileError::Stopped(
+                swell_syntax::ledger::Stop::OverBudget
+            ))
+        );
+        assert!(ledger.high <= full / 5, "{ledger:?}");
+        assert_eq!(ledger.held, 0, "{ledger:?}");
+    }
 }

@@ -1,9 +1,9 @@
 module locals 2 strict tla -
-  slot 0 var "z"
-  slot 1 let "x"
-  slot 2 const "y"
-  slot 3 class "C"
-  slot 4 function "h"
+  slot 0 var "z" plain
+  slot 1 let "x" lexical
+  slot 2 const "y" const
+  slot 3 class "C" lexical
+  slot 4 function "h" plain
   declare 1 slot 4
   0000 2:1 GetEnvChecked 0 1
   0001 2:1 Pop

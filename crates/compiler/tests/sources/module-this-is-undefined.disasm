@@ -1,5 +1,5 @@
 module locals 0 strict tla -
-  slot 0 var "t"
+  slot 0 var "t" plain
   0000 2:9 Undefined
   0001 2:5 SetEnv 0 0
   0002 2:5 Pop

@@ -1,6 +1,6 @@
 module locals 0 strict tla -
-  slot 0 import "a"
-  slot 1 function "f"
+  slot 0 import "a" const
+  slot 1 function "f" plain
   request 0 "m"
   import request 0 "a" slot 0
   declare 0 slot 1
