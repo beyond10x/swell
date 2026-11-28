@@ -953,8 +953,13 @@ Every number below comes from the gate, `task check`, on the released commit.
   - A load finished by host code that the loader's walk called (the hook, and what it runs)
     continues the graph when that code returns to the walk, the finishes of one call in
     their order and before the next request of the same module; a load finished with no
-    walk below continues before the finish returns (HOST-59). Nothing nests on the Rust
-    stack, and `reentry_depth` changes nothing a host sees of a load.
+    walk below continues before the finish returns. Nothing nests on the Rust stack, and
+    `reentry_depth` changes nothing a host sees of a load.
+  - `HOST-59` changed: its words were "continues the graph's loading before the hook
+    returns", for every finish inside the hook. It now says the two cases above. A host
+    that finishes several requests in one hook call, or reads the graph after its finish in
+    the same call, sees the hook calls and the effects of those finishes after its call
+    returns.
   - `HOST-39`, `HOST-56` to `HOST-63`, `HOST-67`, `HOST-76`, `HOST-138` and `HOST-153` have
     tests (`swell::modules::*`, `swell::misuse::*`, a `compile_fail` doc test for `HOST-62`);
     `HOST-157` stays pending until a module links.
