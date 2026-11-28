@@ -1,7 +1,7 @@
 //! The shifts (`#sec-numeric-types-bigint-leftShift`,
-//! `#sec-numeric-types-bigint-signedRightShift`): x × 2^y, and floor(x / 2^y) for a right shift (a negative value rounds toward −∞:
-//! `−5n >> 1n` is `−3n`); a negative shift shifts the other way. `BigInt::unsignedRightShift` is
-//! a `TypeError` of the engine and has no function here.
+//! `#sec-numeric-types-bigint-signedRightShift`): x × 2^y, and floor(x / 2^y) for a right shift
+//! (a negative value rounds toward −∞: `−5n >> 1n` is `−3n`); a negative shift shifts the other
+//! way. `BigInt::unsignedRightShift` is a `TypeError` of the engine and has no function here.
 //!
 //! A shift by s bits moves the limbs by q = ⌊s / 64⌋ and the bits by s mod 64. A right shift
 //! past the value's limbs answers `0n` or `−1n` with no loop over the shift; a left shift of a
@@ -43,7 +43,9 @@ impl BigInt {
     }
 
     /// self >> shift (`#sec-numeric-types-bigint-signedRightShift`): floor(self / 2^shift); a
-    /// negative shift shifts left.
+    /// negative shift shifts left. The operation has no limit of its own: a negative shift is a
+    /// left shift, so a caller with a limit compares the lower bound of [`shift_bits`] with it,
+    /// and charges [`shift_cost`], before it calls.
     pub fn shr(&self, shift: &BigInt, counter: &mut Counter) -> Result<BigInt, Alloc> {
         self.shifted(resolve(shift, false), counter)
     }

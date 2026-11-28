@@ -140,26 +140,45 @@ impl BigInt {
 /// The bounds of the bit length of the result of `op` on operands of `a` and `b` bits with the
 /// given signs (`b` and `b_negative` are not read for [`Bitwise::Not`]); m = max(a, b). A
 /// negative operand of a bits has the two's complement 2^∞ − |x| with |x| < 2^a: every bit from
-/// a up is 1. Each bound below is reached by some pair (`bitwise_bits_enclose_the_result`,
-/// keyed by the operation, the signs and the order of a and b).
+/// a up is 1.
+///
+/// No result lies outside its bounds. The lower bound is a bound to refuse by, the fewest bits
+/// a result of these lengths can have, and not the result's length. Each bound is reached by
+/// some pair of its key: the operation, the signs and the order of a and b
+/// (`bitwise_bits_enclose_the_result`). "Exact" below means that both bounds are reached at
+/// every pair of lengths (a, b); otherwise the words name the lengths where a bound is not
+/// reached. `bitwise_bits_hold_for_every_pair_of_values_of_up_to_9_bits` checks these words
+/// against every pair of values of up to 9 bits.
 ///
 /// - `and`, both non-negative: a = b gives (a, a), as both have the bit a − 1 and the result is
-///   at most the smaller; otherwise (0, min(a, b)).
+///   at most the smaller; otherwise (0, min(a, b)). Exact.
 /// - `and`, x ≥ 0 and y < 0 (and the other way round): the result lies between 0 and x, and
-///   keeps every bit of x from b up, so a > b gives (a, a) and a ≤ b gives (0, a).
+///   keeps every bit of x from b up, so a > b gives (a, a), exact, and a ≤ b gives (0, a),
+///   exact but at a = b = 1 (1 & −1 = 1).
 /// - `and`, both negative (m, m + 1): the result is at most the smaller (|r| ≥ max(|x|, |y|))
-///   and at least −2^m.
-/// - `or`: both non-negative (m, m), as the result is at least the larger and below 2^m; one
-///   negative (1, the bits of the negative one); both negative (1, min(a, b)), as the result
-///   lies between the larger and −1.
+///   and at least −2^m. The upper bound is not reached where an operand is −1 (a or b is 1):
+///   the result is then the other operand, of m bits.
+/// - `or`, both non-negative (m, m), exact, as the result is at least the larger and below 2^m.
+/// - `or`, one negative (1, the bits of the negative one), as the result lies between the
+///   negative one and −1. Exact where the non-negative operand is not the shorter. Where it is
+///   the shorter, the lower bound (the result −1) is reached only when the negative one has
+///   one bit more: with fewer bits the shorter cannot fill the 0s below the negative one's
+///   length in its two's complement.
+/// - `or`, both negative (1, min(a, b)), exact, as the result lies between the larger and −1.
 /// - `xor`, both non-negative: a = b gives (0, a − 1), as the bits a − 1 cancel; a ≠ b gives
-///   (m, m), as the bit m − 1 of the longer stays.
+///   (m, m), as the bit m − 1 of the longer stays. Exact.
 /// - `xor`, both negative: the result is (|x| − 1) ^ (|y| − 1) ≥ 0, which is 0 only for |x| =
-///   |y|: a = b gives (0, m), a ≠ b gives (1, m).
+///   |y|. a = b gives (0, m), exact but at a = b = 1 (−1 ^ −1 = 0). a ≠ b gives (1, m), whose
+///   lower bound is reached only for |a − b| = 1: from |a − b| ≥ 2 every result has at least
+///   m − 1 bits.
 /// - `xor`, x ≥ 0 and y < 0 (and the other way round): the result is −(((|y| − 1) ^ x) + 1).
 ///   For a > b, (|y| − 1) < 2^b ≤ 2^(a − 1) leaves the bit a − 1 of x, so |r| lies in
-///   (2^(a − 1), 2^a]: (a, a + 1). For a ≤ b, (1, m + 1).
-/// - `not`: −x − 1, for x ≥ 0 (a, a + 1) and 1 bit for 0, for x < 0 (a − 1, a).
+///   (2^(a − 1), 2^a]: (a, a + 1), exact. For a ≤ b, (1, m + 1): the lower bound is reached
+///   only for b = a + 1 and for a = b ≥ 2, as for `or`; the upper bound is not reached for x =
+///   0, whose result is y, of b bits.
+/// - `not`: −x − 1, for x ≥ 0 (a, a + 1) and 1 bit for 0, for x < 0 (a − 1, a). Exact but at
+///   a = 1, where the only value is 1 or −1: the result of 1 is −2, of a + 1 bits, and the
+///   result of −1 is 0, of a − 1 bits.
 pub fn bitwise_bits(op: Bitwise, a: u64, a_negative: bool, b: u64, b_negative: bool) -> (u64, u64) {
     let m = a.max(b);
     match op {

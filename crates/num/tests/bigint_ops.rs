@@ -815,8 +815,9 @@ fn shift_bits_enclose_the_result() {
 }
 
 /// The bit bounds of the bitwise operations enclose each result, and each bound is reached,
-/// keyed by the operation, the signs and the order of the operands' bit lengths a and b, over
-/// the pairs of the bitwise tests and every pair of [`carry_shapes`].
+/// keyed by the operation, the signs and the order of the operands' bit lengths a and b (the
+/// pair (0, 0) apart), over the pairs of the bitwise tests and every pair of [`carry_shapes`].
+/// `bitwise_bits_hold_for_every_pair_of_values_of_up_to_9_bits` holds each (a, b).
 #[test]
 fn bitwise_bits_enclose_the_result() {
     let mut operands: Vec<(BigInt, BigInt)> = bitwise_pairs()
@@ -839,7 +840,13 @@ fn bitwise_bits_enclose_the_result() {
             ("or", Bitwise::Or, p.or(q, c).unwrap()),
             ("xor", Bitwise::Xor, p.xor(q, c).unwrap()),
         ] {
-            let case = format!("{name} {}{} a {} b", sign(p), sign(q), order(a, b));
+            // The pair (0, 0) is a key of its own: the key a = b is reached only by operands
+            // that have bits, so a bound of a = b loosened to what 0 reaches stays unreached.
+            let case = if a == 0 && b == 0 {
+                format!("{name} 0 0")
+            } else {
+                format!("{name} {}{} a {} b", sign(p), sign(q), order(a, b))
+            };
             reached.see(case, r.bit_len(), bitwise_bits(op, a, pn, b, qn));
         }
         let r = p.not(c).unwrap();
@@ -851,9 +858,9 @@ fn bitwise_bits_enclose_the_result() {
         let bounds = bitwise_bits(Bitwise::Not, a, pn, 0, false);
         reached.see(case, r.bit_len(), bounds);
     }
-    // 3 operations × 4 sign pairs × 3 orders of a and b, and not of 0, of a positive and of a
-    // negative value.
-    reached.assert_all(3 * 4 * 3 + 3);
+    // 3 operations × 4 sign pairs × 3 orders of a and b, the 3 operations of (0, 0), and not of
+    // 0, of a positive and of a negative value.
+    reached.assert_all(3 * 4 * 3 + 3 + 3);
 }
 
 /// The most limbs an operation holds at once, read from a new counter, equals the sum of its
@@ -968,10 +975,9 @@ fn the_peak_of_an_operation_is_the_sum_of_its_buffers() {
 
 // The references from here on are written from the clauses and share no code with `pow.rs`,
 // `shift.rs` or `bitwise.rs` (`twos` serves the tests above too): the two's complement is
-// 2^(64·n) − |x| by a
-// subtraction with borrow from zero, a shift is a product with 2^s and the floor of a quotient
-// by 2^s, x modulo 2^n is a mask of |x| and a subtraction from 2^n, with the core's `add`,
-// `sub`, `mul` and order.
+// 2^(64·n) − |x| by a subtraction with borrow from zero, a shift is a product with 2^s and the
+// floor of a quotient by 2^s, x modulo 2^n is a mask of |x| and a subtraction from 2^n, with the
+// core's `add`, `sub`, `mul` and order.
 
 /// ±2^k for any k.
 fn pow2(k: u64, negative: bool) -> BigInt {
@@ -1653,4 +1659,389 @@ fn cost_and_bit_functions_at_the_ends_of_u64() {
         as_n_cost(MAX, MAX, false, true).limb_ops,
         2 * MAX.div_ceil(64)
     );
+}
+
+// Each pair of bit lengths, a counter used twice, a power of 2 and `as_n_bits` at the ends.
+
+type I128Op = (&'static str, Bitwise, fn(i128, i128) -> i128);
+type Lengths = (usize, bool, bool, u64, u64);
+
+/// The bounds of `bitwise_bits` that the doc says no result reaches at the lengths (a, b), as
+/// (lower, upper), for the operation `name` on x of a bits and y of b bits of the given signs.
+/// Every other bound is reached at every (a, b).
+fn unreached_by_doc(name: &str, xn: bool, yn: bool, a: u64, b: u64) -> (bool, bool) {
+    // Mirror a mixed pair so that x is the non-negative operand.
+    let (xn, yn, a, b) = if xn && !yn {
+        (false, true, b, a)
+    } else {
+        (xn, yn, a, b)
+    };
+    match (name, xn, yn) {
+        // 1 & −1 = 1.
+        ("and", false, true) => (a == 1 && b == 1, false),
+        // An operand −1: the result is the other one, m bits.
+        ("and", true, true) => (false, a == 1 || b == 1),
+        // −1 needs the shorter operand to fill the 0s of the negative one's two's complement.
+        ("or", false, true) => (a < b && b >= a + 2, false),
+        // The lower bound 1 only for b = a + 1 and a = b ≥ 2; the upper not for x = 0.
+        ("xor", false, true) => ((a < b && b >= a + 2) || (a == 1 && b == 1), a == 0),
+        // From |a − b| ≥ 2 every result has at least m − 1 bits; −1 ^ −1 = 0.
+        ("xor", true, true) => (a.abs_diff(b) >= 2, a == 1 && b == 1),
+        _ => (false, false),
+    }
+}
+
+/// Every pair of values of at most 9 bits, of both signs, zero and −1 included: for each
+/// operation, pair of signs and pair of bit lengths (a, b) the smallest and the largest bit
+/// length of a result, computed in `i128`, against `bitwise_bits`. No result lies outside its
+/// bounds (the test that no pair passes a bound); each key of operation, signs and order of a
+/// and b reaches both bounds; the keys the corrections tightened are exact at every (a, b); and
+/// at each (a, b) a bound is unreached exactly where the doc of `bitwise_bits` says so.
+#[test]
+fn bitwise_bits_hold_for_every_pair_of_values_of_up_to_9_bits() {
+    let ops: [I128Op; 3] = [
+        ("and", Bitwise::And, |p, q| p & q),
+        ("or", Bitwise::Or, |p, q| p | q),
+        ("xor", Bitwise::Xor, |p, q| p ^ q),
+    ];
+    let bits = |v: i128| u64::from(bits_i128(v));
+    // (operation, x < 0, y < 0, a, b) → (fewest, most) bits of a result.
+    let index = |i: usize, xn: bool, yn: bool, a: u64, b: u64| {
+        (((i * 2 + usize::from(xn)) * 2 + usize::from(yn)) * 10 + a as usize) * 10 + b as usize
+    };
+    let mut table = vec![(MAX, 0u64); 3 * 2 * 2 * 10 * 10];
+    for x in -511i128..=511 {
+        let a = bits(x);
+        for y in -511i128..=511 {
+            let b = bits(y);
+            for (i, &(_, _, f)) in ops.iter().enumerate() {
+                let r = bits(f(x, y));
+                let slot = &mut table[index(i, x < 0, y < 0, a, b)];
+                slot.0 = slot.0.min(r);
+                slot.1 = slot.1.max(r);
+            }
+        }
+    }
+    let mut groups: HashMap<Lengths, (u64, u64)> = HashMap::new();
+    for i in 0..3 {
+        for xn in [false, true] {
+            for yn in [false, true] {
+                for a in 0..10u64 {
+                    for b in 0..10u64 {
+                        let slot = table[index(i, xn, yn, a, b)];
+                        if slot.1 >= slot.0 {
+                            groups.insert((i, xn, yn, a, b), slot);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let s = |negative: bool| if negative { "-" } else { "+" };
+    let mut outside = Vec::new();
+    let mut tight_but_loose = Vec::new();
+    let mut keys: HashMap<String, (bool, bool)> = HashMap::new();
+    // The (a, b) whose unreached bounds are not the ones the doc names.
+    let mut against_doc = Vec::new();
+    for (&(i, xn, yn, a, b), &(fewest, most)) in &groups {
+        let (name, op, _) = ops[i];
+        let (low, high) = bitwise_bits(op, a, xn, b, yn);
+        let key = format!("{name} {}{} a {} b", s(xn), s(yn), order(a, b));
+        let what = format!("{name} {}{} a={a} b={b}", s(xn), s(yn));
+        if fewest < low || most > high {
+            outside.push(format!(
+                "{what}: results {fewest}..={most}, bounds {low}..={high}"
+            ));
+        }
+        let slot = keys.entry(key.clone()).or_default();
+        slot.0 |= fewest == low;
+        slot.1 |= most == high;
+        // The keys of the correction: and of two non-negatives of equal bits, and of mixed signs
+        // with the negative shorter, xor of two non-negatives, xor of mixed signs with the
+        // non-negative longer. xor of two negatives of unequal bits, (1, m), is exact only for
+        // |a − b| = 1: from |a − b| ≥ 2 every result has at least m − 1 bits.
+        let negative_shorter = (xn && !yn && a < b) || (!xn && yn && b < a);
+        let tightened = match name {
+            "and" => (!xn && !yn && a == b) || negative_shorter,
+            "xor" => (!xn && !yn) || negative_shorter,
+            _ => false,
+        };
+        if tightened && (fewest != low || most != high) {
+            tight_but_loose.push(format!(
+                "{what}: results {fewest}..={most}, bounds {low}..={high}"
+            ));
+        }
+        let unreached = (fewest != low, most != high);
+        let named = unreached_by_doc(name, xn, yn, a, b);
+        if unreached != named {
+            against_doc.push(format!(
+                "{what}: results {fewest}..={most}, bounds {low}..={high}, the doc {named:?}"
+            ));
+        }
+    }
+    // xor of two negatives with |a − b| ≥ 2: the fewest bits are m − 1, where the bound says 1.
+    for (&(i, xn, yn, a, b), &(fewest, _)) in &groups {
+        if ops[i].0 == "xor" && xn && yn && a.abs_diff(b) >= 2 {
+            assert_eq!(fewest, a.max(b) - 1, "xor -- a={a} b={b}");
+            assert_eq!(bitwise_bits(Bitwise::Xor, a, true, b, true).0, 1);
+        }
+    }
+    outside.sort();
+    assert!(
+        outside.is_empty(),
+        "results outside their bounds: {outside:?}"
+    );
+    tight_but_loose.sort();
+    assert!(
+        tight_but_loose.is_empty(),
+        "tightened bounds not exact: {tight_but_loose:?}"
+    );
+    let mut missed: Vec<(&String, &(bool, bool))> = keys
+        .iter()
+        .filter(|(_, reached)| !(reached.0 && reached.1))
+        .collect();
+    missed.sort();
+    assert!(
+        missed.is_empty(),
+        "keys with a bound never reached: {missed:?}"
+    );
+    assert_eq!(keys.len(), 3 * 4 * 3, "keys");
+    against_doc.sort();
+    assert!(
+        against_doc.is_empty(),
+        "unreached bounds the doc does not name: {against_doc:?}"
+    );
+    // `not`, over the same values: every bound reached at each length and sign, but the lower
+    // bound of x = 1 (the result −2) and the upper bound of x = −1 (the result 0).
+    let mut not: HashMap<(u64, bool), (u64, u64)> = HashMap::new();
+    for x in -511i128..=511 {
+        let (low, high) = bitwise_bits(Bitwise::Not, bits(x), x < 0, 0, false);
+        let r = bits(!x);
+        assert!(low <= r && r <= high, "not {x}: {r} not in {low}..={high}");
+        let slot = not.entry((bits(x), x < 0)).or_insert((MAX, 0));
+        slot.0 = slot.0.min(r);
+        slot.1 = slot.1.max(r);
+    }
+    for (&(a, negative), &(fewest, most)) in &not {
+        let (low, high) = bitwise_bits(Bitwise::Not, a, negative, 0, false);
+        let named = (!negative && a == 1, negative && a == 1);
+        assert_eq!(
+            (fewest != low, most != high),
+            named,
+            "not of {a} bits, negative {negative}: results {fewest}..={most}, bounds {low}..={high}"
+        );
+    }
+}
+
+/// One run of an operation for [`an_operation_run_twice_on_one_counter_peaks_as_once`]: its name,
+/// whether it holds a buffer, and the run.
+struct Run {
+    what: String,
+    holds: bool,
+    run: Box<dyn Fn(&mut Counter)>,
+}
+
+impl Run {
+    fn new(what: String, holds: bool, run: impl Fn(&mut Counter) + 'static) -> Run {
+        Run {
+            what,
+            holds,
+            run: Box::new(run),
+        }
+    }
+}
+
+/// An operation tells the counter of every buffer it drops or hands over: a counter used for
+/// the same operation twice reads the peak of one, not of two. A `free` left out holds the
+/// limbs as alive, and the second run's peak is then the sum. The runs hold every public
+/// operation of `pow.rs`, `shift.rs` and `bitwise.rs` and every path of each that holds a
+/// buffer, each alone, and the test names every run whose peak differs.
+#[test]
+fn an_operation_run_twice_on_one_counter_peaks_as_once() {
+    let mut lcg = Lcg::new(0xad7);
+    let mut runs: Vec<Run> = Vec::new();
+    // pow: the exponent 0 of a long base, the exponent 1 (the copy of the base), one product,
+    // two products and more; the bases 0 (no buffer), 1 and −1 whatever the exponent.
+    let long = operand(&mut lcg, 30, true);
+    for (base, e) in [(long, 0u64), (operand(&mut lcg, 30, false), 1), (big(3), 2)] {
+        runs.push(Run::new(format!("pow, exponent {e}"), true, move |c| {
+            let _ = base.pow(&big(e), c).unwrap();
+        }));
+    }
+    for e in [3u64, 5, 70] {
+        let base = operand(&mut lcg, 30, true);
+        runs.push(Run::new(format!("pow, 30 limbs ** {e}"), true, move |c| {
+            let _ = base.pow(&big(e), c).unwrap();
+        }));
+    }
+    for b in [0i128, 1, -1] {
+        runs.push(Run::new(format!("pow, {b}n ** 3n"), b != 0, move |c| {
+            let _ = from_i128(b).pow(&big(3), c).unwrap();
+        }));
+    }
+    // shl and shr of 5 limbs of each sign, each direction by a positive and a negative shift,
+    // a right shift past the value's limbs (−1n for a negative value, nothing otherwise), by 0,
+    // and a shift of 0n (no buffer).
+    for negative in [false, true] {
+        for (s, left) in [
+            (130i128, true),
+            (-130, true),
+            (130, false),
+            (-130, false),
+            (1_000, false),
+            (-1_000, true),
+            (0, false),
+            (0, true),
+        ] {
+            let x = operand(&mut lcg, 5, negative);
+            let past = s.unsigned_abs() >= 5 * 64 && left != (s >= 0);
+            let holds = negative || !past;
+            let name = if left { "shl" } else { "shr" };
+            let what = format!("{name}, negative {negative}, by {s}");
+            runs.push(Run::new(what, holds, move |c| {
+                let shift = from_i128(s);
+                let _ = if left {
+                    x.shl(&shift, c).unwrap()
+                } else {
+                    x.shr(&shift, c).unwrap()
+                };
+            }));
+        }
+    }
+    for left in [true, false] {
+        runs.push(Run::new(
+            format!("0n shifted, left {left}"),
+            false,
+            move |c| {
+                let _ = if left {
+                    BigInt::zero().shl(&big(7), c).unwrap()
+                } else {
+                    BigInt::zero().shr(&big(7), c).unwrap()
+                };
+            },
+        ));
+    }
+    // as_int_n (the copy of a shorter value, and the low bits read and negated) and as_uint_n
+    // (a non-negative value's low bits, a negative value's two's complement).
+    for negative in [false, true] {
+        for (n, signed) in [(1_000u64, true), (100, true), (100, false), (1_000, false)] {
+            let x = operand(&mut lcg, 5, negative);
+            let what = format!("as_n({n}), negative {negative}, signed {signed}");
+            runs.push(Run::new(what, true, move |c| {
+                let _ = if signed {
+                    as_int_n(n, &x, c).unwrap()
+                } else {
+                    as_uint_n(n, &x, c).unwrap()
+                };
+            }));
+        }
+    }
+    // and, or, xor of 5 and 3 limbs of every pair of signs, and not of each sign and of 0n.
+    for (sa, sb) in [(false, false), (false, true), (true, false), (true, true)] {
+        for (name, run) in [
+            ("and", BigInt::and as Binary),
+            ("or", BigInt::or),
+            ("xor", BigInt::xor),
+        ] {
+            let x = operand(&mut lcg, 5, sa);
+            let y = operand(&mut lcg, 3, sb);
+            let what = format!("{name} of 5 and 3 limbs, {sa} {sb}");
+            runs.push(Run::new(what, true, move |c| {
+                let _ = run(&x, &y, c).unwrap();
+            }));
+        }
+    }
+    for negative in [false, true] {
+        let x = operand(&mut lcg, 5, negative);
+        runs.push(Run::new(
+            format!("not, negative {negative}"),
+            true,
+            move |c| {
+                let _ = x.not(c).unwrap();
+            },
+        ));
+    }
+    runs.push(Run::new("not of 0n".into(), true, |c| {
+        let _ = BigInt::zero().not(c).unwrap();
+    }));
+    let mut differ = Vec::new();
+    for Run { what, holds, run } in &runs {
+        let mut once = Counter::new();
+        run(&mut once);
+        assert_eq!(once.peak_limbs() > 0, *holds, "{what}: holds a buffer");
+        let mut twice = Counter::new();
+        run(&mut twice);
+        run(&mut twice);
+        if twice.peak_limbs() != once.peak_limbs() {
+            differ.push(format!(
+                "{what}: once {}, twice {}",
+                once.peak_limbs(),
+                twice.peak_limbs()
+            ));
+        }
+    }
+    assert!(
+        differ.is_empty(),
+        "the peak of two runs on one counter: {differ:?}"
+    );
+}
+
+/// The doc of `pow.rs`: for a base of 2 each operand has about twice the limbs of the value, a
+/// schoolbook product about four times its limb operations, and the result about twice the
+/// room its limbs need. 2n ** 1000n has 1,001 bits, 16 limbs.
+#[test]
+fn a_power_of_2_works_on_twice_the_limbs_of_its_value() {
+    let mut c = Counter::new();
+    let r = big(2).pow(&big(1_000), &mut c).unwrap();
+    assert_eq!(r, pow2(1_000, false));
+    assert_eq!(limbs_of(&r), 16);
+    assert_eq!(r.room(), 32, "room");
+    // The same products on the value's own lengths: base^k has k + 1 bits.
+    let length = |k: u64| (k + 1).div_ceil(64);
+    let (mut k, mut trimmed) = (1u64, 0u64);
+    for digit in format!("{:b}", 1_000u64).chars().skip(1) {
+        trimmed += mul_cost(length(k), length(k)).limb_ops;
+        k *= 2;
+        if digit == '1' {
+            trimmed += mul_cost(length(k), 1).limb_ops;
+            k += 1;
+        }
+    }
+    let counted = c.limb_ops();
+    assert!(
+        3 * trimmed <= counted && counted <= 5 * trimmed,
+        "counted {counted}, on the value's lengths {trimmed}"
+    );
+}
+
+/// `as_n_bits` at the ends of `u64`, every combination of `bits`, the value's bits, signed and
+/// sign, against its doc (`cost_and_bit_functions_at_the_ends_of_u64` calls it there only for
+/// a negative value and `bits` above its length).
+#[test]
+fn as_n_bits_at_the_ends_of_u64_for_both_functions_and_both_signs() {
+    let ends = [0u64, 1, 2, 63, 64, 65, 1 << 32, 1 << 63, MAX - 1, MAX];
+    for &n in &ends {
+        for &a in &ends {
+            for negative in [false, true] {
+                for signed in [false, true] {
+                    let expected = if n == 0 || a == 0 {
+                        (0, 0)
+                    } else if a > n {
+                        (0, n)
+                    } else if a == n && (signed || negative) {
+                        (1, n)
+                    } else if signed || !negative {
+                        (a, a)
+                    } else {
+                        (n, n)
+                    };
+                    assert_eq!(
+                        as_n_bits(n, a, negative, signed),
+                        expected,
+                        "as_n_bits({n}, {a}, {negative}, {signed})"
+                    );
+                }
+            }
+        }
+    }
 }
