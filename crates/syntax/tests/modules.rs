@@ -1387,3 +1387,489 @@ fn module_parse_stops_cleanly_at_every_budget() {
         assert!(stops > 0, "{text:?}");
     }
 }
+
+/// Names written with escapes and outside ASCII are compared by their StringValue: in the
+/// duplicate check of exported names, in the check that an exported binding is declared, and
+/// in the entries.
+#[test]
+fn escaped_and_non_ascii_names_compare_by_string_value() {
+    for (text, name) in [
+        (
+            "var a, c;\nexport { a as b };\nexport { c as \\u0062 };",
+            "b",
+        ),
+        (
+            "var a, c;\nexport { a as \"b\" };\nexport { c as \\u{62} };",
+            "b",
+        ),
+        (
+            "var a;\nexport { a as \\u0064efault };\nexport default 1;",
+            "default",
+        ),
+        (
+            "var \u{e9};\nexport { \u{e9} };\nexport { \u{e9} as \"\\u00e9\" };",
+            "\u{e9}",
+        ),
+        (
+            "var \\u00e9;\nexport { \u{e9} as x };\nexport { \u{e9} as \"x\" };",
+            "x",
+        ),
+        (
+            "var \u{102A7};\nexport { \u{102A7} };\nexport { \u{102A7} as \"\\uD800\\uDEA7\" };",
+            "\u{102A7}",
+        ),
+        (
+            "export { x as \u{e9} } from \"m\";\nexport * from \"n\";\nexport { y as \"\\xe9\" } from \"o\";",
+            "\u{e9}",
+        ),
+    ] {
+        let messages = messages_of(text).unwrap();
+        assert_eq!(
+            messages.first(),
+            Some(&format!("duplicate export name {name}")),
+            "{text:?}: {messages:?}"
+        );
+    }
+    // A decomposed string is another name.
+    parsed("var \u{e9}, e;\nexport { \u{e9} };\nexport { e as \"e\\u0301\" };").unwrap();
+    // Declared after the escapes are read.
+    for text in [
+        "var a;\nexport { \\u0061 };",
+        "var \\u0061;\nexport { a };",
+        "var \u{e9};\nexport { \\u00e9 };",
+        "let \\u{102A7};\nexport { \u{102A7} };",
+        "import { \\u0061 } from \"m\";\nexport { a as b };",
+    ] {
+        parsed(text).unwrap();
+    }
+    for text in ["var \u{e9};\nexport { e };", "var e;\nexport { \u{e9} };"] {
+        let messages = messages_of(text).unwrap();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.ends_with("is not declared in the module")),
+            "{text:?}: {messages:?}"
+        );
+    }
+    // The entries carry the StringValue.
+    let m = parsed(concat!(
+        "import { \"\\u00e9\" as \\u0061, \\u0062 as c, \u{e9}2 } from \"m\";\n",
+        "var \u{e9}3;\n",
+        "export { \u{e9}3 as \"\\u{102A7}\", a as \\u0064 };\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        m.import_entries,
+        vec![
+            import(0, Some("\u{e9}"), "a"),
+            import(0, Some("b"), "c"),
+            import(0, Some("\u{e9}2"), "\u{e9}2"),
+        ]
+    );
+    assert_eq!(m.local_export_entries, vec![local("\u{102A7}", "\u{e9}3")]);
+    assert_eq!(m.indirect_export_entries, vec![indirect("d", 0, "\u{e9}")]);
+    // Identical attribute keys after escapes.
+    assert_eq!(
+        early_error("import \"m\" with { \u{e9}: \"1\", \"\\u00e9\": \"2\" };").unwrap(),
+        "duplicate import attribute key \u{e9}"
+    );
+}
+
+/// An identifier that is a reserved word only once its escape is read: refused where a
+/// binding or a referenced binding stands, admitted where an IdentifierName stands.
+#[test]
+fn escaped_reserved_words_in_each_specifier_position() {
+    for text in [
+        "import \\u0069f from \"m\";",
+        "import { \\u0069f } from \"m\";",
+        "import { x as \\u0069f } from \"m\";",
+        "import { x as n\\u0065w } from \"m\";",
+        "import \\u0061wait from \"m\";",
+        "import { x as yi\\u0065ld } from \"m\";",
+        "import { l\\u0065t } from \"m\";",
+        "import { x as st\\u0061tic } from \"m\";",
+        "import { x as \\u0065num } from \"m\";",
+        "export { \\u0069f };",
+        "export { \\u0069f as x };",
+        "export { aw\\u0061it };",
+        "export { n\\u0075ll as x };",
+        "import * as \\u0069f from \"m\";",
+    ] {
+        assert!(
+            early_error(text).is_ok(),
+            "{text:?}: {:?}",
+            early_error(text)
+        );
+    }
+    let m = parsed(concat!(
+        "import { \\u0069f as a, n\\u0065w as b, \\u0064efault as c } from \"m\";\n",
+        "var v;\n",
+        "export { v as \\u0069f, v as cl\\u0061ss };\n",
+        "export { \\u0069f as d, aw\\u0061it } from \"n\";\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        m.import_entries,
+        vec![
+            import(0, Some("if"), "a"),
+            import(0, Some("new"), "b"),
+            import(0, Some("default"), "c"),
+        ]
+    );
+    assert_eq!(
+        m.local_export_entries,
+        vec![local("if", "v"), local("class", "v")]
+    );
+    assert_eq!(
+        m.indirect_export_entries,
+        vec![indirect("d", 1, "if"), indirect("await", 1, "await")]
+    );
+}
+
+/// A ledger that holds what it is charged and answers `Interrupted` from its poll numbered
+/// `interrupt_at`, or refuses a charge past `limit`.
+struct PollLedger {
+    held: usize,
+    polls: usize,
+    interrupt_at: Option<usize>,
+    limit: usize,
+}
+
+impl PollLedger {
+    fn new(interrupt_at: Option<usize>, limit: usize) -> PollLedger {
+        PollLedger {
+            held: 0,
+            polls: 0,
+            interrupt_at,
+            limit,
+        }
+    }
+}
+
+impl swell_syntax::Ledger for PollLedger {
+    fn charge(&mut self, bytes: usize) -> Result<(), swell_syntax::Stop> {
+        if self.held.saturating_add(bytes) > self.limit {
+            return Err(swell_syntax::Stop::OverBudget);
+        }
+        self.held += bytes;
+        Ok(())
+    }
+
+    fn credit(&mut self, bytes: usize) {
+        self.held = self.held.saturating_sub(bytes);
+    }
+
+    fn poll(&mut self) -> Result<(), swell_syntax::Stop> {
+        self.polls += 1;
+        if self.interrupt_at == Some(self.polls) {
+            return Err(swell_syntax::Stop::Interrupted);
+        }
+        Ok(())
+    }
+}
+
+/// Large modules of one form each, a module with early errors and one with held constructs.
+fn stop_sources() -> Vec<(&'static str, String)> {
+    let n = 500;
+    let each = |f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<String>();
+    vec![
+        (
+            "imports",
+            each(&|i| {
+                format!(
+                    "import a{i}, {{ b{i} as c{i}, \"s{i}\" as d{i} }} from \"m{}\" with {{ type: \"json\", k{i}: \"v\" }};\n",
+                    i % 37
+                )
+            }),
+        ),
+        (
+            "named exports",
+            each(&|i| format!("var v{i};\nexport {{ v{i} as \"e{i}\", v{i} as w{i} }};\n")),
+        ),
+        (
+            "re-exports",
+            each(&|i| format!("export {{ x{i} as y{i} }} from \"m{}\";\n", i % 13)),
+        ),
+        (
+            "star exports",
+            each(&|i| format!("export * from \"m{i}\" with {{ k: \"{i}\" }};\n")),
+        ),
+        (
+            "declarations",
+            each(&|i| {
+                format!(
+                    "export let l{i} = {i};\nexport function f{i}() {{ return l{i}; }}\nexport class C{i} {{}}\n"
+                )
+            }) + "export default class {}\n",
+        ),
+        (
+            "early errors",
+            each(&|i| format!("var a{i};\nexport {{ a{i} as z }};\nexport {{ u{i} }};\n")),
+        ),
+        (
+            "held",
+            each(&|i| format!("import * as n{i} from \"m\";\nexport * as e{i} from \"m\";\n"))
+                + "await 0;\n",
+        ),
+    ]
+}
+
+/// An interrupt at each poll of a parse of a module, the lexer's, the early errors', the
+/// entries' and the scope analysis' alike, ends the parse with that stop: no module, no other
+/// error, nothing held, no panic. A poll past the last one changes nothing.
+#[test]
+fn an_interrupt_at_every_poll_ends_a_module_parse_with_the_stop() {
+    let options = ParseOptions { max_nesting: LIMIT };
+    for (name, text) in stop_sources() {
+        let source = units(&text);
+        let mut full = PollLedger::new(None, usize::MAX);
+        let unstopped = swell_syntax::parse_module_with(&source, options, &mut full);
+        let polls = full.polls;
+        assert!(polls >= 4, "{name}: {polls} polls");
+        for at in 1..=polls {
+            let mut ledger = PollLedger::new(Some(at), usize::MAX);
+            let answer = swell_syntax::parse_module_with(&source, options, &mut ledger);
+            assert_eq!(
+                answer.err(),
+                Some(swell_syntax::Failure::Stopped(
+                    swell_syntax::Stop::Interrupted
+                )),
+                "{name}: interrupt at poll {at} of {polls}"
+            );
+            assert_eq!(ledger.held, 0, "{name}: interrupt at poll {at}");
+        }
+        let mut late = PollLedger::new(Some(polls + 1), usize::MAX);
+        let answer = swell_syntax::parse_module_with(&source, options, &mut late);
+        assert_eq!(answer.is_ok(), unstopped.is_ok(), "{name}");
+        if let (Err(a), Err(b)) = (&answer, &unstopped) {
+            assert_eq!(a, b, "{name}");
+        }
+    }
+}
+
+/// A budget stop anywhere in a parse of the large modules ends it with the stop, holding
+/// nothing.
+#[test]
+fn a_budget_stop_ends_a_large_module_parse_with_the_stop() {
+    let options = ParseOptions { max_nesting: LIMIT };
+    for (name, text) in stop_sources() {
+        let source = units(&text);
+        let mut full = PollLedger::new(None, usize::MAX);
+        let unstopped = swell_syntax::parse_module_with(&source, options, &mut full);
+        let needed = match &unstopped {
+            Ok(m) => m.charged,
+            Err(_) => source.len().saturating_mul(16),
+        };
+        let step = (needed / 20).max(1);
+        for limit in (0..needed).step_by(step) {
+            let mut ledger = PollLedger::new(None, limit);
+            match swell_syntax::parse_module_with(&source, options, &mut ledger) {
+                Err(swell_syntax::Failure::Stopped(swell_syntax::Stop::OverBudget)) => {
+                    assert_eq!(ledger.held, 0, "{name} at {limit}");
+                }
+                Ok(m) => assert_eq!(ledger.held, m.charged, "{name} at {limit}"),
+                Err(other) => {
+                    // Only a module whose unlimited parse fails may answer its errors.
+                    assert_eq!(
+                        Err(&other),
+                        unstopped.as_ref().map(|_| ()),
+                        "{name} at {limit}"
+                    );
+                    assert_eq!(ledger.held, 0, "{name} at {limit}");
+                }
+            }
+        }
+    }
+}
+
+/// What `Module::scope` gives the compiler, against the draft's VarDeclaredNames,
+/// LexicallyDeclaredNames and the function declarations InitializeEnvironment instantiates
+/// (`#sec-module-semantics`, `#sec-source-text-module-record-initialize-environment`): scope
+/// analysis reads the module's body as a script's, so a top-level function declaration is a
+/// var name there, an import binding and `*default*` are in none of its lists, and a nameless
+/// default function is no function to instantiate. Each list of the draft is the scope's list
+/// mended from the tree: the top-level function declarations of the body, the import entries
+/// and the default export items.
+#[test]
+fn module_scope_against_the_draft_lists() {
+    type Row = (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    let rows: [Row; 20] = [
+        (
+            "var a; let b; const c = 1; class D {}",
+            &["a"],
+            &["b", "c", "D"],
+            &[],
+        ),
+        (
+            "function f() {} function* g() {} async function h() {} async function* i() {}",
+            &[],
+            &["f", "g", "h", "i"],
+            &["f", "g", "h", "i"],
+        ),
+        (
+            "export var a, [b, { c }] = [{}];",
+            &["a", "b", "c"],
+            &[],
+            &[],
+        ),
+        (
+            "export let a = 1; export const b = 2; export class C {}",
+            &[],
+            &["a", "b", "C"],
+            &[],
+        ),
+        ("export function f() {}", &[], &["f"], &["f"]),
+        ("export default function f() {}", &[], &["f"], &["f"]),
+        (
+            "export default function () {}",
+            &[],
+            &["*default*"],
+            &["*default*"],
+        ),
+        ("export default class K {}", &[], &["K"], &[]),
+        ("export default class {}", &[], &["*default*"], &[]),
+        ("export default 1 + 2;", &[], &["*default*"], &[]),
+        ("export default (function () {});", &[], &["*default*"], &[]),
+        ("import a, { b as c } from \"m\";", &[], &["a", "c"], &[]),
+        (
+            "import \"m\"; export { x } from \"m\"; export * from \"n\";",
+            &[],
+            &[],
+            &[],
+        ),
+        (
+            "{ var a; function inner() {} let z; } if (1) var b;",
+            &["a", "b"],
+            &[],
+            &[],
+        ),
+        (
+            "for (var i = 0; ;) break; for (var k in {}) ; for (var v of []) ; try {} catch (e) { var w; }",
+            &["i", "k", "v", "w"],
+            &[],
+            &[],
+        ),
+        ("var x; export { x as y };", &["x"], &[], &[]),
+        (
+            "switch (0) { case 0: var s; let t; function u() {} }",
+            &["s"],
+            &[],
+            &[],
+        ),
+        (
+            "function f() { var inner; } var outer;",
+            &["outer"],
+            &["f"],
+            &["f"],
+        ),
+        (
+            "import d from \"m\"; export default d; var q;",
+            &["q"],
+            &["d", "*default*"],
+            &[],
+        ),
+        (
+            "export async function af() {} export default async function* () {}",
+            &[],
+            &["af", "*default*"],
+            &["af", "*default*"],
+        ),
+    ];
+    let sorted = |names: &[&str]| {
+        let mut v: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        v.sort();
+        v
+    };
+    for (text, var_names, lexical, functions) in rows {
+        let m = parsed(text).unwrap();
+        let fname = |f: swell_syntax::ast::FunctionId| {
+            m.ast
+                .function(f)
+                .and_then(|f| f.name.as_ref())
+                .map(|n| n.name.clone())
+        };
+        // The top-level function declarations of the body, named.
+        let top_functions: Vec<String> = m
+            .body
+            .iter()
+            .filter_map(|s| match m.ast.stmt(*s).map(|n| &n.stmt) {
+                Some(Stmt::FunctionDeclaration(f)) => fname(*f),
+                _ => None,
+            })
+            .collect();
+        // `*default*`: an `export default` expression, or a nameless default declaration, and
+        // whether that is a function.
+        let mut default_binding = false;
+        let mut default_function = false;
+        for item in &m.items {
+            let swell_syntax::ast::ModuleItem::Export(e) = item else {
+                continue;
+            };
+            match e {
+                swell_syntax::ast::ExportDeclaration::DefaultExpression { .. } => {
+                    default_binding = true;
+                }
+                swell_syntax::ast::ExportDeclaration::DefaultDeclaration { statement, .. } => {
+                    match m.ast.stmt(*statement).map(|n| &n.stmt) {
+                        Some(Stmt::FunctionDeclaration(f)) if fname(*f).is_none() => {
+                            default_binding = true;
+                            default_function = true;
+                        }
+                        Some(Stmt::Class(c)) if c.name.is_none() => default_binding = true,
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut var_mended: Vec<String> = m
+            .scope
+            .var_names
+            .iter()
+            .filter(|n| !top_functions.contains(n))
+            .cloned()
+            .collect();
+        var_mended.sort();
+        assert_eq!(var_mended, sorted(var_names), "{text:?}: VarDeclaredNames");
+        let mut lexical_mended: Vec<String> = m
+            .scope
+            .lexical
+            .iter()
+            .map(|l| l.name.name.clone())
+            .collect();
+        lexical_mended.extend(m.import_entries.iter().map(|e| e.local_name.clone()));
+        lexical_mended.extend(top_functions.iter().cloned());
+        if default_binding {
+            lexical_mended.push("*default*".to_string());
+        }
+        lexical_mended.sort();
+        assert_eq!(
+            lexical_mended,
+            sorted(lexical),
+            "{text:?}: LexicallyDeclaredNames"
+        );
+        let mut functions_mended: Vec<String> =
+            m.scope.functions.iter().filter_map(|f| fname(*f)).collect();
+        if default_function {
+            functions_mended.push("*default*".to_string());
+        }
+        functions_mended.sort();
+        assert_eq!(
+            functions_mended,
+            sorted(functions),
+            "{text:?}: functions to instantiate"
+        );
+        // Where the scope itself departs from the draft, as the compiler finds it.
+        let mut raw_var: Vec<String> = m.scope.var_names.clone();
+        raw_var.sort();
+        let mut expected_raw_var = sorted(var_names);
+        expected_raw_var.extend(top_functions.iter().cloned());
+        expected_raw_var.sort();
+        assert_eq!(raw_var, expected_raw_var, "{text:?}: the scope's var names");
+    }
+}

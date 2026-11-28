@@ -920,4 +920,168 @@ mod tests {
             assert_eq!(parsed.top_level_await, expected, "{text:?}");
         }
     }
+
+    /// The module `text` as the parse answers it once its holds are lifted: the stories that
+    /// lift them delete the hold calls only, so the tree and the flag are the parser's, and the
+    /// entry analyses it as a module with nothing held.
+    fn lifted(text: &str) -> crate::Module {
+        let source: Vec<u16> = text.encode_utf16().collect();
+        let mut ledger = Unlimited;
+        let meter = Meter::new(&mut ledger);
+        let Ok(mut parsed) = super::super::parse_module(&source, 100, &meter) else {
+            panic!("{text:?} did not parse");
+        };
+        assert!(parsed.held.is_some(), "{text:?} holds nothing");
+        parsed.held = None;
+        match crate::analyse_parsed_module(parsed, 100, &meter) {
+            Ok(module) => module,
+            Err(failure) => panic!("{text:?}: {failure:?}"),
+        }
+    }
+
+    fn request(specifier: &str, attributes: &[(&str, &str)]) -> crate::ast::ModuleRequest {
+        crate::ast::ModuleRequest {
+            specifier: specifier.encode_utf16().collect(),
+            attributes: attributes
+                .iter()
+                .map(|(k, v)| crate::ast::ImportAttribute {
+                    key: k.encode_utf16().collect(),
+                    value: v.encode_utf16().collect(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The three held forms with their holds lifted: the requests with their attributes, the
+    /// entries, [[HasTLA]] in the module, the bindings and their spans.
+    #[test]
+    fn held_forms_answer_their_module_once_lifted() {
+        use crate::ast::{ExportDeclaration, ModuleExportName, ModuleItem, Stmt};
+        // A namespace import.
+        let m = lifted("import * as ns from \"m\" with { type: \"json\" };\nns.x;");
+        assert_eq!(m.requests, vec![request("m", &[("type", "json")])]);
+        assert_eq!(
+            m.import_entries,
+            vec![ImportEntry {
+                module_request: 0,
+                import_name: ImportName::Namespace,
+                local_name: "ns".to_string(),
+            }]
+        );
+        assert!(m.local_export_entries.is_empty() && m.indirect_export_entries.is_empty());
+        assert!(m.star_export_entries.is_empty());
+        assert!(!m.top_level_await);
+        assert_eq!(m.body.len(), 1);
+        let [ModuleItem::Import(d), ModuleItem::Stmt(_)] = m.items.as_slice() else {
+            panic!("{:?}", m.items);
+        };
+        assert!(d.default.is_none() && d.named.is_empty());
+        let ns = d
+            .namespace
+            .as_ref()
+            .map(|n| (n.name.as_str(), n.span.line, n.span.column));
+        assert_eq!(ns, Some(("ns", 1, 13)));
+        assert_eq!((d.span.start, d.span.line, d.span.column), (0, 1, 1));
+        assert_eq!((d.from.span.line, d.from.span.column), (1, 21));
+        assert_eq!(d.from.with.len(), 1);
+        // `export * as` with attributes and a string name.
+        let m = lifted(
+            "export * as ns from \"m\" with { type: \"json\" };\nexport * as \"a b\" from \"m\";",
+        );
+        assert_eq!(
+            m.requests,
+            vec![request("m", &[("type", "json")]), request("m", &[])]
+        );
+        assert_eq!(
+            m.indirect_export_entries,
+            vec![indirect_namespace("ns", 0), indirect_namespace("a b", 1)]
+        );
+        assert!(m.import_entries.is_empty() && m.local_export_entries.is_empty());
+        assert!(m.star_export_entries.is_empty() && m.body.is_empty());
+        let [
+            ModuleItem::Export(ExportDeclaration::StarAs { name, from, span }),
+            ModuleItem::Export(ExportDeclaration::StarAs { name: second, .. }),
+        ] = m.items.as_slice()
+        else {
+            panic!("{:?}", m.items);
+        };
+        let ModuleExportName::Identifier(n) = name else {
+            panic!("{name:?}");
+        };
+        assert_eq!((n.name.as_str(), n.span.line, n.span.column), ("ns", 1, 13));
+        assert_eq!((span.start, span.line, span.column), (0, 1, 1));
+        assert_eq!(from.with.len(), 1);
+        assert!(
+            matches!(second, ModuleExportName::String { span, .. } if span.line == 2 && span.column == 13)
+        );
+        // Top-level `await`: [[HasTLA]] reaches the module.
+        for text in [
+            "await 0;",
+            "for await (x of y);",
+            "export const a = await 0;",
+            "{ await 0; }",
+        ] {
+            let m = lifted(text);
+            assert!(m.top_level_await, "{text:?}");
+        }
+        let m = lifted("await 0;");
+        let [s] = m.body.as_slice() else {
+            panic!("{:?}", m.body);
+        };
+        let Some(Stmt::Expression(e)) = m.ast.stmt(*s).map(|n| &n.stmt) else {
+            panic!("not an expression statement");
+        };
+        assert!(matches!(
+            m.ast.expr(*e).map(|n| &n.expr),
+            Some(crate::ast::Expr::Await(_))
+        ));
+        // All three together.
+        let m = lifted(concat!(
+            "import * as ns from \"m\";\n",
+            "export { ns as n2 };\n",
+            "await ns;\n",
+            "export * as e from \"m\" with { type: \"json\" };\n",
+        ));
+        assert!(m.top_level_await);
+        assert_eq!(
+            m.requests,
+            vec![request("m", &[]), request("m", &[("type", "json")])]
+        );
+        assert_eq!(
+            m.indirect_export_entries,
+            vec![indirect_namespace("n2", 0), indirect_namespace("e", 1)]
+        );
+        assert!(m.local_export_entries.is_empty());
+    }
+
+    /// A held construct is refused at its first token: the `*` of a namespace import or of
+    /// `export * as`, the `await` of an AwaitExpression or of `for await`.
+    #[test]
+    fn held_refusals_stand_at_the_first_token() {
+        for (text, construct, line, column) in [
+            ("import * as ns from \"m\";", "namespace import", 1, 8),
+            ("import a, * as b from \"m\";", "namespace import", 1, 11),
+            ("x;\nexport * as ns from \"m\";", "namespace import", 2, 8),
+            ("x;\n  await 0;", "top-level await", 2, 3),
+            ("for await (x of y);", "top-level await", 1, 5),
+            (
+                "if (x) {\n  for await (y of z);\n}",
+                "top-level await",
+                2,
+                7,
+            ),
+            ("x = 1 + await 0;", "top-level await", 1, 9),
+        ] {
+            let source: Vec<u16> = text.encode_utf16().collect();
+            let errors = crate::parse_module(&source, crate::ParseOptions { max_nesting: 100 })
+                .err()
+                .unwrap_or_else(|| panic!("{text:?} parsed"));
+            let found: Vec<(&str, u32, u32)> = errors
+                .iter()
+                .map(|e| (e.message.as_str(), e.line, e.column))
+                .collect();
+            let message = std::format!("{construct} is not supported before slice 11");
+            assert_eq!(found, vec![(message.as_str(), line, column)], "{text:?}");
+        }
+    }
 }
