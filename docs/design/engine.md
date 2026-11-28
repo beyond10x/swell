@@ -2670,8 +2670,9 @@ does not bound the forms, since they are not Strings.
   `schoolbook_mul_count(n, n)`, the limb operations each method performs for two operands of n
   limbs, which equal the counter of `mul_with` at every length up to 96 and at every 53rd
   length from 97 to 1,000, and stay at most 2·a·b + 64; the test
-  `the_karatsuba_threshold_is_where_its_count_falls_below_schoolbook` derives it from them. The same 24, counted in chunks of digits, starts the divide and conquer
-  of the text both ways. Every operation has a cost function of its operands' lengths alone,
+  `the_karatsuba_threshold_is_where_its_count_falls_below_schoolbook` derives it from them. The
+  same 24, counted in chunks of digits, starts the divide and conquer of the text both ways.
+  Every operation has a cost function of its operands' lengths alone,
   `<op>_cost` (an upper bound of the limb operations, of the limbs of the temporaries alive at
   once and of the result's limbs), and `<op>_bits`, a lower and an upper bound of the result's
   bit length: the engine compares the lower bound with `bigint_bits` before it computes,
