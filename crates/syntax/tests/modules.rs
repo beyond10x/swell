@@ -669,3 +669,721 @@ fn parse_module_reaches_parser_nesting() {
         MessageKind::Nesting { limit: LIMIT }
     );
 }
+
+/// The messages of the errors of the module `text`, or a note that it parsed.
+fn messages_of(text: &str) -> Result<Vec<String>, String> {
+    match module(text) {
+        Ok(_) => Err(format!("{text:?} parsed as a module")),
+        Err(errors) => Ok(errors.into_iter().map(|e| e.message).collect()),
+    }
+}
+
+/// The module `text` as UTF-16 with the code unit `unit` put where `?` stands.
+fn units_with(text: &str, unit: u16) -> Vec<u16> {
+    text.encode_utf16()
+        .map(|u| if u == u16::from(b'?') { unit } else { u })
+        .collect()
+}
+
+#[test]
+fn import_forms_yield_the_entries_of_the_draft() {
+    let m = parsed(concat!(
+        "import a, { b as c, default as d, \"s\" as e } from \"m\";\n",
+        "import {} from \"n\";\n",
+        "import \"m\";\n",
+        "import \"o\" with {};\n",
+        "export {} from \"p\";\n",
+        "export {};\n",
+        "import \"n\" with { type: \"json\" };\n",
+        "import \"o\";\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        m.requests,
+        vec![
+            request("m", &[]),
+            request("n", &[]),
+            request("o", &[]),
+            request("p", &[]),
+            request("n", &[("type", "json")]),
+        ]
+    );
+    assert_eq!(
+        m.import_entries,
+        vec![
+            import(0, Some("default"), "a"),
+            import(0, Some("b"), "c"),
+            import(0, Some("default"), "d"),
+            import(0, Some("s"), "e"),
+        ]
+    );
+    assert!(m.local_export_entries.is_empty());
+    assert!(m.indirect_export_entries.is_empty());
+    assert!(m.star_export_entries.is_empty());
+}
+
+#[test]
+fn export_forms_yield_the_entries_of_the_draft() {
+    let m = parsed(concat!(
+        "var a;\n",
+        "export { a as default, a as \"s\" };\n",
+        "export { \"s\" as t, default as u } from \"m\";\n",
+        "export { x } from \"n\";\n",
+        "export * from \"m\";\n",
+    ))
+    .unwrap();
+    assert_eq!(m.requests, vec![request("m", &[]), request("n", &[])]);
+    assert_eq!(
+        m.local_export_entries,
+        vec![local("default", "a"), local("s", "a")]
+    );
+    assert_eq!(
+        m.indirect_export_entries,
+        vec![
+            indirect("t", 0, "s"),
+            indirect("u", 0, "default"),
+            indirect("x", 1, "x")
+        ]
+    );
+    assert_eq!(
+        m.star_export_entries,
+        vec![ExportEntry {
+            export_name: None,
+            module_request: Some(0),
+            import_name: Some(ExportImportName::AllButDefault),
+            local_name: None,
+        }]
+    );
+    for text in [
+        "export { default } from \"m\";",
+        "export { default as default } from \"m\";",
+    ] {
+        let m = parsed(text).unwrap();
+        assert_eq!(
+            m.indirect_export_entries,
+            vec![indirect("default", 0, "default")],
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn export_default_of_each_kind_binds_default() {
+    for (text, local_name) in [
+        ("export default async function* ag() {}", "ag"),
+        ("export default async function* () {}", "*default*"),
+        ("export default () => 1;", "*default*"),
+        ("export default async () => 1;", "*default*"),
+        ("export default (class {});", "*default*"),
+        ("export default class { m(x) { return x; } }", "*default*"),
+        ("export default function () { var y; }", "*default*"),
+    ] {
+        let m = parsed(text).unwrap();
+        assert_eq!(
+            m.local_export_entries,
+            vec![local("default", local_name)],
+            "{text:?}"
+        );
+    }
+    // The tree of a nameless default declaration carries no name; that of a parenthesized
+    // nameless function expression is an expression statement of a nameless function, which
+    // the item marks as `export default` for NamedEvaluation.
+    for text in [
+        "export default function () {}",
+        "export default async function* () {}",
+    ] {
+        let m = parsed(text).unwrap();
+        let [
+            swell_syntax::ast::ModuleItem::Export(
+                swell_syntax::ast::ExportDeclaration::DefaultDeclaration { statement, .. },
+            ),
+        ] = m.items.as_slice()
+        else {
+            panic!("{text:?}: {:?}", m.items);
+        };
+        let Some(Stmt::FunctionDeclaration(f)) = m.ast.stmt(*statement).map(|n| &n.stmt) else {
+            panic!("{text:?}: not a function declaration");
+        };
+        assert_eq!(
+            m.ast.function(*f).map(|f| f.name.is_none()),
+            Some(true),
+            "{text:?}"
+        );
+    }
+    let m = parsed("export default (function () {});").unwrap();
+    let [
+        swell_syntax::ast::ModuleItem::Export(
+            swell_syntax::ast::ExportDeclaration::DefaultExpression { statement, .. },
+        ),
+    ] = m.items.as_slice()
+    else {
+        panic!("{:?}", m.items);
+    };
+    let Some(Stmt::Expression(e)) = m.ast.stmt(*statement).map(|n| &n.stmt) else {
+        panic!("not an expression statement");
+    };
+    let Some(Expr::Function(f)) = m.ast.expr(*e).map(|n| &n.expr) else {
+        panic!("not a function expression");
+    };
+    assert_eq!(m.ast.function(*f).map(|f| f.name.is_none()), Some(true));
+}
+
+#[test]
+fn exported_patterns_export_every_bound_name() {
+    let m = parsed(concat!(
+        "var o = {}, p = [], q = { j: {} };\n",
+        "export let { a, b: [c, ...d], ...e } = o;\n",
+        "export const [f = 1, { g } = {}, , ...h] = p;\n",
+        "export var { i = 2, j: { k } } = q;\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        m.local_export_entries,
+        ["a", "c", "d", "e", "f", "g", "h", "i", "k"]
+            .iter()
+            .map(|n| local(n, n))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn requests_are_kept_once_in_order_of_first_appearance() {
+    let m = parsed(concat!(
+        "import \"b\";\n",
+        "import \"a\" with { x: \"1\", y: \"2\" };\n",
+        "import \"b\" with { t: \"u\" };\n",
+        "import \"a\" with { y: \"2\", x: \"1\" };\n",
+        "export * from \"b\";\n",
+        "import \"a\" with { x: \"1\" };\n",
+        "export { z } from \"a\" with { y: \"2\", x: \"1\" };\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        m.requests,
+        vec![
+            request("b", &[]),
+            request("a", &[("x", "1"), ("y", "2")]),
+            request("b", &[("t", "u")]),
+            request("a", &[("x", "1")]),
+        ]
+    );
+    assert_eq!(m.star_export_entries.len(), 1);
+    assert_eq!(m.star_export_entries[0].module_request, Some(0));
+    assert_eq!(m.indirect_export_entries, vec![indirect("z", 1, "z")]);
+}
+
+#[test]
+fn duplicate_export_names_over_every_pair_of_forms() {
+    for (text, name) in [
+        ("var a;\nexport { a as \"a\" };\nexport { a };", "a"),
+        (
+            "export default 1;\nvar a;\nexport { a as default };",
+            "default",
+        ),
+        (
+            "var a;\nexport { a as \"default\" };\nexport default class {}",
+            "default",
+        ),
+        ("export * as a from \"m\";\nvar a;\nexport { a };", "a"),
+        (
+            "export * as default from \"m\";\nexport default 1;",
+            "default",
+        ),
+        ("export { a } from \"m\";\nexport let a = 1;", "a"),
+        (
+            "export { x as \"y\" } from \"m\";\nexport * as y from \"n\";",
+            "y",
+        ),
+    ] {
+        let messages = messages_of(text).unwrap();
+        assert_eq!(
+            messages.first(),
+            Some(&format!("duplicate export name {name}")),
+            "{text:?}: {messages:?}"
+        );
+    }
+    parsed("var a;\nexport { a as b };\nexport { a as c };\nexport { a as \"d\" } ;").unwrap();
+}
+
+#[test]
+fn exported_bindings_are_declared_at_the_module_level() {
+    for text in [
+        "class C { static { var a; } }\nexport { a };",
+        "(() => { var a; });\nexport { a };",
+        "try {} catch (a) {}\nexport { a };",
+        "(class a {});\nexport { a };",
+        "(function a() {});\nexport { a };",
+        "a: ;\nexport { a };",
+        "switch (0) { case 0: let a; }\nexport { a };",
+        "for (let a of []) {}\nexport { a };",
+        "export { eval };",
+        "export { arguments };",
+    ] {
+        let messages = messages_of(text).unwrap();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.ends_with("is not declared in the module")),
+            "{text:?}: {messages:?}"
+        );
+    }
+    for text in [
+        "var { a, b: [c] } = { b: [] };\nexport { a, c };",
+        "if (1) var a;\nexport { a };",
+        "try {} catch { var a; }\nexport { a };",
+        "switch (0) { case 0: var a; }\nexport { a };",
+        "for (var a in {}) {}\nexport { a };",
+        "export default class a {}\nexport { a as b };",
+        "export default function f() {}\nexport { f as g };",
+        "label: var a;\nexport { a };",
+        "while (0) { var a; }\nexport { a };",
+    ] {
+        parsed(text).unwrap();
+    }
+}
+
+#[test]
+fn await_is_no_identifier_anywhere_in_a_module() {
+    for text in [
+        "aw\\u0061it: ;",
+        "var aw\\u0061it;",
+        "aw\\u0061it 0;",
+        "({ await });",
+        "({ await } = {});",
+        "(await) => 1;",
+        "async (await) => 1;",
+        "(a = await 0) => a;",
+        "async (a = await 0) => a;",
+        "({ a = await 0 }) => a;",
+        "class C { static { await; } }",
+        "class C { x = await 0; }",
+        "function* g() { await: ; }",
+    ] {
+        assert!(
+            early_error(text).is_ok(),
+            "{text:?}: {:?}",
+            early_error(text)
+        );
+    }
+}
+
+#[test]
+fn reserved_words_as_import_bindings_and_export_names() {
+    for text in [
+        "import yield from \"m\";",
+        "import let from \"m\";",
+        "import static from \"m\";",
+        "import implements from \"m\";",
+        "import interface from \"m\";",
+        "import package from \"m\";",
+        "import private from \"m\";",
+        "import protected from \"m\";",
+        "import public from \"m\";",
+        "import { x as yield } from \"m\";",
+        "import { yield } from \"m\";",
+        "import { if } from \"m\";",
+        "import { x as enum } from \"m\";",
+        "import { x as \\u0069f } from \"m\";",
+        "import \\u0069f from \"m\";",
+        "export { implements };",
+        "export { interface };",
+        "export { package };",
+        "export { null };",
+        "export { true };",
+        "export { this };",
+        "export { \\u0069f };",
+    ] {
+        assert!(
+            early_error(text).is_ok(),
+            "{text:?}: {:?}",
+            early_error(text)
+        );
+    }
+    let m = parsed(concat!(
+        "import { yield as y, let as l, static as s, if as i, \"x\" as z } from \"m\";\n",
+        "var v;\n",
+        "export { v as yield, v as let, v as static, v as if, v as implements };\n",
+        "export { if as if2, null } from \"n\";\n",
+    ))
+    .unwrap();
+    assert_eq!(m.import_entries.len(), 5);
+    assert_eq!(m.local_export_entries.len(), 5);
+    assert_eq!(
+        m.indirect_export_entries,
+        vec![indirect("if2", 1, "if"), indirect("null", 1, "null")]
+    );
+}
+
+#[test]
+fn lone_surrogates_in_string_names_are_early_errors() {
+    for text in [
+        "export { x as \"?\" } from \"m\";",
+        "import { \"?\" as b } from \"m\";",
+        "var a;\nexport { a as \"a?\" };",
+    ] {
+        for unit in [0xD800u16, 0xDFFF] {
+            let source = units_with(text, unit);
+            let errors = parse_module(&source, ParseOptions { max_nesting: LIMIT })
+                .err()
+                .unwrap_or_else(|| panic!("{text:?} with {unit:#x} parsed"));
+            assert_eq!(
+                errors[0].message, "module export name is not well-formed Unicode",
+                "{text:?} {unit:#x}"
+            );
+        }
+    }
+    // An early error is answered before a held construct.
+    assert_eq!(
+        messages_of("export * as \"\\uD800\" from \"m\";").unwrap(),
+        vec!["module export name is not well-formed Unicode".to_string()]
+    );
+}
+
+#[test]
+fn module_top_level_rules() {
+    for text in [
+        "new.target;",
+        "super.x;",
+        "super();",
+        "break;",
+        "L: ;\nbreak L;",
+        "L: for (;;) {}\ncontinue L;",
+        "L: L: ;",
+        "export default 1;\ncontinue;",
+        "delete x;",
+        "({ __proto__: 1, __proto__: 2 });",
+        "\"\\07\"; \"use strict\";",
+        "\"use strict\"; \"\\07\";",
+        "x = 1;\n/*\n*/--> 0",
+        "<!-- x",
+        "this.#x;",
+        "#x in {};",
+        "class C { #x; }\nthis.#x;",
+    ] {
+        assert!(
+            early_error(text).is_ok(),
+            "{text:?}: {:?}",
+            early_error(text)
+        );
+    }
+    for text in [
+        "L: { break L; }",
+        "L: for (;;) { continue L; }",
+        "L: ;\nL: ;",
+        "#!/usr/bin/env swell\nexport default 1;",
+        "var x, y;\nx\n<!-- y",
+    ] {
+        parsed(text).unwrap();
+    }
+}
+
+#[test]
+fn with_clause_forms() {
+    for (text, key) in [
+        ("import \"m\" with { \\u0061: \"1\", a: \"2\" };", "a"),
+        ("import \"m\" with { \"\\u0061\": \"1\", a: \"2\" };", "a"),
+    ] {
+        assert_eq!(
+            early_error(text).unwrap(),
+            format!("duplicate import attribute key {key}"),
+            "{text:?}"
+        );
+    }
+    for text in [
+        "import \"m\" with { type: json };",
+        "import \"m\" with { type: 1 };",
+        "import \"m\" with { type: `json` };",
+        "import \"m\" with { , };",
+        "import \"m\" with { type: \"json\",, };",
+        "import a from \"m\" assert { type: \"json\" };",
+        "import \"m\" w\\u0069th { type: \"json\" };",
+        "import \"\\07\";",
+        "import a from \"\\8\";",
+        "import \"m\" with { type: \"\\07\" };",
+        "import \"m\" with { \"\\9\": \"x\" };",
+        "export * from \"\\01\";",
+        "export { a } from \"\\01\";",
+        "import \"m\" with { type: \"a\" + \"b\" };",
+    ] {
+        assert!(
+            early_error(text).is_ok(),
+            "{text:?}: {:?}",
+            early_error(text)
+        );
+    }
+    let m = parsed("import a from \"m\"\nwith { type: \"json\" };").unwrap();
+    assert_eq!(m.requests, vec![request("m", &[("type", "json")])]);
+    let m = parsed("import \"m\" with { if: \"x\", default: \"y\" };").unwrap();
+    assert_eq!(
+        m.requests,
+        vec![request("m", &[("default", "y"), ("if", "x")])]
+    );
+}
+
+#[test]
+fn import_and_export_where_no_module_item_stands() {
+    let options = ParseOptions { max_nesting: LIMIT };
+    let script = |text: &str| parse_script(&units(text), options);
+    for (text, message, line, column) in [
+        (
+            "function f() {\n  import a from \"a\";\n}",
+            "import declaration outside the top level of a module",
+            2,
+            3,
+        ),
+        (
+            "{ export var a; }",
+            "export declaration outside the top level of a module",
+            1,
+            3,
+        ),
+        (
+            "export default function () {}",
+            "export declaration outside the top level of a module",
+            1,
+            1,
+        ),
+    ] {
+        let errors = script(text)
+            .err()
+            .unwrap_or_else(|| panic!("{text:?} parsed"));
+        assert_eq!(errors.len(), 1, "{text:?}: {errors:?}");
+        assert_eq!(
+            (errors[0].message.as_str(), errors[0].line, errors[0].column),
+            (message, line, column),
+            "{text:?}"
+        );
+    }
+    for (text, message) in [
+        (
+            "import a from \"a\";",
+            "import declaration outside the top level of a module",
+        ),
+        (
+            "export default 1;",
+            "export declaration outside the top level of a module",
+        ),
+    ] {
+        for strict in [false, true] {
+            let errors = swell_syntax::parse_eval(&units(text), strict, options)
+                .err()
+                .unwrap_or_else(|| panic!("eval {text:?} parsed"));
+            assert_eq!(errors[0].message, message, "eval {text:?}");
+        }
+    }
+    // A nameless function or class stands only after `export default`; the flag that admits
+    // it is taken by that declaration and by no later one.
+    for text in ["function () {}", "class {}"] {
+        assert!(script(text).is_err(), "script {text:?}");
+        assert!(early_error(text).is_ok(), "module {text:?}");
+    }
+    for text in [
+        "export default function () {}\nfunction () {}",
+        "export default class {}\nclass {}",
+        "export default function () {}\n(function f(x = class {}) {});\nclass {}",
+        "{ export default function () {} }",
+        "if (1) export default class {}",
+    ] {
+        assert!(
+            early_error(text).is_ok(),
+            "module {text:?}: {:?}",
+            early_error(text)
+        );
+    }
+}
+
+#[test]
+fn holds_answer_after_every_error_and_in_source_order() {
+    let ns = "namespace import is not supported before slice 11".to_string();
+    let tla = "top-level await is not supported before slice 11".to_string();
+    for text in [
+        "import * as ns from \"m\";\nx = ;",
+        "import * as ns from \"m\";\nlet a; let a;",
+        "let a; let a;\nawait 0;",
+        "await 0;\nlet a; let a;",
+        "(a = await 0) => a;",
+    ] {
+        assert!(
+            early_error(text).is_ok(),
+            "{text:?}: {:?}",
+            early_error(text)
+        );
+    }
+    for (text, expected) in [
+        ("await 0;\nimport * as ns from \"m\";", &tla),
+        ("import * as ns from \"m\";\nexport default await 0;", &ns),
+        ("export * as ns from \"m\";", &ns),
+        ("import a, * as b from \"m\";", &ns),
+        ("{ await 0; }", &tla),
+        ("if (x) await 0;", &tla),
+        ("class C { [await 0]() {} }", &tla),
+        ("class C extends (await 0) {}", &tla),
+        ("({ [await 0]: 1 });", &tla),
+        ("`${await 0}`;", &tla),
+        ("export default await 0;", &tla),
+        ("for await (x of y);", &tla),
+        ("export const a = await 0;", &tla),
+    ] {
+        assert_eq!(
+            messages_of(text).unwrap(),
+            vec![expected.clone()],
+            "{text:?}"
+        );
+    }
+    for text in [
+        "async () => await 0;",
+        "async function f() { for await (x of y); }",
+        "(async function () { await 0; });",
+        "class C { async m() { await 0; } }",
+        "({ async m() { await 0; } });",
+        "async (x = 1) => { await x; };",
+    ] {
+        let m = parsed(text).unwrap();
+        assert!(!m.top_level_await, "{text:?}");
+    }
+    assert!(early_error("function f() { for await (x of y); }").is_ok());
+}
+
+#[test]
+fn nesting_limit_inside_import_and_export_forms() {
+    for text in [
+        format!(
+            "export const a = {}0{};",
+            "[".repeat(2_000),
+            "]".repeat(2_000)
+        ),
+        format!(
+            "export function f() {{ {}{} }}",
+            "{".repeat(2_000),
+            "}".repeat(2_000)
+        ),
+        format!(
+            "export default class {{ m() {{ return {}0{}; }} }}",
+            "(".repeat(2_000),
+            ")".repeat(2_000)
+        ),
+    ] {
+        let errors = module(&text)
+            .err()
+            .unwrap_or_else(|| panic!("the nesting parsed"));
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            message_kind(&errors[0].message),
+            MessageKind::Nesting { limit: LIMIT }
+        );
+    }
+    // 10,000 module items are one level each.
+    let text: String = (0..10_000).map(|i| format!("export var v{i};\n")).collect();
+    let m = parsed(&text).unwrap();
+    assert_eq!(m.local_export_entries.len(), 10_000);
+}
+
+/// A ledger that holds what it is charged, refusing a charge past `limit`.
+struct HoldingLedger {
+    held: usize,
+    limit: usize,
+}
+
+impl swell_syntax::Ledger for HoldingLedger {
+    fn charge(&mut self, bytes: usize) -> Result<(), swell_syntax::Stop> {
+        if self.held.saturating_add(bytes) > self.limit {
+            return Err(swell_syntax::Stop::OverBudget);
+        }
+        self.held += bytes;
+        Ok(())
+    }
+
+    fn credit(&mut self, bytes: usize) {
+        self.held = self.held.saturating_sub(bytes);
+    }
+
+    fn poll(&mut self) -> Result<(), swell_syntax::Stop> {
+        Ok(())
+    }
+}
+
+const CHARGED_SOURCES: [&str; 6] = [
+    concat!(
+        "import a, { b as c, default as d, \"s\" as e } from \"m\" with { type: \"json\" };\n",
+        "import \"m\" with { type: \"json\" };\n",
+        "import \"n\";\n",
+        "export { a as \"x y\", c };\n",
+        "export { \"s t\" as u, if as v } from \"n\" with { if: \"1\", default: \"2\" };\n",
+        "export * from \"m\";\n",
+        "export default class { m() {} }\n",
+        "export let { f, g: [h] } = {};\n",
+    ),
+    "export default function () {}\nexport var q;\n",
+    "export default (function () {});\nimport \"a\";\nimport \"a\";\nimport \"b\";\nimport \"a\";",
+    "var v;\nexport { v as \"\\uD83D\\uDE00\" };\nexport { w as \"\\u00e9\" } from \"m\";",
+    "import { x } from \"m\";\nexport { x as y, x as z };",
+    "export var a;\nexport var a2;\nexport { a as b, a2 as c };",
+];
+
+/// What a parse of a module charges is what the module holds (`Module::charged` equals
+/// `Module::capacity_bytes` and the ledger), and a parse that fails holds nothing.
+#[test]
+fn module_charges_balance() {
+    let options = ParseOptions { max_nesting: LIMIT };
+    for text in CHARGED_SOURCES {
+        let source = units(text);
+        let mut ledger = HoldingLedger {
+            held: 0,
+            limit: usize::MAX,
+        };
+        let m = swell_syntax::parse_module_with(&source, options, &mut ledger)
+            .unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert_eq!(m.charged, m.capacity_bytes(), "{text:?}");
+        assert_eq!(ledger.held, m.charged, "{text:?}");
+    }
+    for text in [
+        "import a from \"m\";\nlet a;",
+        "export { a };",
+        "import * as ns from \"m\";",
+        "await 0;",
+        "import \"m\" with { a: \"1\", a: \"2\" };",
+        "var a;\nexport { a, a };",
+    ] {
+        let source = units(text);
+        let mut ledger = HoldingLedger {
+            held: 0,
+            limit: usize::MAX,
+        };
+        assert!(swell_syntax::parse_module_with(&source, options, &mut ledger).is_err());
+        assert_eq!(ledger.held, 0, "{text:?}");
+    }
+}
+
+/// At every budget a parse of a module either answers the module, charged as above, or the
+/// stop, holding nothing; it never panics.
+#[test]
+fn module_parse_stops_cleanly_at_every_budget() {
+    let options = ParseOptions { max_nesting: LIMIT };
+    for text in CHARGED_SOURCES {
+        let source = units(text);
+        let mut full = HoldingLedger {
+            held: 0,
+            limit: usize::MAX,
+        };
+        let needed = swell_syntax::parse_module_with(&source, options, &mut full)
+            .map(|m| m.charged)
+            .unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        let mut stops = 0;
+        let step = (needed / 1_000).max(1);
+        for limit in (0..needed.saturating_add(step)).step_by(step) {
+            let mut ledger = HoldingLedger { held: 0, limit };
+            match swell_syntax::parse_module_with(&source, options, &mut ledger) {
+                Ok(m) => {
+                    assert_eq!(m.charged, m.capacity_bytes(), "{text:?} at {limit}");
+                    assert_eq!(ledger.held, m.charged, "{text:?} at {limit}");
+                }
+                Err(swell_syntax::Failure::Stopped(_)) => {
+                    stops += 1;
+                    assert_eq!(ledger.held, 0, "{text:?} at {limit}");
+                }
+                Err(other) => panic!("{text:?} at {limit}: {other:?}"),
+            }
+        }
+        assert!(stops > 0, "{text:?}");
+    }
+}

@@ -807,8 +807,11 @@ impl Exports<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use std::string::ToString;
+    use std::vec;
     use std::vec::Vec;
 
+    use crate::ast::{ExportEntry, ExportImportName, ImportEntry, ImportName};
     use crate::ledger::{Meter, Unlimited};
 
     /// [[HasTLA]] of ParseModule (`#sec-parsemodule`: the body Contains `await`): the parser sets
@@ -831,6 +834,90 @@ mod tests {
             };
             assert_eq!(parsed.top_level_await, expected, "{text:?}");
             assert_eq!(parsed.held.is_some(), expected, "{text:?}");
+        }
+    }
+
+    fn indirect_namespace(export_name: &str, module_request: usize) -> ExportEntry {
+        ExportEntry {
+            export_name: Some(export_name.to_string()),
+            module_request: Some(module_request),
+            import_name: Some(ExportImportName::Namespace),
+            local_name: None,
+        }
+    }
+
+    /// The entries of the namespace forms the parse holds, read past the hold: an imported
+    /// namespace re-exported is an indirect entry with [[ImportName]] namespace (the pinned
+    /// draft's ParseModule, step 10.a.ii), and `export * as` is one too.
+    #[test]
+    fn namespace_forms_yield_the_entries_of_the_draft() {
+        let text = concat!(
+            "import a, * as b from \"m\";\n",
+            "export { b, b as c };\n",
+            "export * as d from \"n\";\n",
+            "export * as \"s\" from \"m\";\n",
+            "export * as default from \"o\";\n",
+        );
+        let source: Vec<u16> = text.encode_utf16().collect();
+        let mut ledger = Unlimited;
+        let meter = Meter::new(&mut ledger);
+        let Ok(parsed) = super::super::parse_module(&source, 100, &meter) else {
+            panic!("did not parse");
+        };
+        assert!(parsed.held.is_some());
+        let errors =
+            crate::early::check_module(&parsed.ast, &parsed.items, &parsed.body, 100, &meter);
+        assert!(errors.is_empty(), "{errors:?}");
+        let entries = super::super::module_entries(&parsed.ast, &parsed.items, &meter);
+        assert_eq!(entries.requests.len(), 3);
+        assert_eq!(
+            entries.imports,
+            vec![
+                ImportEntry {
+                    module_request: 0,
+                    import_name: ImportName::Name("default".to_string()),
+                    local_name: "a".to_string(),
+                },
+                ImportEntry {
+                    module_request: 0,
+                    import_name: ImportName::Namespace,
+                    local_name: "b".to_string(),
+                },
+            ]
+        );
+        assert!(entries.local.is_empty(), "{:?}", entries.local);
+        assert!(entries.star.is_empty(), "{:?}", entries.star);
+        assert_eq!(
+            entries.indirect,
+            vec![
+                indirect_namespace("b", 0),
+                indirect_namespace("c", 0),
+                indirect_namespace("d", 1),
+                indirect_namespace("s", 0),
+                indirect_namespace("default", 2),
+            ]
+        );
+    }
+
+    /// [[HasTLA]] is "body Contains await": a computed key and a heritage of a class at the top
+    /// level are in the body; a nested block too; an `async` arrow function is not.
+    #[test]
+    fn the_top_level_await_flag_follows_contains_await() {
+        for (text, expected) in [
+            ("{ await 0; }", true),
+            ("class C { [await 0]() {} }", true),
+            ("class C extends (await 0) {}", true),
+            ("async () => await 0;", false),
+            ("async function f() { for await (x of y); }", false),
+            ("(async function () { await 0; });", false),
+        ] {
+            let source: Vec<u16> = text.encode_utf16().collect();
+            let mut ledger = Unlimited;
+            let meter = Meter::new(&mut ledger);
+            let Ok(parsed) = super::super::parse_module(&source, 100, &meter) else {
+                panic!("{text:?} did not parse");
+            };
+            assert_eq!(parsed.top_level_await, expected, "{text:?}");
         }
     }
 }
