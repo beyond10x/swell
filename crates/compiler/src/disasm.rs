@@ -39,8 +39,12 @@
 //! (`#sec-source-text-module-record-initialize-environment`) makes the binding: `plain` is
 //! created initialized (a `var` to undefined, a function to its function object), so no access
 //! to it is checked; `lexical` is created uninitialized and every access to it is checked until
-//! the body initializes it; `const` is `lexical` and also immutable, so an assignment to it
-//! throws.
+//! the body initializes it; `const` is checked as `lexical` is and also immutable, so an
+//! assignment to it throws. A `const` declaration is created uninitialized and initialized by
+//! the body. An import and a namespace import are bound and initialized by InitializeEnvironment
+//! at link time (CreateImportBinding; CreateImmutableBinding and InitializeBinding) and never by
+//! the body; they carry `const` because a read of one is checked (the binding an import
+//! resolves to may be uninitialized) and an assignment to one throws.
 //!
 //! A string constant is written in double quotes, with `"`, `\` and every code unit outside
 //! printable ASCII escaped (`\u{XXXX}`); a Number by `Number::toString`. Instruction and jump

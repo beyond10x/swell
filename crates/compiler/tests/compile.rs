@@ -1857,6 +1857,17 @@ struct LimitLedger {
     held: usize,
     high: usize,
     limit: usize,
+    polls: usize,
+}
+
+impl LimitLedger {
+    /// A ledger with no memory limit.
+    fn unlimited() -> LimitLedger {
+        LimitLedger {
+            limit: usize::MAX,
+            ..LimitLedger::default()
+        }
+    }
 }
 
 impl swell_syntax::ledger::Ledger for LimitLedger {
@@ -1873,6 +1884,7 @@ impl swell_syntax::ledger::Ledger for LimitLedger {
         self.held -= bytes;
     }
     fn poll(&mut self) -> Result<(), swell_syntax::ledger::Stop> {
+        self.polls += 1;
         Ok(())
     }
 }
@@ -1891,10 +1903,7 @@ fn ten_thousand_entries_stop_at_a_small_memory_limit() {
     );
     for text in [imports, exports] {
         let module = parse_module(&units(&text), ParseOptions { max_nesting: LIMIT }).unwrap();
-        let mut ledger = LimitLedger {
-            limit: usize::MAX,
-            ..LimitLedger::default()
-        };
+        let mut ledger = LimitLedger::unlimited();
         let code = swell_compiler::compile_module_with(&module, &mut ledger).unwrap();
         assert_eq!(ledger.held, code.charged);
         let full = ledger.high;
@@ -1912,4 +1921,151 @@ fn ten_thousand_entries_stop_at_a_small_memory_limit() {
         assert!(ledger.high <= full / 5, "{ledger:?}");
         assert_eq!(ledger.held, 0, "{ledger:?}");
     }
+}
+
+/// The slot lines of the disassembly for every slot kind a parsed source makes, each with the
+/// mark InitializeEnvironment gives its binding: an import immutable (`const`), a `var`, a
+/// function and a nameless default function created initialized (`plain`), a `let`, a class
+/// and the `*default*` of an expression or of a nameless class created uninitialized
+/// (`lexical`), a `const` immutable and uninitialized (`const`).
+#[test]
+fn slot_lines_carry_the_mark_of_every_kind() {
+    let slot_lines = |text: &str| -> Vec<String> {
+        let code = compile_module_text(text).unwrap();
+        disassemble(&code)
+            .lines()
+            .filter(|l| l.starts_with("  slot "))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(
+        slot_lines(
+            r#"import a from "m"; var v; let l; const c = 1; class K {} function f() {} export default 1;"#
+        ),
+        [
+            "  slot 0 import \"a\" const",
+            "  slot 1 var \"v\" plain",
+            "  slot 2 let \"l\" lexical",
+            "  slot 3 const \"c\" const",
+            "  slot 4 class \"K\" lexical",
+            "  slot 5 function \"f\" plain",
+            "  slot 6 default \"*default*\" lexical",
+        ]
+    );
+    assert_eq!(
+        slot_lines("export default function () {}"),
+        ["  slot 0 default \"*default*\" plain"]
+    );
+    assert_eq!(
+        slot_lines("export default class {}"),
+        ["  slot 0 default \"*default*\" lexical"]
+    );
+}
+
+/// How many times the module step of `text` polls its ledger.
+fn module_polls(text: &str) -> Result<usize, String> {
+    let module = parse_module(&units(text), ParseOptions { max_nesting: LIMIT })
+        .map_err(|errors| format!("does not parse as a module: {errors:?}"))?;
+    let mut ledger = LimitLedger::unlimited();
+    swell_compiler::compile_module_with(&module, &mut ledger)
+        .map_err(|error| format!("does not compile: {error}"))?;
+    Ok(ledger.polls)
+}
+
+/// The loops of the module step that no import reaches visit each element: 12,288 items that
+/// compile to nothing (`export {};`, the body's loop over the items), 12,288 local exports of
+/// one `var` (read twice: for their slots and for the code), and 12,288 indirect exports
+/// (read once, for the code) each poll at least once per `POLL_INTERVAL` visits.
+#[test]
+fn the_loops_over_items_and_exports_poll() {
+    use swell_syntax::ledger::POLL_INTERVAL;
+    let n = 3 * POLL_INTERVAL;
+    let polls = |text: &str| module_polls(text).unwrap();
+    let items = "export {};\n".repeat(n);
+    let found = polls(&items);
+    assert!(found >= n / POLL_INTERVAL, "items: {found} polls");
+    let names: Vec<String> = (0..n).map(|i| format!("a as e{i}")).collect();
+    let local = format!("var a; export {{ {} }};", names.join(", "));
+    let found = polls(&local);
+    assert!(
+        found >= 2 * n / POLL_INTERVAL,
+        "local exports: {found} polls"
+    );
+    let indirect = format!("export {{ {} }} from \"m\";", names.join(", "));
+    let found = polls(&indirect);
+    assert!(
+        found >= n / POLL_INTERVAL,
+        "indirect exports: {found} polls"
+    );
+}
+
+/// The polls of the module step for each source of `rows`, each with `n` elements of one list,
+/// `n` a multiple of `POLL_INTERVAL`, against its floor. Every loop that visits each element
+/// takes exactly `n / POLL_INTERVAL` polls, and a loop that stops visiting takes them away; the
+/// floor of a source is the number of polls the step makes for it less `n / POLL_INTERVAL - 1`,
+/// so fewer polls than that means a loop over its elements stopped visiting.
+fn polls_at_least(rows: &[(&str, String, usize)]) -> Result<(), String> {
+    for (list, text, floor) in rows {
+        let found = module_polls(text).map_err(|error| format!("{list}: {error}"))?;
+        if found < *floor {
+            return Err(format!("{list}: {found} polls, {floor} wanted"));
+        }
+    }
+    Ok(())
+}
+
+/// The loops over the entries of the module part, beside those of
+/// `the_loops_over_items_and_exports_poll` and the import entries of the library's
+/// `the_module_step_polls_over_its_entries`, visit each element: 12,288 requests (2 loops: the
+/// items of the body, the requests of the code), 12,288 attributes of one request (1 loop) and
+/// 12,288 star exports of one request (2 loops: the items, the star exports of the code).
+#[test]
+fn the_loops_over_requests_attributes_and_star_exports_poll() {
+    use swell_syntax::ledger::POLL_INTERVAL;
+    let n = 3 * POLL_INTERVAL;
+    let attributes: Vec<String> = (0..n).map(|i| format!("k{i}: \"v\"")).collect();
+    polls_at_least(&[
+        (
+            "requests",
+            (0..n).map(|i| format!("import \"m{i}\";\n")).collect(),
+            4,
+        ),
+        (
+            "attributes of a request",
+            format!("import \"m\" with {{ {} }};", attributes.join(", ")),
+            1,
+        ),
+        ("star exports", "export * from \"m\";\n".repeat(n), 4),
+    ])
+    .unwrap();
+}
+
+/// The loops over the declarations of the top level visit each element, beside the walks of
+/// the resolver, the body and the templates: 4,096 function declarations (8 loops: the items
+/// of the body, the statements read for the function names and for the lexical names, the
+/// slots marked as the module environment's, checked and read for the code, the functions to
+/// instantiate read in the resolver and for the code), the 4,096 names of one `var` and of one
+/// `let` (4 loops each: the `var` names or the declared names of the `let`, the slots marked,
+/// checked and read for the code), and 4,096
+/// statements `0;` (3 loops: the items of the body, the statements read twice in the
+/// resolver). One `POLL_INTERVAL` of elements keeps the test short; each loop takes one poll.
+#[test]
+fn the_loops_over_top_level_declarations_poll() {
+    use swell_syntax::ledger::POLL_INTERVAL;
+    let n = POLL_INTERVAL;
+    let names = |prefix: &str| -> String {
+        let names: Vec<String> = (0..n).map(|i| format!("{prefix}{i}")).collect();
+        names.join(", ")
+    };
+    polls_at_least(&[
+        (
+            "functions to instantiate",
+            (0..n).map(|i| format!("function f{i}() {{}}\n")).collect(),
+            15,
+        ),
+        ("var names", format!("var {};", names("v")), 5),
+        ("let names", format!("let {};", names("l")), 5),
+        ("statements", "0;\n".repeat(n), 7),
+    ])
+    .unwrap();
 }

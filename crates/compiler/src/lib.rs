@@ -1814,8 +1814,8 @@ mod tests {
 
     /// The loops over a module's entries visit each: 10,000 import bindings of one declaration
     /// and one request, a module with no statement, poll at least once per 4,096 visits of the
-    /// five loops that read them (the slots declared, checked, read for the entries and for the
-    /// code, and the entries of the code).
+    /// six loops that read them (the slots declared, marked as the module environment's,
+    /// checked, read for the entries and for the code, and the entries of the code).
     #[test]
     fn the_module_step_polls_over_its_entries() {
         let names: Vec<String> = (0..10_000).map(|i| format!("a{i}")).collect();
@@ -1823,7 +1823,7 @@ mod tests {
         let mut ledger = Counting::default();
         let code = compile_module_with(&module, &mut ledger).unwrap();
         assert_eq!(code.module.as_ref().map(|m| m.imports.len()), Some(10_000));
-        let floor = 50_000 / POLL_INTERVAL;
+        let floor = 60_000 / POLL_INTERVAL;
         assert!(
             ledger.polls >= floor,
             "{} polls, {floor} wanted",

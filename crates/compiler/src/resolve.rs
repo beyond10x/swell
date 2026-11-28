@@ -944,6 +944,7 @@ fn resolve_module_with(
     // Every binding of the module environment lives in it, in the order declared.
     if let Some(top) = r.scopes.first() {
         for &b in &top.order {
+            m.visit()?;
             if let Some(binding) = r.bindings.get_mut(b) {
                 binding.captured = true;
             }
