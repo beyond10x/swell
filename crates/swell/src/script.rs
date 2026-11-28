@@ -64,6 +64,7 @@ use crate::host::host_object::{Brand, HostData, HostObject, Tracer};
 use crate::host::outcome::{Abrupt, Completion, Termination};
 use crate::host::{ErrorKind, Host, HostDefined, InterruptHandle, Source};
 use crate::interp::frame::{Constructed, Frame, SlotValue, frame_bytes};
+use crate::module::ScriptOrModule;
 use crate::object::property::{Key, array_index};
 use crate::value::{ObjectRef, StringRef, Value};
 
@@ -95,6 +96,31 @@ impl HostData for ScriptHostDefined {
     fn trace(&self, tracer: &mut Tracer<'_>) {
         self.0.trace(tracer);
     }
+}
+
+/// The host object that keeps `value` as the [[HostDefined]] of a script or module record.
+fn host_defined_object(value: HostDefined) -> HostObject {
+    HostObject {
+        brand: Brand(0),
+        data: Some(Box::new(ScriptHostDefined(value))),
+        error_kind: None,
+    }
+}
+
+/// The [[HostDefined]] `held` keeps, the same `Rc` the host gave.
+pub(crate) fn held_host_defined(held: Option<&HostObject>) -> Option<HostDefined> {
+    let data: &dyn core::any::Any = held?.data.as_deref()?;
+    data.downcast_ref::<ScriptHostDefined>()
+        .map(|kept| HostDefined::clone(&kept.0))
+}
+
+/// What a Script Record and a Module Record share ([`Agent::record_parts`]), with the bytes
+/// charged for them, which the record's store takes over.
+pub(crate) struct RecordParts {
+    pub(crate) compiled: Rc<Compiled>,
+    pub(crate) host_defined: Option<HostObject>,
+    pub(crate) templates: Vec<Option<ObjectRef>>,
+    pub(crate) owned: u64,
 }
 
 /// A Script Record (16.1.4, Table 37): [[Realm]], [[ECMAScriptCode]] as compiled code, and
@@ -135,9 +161,7 @@ impl ScriptRecord {
 
     /// The host-defined value.
     pub(crate) fn host_defined(&self) -> Option<HostDefined> {
-        let data: &dyn core::any::Any = self.host_defined.as_ref()?.data.as_deref()?;
-        data.downcast_ref::<ScriptHostDefined>()
-            .map(|held| HostDefined::clone(&held.0))
+        held_host_defined(self.host_defined.as_ref())
     }
 
     /// A Script Record, for the tests of the collector.
@@ -243,11 +267,11 @@ fn record_bytes(strings: usize, functions: usize, host_defined: bool) -> u64 {
 
 /// A vector with room for exactly `n` elements, whose bytes are charged already; `None` when the
 /// allocator refuses.
-fn exact<T>(n: usize) -> Option<Vec<T>> {
+pub(crate) fn exact<T>(n: usize) -> Option<Vec<T>> {
     let mut v = Vec::new();
     #[expect(
         clippy::disallowed_methods,
-        reason = "charged by `make_script_record` with the record before it is reserved (`record_bytes`, the template sites)"
+        reason = "charged by `record_parts` with the record before it is reserved (`record_bytes`, the template sites, the extra lists of a module record)"
     )]
     v.try_reserve_exact(n).ok()?;
     Some(v)
@@ -278,15 +302,7 @@ impl<H: Host> Agent<H> {
         let options = ParseOptions {
             max_nesting: self.limits.parser_nesting,
         };
-        let copy = match source {
-            Source::Utf16(units) => {
-                self.source_copy(units.len(), |copy| copy.extend_from_slice(units))?
-            }
-            Source::Utf8(text) => {
-                let length = text.encode_utf16().count();
-                self.source_copy(length, |copy| copy.extend(text.encode_utf16()))?
-            }
-        };
+        let copy = self.copied_source(source)?;
         let parsed = swell_syntax::parse_script_with(&copy.units, options, &mut self.ledger());
         let (script, copy) = match self.parsed_tree(parsed, copy)? {
             ParsedTree::Tree(script, copy) => (script, copy),
@@ -302,6 +318,19 @@ impl<H: Host> Agent<H> {
         };
         self.make_script_record(realm, code, copy, host_defined, false)
             .map(ParseAnswer::Script)
+    }
+
+    /// The copy of the code units of `source` a parse reads ([`Agent::source_copy`]).
+    pub(crate) fn copied_source(&mut self, source: Source<'_>) -> Completion<SourceCopy> {
+        match source {
+            Source::Utf16(units) => {
+                self.source_copy(units.len(), |copy| copy.extend_from_slice(units))
+            }
+            Source::Utf8(text) => {
+                let length = text.encode_utf16().count();
+                self.source_copy(length, |copy| copy.extend(text.encode_utf16()))
+            }
+        }
     }
 
     /// The ledger of a parse or compile step of this agent.
@@ -473,6 +502,42 @@ impl<H: Host> Agent<H> {
         host_defined: Option<HostDefined>,
         dynamic: bool,
     ) -> Completion<Handle> {
+        let parts = self.record_parts(code, copy, host_defined, dynamic, 0)?;
+        let owned = parts.owned;
+        let record = ScriptRecord {
+            realm: Some(realm),
+            compiled: Some(parts.compiled),
+            host_defined: parts.host_defined,
+            templates: parts.templates,
+        };
+        match crate::heap::store_charged(
+            &mut self.heap.accounting,
+            &mut self.heap.scripts,
+            record,
+            owned,
+        ) {
+            Ok(handle) => Ok(handle),
+            Err(_) => {
+                self.heap.accounting.credit(owned);
+                Err(self.terminate(Termination::MemoryBudget))
+            }
+        }
+    }
+
+    /// What a Script Record and a Module Record share, made from `code` and the source `copy`
+    /// it was compiled from ([`Agent::make_script_record`]): the compiled code with its atoms,
+    /// the box of [[HostDefined]] and the template objects' list. The code's charge and the
+    /// copy's pass to the record with no credit and no check between; what the record owns
+    /// besides, `extra` bytes of the caller's lists included, is charged before it is
+    /// allocated. On every way out without the parts everything is credited.
+    pub(crate) fn record_parts(
+        &mut self,
+        code: Code,
+        copy: SourceCopy,
+        host_defined: Option<HostDefined>,
+        dynamic: bool,
+        extra: u64,
+    ) -> Completion<RecordParts> {
         let SourceCopy {
             units: source,
             charged: copy_charged,
@@ -485,7 +550,8 @@ impl<H: Host> Agent<H> {
             code.functions.len(),
             host_defined.is_some(),
         )
-        .saturating_add(vec_bytes::<Option<ObjectRef>>(code.template_sites.len()));
+        .saturating_add(vec_bytes::<Option<ObjectRef>>(code.template_sites.len()))
+        .saturating_add(extra);
         if self.heap.accounting.charge(own).is_err() {
             drop((code, source));
             self.heap.accounting.credit(taken);
@@ -506,9 +572,8 @@ impl<H: Host> Agent<H> {
             return Err(self.terminate(Termination::MemoryBudget));
         };
         templates.resize(code.template_sites.len(), None);
-        let record = ScriptRecord {
-            realm: Some(realm),
-            compiled: Some(Rc::new(Compiled {
+        Ok(RecordParts {
+            compiled: Rc::new(Compiled {
                 code,
                 source,
                 strings,
@@ -516,26 +581,11 @@ impl<H: Host> Agent<H> {
                 names,
                 name_keys,
                 dynamic,
-            })),
-            host_defined: host_defined.map(|value| HostObject {
-                brand: Brand(0),
-                data: Some(Box::new(ScriptHostDefined(value))),
-                error_kind: None,
             }),
+            host_defined: host_defined.map(host_defined_object),
             templates,
-        };
-        match crate::heap::store_charged(
-            &mut self.heap.accounting,
-            &mut self.heap.scripts,
-            record,
             owned,
-        ) {
-            Ok(handle) => Ok(handle),
-            Err(_) => {
-                self.heap.accounting.credit(owned);
-                Err(self.terminate(Termination::MemoryBudget))
-            }
-        }
+        })
     }
 
     /// The atoms of the String constants of `code` and of its templates' names, with their
@@ -636,7 +686,7 @@ impl<H: Host> Agent<H> {
             function: None,
             new_target: None,
             realm,
-            script,
+            script: ScriptOrModule::script(script),
             strict,
             completion: Value::Undefined,
             constructed: Constructed::None,
@@ -719,7 +769,13 @@ impl<H: Host> Agent<H> {
         for &function in &code.function_declarations {
             self.step()?;
             let name = self.name_key_of(compiled, function)?;
-            let made = self.instantiate_function(compiled, script, realm, function, None)?;
+            let made = self.instantiate_function(
+                compiled,
+                ScriptOrModule::script(script),
+                realm,
+                function,
+                None,
+            )?;
             let keep = self.keep(Value::Object(made));
             let bound =
                 self.create_global_function_binding(realm, name, Value::Object(made), false);

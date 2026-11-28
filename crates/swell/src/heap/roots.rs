@@ -38,13 +38,14 @@ impl ReleaseQueue {
     }
 }
 
-/// What a root holds: a value, the realm record of a `Realm`, or the script record of a
-/// `Script`.
+/// What a root holds: a value, the realm record of a `Realm`, the script record of a `Script`,
+/// or the module record of a `Module`.
 #[derive(Clone, Copy)]
 enum Held {
     Value(Value),
     Realm(Handle),
     Script(Handle),
+    Module(Handle),
 }
 
 struct RootSlot {
@@ -120,6 +121,12 @@ impl RootTable {
         self.hold(Held::Script(script))
     }
 
+    /// A new root holding the module record `module`, for a `Module` and for the referrer and
+    /// the graph a `LoadRequest` holds.
+    pub(crate) fn add_module(&mut self, module: Handle) -> Root {
+        self.hold(Held::Module(module))
+    }
+
     /// What `root` holds: `ForeignHandle` for a root of another agent, `StaleHandle` for a
     /// released one.
     fn lookup(&self, root: &Root) -> Result<Held, HostError> {
@@ -144,7 +151,7 @@ impl RootTable {
     pub(crate) fn get(&self, root: &Root) -> Result<Value, HostError> {
         match self.lookup(root)? {
             Held::Value(value) => Ok(value),
-            Held::Realm(_) | Held::Script(_) => Err(HostError::StaleHandle),
+            Held::Realm(_) | Held::Script(_) | Held::Module(_) => Err(HostError::StaleHandle),
         }
     }
 
@@ -152,7 +159,7 @@ impl RootTable {
     pub(crate) fn get_realm(&self, root: &Root) -> Result<Handle, HostError> {
         match self.lookup(root)? {
             Held::Realm(realm) => Ok(realm),
-            Held::Value(_) | Held::Script(_) => Err(HostError::StaleHandle),
+            Held::Value(_) | Held::Script(_) | Held::Module(_) => Err(HostError::StaleHandle),
         }
     }
 
@@ -160,7 +167,15 @@ impl RootTable {
     pub(crate) fn get_script(&self, root: &Root) -> Result<Handle, HostError> {
         match self.lookup(root)? {
             Held::Script(script) => Ok(script),
-            Held::Value(_) | Held::Realm(_) => Err(HostError::StaleHandle),
+            Held::Value(_) | Held::Realm(_) | Held::Module(_) => Err(HostError::StaleHandle),
+        }
+    }
+
+    /// The module record the root of a `Module` holds, with the answers of [`RootTable::get`].
+    pub(crate) fn get_module(&self, root: &Root) -> Result<Handle, HostError> {
+        match self.lookup(root)? {
+            Held::Module(module) => Ok(module),
+            Held::Value(_) | Held::Realm(_) | Held::Script(_) => Err(HostError::StaleHandle),
         }
     }
 
@@ -209,7 +224,8 @@ impl RootTable {
     }
 }
 
-/// Root site of the collector: every value, realm record and script record of the root table.
+/// Root site of the collector: every value, realm record, script record and module record of
+/// the root table.
 pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
     mark.count("heap/roots.rs trace_roots");
     for slot in &agent.heap.roots.slots {
@@ -217,6 +233,7 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
             Some(Held::Value(value)) => mark.value(value),
             Some(Held::Realm(realm)) => mark.push(Item::Realm(realm)),
             Some(Held::Script(script)) => mark.push(Item::Script(script)),
+            Some(Held::Module(module)) => mark.push(Item::Module(module)),
             None => {}
         }
     }

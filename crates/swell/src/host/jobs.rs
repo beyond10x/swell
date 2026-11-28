@@ -57,6 +57,7 @@ use super::outcome::Abrupt;
 use super::{Completion, Cx, HookCx, Host, HostError, Termination};
 use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
+use crate::module::ScriptOrModule;
 use crate::object::promise::HOST_DEFINED_BYTES;
 use crate::ops::promise::PromiseJob;
 use crate::value::RealmRef;
@@ -89,7 +90,7 @@ pub(crate) enum Entry<H: Host> {
         job: PromiseJob,
         realm: Option<Handle>,
         queued_realm: Option<Handle>,
-        script: Option<Handle>,
+        script: Option<ScriptOrModule>,
     },
 }
 
@@ -123,7 +124,7 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
                     mark.push(Item::Realm(*realm));
                 }
                 if let Some(script) = script {
-                    mark.push(Item::Script(*script));
+                    script.trace(mark);
                 }
             }
         }
@@ -304,9 +305,11 @@ impl<H: Host> Agent<H> {
             };
             let scope = self.scope.len();
             let scripts = self.scoped_scripts.len();
+            let modules = self.scoped_modules.len();
             let ran = self.run_entry(entry, &mut report);
             self.scope.truncate(scope);
             self.scoped_scripts.truncate(scripts);
+            self.scoped_modules.truncate(modules);
             ran?;
             if self.safe_point().is_err() {
                 return Err(self.fault());

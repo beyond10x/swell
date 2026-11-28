@@ -40,6 +40,7 @@ use crate::host::Host;
 use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion, Termination};
 use crate::interp::frame::{Constructed, Frame, SlotValue, frame_bytes};
+use crate::module::ScriptOrModule;
 use crate::object::arguments::Mapping;
 use crate::object::builtin_function::Activation;
 use crate::object::class_constructor::{
@@ -63,7 +64,7 @@ pub(crate) struct EcmascriptFunction {
     /// [[Realm]].
     pub(crate) realm: Option<Handle>,
     /// [[ScriptOrModule]].
-    pub(crate) script: Option<Handle>,
+    pub(crate) script: Option<ScriptOrModule>,
     /// [[HomeObject]]: the object of an accessor or a plain method of an object literal
     /// (MakeMethod, `#sec-makemethod`).
     pub(crate) home_object: Option<ObjectRef>,
@@ -121,7 +122,7 @@ impl EcmascriptFunction {
             mark.push(Item::Realm(realm));
         }
         if let Some(script) = self.script {
-            mark.push(Item::Script(script));
+            script.trace(mark);
         }
         if let Some(home) = self.home_object {
             mark.object(home);
@@ -172,7 +173,7 @@ impl EcmascriptFunction {
 struct Callee {
     environment: Option<Handle>,
     realm: Handle,
-    script: Handle,
+    script: ScriptOrModule,
     compiled: Rc<Compiled>,
     template: u32,
     strict: bool,
@@ -661,7 +662,7 @@ impl<H: Host> Agent<H> {
     pub(crate) fn instantiate_function(
         &mut self,
         compiled: &Rc<Compiled>,
-        script: Handle,
+        script: ScriptOrModule,
         realm: Handle,
         index: u32,
         env: Option<Handle>,

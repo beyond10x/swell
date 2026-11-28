@@ -63,6 +63,8 @@ pub(crate) enum Item {
     Realm(Handle),
     Environment(Handle),
     Script(Handle),
+    /// A module record (`module/mod.rs`).
+    Module(Handle),
     /// A BigInt: no arena holds them before slice 12, so no live one exists.
     NoArena,
 }
@@ -80,6 +82,7 @@ pub(crate) struct Mark {
     realms: Workspace,
     environments: Workspace,
     scripts: Workspace,
+    modules: Workspace,
     /// A site reported a stale handle, or one of another agent.
     stale: bool,
     /// The slot of the object being traced plus one, 0 between objects: the link a weak table
@@ -109,6 +112,7 @@ impl Mark {
             realms: heap.realms.take_workspace(),
             environments: heap.environments.take_workspace(),
             scripts: heap.scripts.take_workspace(),
+            modules: heap.modules.take_workspace(),
             stale: false,
             tracing: 0,
             #[cfg(test)]
@@ -130,6 +134,7 @@ impl Mark {
         heap.realms.give_back_workspace(self.realms);
         heap.environments.give_back_workspace(self.environments);
         heap.scripts.give_back_workspace(self.scripts);
+        heap.modules.give_back_workspace(self.modules);
     }
 
     /// Report `item`: mark it, and put it on its arena's worklist the first time. A report for
@@ -143,6 +148,7 @@ impl Mark {
             Item::Realm(handle) => (&mut self.realms, handle),
             Item::Environment(handle) => (&mut self.environments, handle),
             Item::Script(handle) => (&mut self.scripts, handle),
+            Item::Module(handle) => (&mut self.modules, handle),
             Item::NoArena => {
                 self.stale = true;
                 return;
@@ -171,7 +177,8 @@ impl Mark {
                 + self.objects.held()
                 + self.realms.held()
                 + self.environments.held()
-                + self.scripts.held();
+                + self.scripts.held()
+                + self.modules.held();
             self.peak = self.peak.max(held);
         }
     }
@@ -190,6 +197,12 @@ impl Mark {
     /// Report an object.
     pub(crate) fn object(&mut self, object: ObjectRef) {
         self.push(Item::Object(object.handle));
+    }
+
+    /// The agent's key: a site that keeps a handle without it (`module/mod.rs`,
+    /// `ScriptOrModule`) makes the handle with it.
+    pub(crate) fn key(&self) -> u32 {
+        self.key
     }
 
     /// Every site calls this first with its name; the counting build of the tests records it.
@@ -216,6 +229,7 @@ impl Mark {
             Item::Realm(handle) => (&self.realms, handle),
             Item::Environment(handle) => (&self.environments, handle),
             Item::Script(handle) => (&self.scripts, handle),
+            Item::Module(handle) => (&self.modules, handle),
             Item::NoArena => return false,
         };
         workspace.is_marked(handle.index, handle.generation)
@@ -299,6 +313,9 @@ impl Mark {
         if let Some(slot) = self.scripts.pop() {
             return Some(Item::Script(handle(slot)));
         }
+        if let Some(slot) = self.modules.pop() {
+            return Some(Item::Module(handle(slot)));
+        }
         None
     }
 }
@@ -341,6 +358,7 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
                 heap.environments.get(handle).map_err(stale)?.trace(mark);
             }
             Item::Script(handle) => heap.scripts.get(handle).map_err(stale)?.trace(mark),
+            Item::Module(handle) => heap.modules.get(handle).map_err(stale)?.trace(mark),
             Item::NoArena => return Err(Stale),
         }
     }
@@ -412,6 +430,7 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, St
     credited = credited.saturating_add(heap.realms.sweep());
     credited = credited.saturating_add(heap.environments.sweep());
     credited = credited.saturating_add(heap.scripts.sweep());
+    credited = credited.saturating_add(heap.modules.sweep());
     credited = credited.saturating_add(heap.atoms.sweep(&heap.strings));
     heap.accounting.credit(credited);
     #[cfg(test)]
@@ -435,6 +454,7 @@ mod tests {
     use crate::host::hooks::test_host;
     use crate::host::hooks::test_host::NoHooks;
     use crate::host::host_object::HostObject;
+    use crate::module::ModuleRecord;
     use crate::object::arguments::ArgumentsObject;
     use crate::object::array::Array;
     use crate::object::async_builtin::AsyncBuiltinActivation;
@@ -501,6 +521,7 @@ mod tests {
         "env/global.rs RealmGlobalEnv::trace",
         "env/mod.rs EnvironmentRecord::trace",
         "script.rs ScriptRecord::trace",
+        "module/mod.rs ModuleRecord::trace",
     ];
 
     const OBJECT_SITE: &str = "object/mod.rs ObjectRecord::trace";
@@ -635,6 +656,7 @@ mod tests {
             .allocate(EnvironmentRecord::for_test(), 0)
             .unwrap();
         let script = heap.scripts.allocate(ScriptRecord::for_test(), 0).unwrap();
+        let module = heap.modules.allocate(ModuleRecord::for_test(), 0).unwrap();
 
         let mut mark = Mark::take(&mut agent.heap);
         mark.push(Item::String(string));
@@ -646,6 +668,7 @@ mod tests {
         mark.push(Item::Realm(realm));
         mark.push(Item::Environment(environment));
         mark.push(Item::Script(script));
+        mark.push(Item::Module(module));
         // Reported twice, traced once.
         mark.push(Item::String(string));
 
@@ -681,6 +704,7 @@ mod tests {
         assert!(mark.is_marked(Item::Realm(realm)));
         assert!(mark.is_marked(Item::Environment(environment)));
         assert!(mark.is_marked(Item::Script(script)));
+        assert!(mark.is_marked(Item::Module(module)));
     }
 
     /// An ordinary object record with no prototype.

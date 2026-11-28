@@ -32,6 +32,7 @@ use core::hash::{Hash, Hasher};
 use crate::env::EnvironmentRecord;
 use crate::host::Host;
 use crate::host::agent::Agent;
+use crate::module::ModuleRecord;
 use crate::object::ObjectRecord;
 use crate::realm::RealmRecord;
 use crate::script::ScriptRecord;
@@ -311,6 +312,8 @@ pub(crate) struct Heap {
     pub(crate) realms: Arena<RealmRecord>,
     pub(crate) environments: Arena<EnvironmentRecord>,
     pub(crate) scripts: Arena<ScriptRecord>,
+    /// The module records ([`ModuleRecord`]), `story:module-records-loading-and-module-runs`.
+    pub(crate) modules: Arena<ModuleRecord>,
     pub(crate) roots: RootTable,
     pub(crate) atoms: Atoms,
     /// The GlobalSymbolRegistry ([`SymbolRegistry`]).
@@ -351,6 +354,7 @@ impl Heap {
             realms: Arena::new(key),
             environments: Arena::new(key),
             scripts: Arena::new(key),
+            modules: Arena::new(key),
             roots: RootTable::new(key),
             atoms: Atoms::new(hash_key),
             registry: SymbolRegistry::new(hash_key),
@@ -367,7 +371,7 @@ impl Heap {
         }
     }
 
-    /// The counting build: the floor of the seven arenas ([`Arena::ledger_floor`]).
+    /// The counting build: the floor of the eight arenas ([`Arena::ledger_floor`]).
     #[cfg(test)]
     pub(crate) fn ledger_floor(&self) -> u64 {
         [
@@ -378,13 +382,14 @@ impl Heap {
             self.realms.ledger_floor(),
             self.environments.ledger_floor(),
             self.scripts.ledger_floor(),
+            self.modules.ledger_floor(),
         ]
         .iter()
         .fold(0u64, |sum, bytes| sum.saturating_add(*bytes))
     }
 
     /// The counting build: the capacity charge, the bytes that stay charged while the agent
-    /// lives: the seven arenas' capacity, each slot with its workspace ([`Arena::capacity_bytes`]),
+    /// lives: the eight arenas' capacity, each slot with its workspace ([`Arena::capacity_bytes`]),
     /// the atom table's room ([`Atoms::room_charge`]) and the registry's
     /// ([`SymbolRegistry::room_charge`]).
     #[cfg(test)]
@@ -397,6 +402,7 @@ impl Heap {
             self.realms.capacity_bytes(),
             self.environments.capacity_bytes(),
             self.scripts.capacity_bytes(),
+            self.modules.capacity_bytes(),
             self.atoms.room_charge(),
             self.registry.room_charge(),
         ]
@@ -404,7 +410,7 @@ impl Heap {
         .fold(0u64, |sum, bytes| sum.saturating_add(*bytes))
     }
 
-    /// The counting build: the slots of the seven arenas, live or free.
+    /// The counting build: the slots of the eight arenas, live or free.
     #[cfg(test)]
     pub(crate) fn slot_total(&self) -> usize {
         self.strings.slot_count()
@@ -414,9 +420,10 @@ impl Heap {
             + self.realms.slot_count()
             + self.environments.slot_count()
             + self.scripts.slot_count()
+            + self.modules.slot_count()
     }
 
-    /// The counting build: the pushes past capacity onto the seven free lists so far.
+    /// The counting build: the pushes past capacity onto the eight free lists so far.
     #[cfg(test)]
     pub(crate) fn free_list_growths(&self) -> u64 {
         self.strings.growths
@@ -426,6 +433,7 @@ impl Heap {
             + self.realms.growths
             + self.environments.growths
             + self.scripts.growths
+            + self.modules.growths
     }
 
     /// The bytes the heap is charged now (`heap_bytes()`, the reading `memory_bytes` bounds).
@@ -447,6 +455,7 @@ impl Heap {
             self.realms.room_bytes(),
             self.environments.room_bytes(),
             self.scripts.room_bytes(),
+            self.modules.room_bytes(),
             self.atoms.room_bytes(),
             self.registry.room_bytes(),
         ]
@@ -464,6 +473,7 @@ impl Heap {
         self.realms.clear_marks();
         self.environments.clear_marks();
         self.scripts.clear_marks();
+        self.modules.clear_marks();
     }
 
     /// Whether a safe point should collect: the bytes allocated since the last collection

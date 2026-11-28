@@ -71,6 +71,7 @@ use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion, Termination};
 use crate::host::{CompilationType, CompileStrings, Cx, HookCx, Host};
 use crate::interp::frame::{Constructed, Frame, SlotValue, frame_bytes};
+use crate::module::ScriptOrModule;
 use crate::object::ObjectKind;
 use crate::object::builtin_function::{Activation, KeptRoom};
 use crate::object::class_constructor::ConstructorKind;
@@ -541,7 +542,7 @@ impl<H: Host> Agent<H> {
             function: caller.function,
             new_target: caller.new_target,
             realm,
-            script,
+            script: ScriptOrModule::script(script),
             strict,
             completion: Value::Undefined,
             constructed: Constructed::None,
@@ -576,7 +577,7 @@ impl<H: Host> Agent<H> {
                     return Err(self.fault());
                 };
                 let names = SlotNames {
-                    script,
+                    script: ScriptOrModule::script(script),
                     compiled: Rc::clone(compiled),
                     table: NameTable::Scope {
                         template: None,
@@ -623,7 +624,7 @@ impl<H: Host> Agent<H> {
         };
         // The evalContext's ScriptOrModule is the caller's (step 22): its [[HostDefined]] is
         // kept by the eval code's own record.
-        let host_defined = self.script_record_host_defined(script);
+        let host_defined = self.script_or_module_host_defined(script);
         let activation = Activation {
             callee: eval,
             this: Value::Undefined,
@@ -773,8 +774,13 @@ impl<H: Host> Agent<H> {
         for &function in &code.function_declarations {
             self.step()?;
             let name = self.name_key_of(compiled, function)?;
-            let made =
-                self.instantiate_function(compiled, script, realm, function, envs.lexical)?;
+            let made = self.instantiate_function(
+                compiled,
+                ScriptOrModule::script(script),
+                realm,
+                function,
+                envs.lexical,
+            )?;
             let keep = self.keep(Value::Object(made));
             let bound = match envs.variable {
                 None => self.create_global_function_binding(realm, name, Value::Object(made), true),
@@ -1038,7 +1044,8 @@ impl<H: Host> Agent<H> {
         // no [[Construct]] and its `prototype` is a new object whose [[Prototype]] is
         // `%AsyncGeneratorPrototype%` (`instantiate_function`); then the [[Prototype]] step 26
         // gives it.
-        let function = self.instantiate_function(&compiled, script, realm, 0, None)?;
+        let function =
+            self.instantiate_function(&compiled, ScriptOrModule::script(script), realm, 0, None)?;
         self.keep(Value::Object(function));
         // Step 26: GetPrototypeFromConstructor(newTarget, fallbackProto), which may run code; it
         // is read once the source parsed, as the steps order it.

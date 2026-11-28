@@ -1,15 +1,17 @@
 //! Misuse ends in a defined answer (`docs/design/host-interface.md`, decisions 4, 5, 6, 7, 13
 //! and 18): for each entry point and read of slice 1, the answer to a stale handle, to a handle
 //! of another agent and of a faulted agent, each checked with a host that records every hook
-//! call (HOST-30, HOST-31, HOST-45, HOST-48, HOST-102, HOST-129, HOST-160).
+//! call (HOST-30, HOST-31, HOST-45, HOST-48, HOST-102, HOST-129, HOST-153, HOST-160), with the
+//! module calls of `story:module-records-loading-and-module-runs`.
 //!
 //! What a host can hold that is stale: a scoped handle (`ObjectRef`, `StringRef`, `RealmRef`,
-//! `ScriptRef`) kept past the scope it was handed in, whose record a collection then freed, and
-//! the scoped handle of a value whose `Root` was released. A `Root`, `Realm` or `Script` itself
-//! cannot be held stale or released: none is `Clone` or `Copy`, it is released only by its own
-//! drop, and while it is held it keeps its record alive. So the entry points of `Agent`, which
-//! take only those, have the foreign answer and the faulted one; the stale answer is that of the
-//! methods of `Cx` and `HookCx`. Run also with the feature `collect-every-safe-point`.
+//! `ScriptRef`, `ModuleRef`) kept past the scope it was handed in, whose record a collection
+//! then freed, and the scoped handle of a value whose `Root` was released. A `Root`, `Realm`,
+//! `Script` or `Module` itself cannot be held stale or released: none is `Clone` or `Copy`, it
+//! is released only by its own drop, and while it is held it keeps its record alive. So the
+//! entry points of `Agent`, which take only those, have the foreign answer and the faulted one;
+//! the stale answer is that of the methods of `Cx` and `HookCx`. Run also with the feature
+//! `collect-every-safe-point`.
 #![cfg(test)]
 
 use crate::support;
@@ -20,11 +22,11 @@ use std::rc::Rc;
 use support::host::{limits, seeds};
 use support::scripted::{Hooks, Scripted};
 use swell::{
-    Abrupt, Agent, AgentState, Brand, CompileStrings, Completion, Cx, ErrorKind, GlobalObjects,
-    Handled, HookCx, HostCall, HostData, HostError, HostObjectSpec, IsoDateTime, Job, LoadRequest,
-    ModuleRef, ObjectRef, Outcome, Parsed, PropertyDescriptor, PropertyKey, Prototype, Realm,
-    RealmRef, RejectionOperation, Root, Script, ScriptRef, Source, StringRef, Termination,
-    TimeZoneIdentifier, Tracer, Value,
+    Abrupt, Agent, AgentState, Brand, CompileStrings, Completion, Cx, ErrorKind, FinishError,
+    FinishErrorKind, GlobalObjects, Handled, HookCx, HostCall, HostData, HostError, HostObjectSpec,
+    IsoDateTime, Job, LoadRequest, Module, ModuleRef, ModuleStatus, ObjectRef, Outcome, Parsed,
+    PromiseState, PropertyDescriptor, PropertyKey, Prototype, Realm, RealmRef, RejectionOperation,
+    Root, Script, ScriptRef, Source, StringRef, Termination, TimeZoneIdentifier, Tracer, Value,
 };
 
 /// A host that records every hook call, provided hooks included, by name, and answers each
@@ -36,6 +38,8 @@ struct Recorder {
     host_fn: u32,
     /// What the host function `answer` returns next.
     answer: Option<Completion<Value>>,
+    /// The load requests the hook was handed, kept for the test to finish.
+    loads: Vec<LoadRequest>,
 }
 
 fn host_ensure_can_compile_strings(
@@ -159,11 +163,10 @@ fn host_promise_rejection_tracker(
         .push("host_promise_rejection_tracker");
 }
 
-fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, _request: LoadRequest) {
-    cx.host_mut()
-        .state_mut::<Recorder>()
-        .calls
-        .push("host_load_imported_module");
+fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
+    let recorder = cx.host_mut().state_mut::<Recorder>();
+    recorder.calls.push("host_load_imported_module");
+    recorder.loads.push(request);
 }
 
 fn host_get_import_meta_properties(
@@ -335,6 +338,17 @@ fn parse(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) -> Script {
     }
 }
 
+/// `parse_module` of `source`, which must parse.
+fn parse_module(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) -> Module {
+    match agent
+        .parse_module(realm, Source::Utf8(source), None)
+        .unwrap()
+    {
+        Parsed::Parsed(module) => module,
+        other => panic!("{source:?} answered {other:?}"),
+    }
+}
+
 /// Define the host function `steps` as the global `name` of `realm`.
 fn define(agent: &mut Agent<Scripted>, realm: &Realm, name: &str, steps: swell::HostFn<Scripted>) {
     let global = agent.global_object(realm).unwrap();
@@ -364,6 +378,7 @@ struct Bad {
     string: StringRef,
     realm: RealmRef,
     script: ScriptRef,
+    module: ModuleRef,
 }
 
 /// Live handles of the agent under test, rooted so that they stay live: a plain object, a host
@@ -417,7 +432,7 @@ fn stale(agent: &mut Agent<Scripted>, realm: &Realm) -> Bad {
         .with_cx(&doomed, |cx| cx.realm_ref(&doomed).unwrap())
         .unwrap();
     drop(doomed);
-    let (root, string, script) = agent
+    let (root, string, script, module) = agent
         .with_cx(realm, |cx| {
             let object = cx.to_object(Value::Number(1.0)).unwrap().unwrap();
             let root = cx.root(Value::Object(object)).unwrap();
@@ -427,7 +442,13 @@ fn stale(agent: &mut Agent<Scripted>, realm: &Realm) -> Bad {
             else {
                 panic!("the script did not parse");
             };
-            (root, string, script)
+            let Parsed::Parsed(module) = cx
+                .parse_module(own, Source::Utf8("export {};"), None)
+                .unwrap()
+            else {
+                panic!("the module did not parse");
+            };
+            (root, string, script, module)
         })
         .unwrap();
     let object = agent
@@ -445,6 +466,7 @@ fn stale(agent: &mut Agent<Scripted>, realm: &Realm) -> Bad {
         string,
         realm: realm_ref,
         script,
+        module,
     };
     // Each is stale now: the reads that take it say so.
     agent
@@ -456,15 +478,17 @@ fn stale(agent: &mut Agent<Scripted>, realm: &Realm) -> Bad {
                 Err(HostError::StaleHandle)
             ));
             assert_eq!(cx.evaluate_script(bad.script), Err(HostError::StaleHandle));
+            assert_eq!(cx.module_status(bad.module), Err(HostError::StaleHandle));
         })
         .unwrap();
     bad
 }
 
 /// Handles of `other`, an agent that is not the one under test.
-fn foreign(other: &mut Agent<Scripted>) -> (Bad, Realm, Root, Script) {
+fn foreign(other: &mut Agent<Scripted>) -> (Bad, Realm, Root, Script, Module) {
     let realm = realm(other);
     let script = parse(other, &realm, "1;");
+    let module = parse_module(other, &realm, "import './a.js';");
     let (bad, root) = other
         .with_cx(&realm, |cx| {
             let own = cx.realm_ref(&realm).unwrap();
@@ -481,12 +505,13 @@ fn foreign(other: &mut Agent<Scripted>) -> (Bad, Realm, Root, Script) {
                     string,
                     realm: own,
                     script,
+                    module: cx.module_ref(&module).unwrap(),
                 },
                 root,
             )
         })
         .unwrap();
-    (bad, realm, root, script)
+    (bad, realm, root, script, module)
 }
 
 /// A data property descriptor of `value`.
@@ -552,6 +577,19 @@ macro_rules! scoped_answers {
             "new_error",
             shape($cx.new_error(bad.realm, ErrorKind::TypeError, "m")),
         ));
+        $out.push((
+            "parse_module(realm)",
+            shape($cx.parse_module(bad.realm, Source::Utf8("export let made = 1;"), None)),
+        ));
+        $out.push((
+            "module_host_defined",
+            shape($cx.module_host_defined(bad.module)),
+        ));
+        $out.push((
+            "requested_modules",
+            shape($cx.requested_modules(bad.module)),
+        ));
+        $out.push(("module_status", shape($cx.module_status(bad.module))));
     }};
 }
 
@@ -728,7 +766,7 @@ fn misuse_changes_nothing(
         support::host::create_realm(agent, Some(&mut setup), None),
         Ok(Outcome::Normal(_))
     ));
-    assert_eq!(answers.len(), 10);
+    assert_eq!(answers.len(), 14);
     for (name, answer) in &answers {
         assert_eq!(*answer, Err(expected), "HookCx {name}");
     }
@@ -848,7 +886,7 @@ fn host_30_a_realm_create_realm_did_not_make_is_stale() {
 #[test]
 fn host_31_handles_of_another_agent() {
     let mut other = agent();
-    let (bad, other_realm, other_root, other_script) = foreign(&mut other);
+    let (bad, other_realm, other_root, other_script, other_module) = foreign(&mut other);
     let mut agent = agent();
 
     let realm = realm(&mut agent);
@@ -861,14 +899,15 @@ fn host_31_handles_of_another_agent() {
         &other_realm,
         &other_root,
         &other_script,
+        &other_module,
     );
     // The other agent is untouched.
     assert_eq!(other.state(), AgentState::Alive);
     assert!(other.host().state::<Recorder>().calls.is_empty());
 }
 
-/// The entry points and reads of `Agent` given a `Realm`, `Root` or `Script` of another agent:
-/// each answers `Err(ForeignHandle)`, runs no closure and no function, and changes nothing.
+/// The entry points and reads of `Agent` given a `Realm`, `Root`, `Script` or `Module` of another
+/// agent: each answers `Err(ForeignHandle)`, runs no closure and no function, and changes nothing.
 fn agent_entries_refuse_foreign(
     agent: &mut Agent<Scripted>,
     realm: &Realm,
@@ -876,6 +915,7 @@ fn agent_entries_refuse_foreign(
     other_realm: &Realm,
     other_root: &Root,
     other_script: &Script,
+    other_module: &Module,
 ) {
     assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
     let bytes = agent.heap_bytes().unwrap();
@@ -943,6 +983,23 @@ fn agent_entries_refuse_foreign(
             shape(agent.script_host_defined(other_script)),
         ),
         (
+            "parse_module(realm)",
+            shape(agent.parse_module(other_realm, Source::Utf8("export let made = 1;"), None)),
+        ),
+        (
+            "load_requested_modules",
+            shape(agent.load_requested_modules(other_module, None)),
+        ),
+        (
+            "module_host_defined",
+            shape(agent.module_host_defined(other_module)),
+        ),
+        (
+            "requested_modules",
+            shape(agent.requested_modules(other_module)),
+        ),
+        ("module_status", shape(agent.module_status(other_module))),
+        (
             "queue_microtask",
             shape(agent.queue_microtask(
                 other_realm,
@@ -969,6 +1026,7 @@ fn agent_entries_refuse_foreign(
                 ("get", shape(cx.get(other_root))),
                 ("duplicate", shape(cx.duplicate(other_root))),
                 ("realm_ref", shape(cx.realm_ref(other_realm))),
+                ("module_ref", shape(cx.module_ref(other_module))),
                 ("promise_state", shape(cx.promise_state(other_root))),
                 (
                     "promise_is_handled",
@@ -1016,6 +1074,8 @@ fn host_45_realm_root_and_script_of_another_agent() {
     let realm_b = realm(&mut b);
     let script_a = parse(&mut a, &realm_a, "40 + 2;");
     let script_b = parse(&mut b, &realm_b, "40 + 2;");
+    let module_a = parse_module(&mut a, &realm_a, "export default 1;");
+    let module_b = parse_module(&mut b, &realm_b, "export default 2;");
     let good_a = good(&mut a, &realm_a);
     let good_b = good(&mut b, &realm_b);
     assert!(matches!(
@@ -1033,8 +1093,17 @@ fn host_45_realm_root_and_script_of_another_agent() {
         &realm_a,
         &good_a.object,
         &script_a,
+        &module_a,
     );
-    agent_entries_refuse_foreign(&mut a, &realm_a, &good_a, &realm_b, &good_b.key, &script_b);
+    agent_entries_refuse_foreign(
+        &mut a,
+        &realm_a,
+        &good_a,
+        &realm_b,
+        &good_b.key,
+        &script_b,
+        &module_b,
+    );
     for (agent, script) in [(&mut a, &script_a), (&mut b, &script_b)] {
         assert!(matches!(
             agent.evaluate_script(script),
@@ -1043,6 +1112,118 @@ fn host_45_realm_root_and_script_of_another_agent() {
     }
 }
 
+/// HOST-153: a `Module` or `LoadRequest` of agent A given to any call of agent B answers
+/// `Err(HostError::ForeignHandle)` (`FinishError { error: ForeignHandle, request }` for a
+/// finish, with the request handed back), calls no hook and changes nothing in either agent;
+/// the request handed back is then finished in A, and B's own request with B's own module.
+#[test]
+fn host_153_a_module_or_request_of_another_agent_is_foreign() {
+    let mut a = agent();
+    let mut b = agent();
+    let realm_a = realm(&mut a);
+    let realm_b = realm(&mut b);
+    let module_a = parse_module(&mut a, &realm_a, "import './x.js';");
+    let module_b = parse_module(&mut b, &realm_b, "import './y.js';");
+    let Ok(Outcome::Normal(promise_a)) = a.load_requested_modules(&module_a, None) else {
+        panic!("the graph of A did not start");
+    };
+    let Ok(Outcome::Normal(promise_b)) = b.load_requested_modules(&module_b, None) else {
+        panic!("the graph of B did not start");
+    };
+    let mut requests_a = std::mem::take(&mut a.host_mut().state_mut::<Recorder>().loads);
+    let mut requests_b = std::mem::take(&mut b.host_mut().state_mut::<Recorder>().loads);
+    let (request_a, request_b) = (requests_a.remove(0), requests_b.remove(0));
+    for agent in [&mut a, &mut b] {
+        agent.host_mut().state_mut::<Recorder>().calls.clear();
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    }
+    let bytes = b.heap_bytes().unwrap();
+
+    // A's request given to B: handed back, B unchanged.
+    let request_a = match b.finish_loading_imported_module(request_a, Ok(&module_b)) {
+        Err(FinishError {
+            error: FinishErrorKind::ForeignHandle,
+            request,
+        }) => request,
+        other => panic!("B finished A's request: {other:?}"),
+    };
+    // A's module given to B's finish of B's own request: handed back.
+    let request_b = match b.finish_loading_imported_module(request_b, Ok(&module_a)) {
+        Err(FinishError {
+            error: FinishErrorKind::ForeignHandle,
+            request,
+        }) => request,
+        other => panic!("B finished with A's module: {other:?}"),
+    };
+    // A thrown value of A given to B's finish: handed back.
+    let thrown_a = a
+        .with_cx(&realm_a, |cx| cx.root(Value::Number(1.0)).unwrap())
+        .unwrap();
+    let request_b = match b.finish_loading_imported_module(request_b, Err(&thrown_a)) {
+        Err(FinishError {
+            error: FinishErrorKind::ForeignHandle,
+            request,
+        }) => request,
+        other => panic!("B finished with A's value: {other:?}"),
+    };
+    // A's module given to B's entry points and reads, and to `Cx` and `HookCx` of B.
+    let answers = [
+        shape(b.load_requested_modules(&module_a, None)),
+        shape(b.module_host_defined(&module_a)),
+        shape(b.requested_modules(&module_a)),
+        shape(b.module_status(&module_a)),
+    ];
+    assert_eq!(answers, [Err(HostError::ForeignHandle); 4]);
+    let module_ref_a = a
+        .with_cx(&realm_a, |cx| cx.module_ref(&module_a).unwrap())
+        .unwrap();
+    let (scoped, request_a) = b
+        .with_cx(&realm_b, |cx| {
+            let answers = [
+                shape(cx.module_ref(&module_a)),
+                shape(cx.module_host_defined(module_ref_a)),
+                shape(cx.requested_modules(module_ref_a)),
+                shape(cx.module_status(module_ref_a)),
+            ];
+            let request = match cx.finish_loading_imported_module(request_a, Ok(module_ref_a)) {
+                Err(FinishError {
+                    error: FinishErrorKind::ForeignHandle,
+                    request,
+                }) => request,
+                other => panic!("Cx of B finished A's request: {other:?}"),
+            };
+            (answers, request)
+        })
+        .unwrap();
+    assert_eq!(scoped, [Err(HostError::ForeignHandle); 4]);
+    assert!(matches!(b.collect(), Ok(Outcome::Normal(_))));
+    assert_eq!(b.heap_bytes(), Ok(bytes));
+    for agent in [&a, &b] {
+        assert!(
+            agent.host().state::<Recorder>().calls.is_empty(),
+            "{:?}",
+            agent.host().state::<Recorder>().calls
+        );
+        assert_eq!(agent.state(), AgentState::Alive);
+    }
+    assert_eq!(a.module_status(&module_a), Ok(ModuleStatus::New));
+    assert_eq!(b.module_status(&module_b), Ok(ModuleStatus::New));
+
+    // Each request in its own agent.
+    let done_a = parse_module(&mut a, &realm_a, "");
+    let done_b = parse_module(&mut b, &realm_b, "");
+    for (agent, request, module, promise) in [
+        (&mut a, request_a, &done_a, &promise_a),
+        (&mut b, request_b, &done_b, &promise_b),
+    ] {
+        let finished = agent.finish_loading_imported_module(request, Ok(module));
+        assert!(matches!(finished, Ok(Outcome::Normal(()))), "{finished:?}");
+        assert!(matches!(
+            agent.promise_state(promise),
+            Ok(PromiseState::Fulfilled(_))
+        ));
+    }
+}
 /// Make `agent` fault: a script calls a host function that returns a stale handle (decision 6,
 /// HOST-160).
 fn fault(agent: &mut Agent<Scripted>, realm: &Realm) {
@@ -1065,6 +1246,11 @@ fn host_48_a_faulted_agent_answers_faulted_everywhere() {
     let realm = realm(&mut agent);
     let good = good(&mut agent, &realm);
     let script = parse(&mut agent, &realm, "counted();");
+    // A module and a load request made before the fault.
+    let module = parse_module(&mut agent, &realm, "import './a.js';");
+    let _graph = agent.load_requested_modules(&module, None).unwrap();
+    let request = agent.host_mut().state_mut::<Recorder>().loads.remove(0);
+    agent.host_mut().state_mut::<Recorder>().calls.clear();
     define(&mut agent, &realm, "counted", counted);
     // A microtask queued before the fault: the queue of a faulted agent never runs.
     let queued_before = Rc::new(Cell::new(false));
@@ -1120,6 +1306,20 @@ fn host_48_a_faulted_agent_answers_faulted_everywhere() {
             "script_host_defined",
             shape(agent.script_host_defined(&script)),
         ),
+        (
+            "parse_module",
+            shape(agent.parse_module(&realm, Source::Utf8("export {};"), None)),
+        ),
+        (
+            "load_requested_modules",
+            shape(agent.load_requested_modules(&module, None)),
+        ),
+        (
+            "module_host_defined",
+            shape(agent.module_host_defined(&module)),
+        ),
+        ("requested_modules", shape(agent.requested_modules(&module))),
+        ("module_status", shape(agent.module_status(&module))),
         ("last_entry_steps", shape(agent.last_entry_steps())),
         ("heap_bytes", shape(agent.heap_bytes())),
         ("collect", shape(agent.collect())),
@@ -1150,6 +1350,13 @@ fn host_48_a_faulted_agent_answers_faulted_everywhere() {
         assert_eq!(*answer, faulted, "{name}");
     }
     assert_eq!(ran.get(), 0, "no closure of the host ran");
+    match agent.finish_loading_imported_module(request, Ok(&module)) {
+        Err(FinishError {
+            error: FinishErrorKind::Faulted,
+            ..
+        }) => {}
+        other => panic!("finish answered {other:?}"),
+    }
     assert!(
         !queued_before.get(),
         "the microtask queued before the fault did not run"
@@ -1181,6 +1388,7 @@ fn reads(
     agent: &mut Agent<Scripted>,
     realm: &Realm,
     script: &Script,
+    module: &Module,
     root: &Root,
     name: &Root,
 ) -> String {
@@ -1198,6 +1406,7 @@ fn reads(
             let Value::String(name) = cx.get(name).unwrap() else {
                 panic!("the root of \"name\" holds no String");
             };
+            let module = cx.module_ref(module).unwrap();
             (
                 value == cx.get(root).unwrap(),
                 cx.brand(object),
@@ -1212,11 +1421,16 @@ fn reads(
                 cx.promise_state(root).map(|_| ()),
                 cx.promise_is_handled(root),
                 cx.mark_promise_as_handled(root),
+                (
+                    cx.module_status(module),
+                    cx.module_host_defined(module).map(|d| d.is_some()),
+                    cx.requested_modules(module),
+                ),
             )
         })
         .unwrap();
     format!(
-        "{:?} {:?} {:?} {:?} {:?} {:?} {scoped:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {scoped:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         agent.state(),
         agent.heap_bytes(),
         agent.last_entry_steps(),
@@ -1226,6 +1440,9 @@ fn reads(
         agent.promise_state(root).map(|_| ()),
         agent.promise_is_handled(root),
         agent.mark_promise_as_handled(root),
+        agent.module_status(module),
+        agent.module_host_defined(module).map(|d| d.is_some()),
+        agent.requested_modules(module),
     )
 }
 
@@ -1238,6 +1455,11 @@ fn host_102_reads_change_nothing_and_call_no_hook() {
     let mut agent = agent();
     let realm = realm(&mut agent);
     let script = parse(&mut agent, &realm, "var o = { a: 1 }; o.a + 1;");
+    let module = parse_module(
+        &mut agent,
+        &realm,
+        "import './a.js' with { type: 'json' }; export let m = 1;",
+    );
     assert!(matches!(
         agent.evaluate_script(&script),
         Ok(Outcome::Normal(_))
@@ -1275,11 +1497,14 @@ fn host_102_reads_change_nothing_and_call_no_hook() {
     let bytes = agent.heap_bytes().unwrap();
     let live = agent.live_bytes().unwrap();
 
-    let first = reads(&mut agent, &realm, &script, &root, &name);
+    let first = reads(&mut agent, &realm, &script, &module, &root, &name);
     assert!(first.contains(" Ok(1) "), "{first}");
     for _ in 0..3 {
         assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
-        assert_eq!(reads(&mut agent, &realm, &script, &root, &name), first);
+        assert_eq!(
+            reads(&mut agent, &realm, &script, &module, &root, &name),
+            first
+        );
     }
     assert_eq!(agent.last_entry_steps(), Ok(steps));
     assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
@@ -1413,7 +1638,7 @@ fn refuses_after_fault(agent: &mut Agent<Scripted>, realm: &Realm) {
 #[test]
 fn host_160_a_handle_returned_by_the_host_faults_the_agent() {
     let mut other = agent();
-    let (foreign, _other_realm, _root, _script) = foreign(&mut other);
+    let (foreign, _other_realm, _root, _script, _module) = foreign(&mut other);
 
     for case in 0..4 {
         for site in 0..3 {

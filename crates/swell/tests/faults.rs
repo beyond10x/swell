@@ -1,11 +1,11 @@
 //! Fault injection (`docs/design/host-interface.md`, decision 10, HOST-71): a broken engine
-//! invariant found inside `parse_script`, `create_realm` or `collect` makes that call answer
-//! `Terminated(EngineFault)`, `state()` then reads `Faulted`, and every other entry point and
-//! read answers `Err(HostError::Faulted)` without calling a hook (HOST-48).
+//! invariant found inside `parse_script`, `parse_module`, `create_realm` or `collect` makes that
+//! call answer `Terminated(EngineFault)`, `state()` then reads `Faulted`, and every other entry
+//! point and read answers `Err(HostError::Faulted)` without calling a hook (HOST-48).
 //!
 //! No input of the interface reaches a broken invariant on purpose, so the test build has a
 //! switch: with the feature `fault-injection` of `crates/swell/Cargo.toml` (off by default),
-//! `Agent::inject_fault` makes the next call of one of the three find one. The test is listed
+//! `Agent::inject_fault` makes the next call of one of the four find one. The test is listed
 //! in every build and runs with the feature, as a module of the one test binary:
 //! `cargo nextest run -p swell --features fault-injection --test main -E 'test(/^faults::/)'`.
 //! Run also with the feature `collect-every-safe-point`.
@@ -91,6 +91,7 @@ mod injected {
     pub(super) fn host_71_injected_fault_at_each_call_faults_the_agent() {
         for point in [
             FaultPoint::ParseScript,
+            FaultPoint::ParseModule,
             FaultPoint::CreateRealm,
             FaultPoint::Collect,
         ] {
@@ -107,6 +108,10 @@ mod injected {
             if point != FaultPoint::ParseScript {
                 let _ = parse(&mut agent, &realm, "2;");
             }
+            if point != FaultPoint::ParseModule {
+                let parsed = agent.parse_module(&realm, Source::Utf8("export let y = 2;"), None);
+                assert!(matches!(parsed, Ok(Parsed::Parsed(_))), "{parsed:?}");
+            }
             if point != FaultPoint::CreateRealm {
                 let _second = realm_or_panic(&mut agent);
             }
@@ -122,6 +127,10 @@ mod injected {
             let faulted = match point {
                 FaultPoint::ParseScript => matches!(
                     agent.parse_script(&realm, Source::Utf8("var x = 1;"), None),
+                    Ok(Parsed::Terminated(Termination::EngineFault))
+                ),
+                FaultPoint::ParseModule => matches!(
+                    agent.parse_module(&realm, Source::Utf8("export let x = 1;"), None),
                     Ok(Parsed::Terminated(Termination::EngineFault))
                 ),
                 FaultPoint::CreateRealm => matches!(
@@ -146,6 +155,46 @@ mod injected {
         }
     }
 
+    /// HOST-71 for `parse_module` (`FaultPoint::ParseModule`): a broken invariant found inside
+    /// `parse_module` makes it answer `Terminated(EngineFault)` and `state()` read `Faulted`;
+    /// the module parsed before then answers `Err(HostError::Faulted)` to every call that takes
+    /// it, and so does every other entry point (HOST-48).
+    pub(super) fn a_fault_in_parse_module_faults_the_agent() {
+        let mut agent = agent().unwrap();
+        let realm = realm(&mut agent);
+        let charge = agent
+            .with_cx(&realm, |cx| cx.charge_host_bytes(8))
+            .unwrap()
+            .unwrap();
+        let root = agent.global_object(&realm).unwrap();
+        let Ok(Parsed::Parsed(module)) =
+            agent.parse_module(&realm, Source::Utf8("import './a.js';"), None)
+        else {
+            panic!("the module did not parse");
+        };
+        agent.inject_fault(FaultPoint::ParseModule);
+        assert!(matches!(
+            agent.parse_module(&realm, Source::Utf8("export default 1;"), None),
+            Ok(Parsed::Terminated(Termination::EngineFault))
+        ));
+        answers_faulted_everywhere(&mut agent, &realm, charge, root);
+        assert!(matches!(
+            agent.parse_module(&realm, Source::Utf8("1;"), None),
+            Err(HostError::Faulted)
+        ));
+        assert!(matches!(
+            agent.load_requested_modules(&module, None),
+            Err(HostError::Faulted)
+        ));
+        assert_eq!(agent.module_status(&module), Err(HostError::Faulted));
+        assert!(matches!(
+            agent.module_host_defined(&module),
+            Err(HostError::Faulted)
+        ));
+        assert_eq!(agent.requested_modules(&module), Err(HostError::Faulted));
+        assert!(agent.host().loads.is_empty(), "no hook was called");
+    }
+
     /// A second realm, which must be made.
     fn realm_or_panic(agent: &mut Agent<TestHost>) -> Realm {
         realm(agent)
@@ -162,4 +211,15 @@ mod injected {
 fn host_71_injected_fault_at_each_call_faults_the_agent() {
     #[cfg(feature = "fault-injection")]
     injected::host_71_injected_fault_at_each_call_faults_the_agent();
+}
+
+/// HOST-71 for `parse_module`, listed in every build and run with the feature `fault-injection`.
+#[test]
+#[cfg_attr(
+    not(feature = "fault-injection"),
+    ignore = "needs the feature fault-injection: cargo nextest run -p swell --features fault-injection --test main -E 'test(/^faults::/)'"
+)]
+fn a_fault_in_parse_module_faults_the_agent() {
+    #[cfg(feature = "fault-injection")]
+    injected::a_fault_in_parse_module_faults_the_agent();
 }

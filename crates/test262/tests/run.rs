@@ -11,6 +11,9 @@
 //! `tests/fixtures/async/` holds six cases with the flag `async`, judged by what `$DONE` of its
 //! own `doneprintHandle.js` prints (three of them call it from a promise job, one queues jobs
 //! without end), and one without the flag that prints the failure line.
+//! `tests/fixtures/modules-load/` holds three cases with the flag `module`: one judged on its
+//! parse, one that loads the `_FIXTURE` file beside it, and one that names a file that does not
+//! exist.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -821,5 +824,87 @@ fn counted_refusals_are_counted_refused() -> TestResult {
     assert_line(&printed, "test262 language/dynamic-refusal 3 0 0 3 1 2 0");
     // Two cases, two runs each, every run counted refused once.
     assert_eq!(printed.errors("test262-refused"), ["test262-refused 4"]);
+    Ok(())
+}
+
+/// The run lines of the modules-load tree, from one count with `--runs` into the file of the
+/// test `name`; the tree's directory line is checked first: `parse-error.js` passes, `loads.js`
+/// and `missing.js` fail.
+fn modules_load_lines(name: &str) -> Result<Vec<RunLine>, Box<dyn Error>> {
+    let (printed, lines) = counted_runs("modules-load", name, &[])?;
+    assert_line(&printed, "test262 language/module-code 3 0 0 3 1 2 0");
+    Ok(lines)
+}
+
+/// The runs of the case `name` of the modules-load tree, as (mode, outcome, detail).
+fn module_runs(lines: &[RunLine], name: &str) -> Vec<(String, String, String)> {
+    let path = format!("test/language/module-code/{name}");
+    runs_of(lines, &path)
+        .iter()
+        .map(|l| {
+            (
+                field(l, 4).to_string(),
+                field(l, 5).to_string(),
+                field(l, 6).to_string(),
+            )
+        })
+        .collect()
+}
+
+/// A case with the flag `module` runs once, as a module (`story:module-records-loading-and-
+/// module-runs`): it is parsed with `parse_module`, and a parse `negative` is judged on that
+/// parse, as for a script case.
+#[test]
+fn a_module_case_with_a_parse_negative_passes_on_its_parse() -> TestResult {
+    let lines = modules_load_lines("module-parse-negative")?;
+    let runs = module_runs(&lines, "parse-error.js");
+    assert!(
+        matches!(
+            runs.as_slice(),
+            [(mode, outcome, detail)]
+                if mode == "module"
+                    && outcome == "Passed"
+                    && detail.starts_with("parse: SyntaxError: ")
+        ),
+        "{runs:?}"
+    );
+    Ok(())
+}
+
+/// A `_FIXTURE` file is no case; the loader loads it for the case that names it, so the graph
+/// of `loads.js` loads and the run ends on the cause of the module run that is not linked
+/// (`story:module-linking-and-evaluation` turns it into a pass), and the graph of `missing.js`
+/// is rejected with the `Error` the loader throws for the file it cannot read.
+#[test]
+fn a_fixture_is_loaded_and_is_no_case() -> TestResult {
+    let lines = modules_load_lines("module-fixture")?;
+    let mut paths: Vec<&str> = lines.iter().map(|line| field(line, 3)).collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        [
+            "test/language/module-code/loads.js",
+            "test/language/module-code/missing.js",
+            "test/language/module-code/parse-error.js",
+        ]
+    );
+    assert_eq!(
+        module_runs(&lines, "loads.js"),
+        [(
+            "module".to_string(),
+            "Failed".to_string(),
+            "a module run is not linked before story:module-linking-and-evaluation".to_string(),
+        )]
+    );
+    let missing = module_runs(&lines, "missing.js");
+    let thrown = "loading rejected: Error: test/language/module-code/absent_FIXTURE.js: ";
+    assert!(
+        matches!(
+            missing.as_slice(),
+            [(mode, outcome, detail)]
+                if mode == "module" && outcome == "Failed" && detail.starts_with(thrown)
+        ),
+        "{missing:?}"
+    );
     Ok(())
 }

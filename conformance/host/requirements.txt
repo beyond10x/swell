@@ -36,7 +36,7 @@ HOST-35 test swell::scripts::host_35_utf8_and_utf16_sources_agree
 HOST-36 test swell::scripts::host_36_parse_error_has_the_realm_syntax_error_prototype
 HOST-37 test swell::scripts::host_37_throw_and_normal_completion_values
 HOST-38 pending slice 11
-HOST-39 pending slice 11
+HOST-39 test swell::modules::host_39_load_requested_modules_never_throws
 HOST-40 pending slice 11
 HOST-41 test swell::host_overrides::host_41_a_global_object_that_refuses_a_clause_19_property_fails_create_realm
 HOST-42 pending slice 11
@@ -53,18 +53,18 @@ HOST-52 test swell::realms::host_52_dropped_realm_returns_heap_bytes
 HOST-53 test swell::limits_scripts::host_53_parse_defines_no_global_binding
 HOST-54 test swell::scripts::host_54_var_script_evaluates_twice
 HOST-55 pending slice 11
-HOST-56 pending slice 11
-HOST-57 pending slice 11
-HOST-58 pending slice 11
-HOST-59 pending slice 11
-HOST-60 pending slice 11
-HOST-61 pending slice 11
-HOST-62 pending slice 11
-HOST-63 pending slice 11
+HOST-56 test swell::modules::host_56_one_hook_call_per_request_in_order
+HOST-57 test swell::modules::host_57_the_request_carries_specifier_attributes_referrer_and_host_defined
+HOST-58 test swell::modules::host_58_an_unsupported_attribute_rejects_with_a_syntax_error_and_calls_no_hook
+HOST-59 test swell::modules::host_59_a_load_finished_inside_the_hook_continues_before_it_returns
+HOST-60 test swell::modules::host_60_the_last_load_makes_the_graph_unlinked_and_fulfils
+HOST-61 test swell::modules::host_61_a_thrown_finish_rejects_and_later_finishes_change_nothing
+HOST-62 test swell::doc::compile_fail::host_62_a_load_request_cannot_be_finished_twice
+HOST-63 test swell::modules::host_63_a_second_module_for_one_request_answers_module_mismatch
 HOST-64 pending slice 11
 HOST-65 pending slice 11
 HOST-66 pending slice 11
-HOST-67 pending slice 11
+HOST-67 test swell::modules::host_67_a_dropped_request_leaves_the_promise_pending_and_is_collected
 HOST-68 pending slice 11
 HOST-69 test swell::termination::host_69_finally_does_not_run_after_step_budget
 HOST-70 test swell::termination::host_70_agent_stays_alive_after_each_budget
@@ -73,7 +73,7 @@ HOST-72 test swell::termination::host_72_a_host_function_cannot_end_a_terminatio
 HOST-73 test swell::generators::host_73_a_generator_running_at_a_step_budget_termination_throws_a_type_error_from_its_next_next
 HOST-74 pending slice 11
 HOST-75 pending slice 11
-HOST-76 pending slice 11
+HOST-76 test swell::modules::host_76_a_memory_budget_ends_loading_and_leaves_the_graph_new
 HOST-77 test swell::jobs::host_77_a_termination_leaves_the_jobs_behind_it_queued
 HOST-78 test swell::promises::host_78_promise_jobs_and_host_microtasks_run_in_one_order
 HOST-79 test swell::jobs::host_79_a_checkpoint_runs_the_microtasks_queued_while_it_runs
@@ -135,7 +135,7 @@ HOST-134 pending slice 16
 HOST-135 test swell::math_platform::host_135_a_script_prints_the_same_bytes_on_every_platform
 HOST-136 test swell::doc::compile_fail::host_136_agent_is_not_send
 HOST-137 test swell::scripts::host_137_nesting_error_names_parser_nesting_and_10_levels_parse
-HOST-138 pending slice 11
+HOST-138 test swell::modules::host_138_parse_module_reaches_parser_nesting
 HOST-139 test swell::eval::host_139_direct_eval_past_parser_nesting_throws_a_catchable_syntax_error
 HOST-140 test swell::eval::host_140_indirect_eval_past_parser_nesting_throws_a_syntax_error
 HOST-141 test swell::dynamic_function::host_141_function_past_parser_nesting_throws_a_catchable_syntax_error
@@ -150,7 +150,7 @@ HOST-149 test swell::doc::compile_fail::host_149_hook_cx_cannot_perform_a_microt
 HOST-150 pending slice 11
 HOST-151 pending slice 14
 HOST-152 test swell::eval_stack::host_152_deepest_reentry_evals_at_full_nesting
-HOST-153 pending slice 11
+HOST-153 test swell::misuse::host_153_a_module_or_request_of_another_agent_is_foreign
 HOST-154 pending slice 14
 HOST-155 test swell::builtins_global_this::host_155_global_this_is_the_setup_this_object
 HOST-156 test swell::lexical_declarations::host_156_evaluating_a_let_script_twice_throws_a_syntax_error

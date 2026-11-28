@@ -31,11 +31,12 @@ use crate::support;
 use support::scripted::{Hooks, Scripted};
 use support::stack::{TestPath, test_path};
 use swell::{
-    Abrupt, Agent, AgentState, Brand, CompileStrings, Completion, Cx, ErrorKind, GlobalObjects,
-    Handled, HookCx, HostCall, HostData, HostError, HostObjectSpec, IsoDateTime, Job, Limits,
-    LoadRequest, ModuleRef, ObjectRef, Outcome, Parsed, PreferredType, PromiseState,
-    PropertyDescriptor, PropertyKey, Prototype, Realm, RealmRef, RejectionOperation, Root, Script,
-    ScriptRef, Seeds, Source, StringRef, Termination, TimeZoneIdentifier, Tracer, Value,
+    Abrupt, Agent, AgentState, Brand, CompileStrings, Completion, Cx, ErrorKind, FinishError,
+    FinishErrorKind, GlobalObjects, Handled, HookCx, HostCall, HostData, HostError, HostObjectSpec,
+    IsoDateTime, Job, Limits, LoadRequest, Module, ModuleRef, ObjectRef, Outcome, Parsed,
+    PreferredType, PromiseState, PropertyDescriptor, PropertyKey, Prototype, Realm, RealmRef,
+    RejectionOperation, Root, Script, ScriptRef, Seeds, Source, StringRef, Termination,
+    TimeZoneIdentifier, Tracer, Value,
 };
 
 /// The sequences of one run: 400 in the default mode; with the feature
@@ -58,7 +59,7 @@ use swell::{
 /// measured alone on 2026-11-22, and the sequences from 15 on are the ones that cost (below).
 /// The gate runs
 /// the first 160 and, in the collect mode, the first 15: every choice of the generator is drawn
-/// uniformly among at most 36 kinds, so the 3,840 entry calls of 160 sequences (360 of 15) draw
+/// uniformly among at most 39 kinds, so the 3,840 entry calls of 160 sequences (360 of 15) draw
 /// each kind about a hundred times (about ten), and a kind the full count reaches is not left
 /// out. With 400 and 40 the parts took 15.1 to 22.6 s each in the default mode, and in the
 /// collect mode the fourth and the fifth 36.3 and 31.8 s (the sequences 15 to 24, the others
@@ -131,6 +132,11 @@ struct Pool {
     roots: Vec<(usize, Root)>,
     realms: Vec<(usize, Realm)>,
     scripts: Vec<(usize, Script)>,
+    module_refs: Vec<(usize, ModuleRef)>,
+    modules: Vec<(usize, Module)>,
+    /// The load requests the hook kept, each with the agent that asked (`story:module-records-
+    /// loading-and-module-runs`): finished later through `Agent` or `Cx`, or dropped.
+    requests: Vec<(usize, LoadRequest)>,
     log: Vec<String>,
 }
 
@@ -287,10 +293,83 @@ fn host_promise_rejection_tracker(
         .hook("host_promise_rejection_tracker");
 }
 
-fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, _request: LoadRequest) {
+/// The hook keeps the request for a later finish, or finishes it inside, with a module it has
+/// seen or a value thrown; a request handed back is kept.
+fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
+    let host = cx.host_mut().state_mut::<FuzzHost>();
+    host.hook("host_load_imported_module");
+    let me = host.index;
+    if host.pool.rng.chance(50) {
+        let pool = &mut host.pool;
+        keep(&mut pool.rng, &mut pool.requests, (me, request));
+        return;
+    }
+    let line = scoped_finish(cx, me, request);
     cx.host_mut()
         .state_mut::<FuzzHost>()
-        .hook("host_load_imported_module");
+        .pool
+        .log
+        .push(format!("  inside {line}"));
+}
+
+/// The text of a finish's answer: the kind of a `FinishError`, without the request.
+fn finish_shape<T: std::fmt::Debug>(answer: &Result<T, FinishError>) -> String {
+    match answer {
+        Ok(value) => format!("Ok({value:?})"),
+        Err(FinishError { error, .. }) => format!("Err({error:?})"),
+    }
+}
+
+/// A finish whose request or module came from the other agent: it must hand the request back
+/// with `ForeignHandle`, or `Faulted` for a faulted agent.
+fn foreign_finish<T: std::fmt::Debug>(name: &str, answer: &Result<T, FinishError>) {
+    assert!(
+        matches!(
+            answer,
+            Err(FinishError {
+                error: FinishErrorKind::ForeignHandle | FinishErrorKind::Faulted,
+                ..
+            })
+        ),
+        "{name} of a handle of the other agent answered {}",
+        finish_shape(answer)
+    );
+}
+
+/// `finish_loading_imported_module` of a `Cx` or `HookCx` for `request`, with a module the
+/// sequence has seen or a value thrown; a request handed back is kept.
+macro_rules! scoped_finish_body {
+    ($cx:expr, $me:expr, $origin:expr, $request:expr) => {{
+        let pool = &mut $cx.host_mut().state_mut::<FuzzHost>().pool;
+        let count = pool.module_refs.len();
+        let (from, result) = if count > 0 && pool.rng.chance(70) {
+            let i = pool.rng.index(count);
+            let (from, module) = pool.module_refs[i];
+            (from, Ok(module))
+        } else {
+            let (from, thrown) = value(pool);
+            (from, Err(thrown))
+        };
+        let shown = format!("{result:?}");
+        let answer = $cx.finish_loading_imported_module($request, result);
+        if is_foreign($origin, $me) || is_foreign(from, $me) {
+            foreign_finish("cx.finish_loading_imported_module", &answer);
+        }
+        let line = format!(
+            "cx.finish_loading_imported_module({shown}) -> {}",
+            finish_shape(&answer)
+        );
+        if let Err(FinishError { request, .. }) = answer {
+            let pool = &mut $cx.host_mut().state_mut::<FuzzHost>().pool;
+            keep(&mut pool.rng, &mut pool.requests, ($origin, request));
+        }
+        line
+    }};
+}
+
+/// The finish of a `HookCx` inside the hook, of the request it was given.
+fn scoped_finish(cx: &mut HookCx<'_, Scripted>, me: usize, request: LoadRequest) -> String {
+    scoped_finish_body!(cx, me, me, request)
 }
 
 fn host_get_import_meta_properties(
@@ -937,6 +1016,22 @@ fn source(rng: &mut Rng) -> String {
     }
 }
 
+/// The source of a module: requests with and without attributes, one with a key no host
+/// supports, a cycle's two ends, broken ones, and a script of [`source`].
+fn module_source(rng: &mut Rng) -> String {
+    match rng.below(10) {
+        0 => String::new(),
+        1 => "import './a.js';".to_string(),
+        2 => "import './a.js'; import './b.js'; import './a.js';".to_string(),
+        3 => "import { y } from './b.js'; export { y }; export let x = 1;".to_string(),
+        4 => "export * from './c.js' with { type: 'json' };".to_string(),
+        5 => "import './a.js' with { kind: 'x' };".to_string(),
+        6 => "import".to_string(),
+        7 => "let x = 1; let x = 2;".to_string(),
+        _ => source(rng),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Answers as text, and the checks on them.
 // ---------------------------------------------------------------------------------------------
@@ -1002,7 +1097,7 @@ macro_rules! pool {
     };
 }
 
-/// One of the operations `Cx` and `HookCx` share, chosen by `$choice` (0 to 12), as text.
+/// One of the operations `Cx` and `HookCx` share, chosen by `$choice` (0 to 14), as text.
 macro_rules! scoped_op {
     ($cx:expr, $choice:expr) => {{
         let me = $cx.host().state::<FuzzHost>().index;
@@ -1225,6 +1320,85 @@ macro_rules! scoped_op {
                 drop(root);
                 line
             }
+            12 => {
+                // `parse_module` in a realm the sequence has seen.
+                let count = pool!($cx).realm_refs.len();
+                if count == 0 {
+                    return "cx.parse_module(no realm)".to_string();
+                }
+                let i = pool!($cx).rng.index(count);
+                let (origin, r) = pool!($cx).realm_refs[i];
+                let text = module_source(&mut pool!($cx).rng);
+                let answer = $cx.parse_module(r, Source::Utf8(&text), None);
+                if is_foreign(origin, me) {
+                    foreign_answer("cx.parse_module", &answer);
+                }
+                let line = format!("cx.parse_module({text:?}) -> {}", shape(&answer));
+                match answer {
+                    Ok(Parsed::Parsed(module)) => {
+                        let pool = &mut pool!($cx);
+                        keep(&mut pool.rng, &mut pool.module_refs, (me, module));
+                    }
+                    Ok(Parsed::Errors(errors)) => {
+                        for error in errors {
+                            let pool = &mut pool!($cx);
+                            keep(&mut pool.rng, &mut pool.roots, (me, error));
+                        }
+                    }
+                    _ => {}
+                }
+                line
+            }
+            13 => {
+                // The reads of a module: a scoped one the sequence has seen, and the scoped
+                // handle of a `Module` it holds.
+                let mut line = String::from("cx module reads ->");
+                let count = pool!($cx).module_refs.len();
+                if count > 0 {
+                    let i = pool!($cx).rng.index(count);
+                    let (origin, module) = pool!($cx).module_refs[i];
+                    let host_defined = $cx.module_host_defined(module).map(|d| d.is_some());
+                    let requests = $cx.requested_modules(module);
+                    let status = $cx.module_status(module);
+                    if is_foreign(origin, me) {
+                        foreign_answer("cx.module_host_defined", &host_defined);
+                        foreign_answer("cx.requested_modules", &requests);
+                        foreign_answer("cx.module_status", &status);
+                    }
+                    line.push_str(&format!(
+                        " {} {} {}",
+                        shape(&host_defined),
+                        shape(&requests),
+                        shape(&status)
+                    ));
+                }
+                let count = pool!($cx).modules.len();
+                if count > 0 {
+                    let i = pool!($cx).rng.index(count);
+                    let (origin, module) = pool!($cx).modules.swap_remove(i);
+                    let answer = $cx.module_ref(&module);
+                    if is_foreign(origin, me) {
+                        foreign_answer("cx.module_ref", &answer);
+                    }
+                    line.push_str(&format!(" module_ref -> {}", shape(&answer)));
+                    let pool = &mut pool!($cx);
+                    if let Ok(module) = answer {
+                        keep(&mut pool.rng, &mut pool.module_refs, (me, module));
+                    }
+                    pool.modules.push((origin, module));
+                }
+                line
+            }
+            14 => {
+                // The finish of a request the hook kept.
+                let count = pool!($cx).requests.len();
+                if count == 0 {
+                    return "cx.finish_loading_imported_module(no request)".to_string();
+                }
+                let i = pool!($cx).rng.index(count);
+                let (origin, request) = pool!($cx).requests.swap_remove(i);
+                scoped_finish_body!($cx, me, origin, request)
+            }
             _ => {
                 let (origin, v) = value(&mut pool!($cx));
                 let answer = $cx.root(v);
@@ -1239,14 +1413,14 @@ macro_rules! scoped_op {
 
 /// One operation of a setup closure's `HookCx`.
 fn hook_op(cx: &mut HookCx<'_, Scripted>) -> String {
-    let choice = cx.host_mut().state_mut::<FuzzHost>().pool.rng.below(12);
+    let choice = cx.host_mut().state_mut::<FuzzHost>().pool.rng.below(15);
     scoped_op!(cx, choice)
 }
 
 /// One operation of a `Cx`: the shared ones, and those that run code.
 fn cx_op(cx: &mut Cx<'_, Scripted>) -> String {
     let me = cx.host().state::<FuzzHost>().index;
-    let choice = pool!(cx).rng.below(36);
+    let choice = pool!(cx).rng.below(39);
     if choice < 12 {
         return scoped_op!(cx, choice);
     }
@@ -1462,6 +1636,8 @@ fn cx_op(cx: &mut Cx<'_, Scripted>) -> String {
             }
             line
         }
+        // The module operations `Cx` and `HookCx` share (12 to 14).
+        36..=38 => scoped_op!(cx, choice - 24),
         _ => {
             let count = pool!(cx).script_refs.len();
             if count == 0 {
@@ -1663,6 +1839,22 @@ impl World {
         (count > 0).then(|| {
             let i = self.pool.rng.index(count);
             self.pool.scripts.swap_remove(i)
+        })
+    }
+
+    fn take_module(&mut self) -> Option<(usize, Module)> {
+        let count = self.pool.modules.len();
+        (count > 0).then(|| {
+            let i = self.pool.rng.index(count);
+            self.pool.modules.swap_remove(i)
+        })
+    }
+
+    fn take_request(&mut self) -> Option<(usize, LoadRequest)> {
+        let count = self.pool.requests.len();
+        (count > 0).then(|| {
+            let i = self.pool.rng.index(count);
+            self.pool.requests.swap_remove(i)
         })
     }
 
@@ -2102,9 +2294,146 @@ fn op_read(world: &mut World, a: usize) -> String {
     }
 }
 
-/// Drop one realm, root or script: it is released at the agent's next safe point.
+/// The entry points and reads of modules (`story:module-records-loading-and-module-runs`):
+/// `parse_module`, `load_requested_modules`, `finish_loading_imported_module` of a request the
+/// hook kept, and the reads of a `Module`.
+fn op_module(world: &mut World, a: usize) -> String {
+    match world.pool.rng.below(4) {
+        0 => {
+            let Some((origin, realm)) = world.take_realm() else {
+                return "parse_module(no realm)".to_string();
+            };
+            let text = module_source(&mut world.pool.rng);
+            let host_defined = world.pool.rng.chance(30);
+            let answer = world.on(a, |agent| {
+                let data: Option<swell::HostDefined> =
+                    host_defined.then(|| std::rc::Rc::new(Holds(Vec::new())) as swell::HostDefined);
+                agent.parse_module(&realm, Source::Utf8(&text), data)
+            });
+            if is_foreign(origin, a) {
+                foreign_answer("parse_module", &answer);
+            }
+            let line = format!("parse_module({text:?}) -> {}", shape(&answer));
+            match answer {
+                Ok(Parsed::Parsed(module)) => {
+                    keep(&mut world.pool.rng, &mut world.pool.modules, (a, module));
+                }
+                Ok(Parsed::Errors(errors)) => {
+                    for error in errors {
+                        keep(&mut world.pool.rng, &mut world.pool.roots, (a, error));
+                    }
+                }
+                _ => {}
+            }
+            world.pool.realms.push((origin, realm));
+            line
+        }
+        1 => {
+            let Some((origin, module)) = world.take_module() else {
+                return "load_requested_modules(no module)".to_string();
+            };
+            let answer = world.on(a, |agent| agent.load_requested_modules(&module, None));
+            if is_foreign(origin, a) {
+                foreign_answer("load_requested_modules", &answer);
+            }
+            let line = format!("load_requested_modules -> {}", shape(&answer));
+            if let Ok(Outcome::Normal(promise)) = answer {
+                keep(&mut world.pool.rng, &mut world.pool.roots, (a, promise));
+            }
+            world.pool.modules.push((origin, module));
+            line
+        }
+        2 => {
+            let Some((origin, request)) = world.take_request() else {
+                return "finish_loading_imported_module(no request)".to_string();
+            };
+            let with_module = world.pool.rng.chance(70);
+            let (from, module, thrown) = if with_module {
+                match world.take_module() {
+                    Some((from, module)) => (from, Some(module), None),
+                    None => (2, None, None),
+                }
+            } else {
+                match world.take_root() {
+                    Some((from, root)) => (from, None, Some(root)),
+                    None => (2, None, None),
+                }
+            };
+            if module.is_none() && thrown.is_none() {
+                world.pool.requests.push((origin, request));
+                return "finish_loading_imported_module(no module)".to_string();
+            }
+            // The closure answers an `Option`, so that it returns no `Result` with the large
+            // `FinishError` (clippy::result_large_err).
+            let answer = world.on(a, |agent| match (&module, &thrown) {
+                (Some(module), _) => {
+                    Some(agent.finish_loading_imported_module(request, Ok(module)))
+                }
+                (None, Some(thrown)) => {
+                    Some(agent.finish_loading_imported_module(request, Err(thrown)))
+                }
+                (None, None) => None,
+            });
+            let Some(answer) = answer else {
+                return "finish_loading_imported_module(no module)".to_string();
+            };
+            if is_foreign(origin, a) || is_foreign(from, a) {
+                foreign_finish("finish_loading_imported_module", &answer);
+            }
+            let line = format!(
+                "finish_loading_imported_module(module {with_module}) -> {}",
+                finish_shape(&answer)
+            );
+            if let Err(FinishError { request, .. }) = answer {
+                keep(
+                    &mut world.pool.rng,
+                    &mut world.pool.requests,
+                    (origin, request),
+                );
+            }
+            if let Some(module) = module {
+                world.pool.modules.push((from, module));
+            }
+            if let Some(thrown) = thrown {
+                world.pool.roots.push((from, thrown));
+            }
+            line
+        }
+        _ => {
+            let Some((origin, module)) = world.take_module() else {
+                return "module reads(no module)".to_string();
+            };
+            let (host_defined, requests, status) = world.on(a, |agent| {
+                (
+                    agent.module_host_defined(&module).map(|d| d.is_some()),
+                    agent.requested_modules(&module),
+                    agent.module_status(&module),
+                )
+            });
+            if is_foreign(origin, a) {
+                foreign_answer("module_host_defined", &host_defined);
+                foreign_answer("requested_modules", &requests);
+                foreign_answer("module_status", &status);
+            }
+            world.pool.modules.push((origin, module));
+            format!(
+                "module reads -> {} {} {}",
+                shape(&host_defined),
+                shape(&requests),
+                shape(&status)
+            )
+        }
+    }
+}
+
+/// Drop one realm, root, script or module: it is released at the agent's next safe point.
 fn op_release(world: &mut World) -> String {
-    match world.pool.rng.below(3) {
+    match world.pool.rng.below(4) {
+        3 => world
+            .take_module()
+            .map_or("release(no module)".to_string(), |(o, _)| {
+                format!("release module of {o}")
+            }),
         0 => world
             .take_realm()
             .map_or("release(no realm)".to_string(), |(o, _)| {
@@ -2257,7 +2586,7 @@ fn run_sequence(seed: u64) -> String {
             .host_mut()
             .state_mut::<FuzzHost>()
             .expect_fault = false;
-        let line = match world.pool.rng.below(24) {
+        let line = match world.pool.rng.below(26) {
             0..=2 => op_create_realm(&mut world, a),
             3..=7 => op_with_cx(&mut world, a),
             8..=11 => op_parse_script(&mut world, a),
@@ -2265,6 +2594,7 @@ fn run_sequence(seed: u64) -> String {
             16 => op_call(&mut world, a, false),
             17 => op_call(&mut world, a, true),
             18..=21 => op_read(&mut world, a),
+            22 | 23 => op_module(&mut world, a),
             _ => op_release(&mut world),
         };
         check_fault(&world, a, was_faulted, &line);
@@ -2275,7 +2605,13 @@ fn run_sequence(seed: u64) -> String {
     // dropped finds nothing stale.
     let World { agents, pool, .. } = world;
     let mut log = pool.log;
-    drop((pool.roots, pool.realms, pool.scripts));
+    drop((
+        pool.roots,
+        pool.realms,
+        pool.scripts,
+        pool.modules,
+        pool.requests,
+    ));
     for (a, mut agent) in agents.into_iter().enumerate() {
         let collect = agent.collect();
         log.push(format!("{a}: end {:?} {}", agent.state(), shape(&collect)));
