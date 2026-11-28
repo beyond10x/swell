@@ -56,19 +56,56 @@
 //! (`#sec-let-and-const-declarations-runtime-semantics-evaluation`). A `for (let ...)` whose
 //! head has a record copies it before the first test and before each update
 //! ([`Instruction::CopyEnv`], `#sec-forbodyevaluation`).
+//!
+//! # Module items
+//!
+//! The body of a module ([`compile_module_body`], `#sec-module-semantics-runtime-semantics-evaluation`)
+//! is its items in source order: an ImportDeclaration compiles to nothing, and so do
+//! `export { ... }`, `export ... from` and `export * ...`; `export` of a declaration compiles as
+//! that declaration; `export default` of an expression is its value, named `"default"` when it
+//! is an anonymous function definition, stored into `*default*`; a nameless `export default`
+//! class is evaluated and stored there, and a nameless function declaration compiles to nothing,
+//! as every function declaration of the top level does, since InitializeEnvironment instantiates
+//! it (`#sec-exports-runtime-semantics-evaluation`). The value of an expression statement is
+//! dropped: a module has no completion value, and its body ends with the `Return` of `undefined`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use swell_syntax::Module;
 use swell_syntax::ast::{
     BindingTarget, DeclKind, Expr, ExprId, ForInTarget, ForInit, FunctionId, IterationKind, Span,
     Stmt, StmtId, VarDeclarator,
 };
+use swell_syntax::ast::{ExportDeclaration, ModuleItem};
 
 use crate::bytecode::{HandlerKind, Instruction, SlotName, TAG_NORMAL};
 use crate::expression::Target;
-use crate::resolve::{Binding, ScopeKey, Site};
-use crate::{CompileError, Compiler, Constants, Control, JumpKind, List, Task, Tasks, malformed};
+use crate::resolve::{Binding, Resolution, ScopeKey, Site};
+use crate::{
+    Body, CompileError, Compiler, Constants, Control, JumpKind, List, Task, Tasks, malformed,
+};
 use swell_syntax::ledger::Meter;
+
+/// The code of the body of `module` (the module documentation, "Module items"): run in a frame
+/// with the module environment as LexicalEnvironment, `this` undefined.
+pub(crate) fn compile_module_body(
+    module: &Module,
+    resolution: &Resolution,
+    constants: &mut Constants,
+    m: &Meter<'_>,
+) -> Result<Body, CompileError> {
+    let mut c = Compiler::new(&module.ast, resolution, constants, false, true, m);
+    c.this_undefined = true;
+    for item in &module.items {
+        m.visit()?;
+        let tasks = c.module_item(item)?;
+        c.run_tasks(tasks)?;
+    }
+    let end = Span::default();
+    c.emit(Instruction::Undefined, end)?;
+    c.emit(Instruction::Return, end)?;
+    c.finish()
+}
 
 /// The names of a record's slots, `let` or `const` ones.
 pub(crate) fn slot_names(
@@ -99,6 +136,42 @@ pub(crate) fn leave_scope(
 }
 
 impl<'a, 'm> Compiler<'a, 'm> {
+    /// The tasks of the module item `item` (the module documentation, "Module items").
+    pub(crate) fn module_item(&mut self, item: &ModuleItem) -> Result<Tasks<'a, 'm>, CompileError> {
+        let mut t = Tasks::new(self.m);
+        match item {
+            ModuleItem::Import(_)
+            | ModuleItem::Export(
+                ExportDeclaration::Star { .. }
+                | ExportDeclaration::StarAs { .. }
+                | ExportDeclaration::NamedFrom { .. }
+                | ExportDeclaration::Named { .. },
+            ) => {}
+            ModuleItem::Stmt(s)
+            | ModuleItem::Export(
+                ExportDeclaration::Declaration(s)
+                | ExportDeclaration::DefaultDeclaration { statement: s, .. },
+            ) => t.push(Task::Stmt(*s))?,
+            // `#sec-exports-runtime-semantics-evaluation`: the value, NamedEvaluation with
+            // "default" for an anonymous function definition (the resolver gave the name), then
+            // InitializeBoundName of `*default*`.
+            ModuleItem::Export(ExportDeclaration::DefaultExpression { statement, .. }) => {
+                let node = self
+                    .ast
+                    .stmt(*statement)
+                    .ok_or_else(|| malformed("a statement index"))?;
+                let Stmt::Expression(e) = &node.stmt else {
+                    return Err(malformed("an export default without its expression"));
+                };
+                let store = self.plain_store(Site::VarDecl(*statement, 0))?;
+                t.push(Task::Expr(*e))?;
+                t.push(Task::Emit(store, node.span))?;
+                t.push(Task::Emit(Instruction::Pop, node.span))?;
+            }
+        }
+        Ok(t)
+    }
+
     /// The tasks of the statement `id`; a loop gets the label set `labels`.
     pub(crate) fn statement(
         &mut self,

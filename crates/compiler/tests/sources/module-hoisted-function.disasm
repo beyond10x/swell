@@ -1,0 +1,22 @@
+module locals 0 strict tla -
+  slot 0 function "f" plain
+  slot 1 function "g" plain
+  export "f" slot 0
+  declare 0 slot 0
+  declare 1 slot 1
+  0000 2:1 Undefined
+  0001 2:1 GetEnv 0 0
+  0002 2:1 Call 0
+  0003 2:1 Pop
+  0004 0:0 Undefined
+  0005 0:0 Return
+
+function 0 declaration "f" length 0 locals 0 strict
+  0000 3:30 GetEnv 0 1
+  0001 3:23 Return
+  0002 3:8 Undefined
+  0003 3:8 Return
+
+function 1 declaration "g" length 0 locals 0 strict
+  0000 4:1 Undefined
+  0001 4:1 Return

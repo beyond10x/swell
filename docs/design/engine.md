@@ -2537,7 +2537,11 @@ charged to the memory budget when they are made.
    is empty, with an empty trace, until the story of its part fills it. That keeps the record's
    own struct one story's and gives each later part a file no other part writes.
 3. The module environment. The top level of a module is a named declarative environment with its
-   slots in a fixed order: the imports first, then the other names in source order. An import
+   slots in a fixed order: the imports first, then the `var` names in the order of their first
+   declaration, then the lexically declared names in source order, which is the order in
+   which the steps of InitializeEnvironment make the bindings (corrected on 2026-11-28 from
+   "then the other names in source order": scope analysis gives the `var` names without their
+   positions, and nothing reads the order between a `var` name and a lexical one). An import
    slot has the kind `SlotKind::Import`. InitializeEnvironment fills it with the binding that
    ResolveExport answered: the target module's environment and the slot in it. A read follows
    the slot to that binding at the time of the read, on both paths a name is read by: the

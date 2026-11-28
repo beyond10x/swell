@@ -85,6 +85,12 @@
 //! live in its function environment, whose slots the object reads and writes
 //! (`#sec-createmappedargumentsobject`).
 //!
+//! The top level of a module ([`resolve_module`]) is the module environment, a scope whose
+//! every binding is a slot with a name: the import bindings, the `var` names, and the function,
+//! `let`, `const`, class and `*default*` bindings of the top level. A reference to one of them
+//! resolves to its slot from any depth, never to the global environment; an import binding is
+//! immutable and every access to it checked.
+//!
 //! The walk over the tree keeps its work on a stack of its own, so it uses no Rust stack in
 //! proportion to the depth of the tree.
 
@@ -102,8 +108,13 @@ use swell_syntax::ast::{
     SuperKey,
 };
 use swell_syntax::ledger::{HeapBytes, Meter, Stop, map_entry_bytes};
+use swell_syntax::{
+    Module,
+    ast::{ExportDeclaration, ImportName, ModuleItem},
+};
 
 use crate::CompileError;
+use crate::bytecode::ModuleSlot;
 use crate::bytecode::{ArgumentsObject, Slot};
 
 /// A scope of `let` and `const` bindings, by the node that makes it.
@@ -605,7 +616,7 @@ pub(crate) fn resolve(
         eval_top: None,
         strict: script.strict,
     };
-    let resolution = resolve_with(&mut r, script, eval_code);
+    let resolution = resolve_with(&mut r, &script.body, &script.scope.lexical, eval_code);
     // The resolver's own structures are dropped with it; on a stop the compile step credits
     // everything at once.
     if resolution.is_ok() {
@@ -615,23 +626,25 @@ pub(crate) fn resolve(
     resolution
 }
 
-/// The steps of [`resolve`] with the resolver made.
+/// The steps of [`resolve`] with the resolver made, over the statements `body` of the tree, and
+/// of eval code its top-level lexical names `lexical`.
 fn resolve_with(
     r: &mut Resolver<'_, '_>,
-    script: &Script,
+    body: &[StmtId],
+    lexical: &[LexicalName],
     eval_code: bool,
 ) -> Result<Resolution, CompileError> {
     // The lexical names of eval code are a scope of its own (`#sec-evaldeclarationinstantiation`,
     // step 16); a script's are names of the global environment.
-    let eval_top = if eval_code && !script.scope.lexical.is_empty() {
+    let eval_top = if eval_code && !lexical.is_empty() {
         let scope = r.new_scope(Kind::Lexical { straight: true }, None);
-        r.declare_lexical(scope, &script.scope.lexical);
+        r.declare_lexical(scope, lexical);
         Some(scope)
     } else {
         None
     };
     r.eval_top = eval_top;
-    r.push_list(&script.body);
+    r.push_list(body);
     while let Some(task) = r.work.pop() {
         r.m.visit()?;
         r.reserve_work(task)?;
@@ -650,22 +663,22 @@ fn resolve_with(
         None => (Vec::new(), Vec::new()),
     };
     let script_locals = frames.remove(&None).unwrap_or(0);
-    let mut functions = r.m.with_capacity(script.ast.functions().len())?;
-    for (i, _) in script.ast.functions().iter().enumerate() {
+    let ast = r.ast;
+    let mut functions = r.m.with_capacity(ast.functions().len())?;
+    for (i, _) in ast.functions().iter().enumerate() {
         let id = FunctionId(u32::try_from(i).map_err(|_| CompileError::TooMany("functions"))?);
         let mut info = r.function_info(id, &sites)?;
         info.locals = frames.get(&Some(id)).copied().unwrap_or(0);
-        if script.ast.function(id).is_some_and(|f| f.generator) {
+        if ast.function(id).is_some_and(|f| f.generator) {
             info.generator_slot = Some(info.locals);
             info.locals = info
                 .locals
                 .checked_add(1)
                 .ok_or(CompileError::TooMany("local slots"))?;
         }
-        if info.generator_slot.is_some() && script.ast.function(id).is_some_and(|f| f.asynchronous)
-        {
+        if info.generator_slot.is_some() && ast.function(id).is_some_and(|f| f.asynchronous) {
             info.async_slot = info.generator_slot;
-        } else if script.ast.function(id).is_some_and(|f| f.asynchronous) {
+        } else if ast.function(id).is_some_and(|f| f.asynchronous) {
             info.async_slot = Some(info.locals);
             info.locals = info
                 .locals
@@ -696,6 +709,326 @@ fn resolve_with(
         this_by_name: r.this_by_name,
         field_classes: core::mem::take(&mut r.field_classes),
     })
+}
+
+/// The layout of a module environment ([`resolve_module`]): its slots and the slot each entry
+/// names, for `crate::bytecode::ModuleCode`.
+pub(crate) struct ModuleLayout {
+    /// The slots in slot order: each its name, its kind and, for a binding that starts
+    /// uninitialized (marked lexical in the slot's name), whether it is immutable.
+    pub slots: Vec<(String, ModuleSlot, Option<bool>)>,
+    /// The slot of each ImportEntry, in the order of `Module::import_entries`.
+    pub imports: Vec<u32>,
+    /// The slot of each local ExportEntry, in the order of `Module::local_export_entries`.
+    pub local_exports: Vec<u32>,
+    /// Each function InitializeEnvironment instantiates, in source order, with its slot.
+    pub functions: Vec<(FunctionId, u32)>,
+}
+
+impl HeapBytes for ModuleSlot {
+    fn heap_bytes(&self) -> usize {
+        0
+    }
+}
+
+/// The name of the binding of an `export default` without a name of its own
+/// (`#sec-exports-static-semantics-boundnames`): no identifier, so no reference finds it.
+const DEFAULT_BINDING: &str = "*default*";
+
+/// Resolves every name of `module` (`#sec-source-text-module-record-initialize-environment`,
+/// `docs/design/engine.md`, "Module records", item 3): the top level is the module
+/// environment, a scope of the tree like a function's, which the code does not make (the
+/// module record's InitializeEnvironment does) and whose every binding is one of its named
+/// slots, never a local slot and never a name of the global environment. Its slots, in order:
+/// each import binding of `Module::import_entries` (immutable, every access checked, so the
+/// read of a binding not yet initialized in the other module throws); the `var` names of
+/// `Module::scope` without the function declarations of the top level, which scope analysis
+/// counts as `var` names of a script; then the lexically declared names of the top level in
+/// source order: each function declaration, `let`, `const` and class name, and `*default*` of
+/// an `export default` of an expression or of a nameless declaration, which scope analysis
+/// does not list (`#sec-module-semantics-static-semantics-lexicallydeclarednames`). A nameless
+/// default function, generator, async function or class, and an anonymous function definition
+/// that is exported by default, are named `"default"` (`#sec-exports-runtime-semantics-evaluation`).
+/// Code at the top level reads a `let`, `const` or class slot after its declaration unchecked,
+/// as eval code's top level does; a function reads it checked.
+pub(crate) fn resolve_module(
+    module: &Module,
+    m: &Meter<'_>,
+) -> Result<(Resolution, ModuleLayout), CompileError> {
+    let mut scopes = m.with_capacity(1)?;
+    scopes.push(ScopeData {
+        parent: None,
+        kind: Kind::Function,
+        owner: None,
+        names: BTreeMap::new(),
+        order: Vec::new(),
+        env_slots: 0,
+        named: true,
+        catch: None,
+        key: None,
+    });
+    let mut r = Resolver {
+        ast: &module.ast,
+        m,
+        scopes,
+        bindings: Vec::new(),
+        current: 0,
+        occurrences: Vec::new(),
+        given_names: BTreeMap::new(),
+        self_scopes: BTreeMap::new(),
+        function_scopes: BTreeMap::new(),
+        vars_scopes: BTreeMap::new(),
+        eval_calls: Vec::new(),
+        eval_code: false,
+        script_adds_bindings: false,
+        work: Vec::new(),
+        checked_locals: BTreeSet::new(),
+        instance_elements: BTreeSet::new(),
+        named_by_key: BTreeSet::new(),
+        initializer_methods: BTreeMap::new(),
+        private_rooms: BTreeMap::new(),
+        private_keys: BTreeMap::new(),
+        derived_constructors: BTreeSet::new(),
+        default_derived_constructors: BTreeSet::new(),
+        this_by_name: false,
+        this_arrows: BTreeSet::new(),
+        field_classes: BTreeMap::new(),
+        caller_private: BTreeMap::new(),
+        eval_top: None,
+        strict: true,
+    };
+    let answer = resolve_module_with(&mut r, module);
+    if answer.is_ok() {
+        m.credit(r.scratch_bytes());
+    }
+    drop(r);
+    answer
+}
+
+/// The steps of [`resolve_module`] with the resolver made: the module environment's slots
+/// declared in its order, then the walk of [`resolve_with`] over `Module::body`, then the slot
+/// of each entry and function.
+fn resolve_module_with(
+    r: &mut Resolver<'_, '_>,
+    module: &Module,
+) -> Result<(Resolution, ModuleLayout), CompileError> {
+    let ast = r.ast;
+    let m = r.m;
+    let mut slots = Vec::new();
+    // Step 7: the import bindings.
+    let import = LexicalData {
+        constant: true,
+        end: u32::MAX,
+    };
+    for entry in &module.import_entries {
+        m.visit()?;
+        let kind = match entry.import_name {
+            ImportName::Name(_) => ModuleSlot::Import,
+            ImportName::Namespace => ModuleSlot::NamespaceImport,
+        };
+        module_slot(r, &entry.local_name, kind, Some(import), &mut slots)?;
+    }
+    // The statements of the top level, in source order, each with whether it is the
+    // expression statement of an `export default` of an expression.
+    let statements = module.items.iter().filter_map(|item| match item {
+        ModuleItem::Stmt(s)
+        | ModuleItem::Export(
+            ExportDeclaration::Declaration(s)
+            | ExportDeclaration::DefaultDeclaration { statement: s, .. },
+        ) => Some((*s, false)),
+        ModuleItem::Export(ExportDeclaration::DefaultExpression { statement, .. }) => {
+            Some((*statement, true))
+        }
+        ModuleItem::Import(_) | ModuleItem::Export(_) => None,
+    });
+    // Step 21: the `var` names, without the function declarations of the top level, which are
+    // lexical in a module; an entry of the set of their names charged for each.
+    let entry = map_entry_bytes::<&str, ()>();
+    let mut functions: BTreeSet<&str> = BTreeSet::new();
+    for (s, _) in statements.clone() {
+        m.visit()?;
+        if let Some(Stmt::FunctionDeclaration(f)) = ast.stmt(s).map(|n| &n.stmt)
+            && let Some(name) = ast.function(*f).and_then(|f| f.name.as_ref())
+            && !functions.contains(name.name.as_str())
+        {
+            m.charge(entry)?;
+            functions.insert(name.name.as_str());
+        }
+    }
+    for name in &module.scope.var_names {
+        m.visit()?;
+        if !functions.contains(name.as_str()) {
+            module_slot(r, name, ModuleSlot::Var, None, &mut slots)?;
+        }
+    }
+    m.credit(functions.len().saturating_mul(entry));
+    drop(functions);
+    // Step 24: the lexically declared names of the top level, in source order.
+    let mut instantiate = Vec::new();
+    for (s, default_expression) in statements {
+        m.visit()?;
+        let node = ast.stmt(s).ok_or_else(|| malformed("a statement index"))?;
+        let mutable = LexicalData {
+            constant: false,
+            end: node.span.end,
+        };
+        match (&node.stmt, default_expression) {
+            // `export default AssignmentExpression ;` binds `*default*`, initialized by the store
+            // of its value (`Site::VarDecl` of the statement, `statement.rs`), with
+            // NamedEvaluation of an anonymous function definition.
+            (Stmt::Expression(e), true) => {
+                module_slot(
+                    r,
+                    DEFAULT_BINDING,
+                    ModuleSlot::Default,
+                    Some(mutable),
+                    &mut slots,
+                )?;
+                r.occur(Site::VarDecl(s, 0), DEFAULT_BINDING);
+                if let Some(f) = r.anonymous_function(*e) {
+                    let name = m.utf16("default")?;
+                    r.give_name(f, name)?;
+                }
+            }
+            (_, true) => return Err(malformed("an export default without its expression")),
+            (Stmt::FunctionDeclaration(f), false) => {
+                match ast.function(*f).and_then(|x| x.name.as_ref()) {
+                    Some(name) => {
+                        module_slot(r, &name.name, ModuleSlot::Function, None, &mut slots)?;
+                    }
+                    None => {
+                        module_slot(r, DEFAULT_BINDING, ModuleSlot::Default, None, &mut slots)?;
+                        let name = m.utf16("default")?;
+                        r.give_name(*f, name)?;
+                    }
+                }
+                m.push(&mut instantiate, *f)?;
+            }
+            (Stmt::Class(class), false) => match &class.name {
+                Some(name) => {
+                    module_slot(r, &name.name, ModuleSlot::Class, Some(mutable), &mut slots)?;
+                }
+                // A nameless default class binds `*default*` and is named `"default"`.
+                None => {
+                    module_slot(
+                        r,
+                        DEFAULT_BINDING,
+                        ModuleSlot::Default,
+                        Some(mutable),
+                        &mut slots,
+                    )?;
+                    r.occur(Site::VarDecl(s, 0), DEFAULT_BINDING);
+                    let name = m.utf16("default")?;
+                    r.give_name(class.constructor, name)?;
+                }
+            },
+            (Stmt::Var(kind, _), false) if kind.is_lexical() => {
+                let constant = *kind == DeclKind::Const;
+                let slot_kind = if constant {
+                    ModuleSlot::Const
+                } else {
+                    ModuleSlot::Let
+                };
+                let data = LexicalData {
+                    constant,
+                    end: node.span.end,
+                };
+                for name in ast.declared_names(s) {
+                    m.visit()?;
+                    module_slot(r, &name.name, slot_kind, Some(data), &mut slots)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    // Every binding of the module environment lives in it, in the order declared.
+    if let Some(top) = r.scopes.first() {
+        for &b in &top.order {
+            m.visit()?;
+            if let Some(binding) = r.bindings.get_mut(b) {
+                binding.captured = true;
+            }
+        }
+    }
+    m.check()?;
+    let resolution = resolve_with(r, &module.body, &[], false)?;
+    // The slot of a name of the module environment: its place, which `allocate` numbered in
+    // the order of the declarations.
+    let top = r.scopes.first().ok_or_else(|| malformed("a scope"))?;
+    if top.order.len() != slots.len() {
+        return Err(malformed("a module binding declared twice"));
+    }
+    let slot_of = |name: &str| -> Result<u32, CompileError> {
+        match top
+            .names
+            .get(name)
+            .and_then(|b| r.bindings.get(*b))
+            .map(|b| b.place)
+        {
+            Some(Place::Env(slot)) => Ok(slot),
+            _ => Err(malformed("a module binding outside the module environment")),
+        }
+    };
+    for (i, (name, _, _)) in slots.iter().enumerate() {
+        m.visit()?;
+        if usize::try_from(slot_of(name)?).ok() != Some(i) {
+            return Err(malformed("a module binding out of its order"));
+        }
+    }
+    let mut imports = m.with_capacity(module.import_entries.len())?;
+    for entry in &module.import_entries {
+        m.visit()?;
+        imports.push(slot_of(&entry.local_name)?);
+    }
+    let mut local_exports = m.with_capacity(module.local_export_entries.len())?;
+    for entry in &module.local_export_entries {
+        m.visit()?;
+        let name = entry
+            .local_name
+            .as_deref()
+            .ok_or_else(|| malformed("a local export without a local name"))?;
+        local_exports.push(slot_of(name)?);
+    }
+    let mut functions = m.with_capacity(instantiate.len())?;
+    for f in &instantiate {
+        m.visit()?;
+        let name = ast
+            .function(*f)
+            .and_then(|x| x.name.as_ref())
+            .map_or(DEFAULT_BINDING, |n| n.name.as_str());
+        functions.push((*f, slot_of(name)?));
+    }
+    m.release(instantiate);
+    Ok((
+        resolution,
+        ModuleLayout {
+            slots,
+            imports,
+            local_exports,
+            functions,
+        },
+    ))
+}
+
+/// Declares `name` in the module environment, the scope at the top, as a binding of `kind`, a
+/// `let`-like one when `lexical` is given, and adds its slot to `slots`; a name declared already
+/// is passed over (an early error keeps the names of a module apart). The copy of the name and
+/// the growth of the list are charged first.
+fn module_slot(
+    r: &mut Resolver<'_, '_>,
+    name: &str,
+    kind: ModuleSlot,
+    lexical: Option<LexicalData>,
+    slots: &mut Vec<(String, ModuleSlot, Option<bool>)>,
+) -> Result<(), CompileError> {
+    if r.scopes.first().is_some_and(|s| s.names.contains_key(name)) {
+        return Ok(());
+    }
+    r.declare_as(0, name, lexical);
+    r.m.check()?;
+    let copy = r.m.string(name)?;
+    r.m.push(slots, (copy, kind, lexical.map(|l| l.constant)))?;
+    Ok(())
 }
 
 impl<'a, 'm> Resolver<'a, 'm> {

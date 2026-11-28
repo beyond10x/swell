@@ -1,0 +1,21 @@
+module locals 0 strict tla -
+  slot 0 import "a" const
+  slot 1 import "b" const
+  slot 2 import "d" const
+  slot 3 import "e" const
+  slot 4 var "v" plain
+  request 0 "m"
+  request 1 "n" with "type" "json"
+  import request 0 "default" slot 0
+  import request 0 "b" slot 1
+  import request 0 "c" slot 2
+  import request 0 "b" slot 3
+  0000 2:9 GetEnvChecked 0 0
+  0001 2:13 GetEnvChecked 0 1
+  0002 2:9 Add
+  0003 2:17 GetEnvChecked 0 2
+  0004 2:9 Add
+  0005 2:5 SetEnv 0 4
+  0006 2:5 Pop
+  0007 0:0 Undefined
+  0008 0:0 Return

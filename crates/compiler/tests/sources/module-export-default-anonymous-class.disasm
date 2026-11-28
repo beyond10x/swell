@@ -1,0 +1,25 @@
+module locals 0 strict tla -
+  slot 0 default "*default*" lexical
+  export "default" slot 0
+  0000 2:16 ClassPrototype
+  0001 2:16 MakeClassConstructor 0 base
+  0002 2:24 Dup2
+  0003 2:24 Pop
+  0004 2:24 Closure 1
+  0005 2:24 DefineClassMethod "m"
+  0006 2:24 Pop
+  0007 2:16 Nip 1
+  0008 2:16 SetEnv 0 0
+  0009 2:16 Pop
+  0010 0:0 Undefined
+  0011 0:0 Return
+
+function 0 class constructor "default" length 0 locals 0 strict
+  0000 2:16 Undefined
+  0001 2:16 Return
+
+function 1 method "m" length 0 locals 0 strict
+  0000 2:37 Number 1
+  0001 2:30 Return
+  0002 2:24 Undefined
+  0003 2:24 Return
