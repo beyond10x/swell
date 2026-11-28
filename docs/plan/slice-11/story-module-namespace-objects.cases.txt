@@ -17,6 +17,7 @@ test/language/module-code/export-expname-from-string.js
 test/language/module-code/export-star-as-dflt.js
 test/language/module-code/import-attributes/allow-nlt-before-with.js
 test/language/module-code/instn-iee-star-cycle.js
+test/language/module-code/instn-named-bndng-dflt-star.js
 test/language/module-code/instn-once.js
 test/language/module-code/instn-star-as-props-dflt-skip.js
 test/language/module-code/instn-star-binding.js
