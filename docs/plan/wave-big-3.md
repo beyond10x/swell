@@ -39,7 +39,7 @@ stage is kept current by the coordinator.
 | order | unit | story | stage |
 |---|---|---|---|
 | 0 | (the design author) | `story:modules-design-text` | the text is commit `6e58fba1`, merged with the fourth pull request of wave big-2; its acceptance's 18 counts hold on `16e5e396`; implemented |
-| 1 | modsyntax | `story:module-syntax-and-early-errors` | `impl/modsyntax`, cut at `191775ed`; dispatched on 2026-11-28, 09:38 CET |
+| 1 | modsyntax | `story:module-syntax-and-early-errors` | `impl/modsyntax`, cut at `191775ed`; head `e70216ea` after two adversary passes (both green; 26 cases and 7 mutants taken into the tests) and three corrections, one of which brought `crates/compiler/tests/compile.rs` into the unit's writes; part run `passed 988 bound 988 B 986 F 2 R 0`; merged into `wave/big-3` as `bc40b7ac` on 2026-11-28, 11:01 CET |
 | 1 | bigcore | `story:swell-num-bigint-core` | `impl/bigcore`, cut at `191775ed`; dispatched on 2026-11-28, 09:38 CET; the unit hands the design's lines of decision 6 to the coordinator, who writes them on the unit's branch |
 
 ## The stories

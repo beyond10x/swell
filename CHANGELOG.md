@@ -412,6 +412,18 @@ Every number below comes from the gate, `task check`, on the released commit.
   slot and per text compared past the first 8; `eval("'#'")` in a non-strict function of
   1,000 `var`s spends 995 steps more than `eval("1")` there
   (`story:private-names-in-eval-code`).
+- The Module goal in `swell-syntax`, the first story of the eleventh slice
+  (`story:module-syntax-and-early-errors`). `parse_module` and `parse_module_with` parse a
+  `Module`: strict code with import and export declarations of every form (default,
+  namespace, named and side-effect imports, `with` attributes, string export names, `export
+  default`, `export { a as b }`, `export * from`, `export * as ns from`), the lists of
+  ParseModule (module requests, each once and with its attributes sorted by key; import
+  entries; local, indirect and star export entries), the flag for a top-level `await`, and
+  the module early errors. In a module `<!--` and `-->` are no comment. An import or export
+  declaration in a Script is a `SyntaxError` of the grammar, where it was a refusal (two
+  cases of `test/language/global-code/` pass by it). A namespace import,
+  `export * as` and a top-level `await` are held until their stories (`HOLDS`); `import()`
+  and `import.meta` stay refused. Nothing compiles or runs a module yet.
 
 ### Changed
 
