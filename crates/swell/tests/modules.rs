@@ -2375,3 +2375,624 @@ fn finishes_inside_another_hook_and_inside_a_job_load_their_graphs() {
     assert_eq!(status(&agent, &in_job), ModuleStatus::Unlinked);
     assert_eq!(agent.state(), AgentState::Alive);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Linking and evaluation (`story:module-linking-and-evaluation`): `link` and `evaluate_module`,
+// HOST-38, HOST-40, HOST-42 to HOST-44, HOST-74, HOST-75, HOST-97 and HOST-98, the walks of a
+// long chain and of cycles, and the import slot read by slot and by name.
+// ---------------------------------------------------------------------------------------------
+
+/// The first module `source` of a graph whose other modules are the table `sources`, every load
+/// finished inside the hook, with the first module under the specifier `./root.js`: loaded,
+/// its promise fulfilled.
+fn loaded(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    sources: &[(&str, &str)],
+    source: &str,
+) -> Module {
+    let state = loader(agent);
+    state.inside = true;
+    state.parsed.clear();
+    state.sources = sources
+        .iter()
+        .map(|(name, source)| (name.to_string(), source.to_string()))
+        .collect();
+    let root = module(agent, realm, source);
+    let root_ref = agent
+        .with_cx(realm, |cx| cx.module_ref(&root))
+        .unwrap()
+        .unwrap();
+    loader(agent).root = Some(("./root.js".to_string(), root_ref));
+    let graph = load(agent, &root, None);
+    assert_eq!(promise(agent, realm, &graph), "Fulfilled(Undefined)");
+    root
+}
+
+/// `link` of `module`, which must answer `Normal(())`.
+fn link(agent: &mut Agent<Scripted>, module: &Module) {
+    let linked = agent.link(module).unwrap();
+    assert!(matches!(linked, Outcome::Normal(())), "{linked:?}");
+}
+
+/// `evaluate_module` of `module`, which must answer `Normal` with the promise.
+fn evaluate(agent: &mut Agent<Scripted>, module: &Module) -> Root {
+    match agent.evaluate_module(module).unwrap() {
+        Outcome::Normal(promise) => promise,
+        other => panic!("evaluate_module answered {other:?}"),
+    }
+}
+
+/// The status of every module the hook parsed, by specifier.
+fn parsed_statuses(agent: &mut Agent<Scripted>, realm: &Realm) -> Vec<(String, ModuleStatus)> {
+    let parsed = loader(agent).parsed.clone();
+    agent
+        .with_cx(realm, |cx| {
+            parsed
+                .iter()
+                .map(|(name, module)| (name.clone(), cx.module_status(*module).unwrap()))
+                .collect()
+        })
+        .unwrap()
+}
+
+/// Make the host function `steps` the global `name` of `realm`.
+fn define(agent: &mut Agent<Scripted>, realm: &Realm, name: &str, steps: swell::HostFn<Scripted>) {
+    let function = agent
+        .with_cx(realm, |cx| {
+            let home = cx.realm_ref(realm).unwrap();
+            let function = cx
+                .new_host_function(home, name, 0, steps, false, None)
+                .unwrap()
+                .unwrap();
+            cx.root(Value::Object(function)).unwrap()
+        })
+        .unwrap();
+    set_global(agent, realm, name, &function);
+}
+
+/// The host function `inside`: it notes what `module_status` and then `evaluate_module` of the
+/// first module of the graph answer through its `Cx`, while that module's body runs.
+fn inside(cx: &mut Cx<'_, Scripted>, _call: HostCall<'_>) -> Completion<Value> {
+    let (_, module) = cx.host_mut().state_mut::<Loader>().root.clone().unwrap();
+    let status = cx.module_status(module);
+    let evaluated = cx.evaluate_module(module);
+    cx.host_mut()
+        .state_mut::<Loader>()
+        .notes
+        .push(format!("{status:?} {evaluated:?}"));
+    Ok(Value::Undefined)
+}
+
+/// HOST-38: `evaluate_module` of a linked module whose body is `throw 1` answers `Normal` with
+/// a promise that reads `Rejected(1)`, never `Throw`; the module is `Evaluated`, and a second
+/// evaluation answers the same rejection without running the body again.
+#[test]
+fn host_38_a_throwing_body_rejects_the_promise() {
+    let (mut agent, realm) = agent();
+    define_note(&mut agent, &realm);
+    let root = loaded(&mut agent, &realm, &[], "note('ran'); throw 1;");
+    link(&mut agent, &root);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Rejected(Number(1.0))"
+    );
+    assert_eq!(status(&agent, &root), ModuleStatus::Evaluated);
+    let again = evaluate(&mut agent, &root);
+    assert_eq!(promise(&mut agent, &realm, &again), "Rejected(Number(1.0))");
+    assert_eq!(loader(&mut agent).notes, ["ran"]);
+}
+
+/// HOST-40: `link` of a module that imports a name its dependency does not export answers
+/// `Throw` of a `SyntaxError`, and the module then reads `Unlinked`; a later `link` answers the
+/// same.
+#[test]
+fn host_40_an_import_of_a_missing_export_throws_a_syntax_error_and_stays_unlinked() {
+    let (mut agent, realm) = agent();
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[("./a.js", "export let x = 1;")],
+        "import { nope } from './a.js';",
+    );
+    for _ in 0..2 {
+        match agent.link(&root).unwrap() {
+            Outcome::Throw(error) => assert_eq!(shown(&mut agent, &realm, &error), "SyntaxError"),
+            other => panic!("link answered {other:?}"),
+        }
+        assert_eq!(status(&agent, &root), ModuleStatus::Unlinked);
+    }
+}
+
+/// HOST-42: `link` of a module whose status is `New` (never loaded, or with a load the host
+/// keeps) answers `Err(ModuleStatus { found: New })` and leaves it `New`.
+#[test]
+fn host_42_link_of_a_new_module_answers_module_status() {
+    let (mut agent, realm) = agent();
+    let lone = module(&mut agent, &realm, "export let x = 1;");
+    let waiting = module(&mut agent, &realm, "import './a.js';");
+    let _graph = load(&mut agent, &waiting, None);
+    for module in [&lone, &waiting] {
+        assert_eq!(
+            agent.link(module).map(|_| ()),
+            Err(HostError::ModuleStatus {
+                found: ModuleStatus::New
+            })
+        );
+        assert_eq!(status(&agent, module), ModuleStatus::New);
+    }
+}
+
+/// HOST-43: `evaluate_module` of a `New` and of an `Unlinked` module answers
+/// `Err(ModuleStatus { found })` with that status, and no module code runs.
+#[test]
+fn host_43_evaluate_of_a_new_or_unlinked_module_answers_module_status() {
+    let (mut agent, realm) = agent();
+    define_note(&mut agent, &realm);
+    let fresh = module(&mut agent, &realm, "note('new');");
+    assert_eq!(
+        agent.evaluate_module(&fresh).map(|_| ()),
+        Err(HostError::ModuleStatus {
+            found: ModuleStatus::New
+        })
+    );
+    let unlinked = loaded(&mut agent, &realm, &[], "note('unlinked');");
+    assert_eq!(
+        agent.evaluate_module(&unlinked).map(|_| ()),
+        Err(HostError::ModuleStatus {
+            found: ModuleStatus::Unlinked
+        })
+    );
+    assert!(loader(&mut agent).notes.is_empty());
+}
+
+/// HOST-44: a host function the body calls during `evaluate_module`, which calls
+/// `cx.evaluate_module`, is answered `Err(EvaluationInProgress)`, and the outer evaluation goes
+/// on: the body's next statement runs and the promise is fulfilled.
+#[test]
+fn host_44_evaluate_inside_an_evaluation_answers_evaluation_in_progress() {
+    let (mut agent, realm) = agent();
+    define_note(&mut agent, &realm);
+    define(&mut agent, &realm, "inside", inside);
+    let root = loaded(&mut agent, &realm, &[], "inside(); note('after');");
+    link(&mut agent, &root);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(
+        loader(&mut agent).notes,
+        ["Ok(Evaluating) Err(EvaluationInProgress)", "after"]
+    );
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Fulfilled(Undefined)"
+    );
+    assert_eq!(status(&agent, &root), ModuleStatus::Evaluated);
+}
+
+/// HOST-74: an evaluation the step budget ends leaves each module that was evaluating at
+/// `Evaluating`; `evaluate_module` of it, or of a module that imports it, then answers
+/// `Err(ModuleTerminated)` and runs no code.
+#[test]
+fn host_74_a_terminated_evaluation_leaves_evaluating_and_module_terminated() {
+    let (mut agent, realm) = agent_with(Limits {
+        steps_per_entry: 2_000,
+        ..limits()
+    });
+    define_note(&mut agent, &realm);
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[("./a.js", "note('a'); for (;;) {}")],
+        "import './a.js'; note('root');",
+    );
+    link(&mut agent, &root);
+    let ended = agent.evaluate_module(&root).unwrap();
+    assert!(
+        matches!(ended, Outcome::Terminated(Termination::StepBudget)),
+        "{ended:?}"
+    );
+    assert_eq!(status(&agent, &root), ModuleStatus::Evaluating);
+    assert_eq!(
+        parsed_statuses(&mut agent, &realm),
+        [("./a.js".to_string(), ModuleStatus::Evaluating)]
+    );
+    assert_eq!(
+        agent.evaluate_module(&root).map(|_| ()),
+        Err(HostError::ModuleTerminated)
+    );
+    // A module that imports the first one, under `./root.js`.
+    let root_ref = agent
+        .with_cx(&realm, |cx| cx.module_ref(&root))
+        .unwrap()
+        .unwrap();
+    let state = loader(&mut agent);
+    state.parsed.clear();
+    state.root = Some(("./root.js".to_string(), root_ref));
+    let importer = module(&mut agent, &realm, "import './root.js'; note('importer');");
+    let graph = load(&mut agent, &importer, None);
+    assert_eq!(promise(&mut agent, &realm, &graph), "Fulfilled(Undefined)");
+    link(&mut agent, &importer);
+    assert_eq!(
+        agent.evaluate_module(&importer).map(|_| ()),
+        Err(HostError::ModuleTerminated)
+    );
+    assert_eq!(loader(&mut agent).notes, ["a"]);
+}
+
+/// HOST-75: a `link` that a budget ends leaves every module of the graph `Unlinked`, at every
+/// step budget that loads the graph and does not link it, and at a memory budget too small for
+/// it; with a budget large enough the same module links and every module is `Linked`.
+#[test]
+fn host_75_a_terminated_link_leaves_unlinked_and_a_larger_budget_links() {
+    let sources = [
+        (
+            "./a.js",
+            "import { r } from './root.js'; import { b, c } from './b.js'; export let a = 2;",
+        ),
+        ("./b.js", "export let b = 3, c = 4;"),
+    ];
+    let root_source = "import { a, a as a2, a as a3 } from './a.js'; export let r = 1;";
+    let (mut ended, mut linked) = (0, 0);
+    for steps in 1..=400 {
+        let (mut agent, realm) = agent_with(Limits {
+            steps_per_entry: steps,
+            ..limits()
+        });
+        let state = loader(&mut agent);
+        state.inside = true;
+        state.sources = sources
+            .iter()
+            .map(|(name, source)| (name.to_string(), source.to_string()))
+            .collect();
+        let root = module(&mut agent, &realm, root_source);
+        let root_ref = agent
+            .with_cx(&realm, |cx| cx.module_ref(&root))
+            .unwrap()
+            .unwrap();
+        loader(&mut agent).root = Some(("./root.js".to_string(), root_ref));
+        let Outcome::Normal(graph) = agent.load_requested_modules(&root, None).unwrap() else {
+            continue;
+        };
+        if promise(&mut agent, &realm, &graph) != "Fulfilled(Undefined)" {
+            continue;
+        }
+        let answer = agent.link(&root).unwrap();
+        let mut statuses = parsed_statuses(&mut agent, &realm);
+        statuses.push(("./root.js".to_string(), status(&agent, &root)));
+        match answer {
+            Outcome::Terminated(Termination::StepBudget) => {
+                ended += 1;
+                assert!(
+                    statuses.iter().all(|(_, s)| *s == ModuleStatus::Unlinked),
+                    "{steps} steps: {statuses:?}"
+                );
+            }
+            Outcome::Normal(()) => {
+                linked += 1;
+                assert!(
+                    statuses.iter().all(|(_, s)| *s == ModuleStatus::Linked),
+                    "{steps} steps: {statuses:?}"
+                );
+                break;
+            }
+            other => panic!("{steps} steps: link answered {other:?}"),
+        }
+    }
+    assert!(ended > 0 && linked == 1, "ended {ended}, linked {linked}");
+
+    let (mut agent, realm) = agent();
+    let root = loaded(&mut agent, &realm, &sources, root_source);
+    let eaten = leave_room(&mut agent, &realm, 0);
+    let answer = agent.link(&root).unwrap();
+    assert!(
+        matches!(answer, Outcome::Terminated(Termination::MemoryBudget)),
+        "{answer:?}"
+    );
+    drop(eaten);
+    let mut statuses = parsed_statuses(&mut agent, &realm);
+    statuses.push(("./root.js".to_string(), status(&agent, &root)));
+    assert!(
+        statuses.iter().all(|(_, s)| *s == ModuleStatus::Unlinked),
+        "{statuses:?}"
+    );
+    link(&mut agent, &root);
+    let mut statuses = parsed_statuses(&mut agent, &realm);
+    statuses.push(("./root.js".to_string(), status(&agent, &root)));
+    assert!(
+        statuses.iter().all(|(_, s)| *s == ModuleStatus::Linked),
+        "{statuses:?}"
+    );
+}
+
+/// HOST-97: `module_status` of each module of a graph of three reads `New` after
+/// `parse_module`, `Unlinked` after the last load, `Linked` after `link` and `Evaluated` after
+/// `evaluate_module`.
+#[test]
+fn host_97_status_through_parse_load_link_and_evaluate() {
+    let (mut agent, realm) = agent();
+    let fresh = module(&mut agent, &realm, "import './a.js';");
+    assert_eq!(status(&agent, &fresh), ModuleStatus::New);
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[
+            ("./a.js", "import { b } from './b.js'; export let a = b;"),
+            ("./b.js", "export let b = 1;"),
+        ],
+        "import { a } from './a.js';",
+    );
+    let all = |agent: &mut Agent<Scripted>, root: &Module, expected: ModuleStatus| {
+        let statuses = parsed_statuses(agent, &realm);
+        assert_eq!(statuses.len(), 2);
+        assert!(
+            statuses.iter().all(|(_, s)| *s == expected),
+            "{statuses:?}"
+        );
+        assert_eq!(status(agent, root), expected);
+    };
+    all(&mut agent, &root, ModuleStatus::Unlinked);
+    link(&mut agent, &root);
+    all(&mut agent, &root, ModuleStatus::Linked);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Fulfilled(Undefined)"
+    );
+    all(&mut agent, &root, ModuleStatus::Evaluated);
+}
+
+/// HOST-98: `cx.module_status` of a module, read by a host function its own body calls during
+/// `evaluate_module`, answers `Evaluating`.
+#[test]
+fn host_98_a_host_function_in_the_body_reads_evaluating() {
+    let (mut agent, realm) = agent();
+    define(&mut agent, &realm, "inside", inside);
+    let root = loaded(&mut agent, &realm, &[], "inside();");
+    link(&mut agent, &root);
+    let _evaluated = evaluate(&mut agent, &root);
+    let notes = &loader(&mut agent).notes;
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].starts_with("Ok(Evaluating)"), "{notes:?}");
+}
+
+/// `#sec-InnerModuleLinking` and `#sec-innermoduleevaluation`: a cycle of three modules
+/// (`./root.js` imports `./a.js`, which imports `./b.js`, which imports `./root.js`) links in
+/// one strongly connected component and runs each body once, the deepest first; `./b.js` calls
+/// a function `./root.js` declares, which InitializeEnvironment made before any body ran. A
+/// second evaluation runs nothing.
+#[test]
+fn a_cycle_of_three_modules_links_and_evaluates_once() {
+    let (mut agent, realm) = agent();
+    define_note(&mut agent, &realm);
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[
+            (
+                "./a.js",
+                "import { b } from './b.js'; export let a = 'A'; note('a ' + b);",
+            ),
+            (
+                "./b.js",
+                "import { r } from './root.js'; export let b = 'B'; note('b ' + r());",
+            ),
+        ],
+        "import { a } from './a.js'; export function r() { return 'r'; } note('root ' + a);",
+    );
+    link(&mut agent, &root);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Fulfilled(Undefined)"
+    );
+    assert_eq!(loader(&mut agent).notes, ["b r", "a B", "root A"]);
+    let again = evaluate(&mut agent, &root);
+    assert_eq!(promise(&mut agent, &realm, &again), "Fulfilled(Undefined)");
+    assert_eq!(loader(&mut agent).notes.len(), 3);
+    let statuses = parsed_statuses(&mut agent, &realm);
+    assert!(
+        statuses.iter().all(|(_, s)| *s == ModuleStatus::Evaluated),
+        "{statuses:?}"
+    );
+}
+
+/// `#sec-module-environment-records-getbindingvalue-n-s`: in a cycle, `./a.js` runs first and
+/// reads the `let` binding `x` of `./root.js` before its declaration ran: a `ReferenceError`
+/// that rejects the promise, and both modules are `Evaluated`.
+#[test]
+fn an_import_read_before_its_initialization_throws_a_reference_error() {
+    let (mut agent, realm) = agent();
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[("./a.js", "import { x } from './root.js'; x;")],
+        "import './a.js'; export let x = 1;",
+    );
+    link(&mut agent, &root);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Rejected(ReferenceError)"
+    );
+    assert_eq!(status(&agent, &root), ModuleStatus::Evaluated);
+    assert_eq!(
+        parsed_statuses(&mut agent, &realm),
+        [("./a.js".to_string(), ModuleStatus::Evaluated)]
+    );
+}
+
+/// The table of sources of a chain of `count` modules after the first, each importing eight
+/// names of the next, the last exporting the one name.
+fn import_chain(count: usize) -> Vec<(String, String)> {
+    (1..=count)
+        .map(|i| {
+            let source = if i == count {
+                "export let v = 1;".to_string()
+            } else {
+                format!(
+                    "import {{ v as a, v as b, v as c, v as d, v as e, v as f, v as g, v as h }} \
+                     from './m{}.js'; export let v = 1;",
+                    i + 1
+                )
+            };
+            (format!("./m{i}.js"), source)
+        })
+        .collect()
+}
+
+/// Link a chain of 500 modules (the first and the 499 of [`import_chain`]) with `limits`, on a
+/// thread whose stack is what the limits promise: the answer of `link`, `None` when the graph
+/// did not load.
+fn link_chain(limits: Limits) -> Option<String> {
+    stack_thread(limits.min_stack_bytes())
+        .spawn(move || {
+            let (mut agent, realm) = agent_with(limits);
+            loader(&mut agent).inside = true;
+            loader(&mut agent).sources = import_chain(499);
+            let root = module(&mut agent, &realm, "import { v } from './m1.js';");
+            let Outcome::Normal(graph) = agent.load_requested_modules(&root, None).unwrap() else {
+                return None;
+            };
+            if promise(&mut agent, &realm, &graph) != "Fulfilled(Undefined)" {
+                return None;
+            }
+            Some(format!("{:?}", agent.link(&root).unwrap()))
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// `engine.md`, decision 3, "Modules", items 1 and 2: the walk of `link` over a chain of 500
+/// modules runs on a work stack, not the Rust stack: it links on a thread of the stack its
+/// limits promise; with 3,000 steps per entry the chain loads (three steps a module) and its
+/// link (a visit, a request and eight resolutions a module) ends in `Terminated(StepBudget)`.
+#[test]
+fn a_long_chain_of_modules_ends_link_in_step_budget() {
+    assert_eq!(link_chain(limits()).as_deref(), Some("Normal(())"));
+    assert_eq!(
+        link_chain(Limits {
+            steps_per_entry: 3_000,
+            ..limits()
+        })
+        .as_deref(),
+        Some("Terminated(StepBudget)")
+    );
+}
+
+/// `#sec-resolveexport`: a name that a cycle of star exports (`./a.js` and `./b.js` each
+/// `export *` from the other) does not export resolves to `null`, so its import throws a
+/// `SyntaxError` at `link`; a name one of them declares resolves through the cycle.
+#[test]
+fn a_star_export_cycle_resolves_to_null() {
+    let sources = [
+        ("./a.js", "export * from './b.js';"),
+        ("./b.js", "export * from './a.js'; export let z = 3;"),
+    ];
+    let (mut first, realm) = agent();
+    let missing = loaded(
+        &mut first,
+        &realm,
+        &sources,
+        "import { missing } from './a.js';",
+    );
+    match first.link(&missing).unwrap() {
+        Outcome::Throw(error) => assert_eq!(shown(&mut first, &realm, &error), "SyntaxError"),
+        other => panic!("link answered {other:?}"),
+    }
+    assert_eq!(status(&first, &missing), ModuleStatus::Unlinked);
+
+    let (mut agent, realm) = agent();
+    define_note(&mut agent, &realm);
+    let found = loaded(
+        &mut agent,
+        &realm,
+        &sources,
+        "import { z } from './a.js'; note(String(z));",
+    );
+    link(&mut agent, &found);
+    let evaluated = evaluate(&mut agent, &found);
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Fulfilled(Undefined)"
+    );
+    assert_eq!(loader(&mut agent).notes, ["3"]);
+}
+
+/// The module documentation's reason for the import slot: `eval("x")` in the body and in a
+/// function of the module looks `x` up by name and reads the binding of `./a.js` as it is at
+/// the time of the read, after `./a.js` changed it.
+#[test]
+fn a_direct_eval_in_module_code_reads_an_import() {
+    let (mut agent, realm) = agent();
+    define_note(&mut agent, &realm);
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[(
+            "./a.js",
+            "export let x = 1; export function bump() { x = x + 1; }",
+        )],
+        "import { x, bump } from './a.js'; \
+         function read() { return eval('x'); } \
+         bump(); note(String(eval('x'))); bump(); note(String(read())); \
+         try { eval('x = 0'); } catch (e) { note(e.constructor.name); }",
+    );
+    link(&mut agent, &root);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Fulfilled(Undefined)"
+    );
+    assert_eq!(loader(&mut agent).notes, ["2", "3", "TypeError"]);
+}
+
+/// `#sec-moduleevaluation`, steps 4 to 6: two `evaluate_module` calls of one evaluated module
+/// answer roots of one promise, the [[TopLevelCapability]] of its cycle root.
+#[test]
+fn a_second_evaluate_answers_the_same_promise() {
+    let (mut agent, realm) = agent();
+    let root = loaded(&mut agent, &realm, &[], "export let x = 1;");
+    link(&mut agent, &root);
+    let first = evaluate(&mut agent, &root);
+    let second = evaluate(&mut agent, &root);
+    let same = agent
+        .with_cx(&realm, |cx| {
+            let (first, second) = (cx.get(&first).unwrap(), cx.get(&second).unwrap());
+            matches!(first, Value::Object(_)) && first == second
+        })
+        .unwrap();
+    assert!(same, "the two roots hold one promise");
+}
+
+/// The module body's frame and the functions InitializeEnvironment makes carry the module as
+/// their ScriptOrModule component: a function the module exports and puts on the global object,
+/// called by a script after `evaluate_module` returned and after a collection, runs its code
+/// and reads its import through to the value `./a.js` set since.
+#[test]
+fn a_closure_made_in_module_code_runs_after_the_evaluation_ended() {
+    let (mut agent, realm) = agent();
+    define_note(&mut agent, &realm);
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[(
+            "./a.js",
+            "export let x = 1; globalThis.bump = function () { x = 10; };",
+        )],
+        "import { x } from './a.js'; export function read() { return x; } \
+         globalThis.read = read;",
+    );
+    link(&mut agent, &root);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Fulfilled(Undefined)"
+    );
+    drop(evaluated);
+    for _ in 0..2 {
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    }
+    run(&mut agent, &realm, "note(String(read())); bump(); note(String(read()));");
+    assert_eq!(loader(&mut agent).notes, ["1", "10"]);
+}

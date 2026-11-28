@@ -1207,6 +1207,47 @@ impl<H: Host> Cx<'_, H> {
         Ok(agent.hand_out_completion(completion))
     }
 
+    /// Link() (`#sec-moduledeclarationlinking`) of `module` and its graph, as
+    /// [`Agent::link`] answers it, inside the running entry, on its steps: the `SyntaxError`
+    /// it throws is handed out. It runs no code and calls no hook. `HookCx` has no `link`.
+    pub fn link(&mut self, module: ModuleRef) -> Result<Completion<()>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        let status = agent.module_record(module.handle)?.status;
+        crate::module::link::linkable(status)?;
+        let completion = agent
+            .begin()
+            .and_then(|()| agent.link_module(module.handle));
+        Ok(hand_out_throw(agent, completion))
+    }
+
+    /// Evaluate() (`#sec-moduleevaluation`) of `module` and its graph, as
+    /// [`Agent::evaluate_module`] answers it, inside the running entry, on its steps: the
+    /// promise, handed out. Called by host code while an evaluation runs (a host function
+    /// module code called, and what it runs) it answers `Err(EvaluationInProgress)` and the
+    /// outer evaluation goes on (HOST-44). Inside a run it is a re-entry, counted against
+    /// `reentry_depth` as `evaluate_script` is. `HookCx` has no `evaluate_module` (HOST-150).
+    pub fn evaluate_module(&mut self, module: ModuleRef) -> Result<Completion<Value>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        let record = agent.module_record(module.handle)?;
+        let (status, terminated) = (record.status, record.link.module_terminated);
+        if agent.evaluating {
+            return Err(HostError::EvaluationInProgress);
+        }
+        crate::module::evaluate::evaluable(status, terminated)?;
+        match agent
+            .begin()
+            .and_then(|()| agent.reaches_terminated(module.handle))
+        {
+            Ok(true) => return Err(HostError::ModuleTerminated),
+            Ok(false) => {}
+            Err(abrupt) => return Ok(Err(abrupt)),
+        }
+        let completion = agent.evaluate_module_guarded(module.handle);
+        Ok(agent.hand_out_completion(completion))
+    }
+
     /// Queue the host microtask `task` behind every queued entry, with the current realm of this
     /// `Cx` as its realm (decision 11, "A host microtask's realm"; decision 7): inside a host
     /// function that function's [[Realm]], inside `with_cx` the realm `with_cx` took, inside a

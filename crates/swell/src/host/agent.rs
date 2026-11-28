@@ -232,6 +232,15 @@ pub struct Agent<H: Host> {
     /// How many graph loadings `load_requested_modules` started, the number of the last
     /// (`module/loading.rs`, "Visited").
     pub(crate) graph_count: u64,
+    /// An evaluation of a module graph runs: `Cx::evaluate_module` answers
+    /// `Err(EvaluationInProgress)` (HOST-44, `module/evaluate.rs`).
+    pub(crate) evaluating: bool,
+    /// An evaluation of a module graph ended in `Terminated` in this agent: an evaluation first
+    /// looks for the modules it left (HOST-74, `module/evaluate.rs`).
+    pub(crate) evaluation_terminated: bool,
+    /// How many walks over module records marked the modules they visited, the number of the
+    /// last (`LinkState::visited_by`).
+    pub(crate) module_walks: u64,
     /// A run ended in `Terminated(MemoryBudget)`: the next safe point collects, so that what
     /// that run left unreachable does not hold the budget the next entry needs (HOST-70).
     pub(crate) collect_pending: bool,
@@ -279,6 +288,7 @@ pub struct Agent<H: Host> {
 pub enum FaultPoint {
     ParseScript,
     ParseModule,
+    Link,
     CreateRealm,
     Collect,
 }
@@ -331,6 +341,9 @@ impl<H: Host> Agent<H> {
             walking: false,
             load_left: crate::heap::accounting::ChargedVec::new(),
             graph_count: 0,
+            evaluating: false,
+            evaluation_terminated: false,
+            module_walks: 0,
             collect_pending: false,
             refusals: 0,
             throw_site: None,
@@ -956,6 +969,76 @@ impl<H: Host> Agent<H> {
         self.alive()?;
         let handle = self.heap.roots.get_module(&module.0)?;
         Ok(self.module_record(handle)?.status)
+    }
+
+    /// Link() (`#sec-moduledeclarationlinking`, `docs/design/host-interface.md` section 9) of
+    /// `module` and its graph, as an outermost entry whose current realm is the module's
+    /// [[Realm]] (`module/link.rs`): `Normal(())`, every module of the graph `Linked`; `Throw` of
+    /// a `SyntaxError` for an import or an indirect export that resolves to nothing or to more
+    /// than one binding, the module then `Unlinked` (HOST-40). A module whose status is `New`
+    /// answers `Err(ModuleStatus { found: New })` and is left as it is (HOST-42), as do
+    /// `Linking` and `Evaluating`, which the draft's Link excludes. It runs no code and calls
+    /// no hook; the walk spends a step per module visited and per request read, and one that
+    /// ends in `Terminated` leaves every module it changed `Unlinked` (HOST-75). A safe point.
+    pub fn link(&mut self, module: &Module) -> Result<Outcome<()>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        let record = self.module_record(handle)?;
+        let realm = record.realm.ok_or(HostError::StaleHandle)?;
+        crate::module::link::linkable(record.status)?;
+        let outcome = self.outermost_entry(realm, |agent| {
+            let linked = agent.link_module(handle);
+            #[cfg(feature = "fault-injection")]
+            let linked = if agent.injected(FaultPoint::Link) {
+                Err(agent.fault())
+            } else {
+                linked
+            };
+            linked.map(|()| Value::Undefined)
+        });
+        Ok(match outcome {
+            Outcome::Normal(_) => Outcome::Normal(()),
+            Outcome::Throw(thrown) => Outcome::Throw(thrown),
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
+    }
+
+    /// Evaluate() (`#sec-moduleevaluation`, `docs/design/host-interface.md` section 9) of
+    /// `module` and its graph, as an outermost entry whose current realm is the module's
+    /// [[Realm]] (`module/evaluate.rs`): the promise of the evaluation, as a root, settled
+    /// before the call returns for a graph without top-level `await`: fulfilled, or rejected
+    /// with what a body threw, never `Throw` (HOST-38); a later call for a module of an
+    /// evaluated graph answers the same promise. A module whose status is `New` or `Unlinked`
+    /// answers `Err(ModuleStatus { found })` and runs no code (HOST-43); a graph a terminated
+    /// evaluation left answers `Err(ModuleTerminated)` and runs no code (HOST-74). An evaluation
+    /// that ends in `Terminated` leaves each module that was evaluating `Evaluating`. A safe
+    /// point.
+    pub fn evaluate_module(&mut self, module: &Module) -> Result<Outcome<Root>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        let record = self.module_record(handle)?;
+        let realm = record.realm.ok_or(HostError::StaleHandle)?;
+        crate::module::evaluate::evaluable(record.status, record.link.module_terminated)?;
+        let mut terminated = false;
+        let outcome = self.outermost_entry(realm, |agent| {
+            if agent.reaches_terminated(handle)? {
+                terminated = true;
+                return Ok(Value::Undefined);
+            }
+            agent.evaluate_module_guarded(handle)
+        });
+        if terminated {
+            return Err(HostError::ModuleTerminated);
+        }
+        Ok(match outcome {
+            Outcome::Normal(promise) => Outcome::Normal(promise),
+            // Evaluate throws nothing (HOST-38): a thrown value here is a broken invariant.
+            Outcome::Throw(_) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
     }
 
     /// The record of the module `handle`, which a root or a scoped handle names.

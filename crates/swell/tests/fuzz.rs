@@ -1643,8 +1643,37 @@ fn cx_op(cx: &mut Cx<'_, Scripted>) -> String {
         }
         // The module operations `Cx` and `HookCx` share (12 to 14), one share together.
         36 => {
-            let module_op = 12 + pool!(cx).rng.below(3);
-            scoped_op!(cx, module_op)
+            // The module operations: the three of `HookCx` and `Cx`, and `link` and
+            // `evaluate_module`, which are `Cx`'s alone, in one share.
+            let module_op = pool!(cx).rng.below(5);
+            if module_op < 3 {
+                return scoped_op!(cx, 12 + module_op);
+            }
+            let count = pool!(cx).module_refs.len();
+            if count == 0 {
+                return "cx.link or cx.evaluate_module(no module)".to_string();
+            }
+            let i = pool!(cx).rng.index(count);
+            let (origin, module) = pool!(cx).module_refs[i];
+            if module_op == 3 {
+                let answer = cx.link(module);
+                if is_foreign(origin, me) {
+                    foreign_answer("cx.link", &answer);
+                }
+                if let Ok(Err(swell::Abrupt::Throw(thrown))) = &answer {
+                    keep_value(&mut pool!(cx), me, *thrown);
+                }
+                format!("cx.link({module:?}) -> {}", shape(&answer))
+            } else {
+                let answer = cx.evaluate_module(module);
+                if is_foreign(origin, me) {
+                    foreign_answer("cx.evaluate_module", &answer);
+                }
+                if let Ok(completion) = &answer {
+                    keep_completion(&mut pool!(cx), me, completion);
+                }
+                format!("cx.evaluate_module({module:?}) -> {}", shape(&answer))
+            }
         }
         _ => {
             let count = pool!(cx).script_refs.len();
@@ -2304,9 +2333,40 @@ fn op_read(world: &mut World, a: usize) -> String {
 
 /// The entry points and reads of modules (`story:module-records-loading-and-module-runs`):
 /// `parse_module`, `load_requested_modules`, `finish_loading_imported_module` of a request the
-/// hook kept, and the reads of a `Module`.
+/// hook kept, and the reads of a `Module`; and `link` and `evaluate_module`
+/// (`story:module-linking-and-evaluation`), in the same share.
 fn op_module(world: &mut World, a: usize) -> String {
-    match world.pool.rng.below(4) {
+    match world.pool.rng.below(6) {
+        4 => {
+            let Some((origin, module)) = world.take_module() else {
+                return "link(no module)".to_string();
+            };
+            let answer = world.on(a, |agent| agent.link(&module));
+            if is_foreign(origin, a) {
+                foreign_answer("link", &answer);
+            }
+            let line = format!("link -> {}", shape(&answer));
+            if let Ok(Outcome::Throw(root)) = answer {
+                keep(&mut world.pool.rng, &mut world.pool.roots, (a, root));
+            }
+            world.pool.modules.push((origin, module));
+            line
+        }
+        5 => {
+            let Some((origin, module)) = world.take_module() else {
+                return "evaluate_module(no module)".to_string();
+            };
+            let answer = world.on(a, |agent| agent.evaluate_module(&module));
+            if is_foreign(origin, a) {
+                foreign_answer("evaluate_module", &answer);
+            }
+            let line = format!("evaluate_module -> {}", shape(&answer));
+            if let Ok(Outcome::Normal(root) | Outcome::Throw(root)) = answer {
+                keep(&mut world.pool.rng, &mut world.pool.roots, (a, root));
+            }
+            world.pool.modules.push((origin, module));
+            line
+        }
         0 => {
             let Some((origin, realm)) = world.take_realm() else {
                 return "parse_module(no realm)".to_string();

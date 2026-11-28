@@ -479,6 +479,8 @@ fn stale(agent: &mut Agent<Scripted>, realm: &Realm) -> Bad {
             ));
             assert_eq!(cx.evaluate_script(bad.script), Err(HostError::StaleHandle));
             assert_eq!(cx.module_status(bad.module), Err(HostError::StaleHandle));
+            assert_eq!(cx.link(bad.module), Err(HostError::StaleHandle));
+            assert_eq!(cx.evaluate_module(bad.module), Err(HostError::StaleHandle));
         })
         .unwrap();
     bad
@@ -699,6 +701,8 @@ fn cx_answers(
         shape(cx.parse_script(bad.realm, Source::Utf8("var made = 1;"), None)),
     ));
     out.push(("evaluate_script", shape(cx.evaluate_script(bad.script))));
+    out.push(("link", shape(cx.link(bad.module))));
+    out.push(("evaluate_module", shape(cx.evaluate_module(bad.module))));
     out
 }
 
@@ -999,6 +1003,8 @@ fn agent_entries_refuse_foreign(
             shape(agent.requested_modules(other_module)),
         ),
         ("module_status", shape(agent.module_status(other_module))),
+        ("link", shape(agent.link(other_module))),
+        ("evaluate_module", shape(agent.evaluate_module(other_module))),
         (
             "queue_microtask",
             shape(agent.queue_microtask(
@@ -1320,6 +1326,8 @@ fn host_48_a_faulted_agent_answers_faulted_everywhere() {
         ),
         ("requested_modules", shape(agent.requested_modules(&module))),
         ("module_status", shape(agent.module_status(&module))),
+        ("link", shape(agent.link(&module))),
+        ("evaluate_module", shape(agent.evaluate_module(&module))),
         ("last_entry_steps", shape(agent.last_entry_steps())),
         ("heap_bytes", shape(agent.heap_bytes())),
         ("collect", shape(agent.collect())),

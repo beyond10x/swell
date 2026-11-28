@@ -856,7 +856,10 @@ impl<H: Host> Agent<H> {
                 };
                 if !with {
                     match self.bound(env, name)? {
-                        Some(Bound::Slot(_, SlotKind::Let | SlotKind::Const) | Bound::Added(_)) => {
+                        Some(
+                            Bound::Slot(_, SlotKind::Let | SlotKind::Const | SlotKind::Import)
+                            | Bound::Added(_),
+                        ) => {
                             return Err(self.already_declared(name));
                         }
                         // The environment of the parameters of a function whose parameters

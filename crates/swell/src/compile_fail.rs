@@ -222,6 +222,27 @@ pub fn host_5_agent_call_inside_a_host_function() {}
 #[cfg(doctest)]
 pub fn host_149_hook_cx_cannot_perform_a_microtask_checkpoint() {}
 
+/// HOST-150: `HookCx` has no method that evaluates a module (decision 1: a hook runs no code,
+/// and a module's body is code). An evaluation through a `HookCx` does not compile:
+///
+/// ```compile_fail,E0599
+/// use swell::{Host, HookCx, ModuleRef};
+/// fn hook<H: Host>(cx: &mut HookCx<'_, H>, module: ModuleRef) {
+///     let _ = cx.evaluate_module(module);
+/// }
+/// ```
+///
+/// and the same evaluation through a `Cx` compiles:
+///
+/// ```
+/// use swell::{Host, Cx, ModuleRef};
+/// fn hook<H: Host>(cx: &mut Cx<'_, H>, module: ModuleRef) {
+///     let _ = cx.evaluate_module(module);
+/// }
+/// ```
+#[cfg(doctest)]
+pub fn host_150_hook_cx_cannot_evaluate_a_module() {}
+
 /// HOST-200, the half the compiler holds: `Cx` and `HookCx` have no `clear_microtasks`
 /// (decision 11, "Steps, the interrupt and what a checkpoint leaves": it takes `&mut Agent`,
 /// which no code inside an entry holds, so a job cannot drop the entries behind it). The other

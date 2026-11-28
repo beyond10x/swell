@@ -18,13 +18,14 @@
 //! and evaluation state (`link.rs`), the namespace object (`namespace.rs`), the asynchronous
 //! evaluation (`async_eval.rs`), the `import.meta` object (`import_meta.rs`) and the synthetic
 //! record of a JSON module (`json.rs`). Loading is `loading.rs`, ContinueDynamicImport
-//! `dynamic.rs`.
+//! `dynamic.rs`, linking `link.rs` and evaluation `evaluate.rs`.
 //!
 //! Kind site of the collector: [`ModuleRecord::trace`] (the realm, the constants' atoms,
 //! [[HostDefined]], the template objects, [[LoadedModules]] and the state of the later parts).
 
 pub(crate) mod async_eval;
 pub(crate) mod dynamic;
+pub(crate) mod evaluate;
 pub(crate) mod import_meta;
 pub(crate) mod json;
 pub(crate) mod link;
@@ -66,13 +67,6 @@ pub(crate) enum ScriptOrModule {
         index: u32,
         generation: u32,
     },
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "story:module-linking-and-evaluation makes the first frame and function of a module"
-        )
-    )]
     Module {
         index: u32,
         generation: u32,
@@ -89,13 +83,6 @@ impl ScriptOrModule {
     }
 
     /// The component of the module record `handle`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "story:module-linking-and-evaluation makes the first frame and function of a module"
-        )
-    )]
     pub(crate) fn module(handle: Handle) -> ScriptOrModule {
         ScriptOrModule::Module {
             index: handle.index,
@@ -232,7 +219,7 @@ impl ModuleRecord {
             status: ModuleStatus::New,
             loaded: Vec::new(),
             visited_by: 0,
-            link: LinkState,
+            link: LinkState::default(),
             namespace: NamespaceState,
             async_eval: AsyncState,
             import_meta: ImportMetaState,
@@ -333,7 +320,7 @@ impl<H: Host> Agent<H> {
             status: ModuleStatus::New,
             loaded,
             visited_by: 0,
-            link: LinkState,
+            link: LinkState::default(),
             namespace: NamespaceState,
             async_eval: AsyncState,
             import_meta: ImportMetaState,
@@ -495,7 +482,7 @@ mod tests {
         ];
         assert_eq!(
             sizes,
-            [224, 96, 32, 168, 208, 160, 12, 12, 112, 12, 16, 168, 168]
+            [224, 96, 32, 168, 208, 160, 12, 12, 200, 12, 16, 168, 168]
         );
     }
 }
