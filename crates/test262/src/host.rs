@@ -29,14 +29,26 @@
 //! function to create a realm in its own agent, a `create_realm` on `Cx` (or a hook the engine
 //! calls back), which the host interface does not have; then `createRealm` makes its realm when
 //! it is called, and the realms made before the run and the runs made again go.
+//!
+//! The loader of a module run (design, decision 11): `host_load_imported_module` resolves the specifier `./name` (or `./dir/name`, `../name`)
+//! against the directory of the referring module's file, which the module's [[HostDefined]]
+//! names ([`ModulePath`]), within the directory of the case; it reads and parses each file once
+//! a run (one module per resolved path, so a cycle loads each file once) and finishes every load
+//! inside the hook. A `.json` file is finished with a thrown `SyntaxError` and the run's cause
+//! `a JSON module is not loaded before story:json-modules`; a file that cannot be read with a
+//! thrown `Error` naming its path.
 
+use std::any::Any;
 use std::collections::VecDeque;
+use std::fs;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use swell::{
-    Abrupt, Agent, Brand, Completion, Cx, HookCx, Host, HostCall, HostError, HostObjectSpec,
-    InterruptHandle, Job, LoadRequest, ObjectRef, Outcome, Parsed, PropertyDescriptor, PropertyKey,
-    Prototype, Realm, RealmRef, Root, Source, Termination, Value, ValueKind,
+    Abrupt, Agent, Brand, Completion, Cx, ErrorKind, HookCx, Host, HostCall, HostData, HostDefined,
+    HostError, HostObjectSpec, InterruptHandle, Job, LoadRequest, Module, ModuleRef, ObjectRef,
+    Outcome, Parsed, PropertyDescriptor, PropertyKey, Prototype, Realm, RealmRef, Referrer, Root,
+    Source, Termination, Tracer, Value, ValueKind,
 };
 use swell_syntax::{MessageKind, message_kind};
 
@@ -79,10 +91,150 @@ pub(crate) struct RunnerHost {
     pub(crate) interrupt: Option<InterruptHandle>,
     /// What `print` received, each as its string value.
     pub(crate) printed: Vec<String>,
-    /// The generic and timeout jobs and the module loads the engine handed over: kept, never
-    /// performed. The jobs come with `Atomics.waitAsync` (slice 14), the loads with slice 11.
+    /// The generic and timeout jobs the engine handed over: kept, never performed. They come
+    /// with `Atomics.waitAsync` (slice 14).
     jobs: Vec<Job>,
-    loads: Vec<LoadRequest>,
+    /// The case of a module run, for the loader.
+    pub(crate) module_case: Option<ModuleCase>,
+    /// The modules the loader parsed during the run's `load_requested_modules`, one per
+    /// resolved path: scoped handles, valid until that call ends, which `run.rs` empties.
+    pub(crate) loaded: Vec<(String, ModuleRef)>,
+    /// The cause the loader recorded for a load it does not make yet (a JSON module).
+    pub(crate) load_cause: Option<String>,
+}
+
+/// The [[HostDefined]] of every module of a module run: the path of its file, relative to the
+/// checkout, which the loader resolves a request of the module against.
+pub(crate) struct ModulePath(pub(crate) String);
+
+impl HostData for ModulePath {
+    fn trace(&self, _tracer: &mut Tracer<'_>) {}
+}
+
+/// The case of a module run: the checkout, the case's path in it, and its module.
+pub(crate) struct ModuleCase {
+    pub(crate) checkout: PathBuf,
+    pub(crate) path: String,
+    pub(crate) module: Rc<Module>,
+}
+
+/// The cause of a run that loaded a JSON module, until `story:json-modules` loads one.
+const JSON_CAUSE: &str = "a JSON module is not loaded before story:json-modules";
+
+/// The path of the module whose [[HostDefined]] is `host_defined`, when it is a [`ModulePath`].
+pub(crate) fn module_path(host_defined: Option<HostDefined>) -> Option<String> {
+    let any: Rc<dyn Any> = host_defined?;
+    any.downcast_ref::<ModulePath>().map(|path| path.0.clone())
+}
+
+/// The specifier `specifier` (`./name`, `./dir/name`, `../name`) resolved against the
+/// directory of `referrer`, a path relative to the checkout; `None` for another form or a path
+/// outside the directory `root`.
+fn resolve(referrer: &str, specifier: &str, root: &str) -> Option<String> {
+    if !(specifier.starts_with("./") || specifier.starts_with("../")) {
+        return None;
+    }
+    let mut parts: Vec<&str> = referrer.split('/').collect();
+    parts.pop();
+    for part in specifier.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    let path = parts.join("/");
+    let within = path
+        .strip_prefix(root)
+        .is_some_and(|rest| rest.starts_with('/'));
+    within.then_some(path)
+}
+
+/// The directory of the file `path`, relative to the checkout.
+fn directory(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(directory, _)| directory)
+}
+
+/// The answer of the loader to `request` (design, decision 11): the module of the resolved
+/// path (the case's own, one the run loaded, or the file parsed now), or a value to throw: a
+/// `SyntaxError` for a JSON module, recorded as the run's cause, an `Error` naming a file that
+/// cannot be read or a specifier that names no file within the case's directory, the first
+/// parse error of the file. `None` when the agent ended the parse or the error could not be
+/// made: the request is dropped and the graph's promise stays pending.
+fn load(
+    cx: &mut HookCx<'_, RunnerHost>,
+    request: &LoadRequest,
+) -> Option<Result<ModuleRef, Value>> {
+    let specifier = String::from_utf16_lossy(request.specifier());
+    let referrer = match request.referrer() {
+        Referrer::Module(module) => module_path(cx.module_host_defined(module).ok().flatten()),
+        Referrer::Script(_) | Referrer::Realm(_) => None,
+    };
+    let Some(case) = cx.host().module_case.as_ref() else {
+        return throw(cx, ErrorKind::Error, "a load outside a module run");
+    };
+    let (checkout, case_path, case_module) = (
+        case.checkout.clone(),
+        case.path.clone(),
+        Rc::clone(&case.module),
+    );
+    let Some(path) = referrer.and_then(|r| resolve(&r, &specifier, directory(&case_path))) else {
+        let message = format!("{specifier}: names no file within the case's directory");
+        return throw(cx, ErrorKind::Error, &message);
+    };
+    if path == case_path {
+        return cx.module_ref(&case_module).ok().map(Ok);
+    }
+    if let Some((_, module)) = cx.host().loaded.iter().find(|(p, _)| *p == path) {
+        return Some(Ok(*module));
+    }
+    if path.ends_with(".json") {
+        cx.host_mut()
+            .load_cause
+            .get_or_insert_with(|| JSON_CAUSE.to_string());
+        return throw(cx, ErrorKind::SyntaxError, JSON_CAUSE);
+    }
+    let text = match fs::read_to_string(checkout.join(&path)) {
+        Ok(text) => text,
+        Err(error) => {
+            let message = format!("{path}: cannot be read: {error}");
+            return throw(cx, ErrorKind::Error, &message);
+        }
+    };
+    let realm = first_realm(cx)?;
+    let defined: HostDefined = Rc::new(ModulePath(path.clone()));
+    match cx
+        .parse_module(realm, Source::Utf8(&text), Some(defined))
+        .ok()?
+    {
+        Parsed::Parsed(module) => {
+            cx.host_mut().loaded.push((path, module));
+            Some(Ok(module))
+        }
+        Parsed::Errors(errors) => cx.get(errors.first()?).ok().map(Err),
+        Parsed::Terminated(_) => None,
+    }
+}
+
+/// The first realm of the run, where the loader parses its files and makes its errors.
+fn first_realm(cx: &mut HookCx<'_, RunnerHost>) -> Option<RealmRef> {
+    let realm = cx.host().realms.first().map(Rc::clone)?;
+    cx.realm_ref(&realm).ok()
+}
+
+/// A new error of `kind` with `message`, as the loader's answer.
+fn throw(
+    cx: &mut HookCx<'_, RunnerHost>,
+    kind: ErrorKind,
+    message: &str,
+) -> Option<Result<ModuleRef, Value>> {
+    let realm = first_realm(cx)?;
+    match cx.new_error(realm, kind, message) {
+        Ok(Ok(error)) => Some(Err(Value::Object(error))),
+        _ => None,
+    }
 }
 
 impl Host for RunnerHost {
@@ -98,8 +250,13 @@ impl Host for RunnerHost {
         cx.host_mut().jobs.push(job);
     }
 
+    /// The loader: every load is finished inside the hook. A request the engine hands back
+    /// (`FinishError`) is dropped, which leaves the graph's promise pending, and the run fails
+    /// on that.
     fn host_load_imported_module(cx: &mut HookCx<'_, Self>, request: LoadRequest) {
-        cx.host_mut().loads.push(request);
+        if let Some(result) = load(cx, &request) {
+            drop(cx.finish_loading_imported_module(request, result));
+        }
     }
 
     /// A fixed instant, the epoch: the lines the runner prints do not depend on when it runs.

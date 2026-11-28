@@ -91,7 +91,7 @@ pub(crate) enum NameTable {
 /// The names of a declarative record's slots: a table of the compiled code of a script, which
 /// the script record holds the atoms of.
 pub(crate) struct SlotNames {
-    pub(crate) script: Handle,
+    pub(crate) script: crate::module::ScriptOrModule,
     pub(crate) compiled: Rc<Compiled>,
     pub(crate) table: NameTable,
 }
@@ -302,7 +302,7 @@ impl EnvironmentRecord {
             mark.object(object);
         }
         match &self.names {
-            Some(RecordNames::Slots(names)) => mark.push(Item::Script(names.script)),
+            Some(RecordNames::Slots(names)) => names.script.trace(mark),
             Some(RecordNames::Global(global)) => {
                 for (key, binding) in global.bindings.iter() {
                     key.trace(mark);

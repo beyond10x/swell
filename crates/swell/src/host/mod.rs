@@ -39,7 +39,9 @@ use crate::object::host_overrides::Overridden;
 use crate::object::property::{Descriptor, Key, Property, Slot};
 use crate::object::{ObjectKind, ObjectRecord};
 use crate::realm::intrinsics::Intrinsic;
-use crate::value::{ObjectRef, PropertyKey, Realm, RealmRef, Root, ScriptRef, StringRef, Value};
+use crate::value::{
+    Module, ModuleRef, ObjectRef, PropertyKey, Realm, RealmRef, Root, ScriptRef, StringRef, Value,
+};
 
 /// The kind of an error object (20.5.5, `#sec-native-error-types-used-in-this-standard`,
 /// `Error`, and `AggregateError`, `#sec-aggregate-error-objects`), for `new_error`. Its variants
@@ -402,6 +404,90 @@ impl<H: Host> Agent<H> {
         })
     }
 
+    fn scoped_module_ref(&self, module: &Module) -> Result<ModuleRef, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        self.module_record(handle)?;
+        Ok(ModuleRef { handle })
+    }
+
+    fn scoped_parse_module(
+        &mut self,
+        realm: RealmRef,
+        source: Source<'_>,
+        host_defined: Option<HostDefined>,
+    ) -> Result<Parsed<ModuleRef>, HostError> {
+        self.alive()?;
+        self.host_realm(realm.handle).map_err(host_error)?;
+        if let Err(abrupt) = self.running().and_then(|()| self.check_interrupt()) {
+            return Ok(Parsed::Terminated(crate::script::parse_termination(abrupt)));
+        }
+        Ok(
+            match self.parse_module_in(realm.handle, source, host_defined) {
+                Ok(crate::module::ModuleAnswer::Module(handle)) => {
+                    self.scoped_modules.push(handle);
+                    Parsed::Parsed(ModuleRef { handle })
+                }
+                Ok(crate::module::ModuleAnswer::Errors(errors)) => Parsed::Errors(
+                    errors
+                        .into_iter()
+                        .map(|error| self.heap.roots.add(error))
+                        .collect(),
+                ),
+                Err(abrupt) => {
+                    let termination = crate::script::parse_termination(abrupt);
+                    self.terminate(termination);
+                    Parsed::Terminated(termination)
+                }
+            },
+        )
+    }
+
+    #[expect(
+        clippy::result_large_err,
+        reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"
+    )]
+    fn scoped_finish(
+        &mut self,
+        request: LoadRequest,
+        result: Result<ModuleRef, Value>,
+    ) -> Result<Completion<()>, FinishError> {
+        let checked = self.alive().and_then(|()| {
+            if request.key != self.heap.key {
+                return Err(HostError::ForeignHandle);
+            }
+            match result {
+                Ok(module) => {
+                    self.module_record(module.handle)?;
+                    Ok(Ok(module.handle))
+                }
+                Err(value) => {
+                    self.heap.check_value(value).map_err(host_error)?;
+                    Ok(Err(value))
+                }
+            }
+        });
+        let result = match checked {
+            Ok(result) => result,
+            Err(error) => {
+                return Err(FinishError {
+                    error: agent::finish_error_kind(error),
+                    request,
+                });
+            }
+        };
+        if let Err(abrupt) = self.running() {
+            return Ok(Err(abrupt));
+        }
+        if self.finish_mismatch(&request, result) {
+            return Err(FinishError {
+                error: FinishErrorKind::ModuleMismatch,
+                request,
+            });
+        }
+        Ok(self.finish_load(request, result))
+    }
+
     fn scoped_new_error(
         &mut self,
         realm: RealmRef,
@@ -614,6 +700,73 @@ macro_rules! scoped_methods {
             /// The scoped handle of `realm`.
             pub fn realm_ref(&self, realm: &Realm) -> Result<RealmRef, HostError> {
                 self.agent.scoped_realm_ref(realm)
+            }
+
+            /// The scoped handle of `module`.
+            pub fn module_ref(&self, module: &Module) -> Result<ModuleRef, HostError> {
+                self.agent.scoped_module_ref(module)
+            }
+
+            /// ParseModule (`#sec-parsemodule`) of `source` in `realm`, as
+            /// [`Agent::parse_module`] answers it, over scoped handles: the module as a
+            /// `ModuleRef` valid until the outermost entry ends, or the parse errors as roots.
+            /// It runs no code and spends no step; a run already terminated answers its
+            /// termination; it reads the interrupt flag at its start, as `Cx::parse_script`
+            /// does.
+            pub fn parse_module(
+                &mut self,
+                realm: RealmRef,
+                source: Source<'_>,
+                host_defined: Option<HostDefined>,
+            ) -> Result<Parsed<ModuleRef>, HostError> {
+                self.agent.scoped_parse_module(realm, source, host_defined)
+            }
+
+            /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request`
+            /// with `result`, as [`Agent::finish_loading_imported_module`] does it, inside the
+            /// running entry. Made by host code that a walk of the loader called (the hook
+            /// `host_load_imported_module`, and what it runs), it leaves the graph's loading to
+            /// that walk, which goes on with it when the host code returns, the finishes of one
+            /// call in their order and before the next request of the same module, at every
+            /// `reentry_depth`; made with no walk below, the graph's loading goes on before it
+            /// returns (HOST-59, `module/loading.rs`, "Walks do not nest"). The handles are
+            /// checked first, then the sticky termination, then the referrer's module for the
+            /// request (HOST-63).
+            #[expect(
+                clippy::result_large_err,
+                reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"
+            )]
+            pub fn finish_loading_imported_module(
+                &mut self,
+                request: LoadRequest,
+                result: Result<ModuleRef, Value>,
+            ) -> Result<Completion<()>, FinishError> {
+                self.agent.scoped_finish(request, result)
+            }
+
+            /// The [[HostDefined]] of `module`, as [`Agent::module_host_defined`] reads it.
+            pub fn module_host_defined(
+                &self,
+                module: ModuleRef,
+            ) -> Result<Option<HostDefined>, HostError> {
+                self.agent.alive()?;
+                Ok(self.agent.module_record(module.handle)?.host_defined())
+            }
+
+            /// The [[RequestedModules]] of `module`, as [`Agent::requested_modules`] reads
+            /// them.
+            pub fn requested_modules(
+                &self,
+                module: ModuleRef,
+            ) -> Result<Vec<(Vec<u16>, Vec<ImportAttribute>)>, HostError> {
+                self.agent.alive()?;
+                self.agent.module_requests(module.handle)
+            }
+
+            /// The [[Status]] of `module`, as [`Agent::module_status`] reads it.
+            pub fn module_status(&self, module: ModuleRef) -> Result<ModuleStatus, HostError> {
+                self.agent.alive()?;
+                Ok(self.agent.module_record(module.handle)?.status)
             }
 
             /// A new error object of `kind` of `realm` whose "message" is `message`, as

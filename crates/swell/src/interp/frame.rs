@@ -26,6 +26,7 @@ use crate::heap::PrivateNameRef;
 use crate::heap::accounting::ChargedVec;
 use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
+use crate::module::ScriptOrModule;
 use crate::object::property::Key;
 use crate::ops::iteration::IteratorRecord;
 use crate::script::Compiled;
@@ -172,7 +173,7 @@ pub(crate) struct Frame {
     /// The Realm component.
     pub(crate) realm: Handle,
     /// The ScriptOrModule component.
-    pub(crate) script: Handle,
+    pub(crate) script: ScriptOrModule,
     /// Whether the code is strict mode code.
     pub(crate) strict: bool,
     /// The completion value register of a script.
@@ -281,7 +282,7 @@ impl Frame {
             mark.object(new_target);
         }
         mark.push(Item::Realm(self.realm));
-        mark.push(Item::Script(self.script));
+        self.script.trace(mark);
         mark.value(self.completion);
         if let Constructed::Base(object) = self.constructed {
             mark.object(object);

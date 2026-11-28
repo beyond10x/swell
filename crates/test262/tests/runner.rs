@@ -91,7 +91,7 @@ fn fixture_rules() -> Result<slices::Rules, Box<dyn Error>> {
 const TREE_COUNT: &str = "\
 test262 built-ins/Atomics 3 1 1 1 0 1 0
 test262 built-ins/Number 3 0 0 3 0 3 0
-test262 built-ins/Object 3 1 0 2 0 2 0
+test262 built-ins/Object 3 1 0 2 1 1 0
 test262 built-ins/String 1 1 0 0 0 0 0
 test262 harness 1 0 0 1 0 1 0
 test262 intl402 1 1 0 0 0 0 0
@@ -101,10 +101,10 @@ test262 language/expressions/yield 2 0 0 2 2 0 0
 test262 language/statements/if 1 0 0 1 1 0 0
 test262 language/statements/malformed 4 0 0 4 0 4 0
 test262 language/types 1 0 0 1 1 0 0
-test262 total 22 5 1 16 5 11 0
+test262 total 22 5 1 16 6 10 0
 test262-slice 01 1 2 0 0 1 0 1 0
 test262-slice 02 6 11 0 0 6 3 3 0
-test262-slice 03 2 3 0 0 2 0 2 0
+test262-slice 03 2 3 0 0 2 1 1 0
 test262-slice 04 1 2 0 0 1 0 1 0
 test262-slice 07 3 4 0 0 3 2 1 0
 test262-slice 10 1 2 0 0 1 0 1 0
@@ -210,7 +210,7 @@ fn fixture_files_are_not_cases() -> TestResult {
     assert!(!printed.stdout.contains("harness/assert.js"));
     let counted = count_tree()?;
     assert!(
-        counted.has("test262 total 22 5 1 16 5 11 0"),
+        counted.has("test262 total 22 5 1 16 6 10 0"),
         "{}",
         counted.stdout
     );
@@ -340,7 +340,7 @@ fn a_case_with_an_excluded_feature_counts_as_excluded() -> TestResult {
     assert_eq!(slice.to_string(), "x-stage3");
     let printed = count_tree()?;
     assert!(
-        printed.has("test262 built-ins/Object 3 1 0 2 0 2 0"),
+        printed.has("test262 built-ins/Object 3 1 0 2 1 1 0"),
         "{}",
         printed.stdout
     );
@@ -387,7 +387,7 @@ fn can_block_is_true_counts_as_not_applicable() -> TestResult {
         "{}",
         printed.stdout
     );
-    assert!(printed.has("test262 total 22 5 1 16 5 11 0"));
+    assert!(printed.has("test262 total 22 5 1 16 6 10 0"));
     assert!(printed.has("test262-slice 14 4 8 1 1 2 0 2 0"));
     Ok(())
 }
@@ -444,7 +444,7 @@ fn features_file_must_list_exactly_the_declared_features() -> TestResult {
         assert!(printed.has(line), "{line} not in\n{}", printed.stdout);
     }
     assert!(
-        printed.has("test262 total 22 4 1 17 6 11 0"),
+        printed.has("test262 total 22 4 1 17 7 10 0"),
         "{}",
         printed.stdout
     );
@@ -569,7 +569,7 @@ fn an_unknown_rule_kind_fails_the_run() -> TestResult {
     // (story string-transform-and-compare-methods). Every other count of the tree reads
     // design.md, whose exclude-slice 21 excludes that case.
     assert!(
-        printed.has("test262 total 22 1 1 20 6 14 0"),
+        printed.has("test262 total 22 1 1 20 7 13 0"),
         "{}",
         printed.stdout
     );

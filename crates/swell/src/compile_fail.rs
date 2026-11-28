@@ -284,3 +284,36 @@ pub fn host_200_cx_and_hook_cx_have_no_clear_microtasks() {}
 /// ```
 #[cfg(doctest)]
 pub fn hook_cx_get_takes_mut_self() {}
+
+/// HOST-62: a `LoadRequest` is finished at most once (section 9): the finish takes the request
+/// by value, so a second finish of the same request does not compile:
+///
+/// ```compile_fail,E0382
+/// use swell::{Host, Agent, LoadRequest, Module};
+/// fn finish<H: Host>(
+///     agent: &mut Agent<H>,
+///     request: LoadRequest,
+///     other: LoadRequest,
+///     module: &Module,
+/// ) {
+///     let _ = agent.finish_loading_imported_module(request, Ok(module));
+///     let _ = agent.finish_loading_imported_module(request, Ok(module));
+/// }
+/// ```
+///
+/// and the same two finishes of two requests compile:
+///
+/// ```
+/// use swell::{Host, Agent, LoadRequest, Module};
+/// fn finish<H: Host>(
+///     agent: &mut Agent<H>,
+///     request: LoadRequest,
+///     other: LoadRequest,
+///     module: &Module,
+/// ) {
+///     let _ = agent.finish_loading_imported_module(request, Ok(module));
+///     let _ = agent.finish_loading_imported_module(other, Ok(module));
+/// }
+/// ```
+#[cfg(doctest)]
+pub fn host_62_a_load_request_cannot_be_finished_twice() {}

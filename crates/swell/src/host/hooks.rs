@@ -4,9 +4,9 @@
 //! that default as a provided method; job scheduling, module loading and the clock have none and
 //! are required (decision 16's table). Written by `story:object-model-and-realms`.
 //!
-//! `Job` and `LoadRequest` are the handle types of decisions 11 and 9. No engine path makes one
-//! before slices 10 and 11; their agent key and roots come with the requirements that read them
-//! (`HOST-153`, `HOST-154`).
+//! `Job` and `LoadRequest` are the handle types of decisions 11 and 9. `load_requested_modules`
+//! makes a `LoadRequest` (`story:module-records-loading-and-module-runs`, `module/loading.rs`),
+//! with its agent key and its roots (HOST-67, HOST-153); a `Job`'s come with HOST-154.
 
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -14,10 +14,14 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::host_bytes::HostBytes;
 use super::host_object::HostData;
 use super::outcome::Completion;
 use super::{Cx, HookCx};
-use crate::value::{ModuleRef, ObjectRef, PropertyKey, RealmRef, ScriptRef, StringRef, Value};
+use crate::module::loading::LoadPayload;
+use crate::value::{
+    ModuleRef, ObjectRef, PropertyKey, RealmRef, Root, ScriptRef, StringRef, Value,
+};
 
 /// The `[[HostDefined]]` value of a realm, script, module or job callback (decision 7).
 pub type HostDefined = Rc<dyn HostData>;
@@ -66,17 +70,57 @@ pub struct ImportAttribute {
     pub value: Vec<u16>,
 }
 
-/// One call of HostLoadImportedModule (decision 9). Neither `Clone` nor `Copy`. The roots of
-/// the referrer and of the payload come with slice 11.
+/// One call of HostLoadImportedModule (decision 9; `#sec-HostLoadImportedModule`). Neither
+/// `Clone` nor `Copy`: it is finished once, by moving it into `finish_loading_imported_module`
+/// (HOST-62). It holds its agent's key, a root of its referrer and its payload (the
+/// GraphLoadingState Record of `load_requested_modules`, whose roots keep the graph's promise
+/// and its first module), the request's index in the referrer's [[RequestedModules]], and the
+/// charge of its own lists; dropped unfinished, it releases its roots at the agent's next safe
+/// point and its graph's promise never settles (HOST-67).
 pub struct LoadRequest {
+    pub(crate) key: u32,
     referrer: Referrer,
+    /// The root of the referrer, which keeps it alive while the host holds the request.
+    _referrer_root: Root,
+    /// The index of the request in the referrer's [[RequestedModules]].
+    pub(crate) index: u32,
     specifier: Vec<u16>,
     attributes: Vec<ImportAttribute>,
     host_defined: Option<HostDefined>,
-    dynamic: bool,
+    pub(crate) payload: LoadPayload,
+    /// The bytes of the request's own lists, credited when it drops.
+    _charge: HostBytes,
+}
+
+/// The parts of a new [`LoadRequest`], which `module/loading.rs` makes.
+pub(crate) struct LoadParts {
+    pub(crate) key: u32,
+    pub(crate) referrer: Referrer,
+    pub(crate) referrer_root: Root,
+    pub(crate) index: u32,
+    pub(crate) specifier: Vec<u16>,
+    pub(crate) attributes: Vec<ImportAttribute>,
+    pub(crate) host_defined: Option<HostDefined>,
+    pub(crate) payload: LoadPayload,
+    pub(crate) charge: HostBytes,
 }
 
 impl LoadRequest {
+    /// The request of `parts`.
+    pub(crate) fn new(parts: LoadParts) -> LoadRequest {
+        LoadRequest {
+            key: parts.key,
+            referrer: parts.referrer,
+            _referrer_root: parts.referrer_root,
+            index: parts.index,
+            specifier: parts.specifier,
+            attributes: parts.attributes,
+            host_defined: parts.host_defined,
+            payload: parts.payload,
+            _charge: parts.charge,
+        }
+    }
+
     /// The script, module or realm that asked for the module.
     pub fn referrer(&self) -> Referrer {
         self.referrer
@@ -99,7 +143,7 @@ impl LoadRequest {
 
     /// Whether the payload is a PromiseCapability Record (`import()`).
     pub fn is_dynamic(&self) -> bool {
-        self.dynamic
+        matches!(self.payload, LoadPayload::Dynamic(_))
     }
 }
 
@@ -109,9 +153,33 @@ impl core::fmt::Debug for LoadRequest {
             .field("referrer", &self.referrer)
             .field("specifier", &self.specifier)
             .field("attributes", &self.attributes)
-            .field("dynamic", &self.dynamic)
+            .field("dynamic", &self.is_dynamic())
             .finish_non_exhaustive()
     }
+}
+
+/// Why `finish_loading_imported_module` handed its request back (decisions 6 and 9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FinishErrorKind {
+    /// The agent is faulted.
+    Faulted,
+    /// The module or the thrown value names a record that was freed, or a released root.
+    StaleHandle,
+    /// The request, the module or the thrown value is of another agent (HOST-153).
+    ForeignHandle,
+    /// The referrer has another module loaded for the request (HOST-63).
+    ModuleMismatch,
+    /// The request has the attribute `type: "json"` and the module is not a JSON module
+    /// (HOST-64, `story:json-modules`).
+    NotJsonModule,
+}
+
+/// A finish the host should not have made, with its request handed back unfinished: nothing
+/// changed, and the host may finish the request again.
+#[derive(Debug)]
+pub struct FinishError {
+    pub error: FinishErrorKind,
+    pub request: LoadRequest,
 }
 
 /// The operation of HostPromiseRejectionTracker (`#sec-host-promise-rejection-tracker`).

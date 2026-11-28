@@ -40,27 +40,30 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use swell_compiler::bytecode::Instruction;
 
-use super::hooks::HostDefined;
+use super::hooks::{
+    FinishError, FinishErrorKind, HostDefined, ImportAttribute, LoadRequest, Referrer,
+};
 use super::host_bytes::HostBytes;
 use super::host_object::HostObject;
 use super::interrupt::InterruptHandle;
 use super::jobs::{CheckpointReport, Entry, Microtask};
 use super::limits::{CreateError, Limits, Seeds};
 use super::outcome::{
-    Abrupt, CollectReport, Completion, ErrorSite, ErrorSummary, HostError, Outcome, Parsed,
-    Termination, ValueKind,
+    Abrupt, CollectReport, Completion, ErrorSite, ErrorSummary, HostError, ModuleStatus, Outcome,
+    Parsed, Termination, ValueKind,
 };
 use super::{ErrorKind, GlobalSetup, Host, PromiseState, Source};
 use crate::heap::Heap;
 use crate::heap::arena::Handle;
 use crate::heap::collect::{self, Item, Mark, Stale};
 use crate::interp::Interp;
+use crate::module::{ModuleAnswer, ModuleRecord};
 use crate::object::ObjectKind;
 use crate::object::builtin_function::Activation;
 use crate::object::promise::{Promise, PromiseState as Settlement};
 use crate::realm::WellKnown;
 use crate::script::{Compiled, ParseAnswer, parse_termination};
-use crate::value::{ObjectRef, Realm, Root, Script, Value};
+use crate::value::{Module, ObjectRef, Realm, Root, Script, Value};
 
 /// How many agents this process has created; the next agent's key is one more. A key is never
 /// 0, and never used twice in a process.
@@ -144,6 +147,15 @@ impl SiteRecord {
     }
 }
 
+/// The kind of `FinishError` for the answer `error` of a check of a finish's handles.
+pub(crate) fn finish_error_kind(error: HostError) -> FinishErrorKind {
+    match error {
+        HostError::ForeignHandle => FinishErrorKind::ForeignHandle,
+        HostError::Faulted => FinishErrorKind::Faulted,
+        _ => FinishErrorKind::StaleHandle,
+    }
+}
+
 /// The answer of a read of a promise given a value that is no promise (HOST-46).
 const NOT_A_PROMISE: HostError = HostError::WrongKind {
     expected: ValueKind::Promise,
@@ -205,6 +217,21 @@ pub struct Agent<H: Host> {
     /// The script records `Cx::parse_script` handed out as `ScriptRef`s, held until the
     /// outermost entry ends.
     pub(crate) scoped_scripts: Vec<Handle>,
+    /// The module records `Cx::parse_module` and `HookCx::parse_module` handed out as
+    /// `ModuleRef`s, held until the outermost entry ends.
+    pub(crate) scoped_modules: Vec<Handle>,
+    /// The entries of the walk of InnerModuleLoading (`module/loading.rs`), outermost first.
+    pub(crate) loading: crate::heap::accounting::ChargedVec<crate::module::loading::Visit>,
+    /// A walk of the loader runs: a finish made now leaves its continuation for it
+    /// (`module/loading.rs`, "Walks do not nest").
+    pub(crate) walking: bool,
+    /// The continuations of finishes made by host code the running walk called, in the order
+    /// of the finishes, for that walk's loop to take next (`module/loading.rs`, "Walks do not
+    /// nest").
+    pub(crate) load_left: crate::heap::accounting::ChargedVec<crate::module::loading::Visit>,
+    /// How many graph loadings `load_requested_modules` started, the number of the last
+    /// (`module/loading.rs`, "Visited").
+    pub(crate) graph_count: u64,
     /// A run ended in `Terminated(MemoryBudget)`: the next safe point collects, so that what
     /// that run left unreachable does not hold the budget the next entry needs (HOST-70).
     pub(crate) collect_pending: bool,
@@ -251,6 +278,7 @@ pub struct Agent<H: Host> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FaultPoint {
     ParseScript,
+    ParseModule,
     CreateRealm,
     Collect,
 }
@@ -298,6 +326,11 @@ impl<H: Host> Agent<H> {
             symbols: None,
             interp: Interp::default(),
             scoped_scripts: Vec::new(),
+            scoped_modules: Vec::new(),
+            loading: crate::heap::accounting::ChargedVec::new(),
+            walking: false,
+            load_left: crate::heap::accounting::ChargedVec::new(),
+            graph_count: 0,
             collect_pending: false,
             refusals: 0,
             throw_site: None,
@@ -622,6 +655,7 @@ impl<H: Host> Agent<H> {
     pub(crate) fn end_entry(&mut self) {
         self.clear_error_sites();
         self.scoped_scripts.clear();
+        self.scoped_modules.clear();
         if self.state == AgentState::Alive {
             self.termination = None;
         }
@@ -716,6 +750,264 @@ impl<H: Host> Agent<H> {
             .get(handle)
             .map_err(|_| HostError::StaleHandle)?;
         Ok(self.script_record_host_defined(handle))
+    }
+
+    /// ParseModule (`#sec-parsemodule`, `docs/design/host-interface.md`, section 9) of `source`
+    /// in `realm`, whose [[HostDefined]] is `host_defined`: a `Module` whose [[Status]] is
+    /// `New`, or the parse errors as `SyntaxError` objects of `realm` (`module/mod.rs`). It
+    /// answers as `parse_script` does: it runs no code, calls no hook and spends no step, reads
+    /// the interrupt flag at its start after the safe point, and answers
+    /// `Terminated(MemoryBudget)` over the memory budget. `realm` is checked first. A safe
+    /// point.
+    pub fn parse_module(
+        &mut self,
+        realm: &Realm,
+        source: Source<'_>,
+        host_defined: Option<HostDefined>,
+    ) -> Result<Parsed<Module>, HostError> {
+        self.alive()?;
+        let realm = self.live_realm(realm)?;
+        self.termination = None;
+        self.steps = 0;
+        self.clear_error_sites();
+        if self.safe_point().is_err() {
+            self.fault();
+            return Ok(Parsed::Terminated(Termination::EngineFault));
+        }
+        if self.check_interrupt().is_err() {
+            self.end_entry();
+            return Ok(Parsed::Terminated(Termination::Interrupted));
+        }
+        let site_host_defined = host_defined.clone();
+        let answer = self.in_entry_realm(realm, |agent| {
+            agent.parse_module_in(realm, source, host_defined)
+        });
+        #[cfg(feature = "fault-injection")]
+        let answer = if self.injected(FaultPoint::ParseModule) {
+            Err(self.fault())
+        } else {
+            answer
+        };
+        let mut site = None;
+        let parsed = match answer {
+            Ok(ModuleAnswer::Module(module)) => {
+                Parsed::Parsed(Module(self.heap.roots.add_module(module)))
+            }
+            Ok(ModuleAnswer::Errors(errors)) => {
+                site = self.parse_error_site(site_host_defined);
+                Parsed::Errors(
+                    errors
+                        .into_iter()
+                        .map(|error| self.heap.roots.add(error))
+                        .collect(),
+                )
+            }
+            Err(abrupt) => {
+                let termination = parse_termination(abrupt);
+                if termination == Termination::EngineFault {
+                    self.fault();
+                }
+                Parsed::Terminated(termination)
+            }
+        };
+        self.end_entry();
+        self.error_site = site;
+        Ok(parsed)
+    }
+
+    /// LoadRequestedModules (`#sec-LoadRequestedModules`) of `module` with `host_defined`, as
+    /// an outermost entry whose current realm is the module's [[Realm]]: the graph's promise,
+    /// as a root (HOST-39: never `Throw`). It calls `host_load_imported_module` once for each
+    /// request of each `New` module of the graph that has no loaded module yet, in the order
+    /// of [[RequestedModules]] (HOST-56); a request with an attribute key the host does not
+    /// support calls no hook and rejects the promise with a `SyntaxError` (HOST-58). The walk
+    /// spends a step per module visited and per request read (`module/loading.rs`); a
+    /// termination leaves the promise pending and the modules `New` (HOST-76). A safe point.
+    pub fn load_requested_modules(
+        &mut self,
+        module: &Module,
+        host_defined: Option<HostDefined>,
+    ) -> Result<Outcome<Root>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        let realm = self
+            .heap
+            .modules
+            .get(handle)
+            .map_err(|_| HostError::StaleHandle)?
+            .realm
+            .ok_or(HostError::StaleHandle)?;
+        let outcome =
+            self.outermost_entry(realm, |agent| agent.load_requested(handle, host_defined));
+        Ok(match outcome {
+            Outcome::Normal(promise) => Outcome::Normal(promise),
+            // LoadRequestedModules throws nothing (HOST-39): a thrown value here is a broken
+            // engine invariant.
+            Outcome::Throw(_) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
+    }
+
+    /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request` with
+    /// `result`, a module or a thrown value, as an outermost entry whose current realm is the
+    /// referrer's: the referrer keeps the module for the request, and the graph's loading goes
+    /// on before it returns (a thrown value rejects the graph's promise, HOST-61): no walk of
+    /// the loader runs below an outermost entry (`module/loading.rs`, "Walks do not nest",
+    /// HOST-59). It answers `Normal(())`, never `Throw`, also when the graph stopped loading,
+    /// which it then leaves as it is. The request
+    /// is handed back in a `FinishError`, nothing changed, for a faulted agent, a request, module
+    /// or value of another agent, a stale module or value, and a referrer that holds another
+    /// module for the request (HOST-63). A safe point.
+    #[expect(
+        clippy::result_large_err,
+        reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"
+    )]
+    pub fn finish_loading_imported_module(
+        &mut self,
+        request: LoadRequest,
+        result: Result<&Module, &Root>,
+    ) -> Result<Outcome<()>, FinishError> {
+        let checked = self.alive().and_then(|()| {
+            if request.key != self.heap.key {
+                return Err(HostError::ForeignHandle);
+            }
+            match result {
+                Ok(module) => {
+                    let handle = self.heap.roots.get_module(&module.0)?;
+                    self.heap
+                        .modules
+                        .get(handle)
+                        .map_err(|_| HostError::StaleHandle)?;
+                    Ok(Ok(handle))
+                }
+                Err(thrown) => Ok(Err(self.heap.roots.get(thrown)?)),
+            }
+        });
+        let result = match checked {
+            Ok(result) => result,
+            Err(error) => {
+                return Err(FinishError {
+                    error: finish_error_kind(error),
+                    request,
+                });
+            }
+        };
+        if self.finish_mismatch(&request, result) {
+            return Err(FinishError {
+                error: FinishErrorKind::ModuleMismatch,
+                request,
+            });
+        }
+        let realm = match request.referrer() {
+            Referrer::Module(referrer) => self
+                .heap
+                .modules
+                .get(referrer.handle)
+                .ok()
+                .and_then(|record| record.realm),
+            Referrer::Script(_) | Referrer::Realm(_) => None,
+        };
+        let Some(realm) = realm else {
+            self.fault();
+            return Ok(Outcome::Terminated(Termination::EngineFault));
+        };
+        let outcome = self.outermost_entry(realm, |agent| {
+            agent
+                .finish_load(request, result)
+                .map(|()| Value::Undefined)
+        });
+        Ok(match outcome {
+            Outcome::Normal(_) => Outcome::Normal(()),
+            Outcome::Throw(_) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
+    }
+
+    /// The [[HostDefined]] of `module`: the `Rc` given to `parse_module` (HOST-55). A read.
+    pub fn module_host_defined(&self, module: &Module) -> Result<Option<HostDefined>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        Ok(self.module_record(handle)?.host_defined())
+    }
+
+    /// The [[RequestedModules]] of `module`, each specifier with its attributes as written, in
+    /// source order of its first request. A read.
+    #[expect(
+        clippy::type_complexity,
+        reason = "the type docs/design/host-interface.md section 9 states; an alias would be a public name the design does not have"
+    )]
+    pub fn requested_modules(
+        &self,
+        module: &Module,
+    ) -> Result<Vec<(Vec<u16>, Vec<ImportAttribute>)>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        self.module_requests(handle)
+    }
+
+    /// The [[Status]] of `module` (decision 13). A read.
+    pub fn module_status(&self, module: &Module) -> Result<ModuleStatus, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        Ok(self.module_record(handle)?.status)
+    }
+
+    /// The record of the module `handle`, which a root or a scoped handle names.
+    pub(crate) fn module_record(&self, handle: Handle) -> Result<&ModuleRecord, HostError> {
+        self.heap
+            .modules
+            .get(handle)
+            .map_err(|access| match access {
+                crate::heap::arena::Access::Foreign => HostError::ForeignHandle,
+                crate::heap::arena::Access::Stale => HostError::StaleHandle,
+            })
+    }
+
+    /// The [[RequestedModules]] of the module `handle`, as `requested_modules` answers them.
+    #[expect(
+        clippy::type_complexity,
+        reason = "the answer of `requested_modules`, whose type docs/design/host-interface.md section 9 states"
+    )]
+    pub(crate) fn module_requests(
+        &self,
+        handle: Handle,
+    ) -> Result<Vec<(Vec<u16>, Vec<ImportAttribute>)>, HostError> {
+        let record = self.module_record(handle)?;
+        let Some(compiled) = &record.compiled else {
+            return Ok(Vec::new());
+        };
+        let strings = &compiled.code.strings;
+        let text = |index: u32| {
+            strings
+                .get(usize::try_from(index).unwrap_or(usize::MAX))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let requests = compiled
+            .code
+            .module
+            .as_ref()
+            .map_or(&[][..], |code| code.requests.as_slice());
+        Ok(requests
+            .iter()
+            .map(|request| {
+                let attributes = request
+                    .attributes
+                    .iter()
+                    .map(|&(key, value)| ImportAttribute {
+                        key: text(key),
+                        value: text(value),
+                    })
+                    .collect();
+                (text(request.specifier), attributes)
+            })
+            .collect())
     }
 
     /// Queue the host microtask `task` behind every queued entry (decision 11, "A host
@@ -910,7 +1202,7 @@ impl<H: Host> Agent<H> {
         let compiled = Rc::clone(&frame.compiled);
         let template = frame.template;
         let script = frame.script;
-        let host_defined = self.script_record_host_defined(script);
+        let host_defined = self.script_or_module_host_defined(script);
         self.throw_site = Some((
             thrown,
             SiteRecord::Code {
@@ -1085,6 +1377,9 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
     }
     for &script in &agent.scoped_scripts {
         mark.push(Item::Script(script));
+    }
+    for &module in &agent.scoped_modules {
+        mark.push(Item::Module(module));
     }
     super::jobs::trace_roots(agent, mark);
 }
