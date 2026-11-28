@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T10:14:54Z",
+  "actor": "human:operator",
+  "artifact": "story:module-syntax-and-early-errors",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the story's part run on the unit branch at d35d8ea7, read by the adversary's second pass: passed 988 bound 988 B 986 F 2 R 0; test262-slice 11 3 6 0 0 3 3 0 0; the full run on wave/big-3 at bc40b7ac: test262 total 53801 8982 7 44812 37100 7710 2, three cases passing anew and no other run line changed against the run before the unit",
+    "reference": "conformance/test262/expected.txt at a5388472"
+  }
+}
