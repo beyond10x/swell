@@ -810,17 +810,23 @@ fn assert_literal_within(text: &str, expected: &BigInt) {
     assert_value_within(&what, &c, cost, &value);
 }
 
-/// The cost functions the cost test holds, by name. The test
-/// `every_cost_function_is_held_by_the_cost_test` reads the module for every other.
-const HELD_COSTS: [&str; 11] = [
+/// The cost functions the cost test holds, by name: this file's for the core, and the test of
+/// the same name of `tests/bigint_ops.rs` for `as_n_cost`, `bitwise_cost`, `pow_cost` and
+/// `shift_cost`. The test `every_cost_function_is_held_by_the_cost_test` reads the module for
+/// every other.
+const HELD_COSTS: [&str; 15] = [
     "add_cost",
+    "as_n_cost",
+    "bitwise_cost",
     "cmp_f64_cost",
     "div_cost",
     "from_f64_cost",
     "from_radix_digits_cost",
     "mul_cost",
     "neg_cost",
+    "pow_cost",
     "rem_cost",
+    "shift_cost",
     "sub_cost",
     "to_f64_cost",
     "to_radix_cost",
@@ -970,10 +976,16 @@ fn costs_bound_the_counted_limb_operations() {
 fn every_cost_function_is_held_by_the_cost_test() {
     let sources = [
         ("bigint.rs", include_str!("../src/bigint.rs")),
+        (
+            "bigint/bitwise.rs",
+            include_str!("../src/bigint/bitwise.rs"),
+        ),
         ("bigint/div.rs", include_str!("../src/bigint/div.rs")),
         ("bigint/mul.rs", include_str!("../src/bigint/mul.rs")),
         ("bigint/number.rs", include_str!("../src/bigint/number.rs")),
+        ("bigint/pow.rs", include_str!("../src/bigint/pow.rs")),
         ("bigint/radix.rs", include_str!("../src/bigint/radix.rs")),
+        ("bigint/shift.rs", include_str!("../src/bigint/shift.rs")),
         ("bigint/text.rs", include_str!("../src/bigint/text.rs")),
     ];
     // The files read above are the files of `bigint/`.
