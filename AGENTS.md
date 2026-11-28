@@ -770,8 +770,12 @@ wave's first pull request. With item 5 the first attempt of `check` on `f962c324
 84.8 s (284.1 CPU seconds, yardstick 3.2 s, 26.5 yardsticks against the bound of 29.5; run
 46091909500, `gate-runner: 4 cores, INTEL(R) XEON(R) PLATINUM 8573C`). The lane `slow` on
 that head read 1123.4 s of its 900 on an AMD EPYC 7763 and 843.8 s on an AMD EPYC 9V74 (run
-46091909506, attempts 1 and 2): `story:slow-lane-holds-its-bound-on-the-slower-runner` comes
-before any further feature unit (`docs/plan/wave-big-2.md`, the fourth part, "The forge"). On
+46091909506, attempts 1 and 2). With `story:slow-lane-holds-its-bound-on-the-slower-runner`
+the lane read 881.9 s of 900 on an AMD EPYC 7763 on `a748cd54`, its longest part
+`slow-test262` 581.6 s of 600 (run 46123152025, attempt 1), and `check` 89.4 s of 120 on an
+AMD EPYC 9V74 (run 46123152125). The lane is 18.1 s under its bound on that model: a change
+that adds seconds to the lane (a test at full count, a case of test262, a build) is read
+against that margin before it merges. On
 `wave/big-2` at `5aaeb6e8`, the head with slice 8 delivered, the node took 46.9 s at load
 22 (360.5 CPU seconds, of them `test` 164.8). On
 `impl/lanefix` at `e3c97c4`, the head of the wave's first pull request but for the planning
