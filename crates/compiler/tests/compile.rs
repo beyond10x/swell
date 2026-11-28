@@ -5,14 +5,17 @@
 //! `<name>.disasm`. A directory with no `.js` file, or a `.js` file without its `.disasm`, fails
 //! the test (`AGENTS.md`, "A check that finds nothing to read fails"). A file whose name starts
 //! with `eval-code-` is compiled as the eval code of a non-strict caller (`parse_eval`, then
-//! `compile_eval`); every other file as a script.
+//! `compile_eval`); one whose name starts with `module-` as a module (`parse_module`, then
+//! `compile_module`); every other file as a script.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use swell_compiler::bytecode::{Code, FunctionTemplate, HandlerKind, Instruction, Slot};
+use swell_compiler::bytecode::{
+    Code, FunctionTemplate, HandlerKind, Instruction, ModuleFunction, ModuleSlot, Slot,
+};
 use swell_compiler::disasm::disassemble;
-use swell_compiler::{compile_eval, compile_script};
+use swell_compiler::{compile_eval, compile_module, compile_script};
 use swell_syntax::{ParseOptions, Script, parse_eval, parse_module, parse_script};
 
 /// The host's `parser_nesting` these tests parse with.
@@ -38,19 +41,51 @@ fn compile_eval_code(text: &str) -> Result<Code, String> {
     compile_eval(&script).map_err(|error| format!("{text:?} does not compile: {error}"))
 }
 
-/// A source file compiled as its name says: `eval-code-*.js` as eval code, every other file as
-/// a script.
+/// `text` as a module: `parse_module`, then `compile_module`.
+fn compile_module_text(text: &str) -> Result<Code, String> {
+    let module = parse_module(&units(text), ParseOptions { max_nesting: LIMIT })
+        .map_err(|errors| format!("{text:?} does not parse as a module: {errors:?}"))?;
+    compile_module(&module).map_err(|error| format!("{text:?} does not compile: {error}"))
+}
+
+/// A source file compiled as its name says: `eval-code-*.js` as eval code, `module-*.js` as a
+/// module, every other file as a script.
 fn compile_source(source: &Source) -> Result<Code, String> {
-    let eval_code = source
+    let name = source
         .path
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("eval-code-"));
-    if eval_code {
+        .unwrap_or("");
+    if name.starts_with("eval-code-") {
         compile_eval_code(&source.text)
+    } else if name.starts_with("module-") {
+        compile_module_text(&source.text)
     } else {
         compile(&source.text)
     }
+}
+
+/// The slots of a module's environment in slot order, each its kind and its name: the kinds of
+/// `Code::module` beside the names of its `scopes` entry, one name per kind.
+fn module_slots(code: &Code) -> Result<Vec<(ModuleSlot, String)>, String> {
+    let module = code.module.as_ref().ok_or("no module part in the code")?;
+    let names = code
+        .scopes
+        .get(module.scope as usize)
+        .ok_or_else(|| format!("no scopes entry {}", module.scope))?;
+    if names.len() != module.slots.len() {
+        return Err(format!(
+            "{} slot names for {} kinds",
+            names.len(),
+            module.slots.len()
+        ));
+    }
+    Ok(module
+        .slots
+        .iter()
+        .zip(names)
+        .map(|(kind, name)| (*kind, string(code, name.name())))
+        .collect())
 }
 
 /// A source file: its path, its text and the text of its `.disasm`.
@@ -150,8 +185,7 @@ fn disassembly_matches_for_each_source() {
 /// every other source compiles. So no source reaches an arm of the compiler that answers a held
 /// kind of the tree with `CompileError::Tree`, and the story that lifts a hold is the one whose
 /// sources must compile from then on. A source whose name starts with `module-` is parsed in the
-/// Module goal (`parse_module`); one with nothing held fails the test until the compiler takes
-/// a module (`story:module-code-compiles`).
+/// Module goal (`parse_module`) and, with nothing held, compiled by `compile_module`.
 #[test]
 fn held_sources_compile_once_nothing_in_them_is_held() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../syntax/tests/sources/held");
@@ -181,9 +215,9 @@ fn held_sources_compile_once_nothing_in_them_is_held() {
             .is_some_and(|name| name.starts_with("module-"));
         let options = ParseOptions { max_nesting: LIMIT };
         let answer = if in_module {
-            parse_module(&units(&text), options).map(|_| None)
+            parse_module(&units(&text), options).map(|module| compile_module(&module))
         } else {
-            parse_script(&units(&text), options).map(Some)
+            parse_script(&units(&text), options).map(|script| compile_script(&script))
         };
         match still {
             Some((construct, slice)) => {
@@ -201,12 +235,9 @@ fn held_sources_compile_once_nothing_in_them_is_held() {
             }
             None => {
                 compiled += 1;
-                let script =
+                let code =
                     answer.unwrap_or_else(|e| panic!("{}: does not parse: {e:?}", path.display()));
-                let Some(script) = script else {
-                    panic!("{}: a module source with nothing held", path.display());
-                };
-                if let Err(error) = compile_script(&script) {
+                if let Err(error) = code {
                     panic!("{}: does not compile: {error}", path.display());
                 }
             }
@@ -1085,4 +1116,336 @@ fn eval_private_positions_keep_the_first_of_a_text() {
         Ok(vec![(1, 0)])
     );
     assert!(places("this.#y;", &["", "x", "y", "#"], &[("y", 0, 0)]).is_err());
+}
+
+/// `#sec-source-text-module-record-initialize-environment`: every top-level name of a module is
+/// a slot of the module environment, so the code of `var x; function f() {} x;` and of its
+/// function reads and writes no binding of the global object and looks no name up at run time:
+/// no global instruction and no lookup by name, no `var`, function or lexical name for
+/// GlobalDeclarationInstantiation; `x` is read from its slot, and `f` is a function
+/// InitializeEnvironment instantiates into its own.
+#[test]
+fn a_module_binds_nothing_on_the_global_object() {
+    let code = compile_module_text("var x; function f() {} x;").unwrap();
+    for (name, instructions) in bodies(&code) {
+        for i in instructions {
+            assert!(
+                !matches!(
+                    i,
+                    Instruction::GetGlobal(_)
+                        | Instruction::ResolveGlobal(_)
+                        | Instruction::GetGlobalRef(_)
+                        | Instruction::PutGlobalRef(_)
+                        | Instruction::TypeofGlobal(_)
+                        | Instruction::DeleteGlobal(_)
+                        | Instruction::InitGlobal(_)
+                        | Instruction::GetName(_)
+                        | Instruction::ResolveName(_)
+                        | Instruction::GetNameRef(_)
+                        | Instruction::PutNameRef(_)
+                        | Instruction::TypeofName(_)
+                        | Instruction::DeleteName(_)
+                        | Instruction::GetNameForCall(_)
+                ),
+                "{name}: {i:?}"
+            );
+        }
+    }
+    assert!(code.var_names.is_empty(), "{:?}", code.var_names);
+    assert!(code.function_declarations.is_empty());
+    assert!(code.lexical.is_empty());
+    assert_eq!(
+        module_slots(&code).unwrap(),
+        [
+            (ModuleSlot::Var, "x".to_string()),
+            (ModuleSlot::Function, "f".to_string())
+        ]
+    );
+    assert!(
+        code.instructions
+            .contains(&Instruction::GetEnv { hops: 0, slot: 0 }),
+        "{}",
+        disassemble(&code)
+    );
+    let module = code.module.as_ref().unwrap();
+    assert_eq!(
+        module.function_declarations,
+        [ModuleFunction {
+            function: 0,
+            slot: 1
+        }]
+    );
+    assert_eq!(module.async_slot, None);
+}
+
+/// The layout of the module environment (`docs/design/engine.md`, "Module records", item 3):
+/// the import bindings first, in the order of the ImportEntries, then the other names. Against
+/// the draft's lists (`#sec-module-semantics`, `#sec-source-text-module-record-initialize-environment`,
+/// the sources `module_scope_against_the_draft_lists` of `swell-syntax` reads): the `var` slots
+/// are VarDeclaredNames, without the top-level function declarations that `Module::scope`
+/// counts there; the other slots are LexicallyDeclaredNames, with the import bindings and
+/// `*default*`, which `Module::scope` lacks; the functions InitializeEnvironment instantiates
+/// are the function declarations of the top level, a nameless default one among them.
+#[test]
+fn an_import_slot_comes_before_every_local_slot() {
+    let code = compile_module_text(
+        "var a; import { b } from \"m\"; let c = 1; import d, { e as f } from \"n\"; \
+         function g() {} const h = 2; class I {} export default h;",
+    )
+    .unwrap();
+    let slot = |kind: ModuleSlot, name: &str| (kind, name.to_string());
+    assert_eq!(
+        module_slots(&code).unwrap(),
+        [
+            slot(ModuleSlot::Import, "b"),
+            slot(ModuleSlot::Import, "d"),
+            slot(ModuleSlot::Import, "f"),
+            slot(ModuleSlot::Var, "a"),
+            slot(ModuleSlot::Let, "c"),
+            slot(ModuleSlot::Function, "g"),
+            slot(ModuleSlot::Const, "h"),
+            slot(ModuleSlot::Class, "I"),
+            slot(ModuleSlot::Default, "*default*"),
+        ]
+    );
+    let module = code.module.as_ref().unwrap();
+    let imports: Vec<(u32, u32)> = module.imports.iter().map(|i| (i.request, i.slot)).collect();
+    assert_eq!(imports, [(0, 0), (1, 1), (1, 2)]);
+
+    type Row = (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    let rows: [Row; 20] = [
+        (
+            "var a; let b; const c = 1; class D {}",
+            &["a"],
+            &["b", "c", "D"],
+            &[],
+        ),
+        (
+            "function f() {} function* g() {} async function h() {} async function* i() {}",
+            &[],
+            &["f", "g", "h", "i"],
+            &["f", "g", "h", "i"],
+        ),
+        (
+            "export var a, [b, { c }] = [{}];",
+            &["a", "b", "c"],
+            &[],
+            &[],
+        ),
+        (
+            "export let a = 1; export const b = 2; export class C {}",
+            &[],
+            &["a", "b", "C"],
+            &[],
+        ),
+        ("export function f() {}", &[], &["f"], &["f"]),
+        ("export default function f() {}", &[], &["f"], &["f"]),
+        (
+            "export default function () {}",
+            &[],
+            &["*default*"],
+            &["*default*"],
+        ),
+        ("export default class K {}", &[], &["K"], &[]),
+        ("export default class {}", &[], &["*default*"], &[]),
+        ("export default 1 + 2;", &[], &["*default*"], &[]),
+        ("export default (function () {});", &[], &["*default*"], &[]),
+        ("import a, { b as c } from \"m\";", &[], &["a", "c"], &[]),
+        (
+            "import \"m\"; export { x } from \"m\"; export * from \"n\";",
+            &[],
+            &[],
+            &[],
+        ),
+        (
+            "{ var a; function inner() {} let z; } if (1) var b;",
+            &["a", "b"],
+            &[],
+            &[],
+        ),
+        (
+            "for (var i = 0; ;) break; for (var k in {}) ; for (var v of []) ; try {} catch (e) { var w; }",
+            &["i", "k", "v", "w"],
+            &[],
+            &[],
+        ),
+        ("var x; export { x as y };", &["x"], &[], &[]),
+        (
+            "switch (0) { case 0: var s; let t; function u() {} }",
+            &["s"],
+            &[],
+            &[],
+        ),
+        (
+            "function f() { var inner; } var outer;",
+            &["outer"],
+            &["f"],
+            &["f"],
+        ),
+        (
+            "import d from \"m\"; export default d; var q;",
+            &["q"],
+            &["d", "*default*"],
+            &[],
+        ),
+        (
+            "export async function af() {} export default async function* () {}",
+            &[],
+            &["af", "*default*"],
+            &["af", "*default*"],
+        ),
+    ];
+    let sorted = |names: &[&str]| {
+        let mut v: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        v.sort();
+        v
+    };
+    for (text, var_names, lexical, functions) in rows {
+        let code = compile_module_text(text).unwrap();
+        let slots = module_slots(&code).unwrap();
+        let module = code.module.as_ref().unwrap();
+        let mut vars: Vec<String> = slots
+            .iter()
+            .filter(|(kind, _)| *kind == ModuleSlot::Var)
+            .map(|(_, name)| name.clone())
+            .collect();
+        vars.sort();
+        assert_eq!(vars, sorted(var_names), "{text:?}: VarDeclaredNames");
+        let mut lexicals: Vec<String> = slots
+            .iter()
+            .filter(|(kind, _)| *kind != ModuleSlot::Var)
+            .map(|(_, name)| name.clone())
+            .collect();
+        lexicals.sort();
+        assert_eq!(
+            lexicals,
+            sorted(lexical),
+            "{text:?}: LexicallyDeclaredNames"
+        );
+        let mut instantiated: Vec<String> = module
+            .function_declarations
+            .iter()
+            .map(|f| slots[f.slot as usize].1.clone())
+            .collect();
+        instantiated.sort();
+        assert_eq!(
+            instantiated,
+            sorted(functions),
+            "{text:?}: functions to instantiate"
+        );
+        // Every import slot before every other.
+        let first_local = slots
+            .iter()
+            .position(|(kind, _)| !matches!(kind, ModuleSlot::Import | ModuleSlot::NamespaceImport))
+            .unwrap_or(slots.len());
+        assert!(
+            slots[first_local..]
+                .iter()
+                .all(|(kind, _)| !matches!(kind, ModuleSlot::Import | ModuleSlot::NamespaceImport)),
+            "{text:?}: {slots:?}"
+        );
+        for import in &module.imports {
+            assert!((import.slot as usize) < first_local, "{text:?}: {import:?}");
+        }
+    }
+}
+
+/// `#sec-exports-runtime-semantics-evaluation`: `export default` of a nameless function,
+/// generator, async function or async generator declaration binds `*default*`, which
+/// InitializeEnvironment instantiates, and of a nameless class or an anonymous function
+/// definition stores into `*default*`; each function or class is named `"default"`
+/// (SetFunctionName, NamedEvaluation of `export default (function () {})`). The local export
+/// entry `default` names that slot; a named declaration binds its own name instead.
+#[test]
+fn export_default_names_an_anonymous_function_default() {
+    // The source, the kind of the template named "default", and whether InitializeEnvironment
+    // instantiates it.
+    let rows: [(&str, &str, bool); 8] = [
+        ("export default function () {}", "declaration", true),
+        ("export default function* () {}", "generator", true),
+        ("export default async function () {}", "async", true),
+        (
+            "export default async function* () {}",
+            "async generator",
+            true,
+        ),
+        ("export default class {}", "class", false),
+        ("export default (function () {});", "expression", false),
+        ("export default (class {});", "class", false),
+        ("export default () => 1;", "arrow", false),
+    ];
+    for (text, kind, instantiated) in rows {
+        let code = compile_module_text(text).unwrap();
+        let slots = module_slots(&code).unwrap();
+        assert_eq!(
+            slots,
+            [(ModuleSlot::Default, "*default*".to_string())],
+            "{text:?}"
+        );
+        let module = code.module.as_ref().unwrap();
+        let exports: Vec<(String, u32)> = module
+            .local_exports
+            .iter()
+            .map(|e| (string(&code, e.export_name), e.slot))
+            .collect();
+        assert_eq!(exports, [("default".to_string(), 0)], "{text:?}");
+        let named = function(&code, "default").unwrap_or_else(|e| panic!("{text:?}: {e}"));
+        let found = match kind {
+            "declaration" => {
+                named.kind == swell_syntax::ast::FunctionKind::Declaration
+                    && !named.generator
+                    && !named.asynchronous
+            }
+            "generator" => named.generator && !named.asynchronous,
+            "async" => named.asynchronous && !named.generator,
+            "async generator" => named.asynchronous && named.generator,
+            "class" => named.kind == swell_syntax::ast::FunctionKind::ClassConstructor,
+            "expression" => named.kind == swell_syntax::ast::FunctionKind::Expression,
+            _ => named.kind == swell_syntax::ast::FunctionKind::Arrow,
+        };
+        assert!(found, "{text:?}: {named:?}");
+        let index = code
+            .functions
+            .iter()
+            .position(|f| std::ptr::eq(f, named))
+            .unwrap() as u32;
+        let store = Instruction::SetEnv { hops: 0, slot: 0 };
+        if instantiated {
+            assert_eq!(
+                module.function_declarations,
+                [ModuleFunction {
+                    function: index,
+                    slot: 0
+                }],
+                "{text:?}"
+            );
+            assert!(!code.instructions.contains(&store), "{text:?}");
+        } else {
+            assert!(module.function_declarations.is_empty(), "{text:?}");
+            assert!(
+                code.instructions.contains(&store),
+                "{text:?}: {}",
+                disassemble(&code)
+            );
+        }
+    }
+    // A named declaration binds its own name, which the entry `default` names.
+    let code = compile_module_text("export default function f() {}").unwrap();
+    assert_eq!(
+        module_slots(&code).unwrap(),
+        [(ModuleSlot::Function, "f".to_string())]
+    );
+    let module = code.module.as_ref().unwrap();
+    assert_eq!(module.local_exports.len(), 1);
+    assert_eq!(
+        string(&code, module.local_exports[0].export_name),
+        "default"
+    );
+    assert_eq!(module.local_exports[0].slot, 0);
+    assert!(function(&code, "default").is_err());
 }

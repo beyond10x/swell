@@ -1,0 +1,12 @@
+module locals 0 strict tla -
+  slot 0 var "e"
+  request 0 "m"
+  request 1 "n"
+  export "e" slot 0
+  export "f g" slot 0
+  export "a" request 0 "a"
+  export "c" request 1 "b"
+  export "d" request 1 "d"
+  export * request 0
+  0000 0:0 Undefined
+  0001 0:0 Return

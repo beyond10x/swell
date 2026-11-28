@@ -19,6 +19,20 @@
 //!
 //! A function's `<kind>` is `declaration`, `expression`, `getter`, `setter`, `method` or `arrow`.
 //!
+//! The code of a module starts with the lines of its module part ([`crate::bytecode::ModuleCode`]),
+//! one line each, in its order, in place of the first line of a script:
+//!
+//! ```text
+//! module locals <n>[ strict] tla <slot>|-              [[HasTLA]]: the slot of the activation, or -
+//!   slot <i> import|import-namespace|var|function|let|const|class|default "<name>"
+//!   request <i> "<specifier>"[ with "<key>" "<value>" ...]
+//!   import request <r> "<name>"|namespace slot <i>     each ImportEntry
+//!   export "<name>" slot <i>                           each local ExportEntry
+//!   export "<name>" request <r> "<name>"|namespace     each indirect ExportEntry
+//!   export * request <r>                               each star ExportEntry
+//!   declare <function> slot <i>                        each function InitializeEnvironment makes
+//! ```
+//!
 //! A string constant is written in double quotes, with `"`, `\` and every code unit outside
 //! printable ASCII escaped (`\u{XXXX}`); a Number by `Number::toString`. Instruction and jump
 //! indices have four digits at least. The position `0:0` is the end of a script, which has no
@@ -34,17 +48,35 @@ use core::fmt::Write;
 use swell_num::to_string::number_to_string;
 use swell_syntax::ast::{FunctionKind, Span};
 
-use crate::bytecode::{Code, Handler, HandlerKind, Instruction, Slot, SlotName};
+use crate::bytecode::{
+    Code, Handler, HandlerKind, Instruction, ModuleCode, ModuleImportName, ModuleSlot, Slot,
+    SlotName,
+};
 
 /// The text form of `code`.
 pub fn disassemble(code: &Code) -> String {
     let mut out = String::new();
-    out.push_str("script locals ");
+    out.push_str(if code.module.is_some() {
+        "module locals "
+    } else {
+        "script locals "
+    });
     out.push_str(&code.locals.to_string());
     if code.strict {
         out.push_str(" strict");
     }
-    out.push('\n');
+    match &code.module {
+        Some(module) => {
+            match module.async_slot {
+                Some(slot) => {
+                    let _ = writeln!(out, " tla {slot}");
+                }
+                None => out.push_str(" tla -\n"),
+            }
+            module_part(&mut out, code, module);
+        }
+        None => out.push('\n'),
+    }
     if !code.var_names.is_empty() {
         out.push_str("  var");
         for k in &code.var_names {
@@ -168,6 +200,74 @@ pub fn disassemble(code: &Code) -> String {
         );
     }
     out
+}
+
+/// The lines of the module part of `code`, in the order of [`ModuleCode`].
+fn module_part(out: &mut String, code: &Code, module: &ModuleCode) {
+    let names = code.scopes.get(module.scope as usize);
+    for (i, kind) in module.slots.iter().enumerate() {
+        let kind = match kind {
+            ModuleSlot::Import => "import",
+            ModuleSlot::NamespaceImport => "import-namespace",
+            ModuleSlot::Var => "var",
+            ModuleSlot::Function => "function",
+            ModuleSlot::Let => "let",
+            ModuleSlot::Const => "const",
+            ModuleSlot::Class => "class",
+            ModuleSlot::Default => "default",
+        };
+        let name = match names.and_then(|names| names.get(i)) {
+            Some(name) => string(code, name.name()),
+            None => format!("<no name {i}>"),
+        };
+        let _ = writeln!(out, "  slot {i} {kind} {name}");
+    }
+    for (i, request) in module.requests.iter().enumerate() {
+        let _ = write!(out, "  request {i} {}", string(code, request.specifier));
+        if !request.attributes.is_empty() {
+            out.push_str(" with");
+            for (key, value) in &request.attributes {
+                let _ = write!(out, " {} {}", string(code, *key), string(code, *value));
+            }
+        }
+        out.push('\n');
+    }
+    let import_name = |name: ModuleImportName| match name {
+        ModuleImportName::Name(k) => string(code, k),
+        ModuleImportName::Namespace => "namespace".to_string(),
+    };
+    for import in &module.imports {
+        let _ = writeln!(
+            out,
+            "  import request {} {} slot {}",
+            import.request,
+            import_name(import.import_name),
+            import.slot
+        );
+    }
+    for export in &module.local_exports {
+        let _ = writeln!(
+            out,
+            "  export {} slot {}",
+            string(code, export.export_name),
+            export.slot
+        );
+    }
+    for export in &module.indirect_exports {
+        let _ = writeln!(
+            out,
+            "  export {} request {} {}",
+            string(code, export.export_name),
+            export.request,
+            import_name(export.import_name)
+        );
+    }
+    for request in &module.star_exports {
+        let _ = writeln!(out, "  export * request {request}");
+    }
+    for f in &module.function_declarations {
+        let _ = writeln!(out, "  declare {} slot {}", f.function, f.slot);
+    }
 }
 
 /// Where a binding lives.

@@ -19,7 +19,9 @@
 //! a function and eval code alike (decision 3, "Function declarations in a block"). A regular
 //! expression literal compiles to one instruction that makes a RegExp of its body and flags at
 //! each evaluation ([`bytecode::Instruction::NewRegExp`]). Slots and environments are assigned by
-//! `resolve.rs`; `disasm.rs` writes a [`Code`] as text.
+//! `resolve.rs`; `disasm.rs` writes a [`Code`] as text. Slice 11 adds the code of a module
+//! ([`compile_module`]): its top level is the module environment, whose layout, requests and
+//! entries the code carries ([`bytecode::ModuleCode`]).
 //!
 //! # Bounds
 //!
@@ -48,12 +50,14 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 
-use swell_syntax::Script;
-use swell_syntax::ast::{Ast, ExprId, Span, StmtId};
+use swell_syntax::ast::{Ast, ExportImportName, ExprId, ImportName, Span, StmtId};
 use swell_syntax::ledger::{Ledger, Meter, Stop, Unlimited, map_entry_bytes};
+use swell_syntax::{Module, Script};
 
 use crate::bytecode::{
-    Code, Handler, HandlerKind, Instruction, LexicalName, SlotName, TAG_FIRST_JUMP, TAG_RETURN,
+    Code, FunctionTemplate, Handler, HandlerKind, ImportBinding, IndirectExport, Instruction,
+    LexicalName, LocalExport, ModuleCode, ModuleFunction, ModuleImportName, ModuleRequest,
+    SlotName, TAG_FIRST_JUMP, TAG_RETURN,
 };
 use crate::resolve::{Binding, LexicalPlace, Resolution, Site};
 
@@ -174,6 +178,29 @@ pub fn compile_eval(script: &Script) -> Result<Code, CompileError> {
     compile_eval_with(script, false, &[], &mut Unlimited)
 }
 
+/// Compiles a module that `swell_syntax::parse_module` parsed into its [`Code`]: the body's own
+/// instructions, a template for every function in it, and its module part
+/// ([`Code::module`], [`ModuleCode`]): the slots of the module environment that
+/// InitializeEnvironment makes (`#sec-source-text-module-record-initialize-environment`), the
+/// module's requests, the slot each import entry fills and each local export names, the
+/// indirect and star exports, and the functions to instantiate. Every top-level name of the
+/// module resolves to its slot there, never to the global object; an assignment to an import
+/// binding throws a `TypeError`; `this` at the top level is `undefined`
+/// (`#sec-module-environment-records-getthisbinding`). An import or `export ... from`
+/// declaration compiles to nothing; `export default` of an expression stores its value into
+/// `*default*`. The body ends with the `Return` of `undefined`.
+pub fn compile_module(module: &Module) -> Result<Code, CompileError> {
+    compile_module_with(module, &mut Unlimited)
+}
+
+/// [`compile_module`] charged to `ledger`, as [`compile_script_with`] charges a script: the
+/// module part's vectors are vectors of the code ([`Code::capacity_bytes`]).
+pub fn compile_module_with(module: &Module, ledger: &mut dyn Ledger) -> Result<Code, CompileError> {
+    let meter = Meter::new(ledger);
+    let compiled = compile_module_charged(module, &meter);
+    settle(compiled, &meter)
+}
+
 /// The compile step of a script or of eval code, charged to `ledger`.
 ///
 /// What the step holds is charged as it grows: the code's vectors by capacity, and the
@@ -192,6 +219,13 @@ fn compile(
 ) -> Result<Code, CompileError> {
     let meter = Meter::new(ledger);
     let compiled = compile_charged(script, (eval_code, this_by_name), private_names, &meter);
+    settle(compiled, &meter)
+}
+
+/// The end of a compile step on `meter`: a stop wins over every other answer; on success the
+/// ledger holds exactly what the code's vectors take, which the code carries; on any error
+/// nothing.
+fn settle(compiled: Result<Code, CompileError>, meter: &Meter<'_>) -> Result<Code, CompileError> {
     let compiled = match (compiled, meter.stopped()) {
         (_, Some(stop)) => Err(CompileError::Stopped(stop)),
         (compiled, None) => compiled,
@@ -230,19 +264,7 @@ fn compile_charged(
     let resolution = resolve::resolve(script, (eval_code, this_by_name), private_names, m)?;
     let mut constants = Constants::default();
     let body = function::compile_script_body(script, &resolution, &mut constants, m)?;
-    let mut functions = m.with_capacity(script.ast.functions().len())?;
-    for i in 0..script.ast.functions().len() {
-        let id = swell_syntax::ast::FunctionId(
-            u32::try_from(i).map_err(|_| CompileError::TooMany("functions"))?,
-        );
-        functions.push(function::compile_function(
-            &script.ast,
-            id,
-            &resolution,
-            &mut constants,
-            m,
-        )?);
-    }
+    let functions = templates(&script.ast, &resolution, &mut constants, m)?;
     let mut var_names = Vec::new();
     let mut declared: Vec<&str> = m.with_capacity(script.scope.functions.len())?;
     declared.extend(
@@ -317,8 +339,210 @@ fn compile_charged(
         lexical,
         eval_scope,
         template_sites: constants.template_sites,
+        module: None,
         charged: 0,
     })
+}
+
+/// The template of every function of `ast`, numbered as the parser numbers them.
+fn templates(
+    ast: &Ast,
+    resolution: &Resolution,
+    constants: &mut Constants,
+    m: &Meter<'_>,
+) -> Result<Vec<FunctionTemplate>, CompileError> {
+    let mut functions = m.with_capacity(ast.functions().len())?;
+    for i in 0..ast.functions().len() {
+        let id = swell_syntax::ast::FunctionId(
+            u32::try_from(i).map_err(|_| CompileError::TooMany("functions"))?,
+        );
+        functions.push(function::compile_function(
+            ast, id, resolution, constants, m,
+        )?);
+    }
+    Ok(functions)
+}
+
+/// The compile step of a module ([`compile_module_with`]), charged to `m` as a script's is.
+fn compile_module_charged(module: &Module, m: &Meter<'_>) -> Result<Code, CompileError> {
+    let (resolution, layout) = resolve::resolve_module(module, m)?;
+    let mut constants = Constants::default();
+    let body = statement::compile_module_body(module, &resolution, &mut constants, m)?;
+    let functions = templates(&module.ast, &resolution, &mut constants, m)?;
+    let mut scopes = body.scopes;
+    let scope = u32::try_from(scopes.len()).map_err(|_| CompileError::TooMany("environments"))?;
+    let (names, module_code) = module_code(module, &layout, scope, &mut constants, m)?;
+    m.push(&mut scopes, names)?;
+    let resolve::ModuleLayout {
+        slots,
+        imports,
+        local_exports,
+        functions: instantiated,
+    } = layout;
+    m.release(slots);
+    m.release(imports);
+    m.release(local_exports);
+    m.release(instantiated);
+    Ok(Code {
+        strict: true,
+        instructions: body.instructions,
+        positions: body.positions,
+        handlers: body.handlers,
+        locals: resolution.script_locals,
+        scopes,
+        strings: constants.strings,
+        numbers: constants.numbers,
+        functions,
+        var_names: Vec::new(),
+        function_declarations: Vec::new(),
+        lexical: Vec::new(),
+        eval_scope: None,
+        template_sites: constants.template_sites,
+        module: Some(module_code),
+        charged: 0,
+    })
+}
+
+/// A `u32` index of the module part, or the bound of the format named `what`.
+fn index(i: usize, what: &'static str) -> Result<u32, CompileError> {
+    u32::try_from(i).map_err(|_| CompileError::TooMany(what))
+}
+
+/// The [[ImportName]] of an entry as the code keeps it.
+fn import_name(
+    name: &ImportName,
+    constants: &mut Constants,
+    m: &Meter<'_>,
+) -> Result<ModuleImportName, CompileError> {
+    Ok(match name {
+        ImportName::Name(name) => ModuleImportName::Name(constants.string_str(name, m)?),
+        ImportName::Namespace => ModuleImportName::Namespace,
+    })
+}
+
+/// The names of the module environment's slots (its `scopes` entry, number `scope`) and the
+/// module part of the code, from the tree's lists and the resolver's `layout`; every list
+/// charged to `m` before it is made, a visit per element.
+fn module_code(
+    module: &Module,
+    layout: &resolve::ModuleLayout,
+    scope: u32,
+    constants: &mut Constants,
+    m: &Meter<'_>,
+) -> Result<(Vec<SlotName>, ModuleCode), CompileError> {
+    let mut names = m.with_capacity(layout.slots.len())?;
+    let mut slots = m.with_capacity(layout.slots.len())?;
+    for (name, kind, lexical) in &layout.slots {
+        m.visit()?;
+        let k = constants.string_str(name, m)?;
+        let name = match lexical {
+            Some(constant) => SlotName::lexical(k, *constant),
+            None => SlotName::plain(k),
+        };
+        names.push(name.ok_or(CompileError::TooMany("strings"))?);
+        slots.push(*kind);
+    }
+    let mut requests = m.with_capacity(module.requests.len())?;
+    for request in &module.requests {
+        m.visit()?;
+        let specifier = constants.string(&request.specifier, m)?;
+        let mut attributes = m.with_capacity(request.attributes.len())?;
+        for attribute in &request.attributes {
+            m.visit()?;
+            attributes.push((
+                constants.string(&attribute.key, m)?,
+                constants.string(&attribute.value, m)?,
+            ));
+        }
+        requests.push(ModuleRequest {
+            specifier,
+            attributes,
+        });
+    }
+    let request_of = |r: Option<usize>| -> Result<u32, CompileError> {
+        let r = r.ok_or_else(|| malformed("an entry without its module request"))?;
+        if r >= module.requests.len() {
+            return Err(malformed("an entry's module request"));
+        }
+        index(r, "module requests")
+    };
+    if layout.imports.len() != module.import_entries.len()
+        || layout.local_exports.len() != module.local_export_entries.len()
+    {
+        return Err(malformed("an entry without its slot"));
+    }
+    let mut imports = m.with_capacity(module.import_entries.len())?;
+    for (entry, slot) in module.import_entries.iter().zip(&layout.imports) {
+        m.visit()?;
+        imports.push(ImportBinding {
+            request: request_of(Some(entry.module_request))?,
+            import_name: import_name(&entry.import_name, constants, m)?,
+            slot: *slot,
+        });
+    }
+    let export_name = |name: &Option<String>, constants: &mut Constants| {
+        let name = name
+            .as_deref()
+            .ok_or_else(|| malformed("an export entry without its name"))?;
+        constants.string_str(name, m)
+    };
+    let mut local_exports = m.with_capacity(module.local_export_entries.len())?;
+    for (entry, slot) in module
+        .local_export_entries
+        .iter()
+        .zip(&layout.local_exports)
+    {
+        m.visit()?;
+        local_exports.push(LocalExport {
+            export_name: export_name(&entry.export_name, constants)?,
+            slot: *slot,
+        });
+    }
+    let mut indirect_exports = m.with_capacity(module.indirect_export_entries.len())?;
+    for entry in &module.indirect_export_entries {
+        m.visit()?;
+        let import_name = match &entry.import_name {
+            Some(ExportImportName::Name(name)) => {
+                ModuleImportName::Name(constants.string_str(name, m)?)
+            }
+            Some(ExportImportName::Namespace) => ModuleImportName::Namespace,
+            Some(ExportImportName::AllButDefault) | None => {
+                return Err(malformed("an indirect export without the name it imports"));
+            }
+        };
+        indirect_exports.push(IndirectExport {
+            export_name: export_name(&entry.export_name, constants)?,
+            request: request_of(entry.module_request)?,
+            import_name,
+        });
+    }
+    let mut star_exports = m.with_capacity(module.star_export_entries.len())?;
+    for entry in &module.star_export_entries {
+        m.visit()?;
+        star_exports.push(request_of(entry.module_request)?);
+    }
+    let mut function_declarations = m.with_capacity(layout.functions.len())?;
+    for (f, slot) in &layout.functions {
+        m.visit()?;
+        function_declarations.push(ModuleFunction {
+            function: f.0,
+            slot: *slot,
+        });
+    }
+    Ok((
+        names,
+        ModuleCode {
+            scope,
+            slots,
+            requests,
+            imports,
+            local_exports,
+            indirect_exports,
+            star_exports,
+            function_declarations,
+            async_slot: None,
+        },
+    ))
 }
 
 /// The constant pools of a [`Code`], each value once.
@@ -582,6 +806,10 @@ pub(crate) struct Compiler<'a, 'm> {
     /// Whether the template is a derived constructor's: `KeepThis` before each `Return`
     /// ([`Compiler::emit_return`]).
     pub(crate) derived: bool,
+    /// Of the body of a module: `this` is `undefined`, GetThisBinding of the module environment
+    /// (`#sec-module-environment-records-getthisbinding`), so every [`Instruction::This`] the
+    /// template emits becomes [`Instruction::Undefined`] ([`Compiler::emit`]).
+    pub(crate) this_undefined: bool,
 }
 
 /// The finished code of one template.
@@ -711,6 +939,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             asynchronous: None,
             this_binding: None,
             derived: false,
+            this_undefined: false,
         }
     }
 
@@ -780,6 +1009,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Instruction::This if self.this_binding.is_some() => {
                 self.this_instruction(ThisUse::Read)?
             }
+            Instruction::This if self.this_undefined => Instruction::Undefined,
             other => other,
         };
         if let Some(label) = instruction.target()
@@ -824,6 +1054,21 @@ impl<'a, 'm> Compiler<'a, 'm> {
         let base = self.tasks.len();
         self.m.grow_by(&mut self.tasks, body.len())?;
         self.tasks.extend(body.iter().rev().map(|s| Task::Stmt(*s)));
+        self.run_from(base)
+    }
+
+    /// Runs the tasks `tasks`, in order, and every task they expand to, as [`Compiler::run`]
+    /// runs statements; the list is credited once its tasks are on the stack.
+    pub(crate) fn run_tasks(&mut self, mut tasks: Tasks<'_, '_>) -> Result<(), CompileError> {
+        let base = self.tasks.len();
+        self.m.grow_by(&mut self.tasks, tasks.len())?;
+        self.tasks.extend(tasks.drain().rev());
+        drop(tasks);
+        self.run_from(base)
+    }
+
+    /// Runs the task stack down to `base` entries.
+    fn run_from(&mut self, base: usize) -> Result<(), CompileError> {
         while self.tasks.len() > base {
             let Some(task) = self.tasks.pop() else { break };
             // The expansion of a node charges its list of tasks, and the small lists it makes
@@ -1374,11 +1619,14 @@ mod tests {
     use core::cell::Cell;
 
     use swell_syntax::ledger::{Ledger, Meter, POLL_INTERVAL, Stop, map_entry_bytes};
-    use swell_syntax::{ParseOptions, Script, parse_script};
+    use swell_syntax::{Module, ParseOptions, Script, parse_module, parse_script};
 
-    use super::{CompileError, Compiler, Constants, Task, compile_script_with, resolve};
+    use super::{
+        CompileError, Compiler, Constants, Task, compile_module_with, compile_script_with, resolve,
+    };
     use crate::bytecode::{
-        Code, FunctionTemplate, Handler, Instruction, LexicalName, Slot, SlotName,
+        Code, FunctionTemplate, Handler, ImportBinding, IndirectExport, Instruction, LexicalName,
+        LocalExport, ModuleCode, ModuleFunction, ModuleRequest, ModuleSlot, Slot, SlotName,
     };
     use swell_syntax::ast::{Span, Stmt};
 
@@ -1471,6 +1719,116 @@ mod tests {
             + bytes::<u32>(code.var_names.capacity())
             + bytes::<u32>(code.function_declarations.capacity())
             + bytes::<LexicalName>(code.lexical.capacity())
+            + code.module.as_ref().map_or(0, module_walk)
+    }
+
+    /// The capacity bytes of every vector of the module part, summed by a walk of its own.
+    fn module_walk(module: &ModuleCode) -> usize {
+        bytes::<ModuleSlot>(module.slots.capacity())
+            + bytes::<ModuleRequest>(module.requests.capacity())
+            + module
+                .requests
+                .iter()
+                .map(|r| bytes::<(u32, u32)>(r.attributes.capacity()))
+                .sum::<usize>()
+            + bytes::<ImportBinding>(module.imports.capacity())
+            + bytes::<LocalExport>(module.local_exports.capacity())
+            + bytes::<IndirectExport>(module.indirect_exports.capacity())
+            + bytes::<u32>(module.star_exports.capacity())
+            + bytes::<ModuleFunction>(module.function_declarations.capacity())
+    }
+
+    fn parsed_module(text: &str) -> Module {
+        let source: Vec<u16> = text.encode_utf16().collect();
+        parse_module(&source, ParseOptions { max_nesting: 200 }).unwrap()
+    }
+
+    /// A module with every kind of entry, slot and request the module part holds, and code
+    /// of every kind of node that builds a list beside its tasks.
+    const MODULE: &str = r#"
+        import a, { b as c } from "m" with { type: "json" };
+        import "n";
+        export { x as y } from "m";
+        export * from "n";
+        var v = [1, "two"], o = { k: v };
+        let l = a + c; const k = `t${l}`;
+        class K { m() { return K; } }
+        export function f(p) { try { return p; } finally { v = 1; } }
+        export default (function () {});
+        export { l, k as "k k" };
+        { let w = 1; (() => w)(); }
+        "#;
+
+    /// The module step holds what the code's vectors take, its module part included, as a walk
+    /// of its own sums them, and the code says so; a refused charge stops the step with
+    /// everything credited.
+    #[test]
+    fn the_code_of_a_module_carries_the_capacity_bytes_of_its_vectors() {
+        let module = parsed_module(MODULE);
+        let mut ledger = Counting::default();
+        let code = compile_module_with(&module, &mut ledger).unwrap();
+        let walk = code_walk(&code);
+        let part = module_walk(code.module.as_ref().unwrap());
+        println!(
+            "held {} walk {walk} (module part {part}) charged {}",
+            ledger.held(),
+            code.charged
+        );
+        assert!(part > 0);
+        assert_eq!(ledger.held(), walk, "held against the walk");
+        assert_eq!(code.charged, walk, "the code's own record");
+        let mut ledger = Counting {
+            limit: Some(walk / 2),
+            ..Counting::default()
+        };
+        let stopped = compile_module_with(&module, &mut ledger);
+        assert_eq!(stopped.err(), Some(CompileError::Stopped(Stop::OverBudget)));
+        assert_eq!(ledger.held(), 0, "{ledger:?}");
+    }
+
+    /// A ledger that refuses the n-th charge of the module step, for every n up to the number of
+    /// charges it makes for [`MODULE`], ends the step with `Stopped(OverBudget)` and everything
+    /// credited.
+    #[test]
+    fn a_refusal_at_any_charge_ends_the_module_step_with_everything_credited() {
+        let module = parsed_module(MODULE);
+        let mut ledger = Counting::default();
+        assert!(compile_module_with(&module, &mut ledger).is_ok());
+        let charges = ledger.charges;
+        println!("{charges} charges");
+        assert!(charges > 100, "{charges} charges");
+        for n in 1..=charges {
+            let mut ledger = Counting {
+                refuse_at: Some(n),
+                ..Counting::default()
+            };
+            let answer = compile_module_with(&module, &mut ledger);
+            assert_eq!(
+                answer.err(),
+                Some(CompileError::Stopped(Stop::OverBudget)),
+                "charge {n}"
+            );
+            assert_eq!(ledger.held(), 0, "charge {n}: {ledger:?}");
+        }
+    }
+
+    /// The loops over a module's entries visit each: 10,000 import bindings of one declaration
+    /// and one request, a module with no statement, poll at least once per 4,096 visits of the
+    /// five loops that read them (the slots declared, checked, read for the entries and for the
+    /// code, and the entries of the code).
+    #[test]
+    fn the_module_step_polls_over_its_entries() {
+        let names: Vec<String> = (0..10_000).map(|i| format!("a{i}")).collect();
+        let module = parsed_module(&format!("import {{ {} }} from \"m\";", names.join(", ")));
+        let mut ledger = Counting::default();
+        let code = compile_module_with(&module, &mut ledger).unwrap();
+        assert_eq!(code.module.as_ref().map(|m| m.imports.len()), Some(10_000));
+        let floor = 50_000 / POLL_INTERVAL;
+        assert!(
+            ledger.polls >= floor,
+            "{} polls, {floor} wanted",
+            ledger.polls
+        );
     }
 
     /// A flat script of 20,000 statements `x = 1;`, each four nodes (the statement, the

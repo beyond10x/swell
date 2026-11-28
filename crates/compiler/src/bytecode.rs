@@ -1424,7 +1424,8 @@ pub struct FunctionTemplate {
 /// GlobalDeclarationInstantiation (`#sec-globaldeclarationinstantiation`) with `var_names` and
 /// `function_declarations`, then `instructions` in a frame of `locals` slots with the global
 /// environment as LexicalEnvironment; the script ends with the [`Instruction::Return`] of its
-/// completion value.
+/// completion value. The code of a module ([`Code::module`]) runs with its module environment
+/// as LexicalEnvironment and ends with the `Return` of `undefined`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Code {
     pub strict: bool,
@@ -1462,11 +1463,150 @@ pub struct Code {
     /// the compile step reaches it ([`Instruction::TemplateObject`] names the number), with its
     /// template strings (`docs/design/engine.md`, decision 4, "Template objects", item 1).
     pub template_sites: Vec<TemplateSite>,
+    /// Of a module: its environment's layout, its requests and entries, and the functions
+    /// InitializeEnvironment instantiates ([`ModuleCode`]); `None` for a script and for eval
+    /// code. A module's own `var_names`, `function_declarations` and `lexical` are empty.
+    pub module: Option<ModuleCode>,
     /// The bytes the compile step's ledger charged for the code's vectors, by capacity, and
     /// still holds: the vectors above, the inner ones and those of every template. The owner of
     /// the code takes them over (the engine's script record owns them) or credits them when it
     /// drops the code.
     pub charged: usize,
+}
+
+/// The kind of a slot of a module environment ([`ModuleCode::slots`]), which says how
+/// InitializeEnvironment makes it (`#sec-source-text-module-record-initialize-environment`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleSlot {
+    /// An import binding of a name (step 7.c, `#sec-createimportbinding`): immutable, and filled
+    /// with the binding ResolveExport answers, through which every read goes.
+    Import,
+    /// An import of a module's namespace (step 7.b): immutable, initialized to the namespace
+    /// object.
+    NamespaceImport,
+    /// A `var` name (step 21): initialized to `undefined`.
+    Var,
+    /// A function declaration of the top level (step 24.b.iii): initialized to the function
+    /// InitializeEnvironment instantiates ([`ModuleCode::function_declarations`]).
+    Function,
+    /// A `let` name: uninitialized until its declaration.
+    Let,
+    /// A `const` name: immutable, uninitialized until its declaration.
+    Const,
+    /// A class declaration's name: uninitialized until the class is defined.
+    Class,
+    /// `*default*`: of `export default` of an expression or of a nameless class, uninitialized
+    /// until the body stores the value; of a nameless function declaration, instantiated as a
+    /// [`ModuleSlot::Function`] is (`#sec-exports-runtime-semantics-evaluation`).
+    Default,
+}
+
+/// A ModuleRequest Record (`#sec-modulerequest-record`): the specifier and the attributes, each
+/// key and value a `strings` index, sorted by key as the tree has them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleRequest {
+    pub specifier: u32,
+    pub attributes: Vec<(u32, u32)>,
+}
+
+/// The [[ImportName]] of an ImportEntry or of an indirect ExportEntry: a name, as a `strings`
+/// index, or the module's namespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleImportName {
+    Name(u32),
+    Namespace,
+}
+
+/// An ImportEntry Record (`#sec-importentry-record`) with the slot it fills: its request as an
+/// index into [`ModuleCode::requests`], the name it imports, and the slot of its local name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportBinding {
+    pub request: u32,
+    pub import_name: ModuleImportName,
+    pub slot: u32,
+}
+
+/// A local ExportEntry Record (`#sec-exportentry-record`, no [[ModuleRequest]]): the exported
+/// name, a `strings` index, and the slot of its local name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalExport {
+    pub export_name: u32,
+    pub slot: u32,
+}
+
+/// An indirect ExportEntry Record: the exported name, the request, and the name of the other
+/// module it re-exports (or that module's namespace, `export * as ns from`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndirectExport {
+    pub export_name: u32,
+    pub request: u32,
+    pub import_name: ModuleImportName,
+}
+
+/// A function InitializeEnvironment instantiates (step 24.b.iii): its `functions` index and
+/// the slot it initializes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModuleFunction {
+    pub function: u32,
+    pub slot: u32,
+}
+
+/// The module part of a [`Code`] (`docs/design/engine.md`, "Module records", item 3): what
+/// InitializeEnvironment and the module record read beside the body's code.
+///
+/// The module environment is a declarative record with one slot per entry of
+/// `scopes[scope]`, which names its slots as [`Instruction::PushNamedEnv`]'s table does (a `let`,
+/// `const`, class, import or `*default*` slot marked lexical, the immutable ones `const`); the
+/// import bindings come first, in the order of the ImportEntries, then the `var` names, then the
+/// lexically declared names of the top level, each group in source order (the order of steps 7,
+/// 21 and 24 of `#sec-source-text-module-record-initialize-environment`). The body runs with it
+/// as LexicalEnvironment, in a frame of [`Code::locals`] slots, and every top-level name of the
+/// module is one of its slots: the code reads and writes them with the instructions of a slot
+/// of a named environment (`GetEnv`, `GetEnvChecked`, `SetEnv`, `AssignConstEnv`), never the
+/// global object.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleCode {
+    /// The `scopes` entry that names the module environment's slots.
+    pub scope: u32,
+    /// The kind of each slot, in slot order.
+    pub slots: Vec<ModuleSlot>,
+    /// [[RequestedModules]]: each ModuleRequest once, in source order of its first request.
+    pub requests: Vec<ModuleRequest>,
+    /// [[ImportEntries]] in source order, each with the slot it fills.
+    pub imports: Vec<ImportBinding>,
+    /// [[LocalExportEntries]] in source order.
+    pub local_exports: Vec<LocalExport>,
+    /// [[IndirectExportEntries]] in source order.
+    pub indirect_exports: Vec<IndirectExport>,
+    /// [[StarExportEntries]] in source order: the request of each `export * from`.
+    pub star_exports: Vec<u32>,
+    /// The functions InitializeEnvironment instantiates, in source order: the function
+    /// declarations of the top level, a nameless `export default function` among them.
+    pub function_declarations: Vec<ModuleFunction>,
+    /// [[HasTLA]]: `Some` with the local slot of the body's activation when the module has
+    /// top-level `await`. `None` for every module until top-level `await` is compiled; a source
+    /// with one is held by the parser until then.
+    pub async_slot: Option<u32>,
+}
+
+impl ModuleCode {
+    /// The bytes the module part's vectors own, by capacity.
+    pub fn capacity_bytes(&self) -> usize {
+        let requests = self.requests.iter().fold(buffer(&self.requests), |sum, r| {
+            sum.saturating_add(buffer(&r.attributes))
+        });
+        [
+            buffer(&self.slots),
+            requests,
+            buffer(&self.imports),
+            buffer(&self.local_exports),
+            buffer(&self.indirect_exports),
+            buffer(&self.star_exports),
+            buffer(&self.function_declarations),
+        ]
+        .iter()
+        .fold(0usize, |sum, bytes| sum.saturating_add(*bytes))
+    }
 }
 
 /// A tagged template site of a [`Code`]: per template string in source order its TV as a
@@ -1537,6 +1677,7 @@ impl Code {
                     sum.saturating_add(buffer(&site.cooked))
                         .saturating_add(buffer(&site.raw))
                 }),
+            self.module.as_ref().map_or(0, ModuleCode::capacity_bytes),
         ]
         .iter()
         .fold(0usize, |sum, bytes| sum.saturating_add(*bytes))

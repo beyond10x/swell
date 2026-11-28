@@ -1,0 +1,12 @@
+module locals 0 strict tla -
+  slot 0 default "*default*"
+  export "default" slot 0
+  declare 0 slot 0
+  0000 0:0 Undefined
+  0001 0:0 Return
+
+function 0 declaration "default" length 0 locals 0 strict
+  0000 2:37 Number 1
+  0001 2:30 Return
+  0002 2:16 Undefined
+  0003 2:16 Return
