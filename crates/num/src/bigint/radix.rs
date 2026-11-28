@@ -10,18 +10,27 @@
 //! chunks is cut at its low 2^i chunks, 2^i the largest power of two with 2^(i+1) ≤ c, about
 //! half of it; the text divides by P_i and writes the quotient's chunks and the remainder's,
 //! the latter padded with zeros to its 2^i chunks; the value multiplies the high part's value
-//! by P_i and adds the low part's.
+//! by P_i and adds the low part's. The digits are read in their order, most significant
+//! first, so a reader takes them from any source one at a time and keeps no copy of them.
 //!
 //! The text writes each chunk's k digits in its place in a buffer as long as the upper bound
 //! of [`to_radix_len`], and moves them to its front past the leading zeros at the end. A
 //! digit written or moved counts as one operation, as a limb of a loop does.
+//!
+//! The cost functions follow the same cuts. The low part of a cut is a power of two of chunks
+//! that holds as many limbs (or digits) as it can, and so are both parts of its own cut: the
+//! cost of such a part depends on its power alone and is evaluated once for each power. The
+//! high parts form one chain, one link a cut, and the power of the cut falls by at least one
+//! every two links. So the cost of c chunks evaluates a number of cuts linear in the bit
+//! length of c, each with one cost of a product.
 
 use alloc::vec::Vec;
 
 use super::div::div_rem_limbs;
-use super::mul::{by_length, karatsuba_mul_count, mul_into, schoolbook_mul_count};
+use super::mul::{by_length, mul_into, product};
 use super::{
-    Alloc, BigInt, Cost, Counter, KARATSUBA_THRESHOLD, add_assign, as_u64, limbs, trimmed, zeroed,
+    Alloc, BigInt, Cost, Counter, KARATSUBA_THRESHOLD, add_assign, as_u64, held,
+    mul_cost_with_steps, trimmed, zeroed,
 };
 
 const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
@@ -33,9 +42,9 @@ pub(crate) fn chunk(radix: u32) -> (usize, u64, u32) {
     let (mut k, mut big) = (0usize, 1u64);
     while let Some(next) = big.checked_mul(r) {
         big = next;
-        k += 1;
+        k = k.saturating_add(1);
     }
-    (k, big, 64 - big.leading_zeros())
+    (k, big, u64::BITS.saturating_sub(big.leading_zeros()))
 }
 
 fn threshold() -> usize {
@@ -50,18 +59,33 @@ fn chunks_for(n: u64, bits: u32) -> u64 {
 }
 
 /// The index i of the power a value of `c` chunks is cut by: the largest with 2^(i+1) ≤ c.
+fn level_of(c: u64) -> u32 {
+    (u64::BITS.saturating_sub(1))
+        .saturating_sub(c.max(2).leading_zeros())
+        .saturating_sub(1)
+}
+
 fn level(c: usize) -> u32 {
-    (usize::BITS - 1 - c.max(2).leading_zeros()).saturating_sub(1)
+    level_of(as_u64(c))
+}
+
+/// 2^i, and `u64::MAX` from i = 64.
+fn pow2(i: u32) -> u64 {
+    1u64.checked_shl(i).unwrap_or(u64::MAX)
 }
 
 /// The limbs P_0 to P_top occupy: P_i at 2^i − 1, in 2^i limbs.
-fn powers_len(top: u32) -> usize {
-    (1usize << (top + 1)) - 1
+fn powers_limbs(top: u32) -> u64 {
+    pow2(top.saturating_add(1)).saturating_sub(1)
 }
 
-/// P_0 = big to P_top, each the square of the one before.
+fn powers_len(top: u32) -> usize {
+    usize::try_from(powers_limbs(top)).unwrap_or(usize::MAX)
+}
+
+/// P_0 = big to P_top, each the square of the one before, told to the counter as held.
 fn powers(big: u64, top: u32, counter: &mut Counter) -> Result<Vec<u64>, Alloc> {
-    let mut buffer = limbs(powers_len(top))?;
+    let mut buffer = held(powers_len(top), counter)?;
     if let Some(first) = buffer.first_mut() {
         *first = big;
     }
@@ -119,10 +143,12 @@ impl Text<'_> {
         let high = c - low;
         let (quotient, remainder) = div_rem_limbs(x, trimmed(power(self.powers, i)), counter)?;
         // The quotient is below big^high, so its limbs from `high` up are 0.
-        let quotient = quotient.get(..quotient.len().min(high)).unwrap_or_default();
+        let kept = quotient.get(..quotient.len().min(high)).unwrap_or_default();
         let (high_out, low_out) = out.split_at_mut((high * self.k).min(out.len()));
-        self.write(quotient, high, high_out, counter)?;
-        self.write(&remainder, low, low_out, counter)
+        self.write(kept, high, high_out, counter)?;
+        self.write(&remainder, low, low_out, counter)?;
+        counter.free(quotient.len() + remainder.len());
+        Ok(())
     }
 
     /// The digits of x, below big^c, by c divisions by big: after j of them the value is below
@@ -134,7 +160,7 @@ impl Text<'_> {
         out: &mut [u8],
         counter: &mut Counter,
     ) -> Result<(), Alloc> {
-        let mut rest = limbs(x.len())?;
+        let mut rest = held(x.len(), counter)?;
         rest.copy_from_slice(x);
         counter.count(x.len());
         for j in 0..c {
@@ -149,6 +175,7 @@ impl Text<'_> {
             }
             counter.count(self.k);
         }
+        counter.free(rest.len());
         Ok(())
     }
 }
@@ -169,16 +196,19 @@ fn div_by_limb_in_place(x: &mut [u64], d: u64, counter: &mut Counter) -> u64 {
 impl BigInt {
     /// The text of the value in `radix` (taken from 2 to 36), as ASCII: a `-` for a negative
     /// value, then the digits, most significant first, with no leading zero; `0` for zero
-    /// (`#sec-numeric-types-bigint-tostring`).
+    /// (`#sec-numeric-types-bigint-tostring`). The text's buffer, `to_radix_len` bytes, is the
+    /// result: its room is kept.
     pub fn to_radix(&self, radix: u32, counter: &mut Counter) -> Result<Vec<u8>, Alloc> {
         let x = self.limbs();
         let (k, big, bits) = chunk(radix);
         if x.is_empty() {
             let mut text = zeroed::<u8>(1)?;
+            counter.hold(1);
             if let Some(slot) = text.first_mut() {
                 *slot = b'0';
             }
             counter.count(1);
+            counter.free(1);
             return Ok(text);
         }
         let c = usize::try_from(chunks_for(as_u64(x.len()), bits)).map_err(|_| Alloc)?;
@@ -187,6 +217,9 @@ impl BigInt {
             .and_then(|digits| digits.checked_add(1))
             .ok_or(Alloc)?;
         let mut text = zeroed::<u8>(as_u64(length))?;
+        // A byte buffer counts as limbs of 8 bytes, rounded up.
+        let text_limbs = length.div_ceil(8);
+        counter.hold(text_limbs);
         let powers = if c < threshold() {
             Vec::new()
         } else {
@@ -201,6 +234,7 @@ impl BigInt {
         if let Some(digits) = text.get_mut(1..) {
             writer.write(x, c, digits, counter)?;
         }
+        counter.free(powers.len());
         drop(powers);
         // The first digit that is not 0; x is not 0, so there is one.
         let first = text
@@ -220,38 +254,52 @@ impl BigInt {
         text.copy_within(start.., 0);
         counter.count(kept);
         text.truncate(kept);
+        counter.free(text_limbs);
         Ok(text)
     }
 
     /// The value of `digits` in `radix` (taken from 2 to 36), most significant first, each a
     /// value from 0 to 35 (a value at or above the radix is taken as radix − 1): no sign, no
     /// separator, no prefix; zero for none. Literals and `StringToBigInt` read their digits
-    /// with it.
+    /// the same way, from their text ([`super::scanned_value`]).
     pub fn from_radix_digits(
         radix: u32,
         digits: &[u8],
         counter: &mut Counter,
     ) -> Result<BigInt, Alloc> {
-        let radix = radix.clamp(2, 36);
-        let (k, big, _) = chunk(radix);
-        if digits.is_empty() {
-            return Ok(BigInt::zero());
-        }
-        let c = digits.len().div_ceil(k);
-        let mut value = limbs(c)?;
-        let reader = Reader {
-            k,
-            big,
-            radix: u8::try_from(radix).unwrap_or(36),
-        };
-        if c < threshold() {
-            reader.horner(digits, &mut value, counter);
-        } else {
-            let powers = powers(big, level(c), counter)?;
-            reader.read(digits, &powers, &mut value, counter)?;
-        }
-        Ok(BigInt::from_vec(value, false))
+        read_digits(radix, digits.len(), &mut digits.iter().copied(), counter)
     }
+}
+
+/// The value of the next `n` digits of `digits` in `radix`, as [`BigInt::from_radix_digits`]
+/// reads them; a source that ends early is read as zeros after its end.
+pub(crate) fn read_digits<I: Iterator<Item = u8>>(
+    radix: u32,
+    n: usize,
+    digits: &mut I,
+    counter: &mut Counter,
+) -> Result<BigInt, Alloc> {
+    let radix = radix.clamp(2, 36);
+    let (k, big, _) = chunk(radix);
+    if n == 0 {
+        return Ok(BigInt::zero());
+    }
+    let c = n.div_ceil(k.max(1));
+    let mut value = held(c, counter)?;
+    let reader = Reader {
+        k,
+        big,
+        radix: u8::try_from(radix).unwrap_or(36),
+    };
+    if c < threshold() {
+        reader.horner(n, digits, &mut value, counter);
+    } else {
+        let powers = powers(big, level(c), counter)?;
+        reader.read(n, digits, &powers, &mut value, counter)?;
+        counter.free(powers.len());
+    }
+    counter.free(value.len());
+    Ok(BigInt::from_vec(value, false))
 }
 
 struct Reader {
@@ -261,19 +309,25 @@ struct Reader {
 }
 
 impl Reader {
-    /// `out` (of ⌈digits / k⌉ limbs) = the value of `digits`, chunk by chunk from the most
-    /// significant: out × big + chunk, over the limbs written so far, one more each time.
-    fn horner(&self, digits: &[u8], out: &mut [u64], counter: &mut Counter) {
+    /// `out` (of ⌈n / k⌉ limbs) = the value of the next `n` digits, chunk by chunk from the
+    /// most significant: out × big + chunk, over the limbs written so far, one more each time.
+    fn horner<I: Iterator<Item = u8>>(
+        &self,
+        n: usize,
+        digits: &mut I,
+        out: &mut [u64],
+        counter: &mut Counter,
+    ) {
         let c = out.len();
-        let first = digits.len().saturating_sub((c - 1) * self.k);
-        let (head, tail) = digits.split_at(first.min(digits.len()));
-        let chunks = core::iter::once(head).chain(tail.chunks(self.k));
-        for (width, chunk) in chunks.enumerate() {
-            let value = chunk.iter().fold(0u64, |value, &digit| {
-                value * u64::from(self.radix) + u64::from(digit.min(self.radix - 1))
+        let first = n.saturating_sub(c.saturating_sub(1) * self.k);
+        for written in 0..c {
+            let width = if written == 0 { first } else { self.k };
+            let value = (0..width).fold(0u64, |value, _| {
+                let digit = digits.next().unwrap_or(0).min(self.radix - 1);
+                value * u64::from(self.radix) + u64::from(digit)
             });
-            counter.count(chunk.len());
-            let Some((live, rest)) = out.split_at_mut_checked(width) else {
+            counter.count(width);
+            let Some((live, rest)) = out.split_at_mut_checked(written) else {
                 break;
             };
             let mut carry = u128::from(value);
@@ -289,29 +343,35 @@ impl Reader {
         }
     }
 
-    /// `out` (of c = ⌈digits / k⌉ limbs) = the value of `digits`, by divide and conquer from
-    /// [`KARATSUBA_THRESHOLD`] chunks.
-    fn read(
+    /// `out` (of c = ⌈n / k⌉ limbs) = the value of the next `n` digits, by divide and conquer
+    /// from [`KARATSUBA_THRESHOLD`] chunks: the high part's digits come first.
+    fn read<I: Iterator<Item = u8>>(
         &self,
-        digits: &[u8],
+        n: usize,
+        digits: &mut I,
         powers: &[u64],
         out: &mut [u64],
         counter: &mut Counter,
     ) -> Result<(), Alloc> {
         let c = out.len();
         if c < threshold() {
-            self.horner(digits, out, counter);
+            self.horner(n, digits, out, counter);
             return Ok(());
         }
         let i = level(c);
         let low = 1usize << i;
         let high = c - low;
-        let at = digits.len().saturating_sub(low * self.k);
-        let (high_digits, low_digits) = digits.split_at(at);
-        let mut high_value = limbs(high)?;
-        self.read(high_digits, powers, &mut high_value, counter)?;
-        let mut low_value = limbs(low)?;
-        self.read(low_digits, powers, &mut low_value, counter)?;
+        let low_digits = low * self.k;
+        let mut high_value = held(high, counter)?;
+        self.read(
+            n.saturating_sub(low_digits),
+            digits,
+            powers,
+            &mut high_value,
+            counter,
+        )?;
+        let mut low_value = held(low, counter)?;
+        self.read(low_digits, digits, powers, &mut low_value, counter)?;
         mul_into(
             out,
             &high_value,
@@ -320,44 +380,49 @@ impl Reader {
             counter,
         )?;
         let _ = add_assign(out, &low_value, counter);
+        counter.free(high + low);
         Ok(())
     }
 }
 
-/// The limb operations of a product of `a` and `b` limbs by the method its lengths select.
-fn mul_count(a: u64, b: u64) -> u64 {
-    if a.min(b) >= KARATSUBA_THRESHOLD {
-        karatsuba_mul_count(a, b)
+/// n(n + 1)/2, saturating.
+fn triangle(n: u64) -> u64 {
+    if n.checked_rem(2) == Some(0) {
+        n.checked_div(2)
+            .unwrap_or(0)
+            .saturating_mul(n.saturating_add(1))
     } else {
-        schoolbook_mul_count(a, b)
+        n.saturating_mul(n.saturating_add(1).checked_div(2).unwrap_or(0))
     }
 }
 
 /// Σ min(w, t) for t from 1 to c.
 fn sum_of_widths(w: u64, c: u64) -> u64 {
     if w >= c {
-        c.saturating_mul(c + 1) / 2
+        triangle(c)
     } else {
-        (w.saturating_mul(w + 1) / 2).saturating_add((c - w).saturating_mul(w))
+        triangle(w).saturating_add(c.saturating_sub(w).saturating_mul(w))
     }
 }
 
-/// The limb operations and the scratch limbs of P_0 to P_top: squares of 2^j limbs.
-fn powers_cost(top: u32) -> (u64, u64) {
+/// The limb operations and the scratch limbs of P_0 to P_top: squares of 2^j limbs into the
+/// buffer of the powers.
+fn powers_cost(top: u32, steps: &mut u64) -> (u64, u64) {
     let mut ops = 0u64;
     let mut scratch = 0u64;
     for j in 0..top {
-        let side = 1u64 << j;
-        ops = ops.saturating_add(mul_count(side, side));
-        scratch = scratch.max(super::mul_cost(side, side).scratch_limbs);
+        let side = pow2(j);
+        let (count, square) = product(side, side, false, steps);
+        ops = ops.saturating_add(count);
+        scratch = scratch.max(square);
     }
-    (ops, as_u64(powers_len(top)).saturating_add(scratch))
+    (ops, powers_limbs(top).saturating_add(scratch))
 }
 
 /// The bounds of the limbs of P_i, trimmed: at most 2^i (P_i < 2^(64·2^i)), at least
 /// ⌈((bits − 1)·2^i + 1) / 64⌉ (P_i ≥ 2^((bits − 1)·2^i)).
 fn power_limbs(i: u32, bits: u32) -> (u64, u64) {
-    let high = 1u64 << i;
+    let high = pow2(i);
     let low = u64::from(bits.saturating_sub(1))
         .saturating_mul(high)
         .saturating_add(1)
@@ -367,44 +432,70 @@ fn power_limbs(i: u32, bits: u32) -> (u64, u64) {
 
 /// The most limb operations of a division of `w` limbs by a divisor of n limbs, n from `low`
 /// to `high`: w for n = 1 or n > w; otherwise w + 2n + 2n(w − n + 1) with every add-back, a
-/// function of n largest at (w + 2) / 2.
+/// function of n largest at ⌊w/2⌋ + 1.
 fn division_ops(w: u64, low: u64, high: u64) -> u64 {
     let f = |n: u64| -> u64 {
         let digits = w.saturating_sub(n).saturating_add(1);
-        w.saturating_add(2 * n)
+        w.saturating_add(n.saturating_mul(2))
             .saturating_add(digits.saturating_mul(n).saturating_mul(2))
     };
     let (a, b) = (low.max(2), high.min(w));
     if a > b {
         return w;
     }
-    let vertex = (w + 2) / 2;
-    let candidates = [vertex.clamp(a, b), (vertex + 1).clamp(a, b), a, b];
+    let vertex = w.checked_div(2).unwrap_or(0).saturating_add(1);
+    let candidates = [
+        vertex.clamp(a, b),
+        vertex.saturating_add(1).clamp(a, b),
+        a,
+        b,
+    ];
     candidates.iter().map(|&n| f(n)).fold(w, u64::max)
 }
 
-struct TextCost {
-    k: u64,
-    bits: u32,
+/// The index of a power of two of chunks whose part holds as many limbs (or digits) as it can,
+/// whose cost the tables keep.
+fn full_power(c: u64, full: bool) -> Option<usize> {
+    if full && c.is_power_of_two() {
+        usize::try_from(c.trailing_zeros()).ok()
+    } else {
+        None
+    }
 }
 
-impl TextCost {
+struct TextCost<'s> {
+    k: u64,
+    bits: u32,
+    /// The cost of writing 2^j chunks of a value of 2^j limbs, by j.
+    full: [Option<(u64, u64)>; 64],
+    steps: &'s mut u64,
+}
+
+impl TextCost<'_> {
     /// The limb operations and scratch limbs of `write` for c chunks of a value of at most w
-    /// limbs.
-    fn write(&self, c: u64, w: u64) -> (u64, u64) {
+    /// limbs. On the chain of high parts w ≥ ρ·c − 1, ρ = (bits − 1)/64: at the top w = n and
+    /// c = ⌈n/ρ⌉, and a cut leaves the high part w − n_low + 1 limbs with n_low ≤ ρ·2^i + 1, so
+    /// w ≥ ρ·(c − 2^i) − 1 again. As c ≥ 2^(i+1) and ρ ≥ 57/64, w ≥ 2^i: the low part, of
+    /// min(w, 2^i) limbs, is full, and so are both parts of a full one.
+    fn write(&mut self, c: u64, w: u64) -> (u64, u64) {
+        *self.steps = self.steps.saturating_add(1);
         if c < KARATSUBA_THRESHOLD {
             let ops = w
                 .saturating_add(sum_of_widths(w, c))
                 .saturating_add(c.saturating_mul(self.k));
             return (ops, w);
         }
-        let i = level(usize::try_from(c).unwrap_or(usize::MAX));
-        let low = 1u64 << i;
-        let high = c - low;
+        let full = full_power(c, c == w);
+        if let Some(known) = full.and_then(|j| self.full.get(j).copied().flatten()) {
+            return known;
+        }
+        let i = level_of(c);
+        let low = pow2(i);
+        let high = c.saturating_sub(low);
         let (n_low, n_high) = power_limbs(i, self.bits);
         let divide = division_ops(w, n_low, n_high);
         let quotient = if w >= n_low {
-            (w - n_low + 1).min(high)
+            w.saturating_sub(n_low).saturating_add(1).min(high)
         } else {
             0
         };
@@ -419,6 +510,9 @@ impl TextCost {
             w.saturating_add(1)
                 .saturating_add(high_scratch.max(low_scratch)),
         );
+        if let Some(slot) = full.and_then(|j| self.full.get_mut(j)) {
+            *slot = Some((ops, scratch));
+        }
         (ops, scratch)
     }
 }
@@ -438,6 +532,12 @@ pub fn to_radix_len(limbs: u64, radix: u32) -> u64 {
 /// The cost of `to_radix` of a value of `limbs` limbs; `result_limbs` is the text's length
 /// in limbs of 8 bytes.
 pub fn to_radix_cost(limbs: u64, radix: u32) -> Cost {
+    to_radix_cost_with_steps(limbs, radix, &mut 0)
+}
+
+/// [`to_radix_cost`], adding to `steps` the steps it evaluated.
+#[doc(hidden)]
+pub fn to_radix_cost_with_steps(limbs: u64, radix: u32, steps: &mut u64) -> Cost {
     let length = to_radix_len(limbs, radix);
     let result_limbs = length.div_ceil(8);
     if limbs == 0 {
@@ -449,71 +549,101 @@ pub fn to_radix_cost(limbs: u64, radix: u32) -> Cost {
     }
     let (k, _, bits) = chunk(radix);
     let c = chunks_for(limbs, bits);
-    let (powers_ops, powers_scratch) = if c < KARATSUBA_THRESHOLD {
-        (0, 0)
+    let (powers_ops, powers_scratch, powers_held) = if c < KARATSUBA_THRESHOLD {
+        (0, 0, 0)
     } else {
-        powers_cost(level(usize::try_from(c).unwrap_or(usize::MAX)))
+        let top = level_of(c);
+        let (ops, scratch) = powers_cost(top, steps);
+        (ops, scratch, powers_limbs(top))
     };
-    let powers_limbs = if c < KARATSUBA_THRESHOLD {
-        0
-    } else {
-        as_u64(powers_len(level(usize::try_from(c).unwrap_or(usize::MAX))))
-    };
-    let (write_ops, write_scratch) = TextCost { k: as_u64(k), bits }.write(c, limbs);
+    let (write_ops, write_scratch) = TextCost {
+        k: as_u64(k),
+        bits,
+        full: [None; 64],
+        steps,
+    }
+    .write(c, limbs);
     Cost {
         limb_ops: powers_ops.saturating_add(write_ops).saturating_add(length),
-        scratch_limbs: powers_scratch.max(powers_limbs.saturating_add(write_scratch)),
+        scratch_limbs: powers_scratch.max(powers_held.saturating_add(write_scratch)),
         result_limbs,
     }
 }
 
-struct ReadCost {
+struct ReadCost<'s> {
     k: u64,
+    /// The cost of reading 2^j chunks of k digits each, by j.
+    full: [Option<(u64, u64)>; 64],
+    steps: &'s mut u64,
 }
 
-impl ReadCost {
-    /// The limb operations and scratch limbs of `read` of w digits in c chunks.
-    fn read(&self, c: u64, w: u64) -> (u64, u64) {
+impl ReadCost<'_> {
+    /// The limb operations and scratch limbs of `read` of w digits in c chunks. The low part
+    /// of a cut is 2^i chunks of k digits each, full, and so are both parts of a full one.
+    fn read(&mut self, c: u64, w: u64) -> (u64, u64) {
+        *self.steps = self.steps.saturating_add(1);
         if c < KARATSUBA_THRESHOLD {
-            return (w.saturating_add(c.saturating_mul(c - 1) / 2), 0);
+            return (w.saturating_add(triangle(c.saturating_sub(1))), 0);
         }
-        let i = level(usize::try_from(c).unwrap_or(usize::MAX));
-        let low = 1u64 << i;
-        let high = c - low;
+        let full = full_power(c, w == c.saturating_mul(self.k));
+        if let Some(known) = full.and_then(|j| self.full.get(j).copied().flatten()) {
+            return known;
+        }
+        let i = level_of(c);
+        let low = pow2(i);
+        let high = c.saturating_sub(low);
         let low_digits = low.saturating_mul(self.k);
         let (high_ops, high_scratch) = self.read(high, w.saturating_sub(low_digits));
         let (low_ops, low_scratch) = self.read(low, low_digits);
-        let product = super::mul_cost(high, low);
+        let product = mul_cost_with_steps(high, low, self.steps);
         let ops = high_ops
             .saturating_add(low_ops)
             .saturating_add(product.limb_ops)
             .saturating_add(c);
+        // The high part's value while it is read, then both parts' (c limbs) while the low
+        // part is read and while they are multiplied.
         let scratch = high
             .saturating_add(high_scratch)
             .max(c.saturating_add(low_scratch))
             .max(c.saturating_add(product.scratch_limbs));
+        if let Some(slot) = full.and_then(|j| self.full.get_mut(j)) {
+            *slot = Some((ops, scratch));
+        }
         (ops, scratch)
     }
 }
 
-/// The cost of `from_radix_digits` of `digits` digits in `radix`.
+/// The cost of `from_radix_digits` of `digits` digits in `radix`, which is also the cost of
+/// the value of a scanned text of that many significant digits ([`super::scanned_value`]).
 pub fn from_radix_digits_cost(digits: u64, radix: u32) -> Cost {
+    from_radix_digits_cost_with_steps(digits, radix, &mut 0)
+}
+
+/// [`from_radix_digits_cost`], adding to `steps` the steps it evaluated.
+#[doc(hidden)]
+pub fn from_radix_digits_cost_with_steps(digits: u64, radix: u32, steps: &mut u64) -> Cost {
     if digits == 0 {
         return Cost::default();
     }
     let (k, _, _) = chunk(radix);
-    let c = digits.div_ceil(as_u64(k));
-    let (powers_ops, powers_scratch, powers_limbs) = if c < KARATSUBA_THRESHOLD {
+    let k = as_u64(k).max(1);
+    let c = digits.div_ceil(k);
+    let (powers_ops, powers_scratch, powers_held) = if c < KARATSUBA_THRESHOLD {
         (0, 0, 0)
     } else {
-        let top = level(usize::try_from(c).unwrap_or(usize::MAX));
-        let (ops, scratch) = powers_cost(top);
-        (ops, scratch, as_u64(powers_len(top)))
+        let top = level_of(c);
+        let (ops, scratch) = powers_cost(top, steps);
+        (ops, scratch, powers_limbs(top))
     };
-    let (read_ops, read_scratch) = ReadCost { k: as_u64(k) }.read(c, digits);
+    let (read_ops, read_scratch) = ReadCost {
+        k,
+        full: [None; 64],
+        steps,
+    }
+    .read(c, digits);
     Cost {
         limb_ops: powers_ops.saturating_add(read_ops),
-        scratch_limbs: powers_scratch.max(powers_limbs.saturating_add(read_scratch)),
+        scratch_limbs: powers_scratch.max(powers_held.saturating_add(read_scratch)),
         result_limbs: c,
     }
 }
@@ -528,14 +658,19 @@ pub fn from_radix_digits_bits(digits: u64, radix: u32) -> (u64, u64) {
     }
     let radix = radix.clamp(2, 36);
     let (k, _, bits) = chunk(radix);
-    let k = as_u64(k);
+    let k = as_u64(k).max(1);
     let c = digits.div_ceil(k);
-    let first = digits - (c - 1) * k;
-    let floor_log = u64::from(31 - radix.leading_zeros());
-    let ceil_log = u64::from(32 - (radix - 1).leading_zeros());
-    let lower = (c - 1)
-        .saturating_mul(u64::from(bits - 1))
-        .saturating_add((first - 1).saturating_mul(floor_log))
+    let first = digits.saturating_sub(c.saturating_sub(1).saturating_mul(k));
+    let floor_log = u64::from(
+        u32::BITS
+            .saturating_sub(1)
+            .saturating_sub(radix.leading_zeros()),
+    );
+    let ceil_log = u64::from(u32::BITS.saturating_sub(radix.saturating_sub(1).leading_zeros()));
+    let lower = c
+        .saturating_sub(1)
+        .saturating_mul(u64::from(bits.saturating_sub(1)))
+        .saturating_add(first.saturating_sub(1).saturating_mul(floor_log))
         .saturating_add(1);
     let upper = digits.saturating_mul(ceil_log).min(c.saturating_mul(64));
     (lower, upper)

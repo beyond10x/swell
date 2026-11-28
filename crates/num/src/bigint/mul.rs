@@ -14,9 +14,18 @@
 //! written, the later ones added), and no intermediate is trimmed, so the limb operations a
 //! product performs depend on the lengths alone: [`schoolbook_mul_count`] and
 //! [`karatsuba_mul_count`] follow the same recursion and equal the counter.
+//!
+//! The count functions evaluate that recursion by levels. A product of n × n limbs by
+//! Karatsuba's method forms three of ⌈n/2⌉, ⌊n/2⌋ and ⌈n/2⌉ + 1 limbs, all square: the lengths
+//! of one level lie in an interval, and an interval of width w gives one of width at most
+//! w/2 + 2 below it, so a width of at most 3 stays at most 3, four lengths a level. Each
+//! level's four counts come from the four below. A product of two lengths forms squares and
+//! at most one product that is not square (the high halves, or the last slice), so its count
+//! is a chain of such levels, one link for each halving of the longer length. A count is
+//! the sum of saturating terms, so it is exact up to `u64::MAX` and `u64::MAX` above.
 
 use super::{
-    Alloc, BigInt, Cost, Counter, KARATSUBA_THRESHOLD, add_assign, add_into, limbs, sub_assign,
+    Alloc, BigInt, Cost, Counter, KARATSUBA_THRESHOLD, add_assign, add_into, held, sub_assign,
 };
 
 /// A method of multiplication, for [`mul_with`].
@@ -54,8 +63,9 @@ pub fn mul_with(
     if x.is_empty() || y.is_empty() {
         return Ok(BigInt::zero());
     }
-    let mut product = limbs(x.len() + y.len())?;
+    let mut product = held(x.len() + y.len(), counter)?;
     mul_into(&mut product, x, y, method, counter)?;
+    counter.free(product.len());
     Ok(BigInt::from_vec(
         product,
         a.is_negative() != b.is_negative(),
@@ -143,7 +153,7 @@ fn karatsuba(out: &mut [u64], x: &[u64], y: &[u64], counter: &mut Counter) -> Re
     mul_into(z0, x0, y0, by_length(h, h), counter)?;
     mul_into(z2, x1, y1, by_length(a - h, b - h), counter)?;
     // (x0 + x1) and (y0 + y1), each h limbs and a carry, and their product.
-    let mut scratch = limbs(4 * h + 4)?;
+    let mut scratch = held(4 * h + 4, counter)?;
     let (sx, rest) = scratch.split_at_mut(h + 1);
     let (sy, z1) = rest.split_at_mut(h + 1);
     for (sum, low, high) in [(&mut *sx, x0, x1), (&mut *sy, y0, y1)] {
@@ -162,6 +172,7 @@ fn karatsuba(out: &mut [u64], x: &[u64], y: &[u64], counter: &mut Counter) -> Re
     if let Some(middle) = out.get_mut(h..) {
         let _ = add_assign(middle, z1, counter);
     }
+    counter.free(scratch.len());
     Ok(())
 }
 
@@ -171,7 +182,7 @@ fn karatsuba(out: &mut [u64], x: &[u64], y: &[u64], counter: &mut Counter) -> Re
 /// its top half hold the top of the slice before and the rest is not yet written.
 fn sliced(out: &mut [u64], x: &[u64], y: &[u64], counter: &mut Counter) -> Result<(), Alloc> {
     let b = y.len();
-    let mut product = limbs(2 * b)?;
+    let mut product = held(2 * b, counter)?;
     for (i, slice) in x.chunks(b).enumerate() {
         let (offset, l) = (i * b, slice.len());
         let method = by_length(l, b);
@@ -198,6 +209,7 @@ fn sliced(out: &mut [u64], x: &[u64], y: &[u64], counter: &mut Counter) -> Resul
         }
         counter.count(high.len());
     }
+    counter.free(product.len());
     Ok(())
 }
 
@@ -212,86 +224,141 @@ pub fn schoolbook_mul_count(a: u64, b: u64) -> u64 {
 /// limbs, by the recursion the code follows.
 #[doc(hidden)]
 pub fn karatsuba_mul_count(a: u64, b: u64) -> u64 {
-    let (a, b) = (a.max(b), a.min(b));
-    if b == 0 {
-        return 0;
-    }
-    if b == 1 {
-        return schoolbook_mul_count(a, b);
-    }
-    let h = a - a / 2;
-    if b <= h {
-        // ⌊a / b⌋ full slices and one of a mod b limbs; every slice but the first is added
-        // over its length and b.
-        let (full, last) = (a / b, a % b);
-        let slices = full + u64::from(last != 0);
-        let products = full
-            .saturating_mul(count_by_length(b, b))
-            .saturating_add(count_by_length(last, b));
-        let additions = a
-            .saturating_add(slices.saturating_mul(b))
-            .saturating_sub(2 * b);
-        return products.saturating_add(additions);
-    }
-    let parts = [
-        count_by_length(h, h),
-        count_by_length(a - h, b - h),
-        count_by_length(h + 1, h + 1),
-        // The two sums, the two differences over z1, the addition over the rest.
-        2 * h,
-        2 * (2 * h + 2),
-        a + b - h,
-    ];
-    parts
-        .iter()
-        .fold(0u64, |sum, &part| sum.saturating_add(part))
+    karatsuba_mul_count_with_steps(a, b, &mut 0)
 }
 
-/// The limb operations of a product of `a` and `b` limbs by the method its lengths select.
-fn count_by_length(a: u64, b: u64) -> u64 {
-    if a.min(b) >= KARATSUBA_THRESHOLD {
-        karatsuba_mul_count(a, b)
+/// [`karatsuba_mul_count`], adding to `steps` the steps it evaluated: one for each link of the
+/// chain, each level of squares and each length of a level.
+#[doc(hidden)]
+pub fn karatsuba_mul_count_with_steps(a: u64, b: u64, steps: &mut u64) -> u64 {
+    product(a, b, true, steps).0
+}
+
+/// The scratch of a balanced product split at h: the sums of the halves, h + 1 limbs each, and
+/// their product, 2h + 2 limbs.
+fn middle(h: u64) -> u64 {
+    h.saturating_mul(4).saturating_add(4)
+}
+
+/// The limb operations of the additions of a balanced product of `a` × `b` limbs split at `h`
+/// (b > h): the two sums of h limbs, the two differences over z1 of 2h + 2 limbs, and the
+/// addition at h over the rest of the product, a + b − h limbs.
+fn additions(a: u64, b: u64, h: u64) -> u64 {
+    let sums = h.saturating_mul(2);
+    let differences = h.saturating_mul(2).saturating_add(2).saturating_mul(2);
+    let rest = a.saturating_add(b.saturating_sub(h));
+    sums.saturating_add(differences).saturating_add(rest)
+}
+
+/// The count and the scratch of the product of m × m limbs by the method its length selects,
+/// for each m from `low` to `high` (at most 3 apart), in that order. The products of a level
+/// lie between ⌊low/2⌋ and ⌈high/2⌉ + 1, at most 3 apart again, and are evaluated once each, by
+/// one call for the level below.
+fn squares(low: u64, high: u64, steps: &mut u64) -> [(u64, u64); 4] {
+    *steps = steps.saturating_add(1);
+    let base = low.checked_div(2).unwrap_or(0);
+    let below = if high >= KARATSUBA_THRESHOLD {
+        squares(base, high.div_ceil(2).saturating_add(1), steps)
     } else {
-        schoolbook_mul_count(a, b)
-    }
-}
-
-/// The limbs of the temporaries alive at once in a product of `a` and `b` limbs by `method`.
-fn scratch(method: Method, a: u64, b: u64) -> u64 {
-    let (a, b) = (a.max(b), a.min(b));
-    if b <= 1 || method == Method::Schoolbook {
-        return 0;
-    }
-    let h = a - a / 2;
-    if b <= h {
-        let last = a % b;
-        let inner = scratch_by_length(b, b).max(scratch_by_length(last, b));
-        return (2 * b).saturating_add(inner);
-    }
-    let middle = (4 * h + 4).saturating_add(scratch_by_length(h + 1, h + 1));
-    scratch_by_length(h, h)
-        .max(scratch_by_length(a - h, b - h))
-        .max(middle)
-}
-
-fn scratch_by_length(a: u64, b: u64) -> u64 {
-    let method = if a.min(b) >= KARATSUBA_THRESHOLD {
-        Method::Karatsuba
-    } else {
-        Method::Schoolbook
+        [(0, 0); 4]
     };
-    scratch(method, a, b)
+    let at = |m: u64| -> (u64, u64) {
+        usize::try_from(m.saturating_sub(base))
+            .ok()
+            .and_then(|i| below.get(i))
+            .copied()
+            .unwrap_or((u64::MAX, u64::MAX))
+    };
+    let mut out = [(0u64, 0u64); 4];
+    for (slot, m) in out.iter_mut().zip(low..=high) {
+        *steps = steps.saturating_add(1);
+        *slot = if m < KARATSUBA_THRESHOLD {
+            (schoolbook_mul_count(m, m), 0)
+        } else {
+            let h = m.div_ceil(2);
+            let (z0, s0) = at(h);
+            let (z2, s2) = at(m.saturating_sub(h));
+            let (z1, s1) = at(h.saturating_add(1));
+            let ops = z0
+                .saturating_add(z2)
+                .saturating_add(z1)
+                .saturating_add(additions(m, m, h));
+            (ops, s0.max(s2).max(middle(h).saturating_add(s1)))
+        };
+    }
+    out
+}
+
+/// The count and the scratch of a product of `a` and `b` limbs: by Karatsuba's method at the
+/// top when `forced`, by the method its lengths select otherwise; the products it forms take
+/// theirs by length. Each link forms squares and at most one product that is not square, the
+/// next link, whose longer length is at most half of this one's rounded up.
+pub(crate) fn product(a: u64, b: u64, forced: bool, steps: &mut u64) -> (u64, u64) {
+    let (mut a, mut b) = (a.max(b), a.min(b));
+    let mut karatsuba = forced || b >= KARATSUBA_THRESHOLD;
+    // The scratch of the links above, alive while this one runs: the product buffers of the
+    // slicings above it.
+    let (mut ops, mut scratch, mut offset) = (0u64, 0u64, 0u64);
+    loop {
+        *steps = steps.saturating_add(1);
+        if !karatsuba || b <= 1 {
+            ops = ops.saturating_add(schoolbook_mul_count(a, b));
+            break;
+        }
+        if a == b && b >= KARATSUBA_THRESHOLD {
+            let [(count, square), ..] = squares(a, a, steps);
+            ops = ops.saturating_add(count);
+            scratch = scratch.max(offset.saturating_add(square));
+            break;
+        }
+        let h = a.div_ceil(2);
+        if b <= h {
+            // ⌊a / b⌋ full slices and one of a mod b limbs beside a product buffer of 2b limbs;
+            // every slice but the first is added over its length and b: (a − b) + (slices − 1)·b.
+            let full = a.checked_div(b).unwrap_or(0);
+            let last = a.checked_rem(b).unwrap_or(0);
+            let later = full.saturating_sub(u64::from(last == 0));
+            let [(count, square), ..] = squares(b, b, steps);
+            ops = ops
+                .saturating_add(full.saturating_mul(count))
+                .saturating_add(a.saturating_sub(b))
+                .saturating_add(later.saturating_mul(b));
+            let buffer = b.saturating_mul(2);
+            scratch = scratch.max(offset.saturating_add(buffer).saturating_add(square));
+            offset = offset.saturating_add(buffer);
+            (a, b) = (b, last);
+        } else {
+            let [(z0, s0), (z1, s1), ..] = squares(h, h.saturating_add(1), steps);
+            ops = ops
+                .saturating_add(z0)
+                .saturating_add(z1)
+                .saturating_add(additions(a, b, h));
+            let alive = s0.max(middle(h).saturating_add(s1));
+            scratch = scratch.max(offset.saturating_add(alive));
+            (a, b) = (a.saturating_sub(h), b.saturating_sub(h));
+        }
+        karatsuba = b >= KARATSUBA_THRESHOLD;
+    }
+    (ops, scratch)
 }
 
 /// The cost of `mul` of operands of `a` and `b` limbs: `limb_ops` is exactly the count of the
-/// method the lengths select.
+/// method the lengths select, `scratch_limbs` exactly the most limbs its temporaries hold at
+/// once.
 pub fn mul_cost(a: u64, b: u64) -> Cost {
+    mul_cost_with_steps(a, b, &mut 0)
+}
+
+/// [`mul_cost`], adding to `steps` the steps it evaluated.
+#[doc(hidden)]
+pub fn mul_cost_with_steps(a: u64, b: u64, steps: &mut u64) -> Cost {
     if a == 0 || b == 0 {
         return Cost::default();
     }
+    let (limb_ops, scratch_limbs) = product(a, b, false, steps);
     Cost {
-        limb_ops: count_by_length(a, b),
-        scratch_limbs: scratch_by_length(a, b),
+        limb_ops,
+        scratch_limbs,
         result_limbs: a.saturating_add(b),
     }
 }
@@ -303,6 +370,6 @@ pub fn mul_bits(a: u64, b: u64) -> (u64, u64) {
         (0, 0)
     } else {
         let sum = a.saturating_add(b);
-        (sum - 1, sum)
+        (sum.saturating_sub(1), sum)
     }
 }

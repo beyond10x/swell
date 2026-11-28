@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use super::{Alloc, BigInt, Cost, Counter, Division, limbs};
+use super::{Alloc, BigInt, Cost, Counter, Division, held};
 
 impl BigInt {
     /// self / other, truncated toward zero (`#sec-numeric-types-bigint-divide`); a zero divisor
@@ -32,6 +32,7 @@ impl BigInt {
             return Err(Division::ByZero);
         }
         let (quotient, remainder) = div_rem_limbs(self.limbs(), other.limbs(), counter)?;
+        counter.free(quotient.len().saturating_add(remainder.len()));
         let quotient_negative = self.is_negative() != other.is_negative();
         Ok((
             BigInt::from_vec(quotient, quotient_negative),
@@ -42,7 +43,8 @@ impl BigInt {
 
 /// u = q·v + r with 0 ≤ r < v, for v with no zero limb at the top (u may have some): q of
 /// u.len() − v.len() + 1 limbs (none when u is the shorter) and r of min(u.len(), v.len())
-/// limbs, neither trimmed.
+/// limbs, neither trimmed. Both are told to the counter as held; the caller tells it when it
+/// drops them or hands them over.
 pub(crate) fn div_rem_limbs(
     u: &[u64],
     v: &[u64],
@@ -51,14 +53,14 @@ pub(crate) fn div_rem_limbs(
     match v {
         [] => Ok((Vec::new(), Vec::new())),
         _ if u.len() < v.len() => {
-            let mut remainder = limbs(u.len())?;
+            let mut remainder = held(u.len(), counter)?;
             remainder.copy_from_slice(u);
             counter.count(u.len());
             Ok((Vec::new(), remainder))
         }
         [divisor] => {
-            let mut quotient = limbs(u.len())?;
-            let mut remainder = limbs(1)?;
+            let mut quotient = held(u.len(), counter)?;
+            let mut remainder = held(1, counter)?;
             let rest = div_by_limb(&mut quotient, u, *divisor, counter);
             if let Some(slot) = remainder.first_mut() {
                 *slot = rest;
@@ -89,17 +91,18 @@ fn knuth(u: &[u64], v: &[u64], counter: &mut Counter) -> Result<(Vec<u64>, Vec<u
     let m = u.len() - n;
     let shift = v.last().map_or(0, |top| top.leading_zeros());
     // D1: normalize. The divisor's top bit is set; the dividend gains a limb at the top.
-    let mut vn = limbs(n)?;
+    let mut vn = held(n, counter)?;
     let _ = shift_left(&mut vn, v, shift, counter);
-    let mut un = limbs(u.len() + 1)?;
+    let mut un = held(u.len() + 1, counter)?;
     let carry = shift_left(&mut un, u, shift, counter);
     if let Some(top) = un.last_mut() {
         *top = carry;
     }
     let (Some(&v_top), Some(&v_second)) = (vn.last(), vn.get(n - 2)) else {
+        counter.free(vn.len() + un.len());
         return Ok((Vec::new(), Vec::new()));
     };
-    let mut quotient = limbs(m + 1)?;
+    let mut quotient = held(m + 1, counter)?;
     for (j, digit) in quotient.iter_mut().enumerate().rev() {
         let Some(window) = un.get_mut(j..j + n + 1) else {
             continue;
@@ -164,10 +167,11 @@ fn knuth(u: &[u64], v: &[u64], counter: &mut Counter) -> Result<(Vec<u64>, Vec<u
         }
     }
     // D8: the remainder is the low n limbs shifted back.
-    let mut remainder = limbs(n)?;
+    let mut remainder = held(n, counter)?;
     if let Some(low) = un.get(..n + 1) {
         shift_right(&mut remainder, low, shift, counter);
     }
+    counter.free(vn.len() + un.len());
     Ok((quotient, remainder))
 }
 
@@ -211,8 +215,7 @@ fn counts(a: u64, b: u64) -> (u64, u64) {
     } else {
         // Both shifts, one multiply-and-subtract of b limbs per digit, the shift back; one
         // add-back of b limbs per digit at most.
-        let digits = a - b + 1;
-        let per_digit = digits.saturating_mul(b);
+        let per_digit = digits(a, b).saturating_mul(b);
         let base = b
             .saturating_add(a)
             .saturating_add(per_digit)
@@ -221,12 +224,19 @@ fn counts(a: u64, b: u64) -> (u64, u64) {
     }
 }
 
+/// The digits of the quotient of `a` limbs by `b` limbs (a ≥ b): a − b + 1.
+fn digits(a: u64, b: u64) -> u64 {
+    a.saturating_sub(b).saturating_add(1)
+}
+
 fn limb_ops(a: u64, b: u64) -> u64 {
     let (base, add_backs) = counts(a, b);
     base.saturating_add(add_backs)
 }
 
-/// The cost of `div` of `a` limbs by `b` limbs (`b` > 0; a zero divisor costs nothing).
+/// The cost of `div` of `a` limbs by `b` limbs (`b` > 0; a zero divisor costs nothing). The
+/// limbs held at once by algorithm D: the shifted divisor (b) and dividend (a + 1), the
+/// quotient (a − b + 1) and the remainder (b), the latter dropped by `div`.
 pub fn div_cost(a: u64, b: u64) -> Cost {
     let (scratch_limbs, result_limbs) = match (a, b) {
         (_, 0) => (0, 0),
@@ -234,7 +244,7 @@ pub fn div_cost(a: u64, b: u64) -> Cost {
         (_, 1) => (1, a),
         _ => (
             a.saturating_add(1).saturating_add(b.saturating_mul(2)),
-            a - b + 1,
+            digits(a, b),
         ),
     };
     Cost {
@@ -253,7 +263,7 @@ pub fn rem_cost(a: u64, b: u64) -> Cost {
         _ => (
             a.saturating_add(1)
                 .saturating_add(b)
-                .saturating_add(a - b + 1),
+                .saturating_add(digits(a, b)),
             b,
         ),
     };
@@ -270,7 +280,8 @@ pub fn div_bits(a: u64, b: u64) -> (u64, u64) {
     if b == 0 || a < b {
         (0, 0)
     } else {
-        (a - b, a - b + 1)
+        let low = a.saturating_sub(b);
+        (low, low.saturating_add(1))
     }
 }
 

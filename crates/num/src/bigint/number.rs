@@ -3,13 +3,22 @@
 //! callers need), `NumberToBigInt` (`#sec-numbertobigint`) and the exact comparison of a
 //! BigInt with a Number (`#sec-islessthan` from step 4's ℝ(nx) < ℝ(ny), and
 //! `#sec-islooselyequal`, ℝ(x) = ℝ(y)). None of them rounds the BigInt: each reads the bits of
-//! the Number and the limbs.
+//! the Number and the limbs, and counts the limbs it reads or writes.
 
 use core::cmp::Ordering;
 
-use super::{Alloc, BigInt, Cost, bit_len_of, limbs};
+use super::{Alloc, BigInt, Cost, Counter, bit_len_of, held};
 
 const FRACTION: u64 = (1 << 52) - 1;
+
+/// The limbs of x that `bits_from(x, shift)` and `any_below(x, shift)` read together: those
+/// from 0 to shift/64 + 1.
+fn limbs_read(x: &[u64], shift: u64) -> usize {
+    usize::try_from(shift / 64)
+        .unwrap_or(usize::MAX)
+        .saturating_add(2)
+        .min(x.len())
+}
 
 /// The 64 bits of x from bit `shift` up: floor(x / 2^shift) modulo 2^64.
 fn bits_from(x: &[u64], shift: u64) -> u64 {
@@ -52,15 +61,17 @@ fn parts(bits: u64) -> Option<(u64, i64)> {
 impl BigInt {
     /// 𝔽(ℝ(self)): the Number nearest to the value, ties to even, from its top 64 bits and
     /// whether a bit below them is set; ±∞ from ±(2^1024 − 2^970) on. 0n is +0.
-    pub fn to_f64(&self) -> f64 {
+    pub fn to_f64(&self, counter: &mut Counter) -> f64 {
         let x = self.limbs();
         let bits = bit_len_of(x);
         if bits == 0 {
             return 0.0;
         }
         let (top, sticky) = if bits <= 64 {
+            counter.count(1);
             (x.first().copied().unwrap_or(0) << (64 - bits), false)
         } else {
+            counter.count(limbs_read(x, bits - 64));
             (bits_from(x, bits - 64), any_below(x, bits - 64))
         };
         // The top bit of `top` is set; 53 bits stay, 11 decide the rounding.
@@ -84,8 +95,8 @@ impl BigInt {
 
     /// `NumberToBigInt` (`#sec-numbertobigint`): the BigInt of an integral Number, exactly;
     /// `Ok(None)` for NaN, ±∞ and a Number that is not integral (the engine's `RangeError`).
-    /// −0 is 0n.
-    pub fn from_f64(value: f64) -> Result<Option<BigInt>, Alloc> {
+    /// −0 is 0n. It counts the limbs it writes.
+    pub fn from_f64(value: f64, counter: &mut Counter) -> Result<Option<BigInt>, Alloc> {
         let bits = value.to_bits();
         let negative = bits >> 63 == 1;
         let exponent = (bits >> 52) & 0x7FF;
@@ -101,12 +112,17 @@ impl BigInt {
             if shift >= 53 || significand & ((1 << shift) - 1) != 0 {
                 return Ok(None);
             }
-            return BigInt::from_limbs(&[significand >> shift], negative).map(Some);
+            let value = BigInt::from_limbs(&[significand >> shift], negative)?;
+            counter.hold(1);
+            counter.count(1);
+            counter.free(1);
+            return Ok(Some(value));
         }
         let e = e.unsigned_abs();
         let word = usize::try_from(e / 64).unwrap_or(usize::MAX);
         let bit = (e % 64) as u32;
-        let mut buffer = limbs(word.saturating_add(2))?;
+        let mut buffer = held(word.saturating_add(2), counter)?;
+        counter.count(buffer.len());
         if let Some(slot) = buffer.get_mut(word) {
             *slot = significand << bit;
         }
@@ -115,14 +131,17 @@ impl BigInt {
         {
             *slot = significand >> (64 - bit);
         }
+        counter.free(buffer.len());
         Ok(Some(BigInt::from_vec(buffer, negative)))
     }
 
     /// The order of the value and a Number, exactly: `None` for NaN; ±∞ above and below every
     /// BigInt; otherwise ℝ(self) against ℝ(value), with no rounding of either (IsLessThan,
     /// `#sec-islessthan`, the steps after its BigInt and Number assertion; IsLooselyEqual,
-    /// `#sec-islooselyequal`, the step of a BigInt and a finite Number).
-    pub fn cmp_f64(&self, value: f64) -> Option<Ordering> {
+    /// `#sec-islooselyequal`, the step of a BigInt and a finite Number). It counts the limbs it
+    /// reads: none when the signs decide, one when the bit lengths do, and at most 16 (a value
+    /// below 2^1024) when the bits are compared.
+    pub fn cmp_f64(&self, value: f64, counter: &mut Counter) -> Option<Ordering> {
         if value.is_nan() {
             return None;
         }
@@ -147,7 +166,7 @@ impl BigInt {
         if ours != theirs || ours == 0 {
             return Some(ours.cmp(&theirs));
         }
-        let magnitude = cmp_magnitude(self.limbs(), bits & !(1 << 63));
+        let magnitude = cmp_magnitude(self.limbs(), bits & !(1 << 63), counter);
         Some(if ours < 0 {
             magnitude.reverse()
         } else {
@@ -157,7 +176,7 @@ impl BigInt {
 }
 
 /// |x| (not zero) against the Number of `bits` (positive, finite, not zero).
-fn cmp_magnitude(x: &[u64], bits: u64) -> Ordering {
+fn cmp_magnitude(x: &[u64], bits: u64, counter: &mut Counter) -> Ordering {
     let Some((significand, e)) = parts(bits) else {
         // A subnormal is below 1, and |x| is at least 1.
         return Ordering::Greater;
@@ -165,6 +184,12 @@ fn cmp_magnitude(x: &[u64], bits: u64) -> Ordering {
     if e >= 0 {
         let e = e.unsigned_abs();
         let length = bit_len_of(x);
+        // The top limb decides unless the bit lengths are the same, at most 1,024 bits.
+        counter.count(if length == 53 + e {
+            limbs_read(x, e)
+        } else {
+            1
+        });
         return length.cmp(&(53 + e)).then_with(|| {
             bits_from(x, e).cmp(&significand).then_with(|| {
                 if any_below(x, e) {
@@ -182,6 +207,7 @@ fn cmp_magnitude(x: &[u64], bits: u64) -> Ordering {
     } else {
         (significand >> shift, significand & ((1 << shift) - 1) != 0)
     };
+    counter.count(1);
     match x {
         [low] => low.cmp(&integer).then(if fraction {
             Ordering::Less
@@ -201,13 +227,15 @@ pub fn to_f64_cost(limbs: u64) -> Cost {
     }
 }
 
-/// The cost of `cmp_f64` of a value of `limbs` limbs: its limbs read once at most.
+/// The cost of `cmp_f64` of a value of `limbs` limbs: its limbs read once at most, and no more
+/// than 16, the limbs of a value below 2^1024, as a longer value is larger than every finite
+/// Number by its bit length.
 pub fn cmp_f64_cost(limbs: u64) -> Cost {
-    to_f64_cost(limbs)
+    to_f64_cost(limbs.min(16))
 }
 
 /// The cost of `from_f64`: the largest finite Number is below 2^1024, 16 limbs, made in a
-/// buffer of 17.
+/// buffer of 17 written once.
 pub fn from_f64_cost() -> Cost {
     Cost {
         limb_ops: 17,

@@ -26,7 +26,15 @@
 //! with the host's `bigint_bits` before it computes. Each operation takes a [`Counter`] and
 //! adds the limb operations it performed, once per loop at its end; the trimming of a result's
 //! zero limbs and the comparison of two magnitudes are not counted, as each is at most the
-//! length of a loop that is.
+//! length of a loop that is. Each operation also tells the counter of every buffer it makes
+//! and of every buffer it drops or hands over as its result, so the counter knows the most
+//! limbs alive at once ([`Counter::peak_limbs`]), which the cost's `scratch_limbs` and
+//! `result_limbs` bound.
+//!
+//! A cost function ends within a number of steps polylogarithmic in its arguments, for every
+//! `u64` argument, and allocates nothing: the recursions of Karatsuba's method and of the text
+//! meet few distinct lengths at each level and evaluate each once. Every operator in them
+//! saturates or is checked, and a count above `u64::MAX` is `u64::MAX`.
 
 pub mod div;
 pub mod mul;
@@ -42,11 +50,18 @@ use crate::nat::Nat;
 
 pub use div::{div_bits, div_cost, rem_bits, rem_cost};
 #[doc(hidden)]
-pub use mul::{Method, karatsuba_mul_count, mul_with, schoolbook_mul_count};
+pub use mul::{
+    Method, karatsuba_mul_count, karatsuba_mul_count_with_steps, mul_cost_with_steps, mul_with,
+    schoolbook_mul_count,
+};
 pub use mul::{mul_bits, mul_cost};
 pub use number::{cmp_f64_cost, from_f64_cost, to_f64_cost};
 pub use radix::{from_radix_digits_bits, from_radix_digits_cost, to_radix_cost, to_radix_len};
-pub use text::{literal_value, literal_value_cost, string_to_bigint, string_to_bigint_cost};
+#[doc(hidden)]
+pub use radix::{from_radix_digits_cost_with_steps, to_radix_cost_with_steps};
+pub use text::{
+    Scanned, literal_value, scan_literal, scan_string, scanned_value, string_to_bigint,
+};
 
 /// The operand length, in limbs, from which [`BigInt::mul`] multiplies by Karatsuba's method:
 /// the smallest length `n` at which `karatsuba_mul_count(n, n)` is below
@@ -79,7 +94,10 @@ impl From<Alloc> for Division {
 
 /// What an operation costs, as a function of its operands' lengths alone: an upper bound of
 /// the limb operations it performs, of the limbs of its temporaries alive at once, and of the
-/// limbs of its result. Each saturates at `u64::MAX`.
+/// limbs of its result; `scratch_limbs + result_limbs` bounds the most limbs the operation
+/// holds at once ([`Counter::peak_limbs`]), and `result_limbs` bounds the room of the result
+/// ([`BigInt::room`]). A buffer of bytes (the digits of a text) counts as limbs of 8 bytes,
+/// rounded up. Each saturates at `u64::MAX`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Cost {
     pub limb_ops: u64,
@@ -87,15 +105,19 @@ pub struct Cost {
     pub result_limbs: u64,
 }
 
-/// The limb operations an operation performed, added once per loop at its end, and the times
-/// the division corrected a digit by adding the divisor back. The caller makes one and reads
-/// it after; the engine passes one and does not read it. It counts in every build, since the
-/// integration tests are a crate of their own.
+/// The limb operations an operation performed, added once per loop at its end; the times the
+/// division corrected a digit by adding the divisor back; and the limbs of the buffers the
+/// operation holds, told when each is made and when it is dropped or handed over as the
+/// result, with the most of them alive at once. The caller makes one and reads it after; the
+/// engine passes one and does not read it. It counts in every build, since the integration
+/// tests are a crate of their own.
 #[doc(hidden)]
 #[derive(Debug, Default)]
 pub struct Counter {
     limb_ops: u64,
     add_backs: u64,
+    alive: u64,
+    peak: u64,
 }
 
 impl Counter {
@@ -117,8 +139,24 @@ impl Counter {
         self.limb_ops = self.limb_ops.saturating_add(as_u64(ops));
     }
 
+    /// The most limbs held at once so far, a result included until it was handed over.
+    pub fn peak_limbs(&self) -> u64 {
+        self.peak
+    }
+
     pub(crate) fn add_back(&mut self) {
         self.add_backs = self.add_backs.saturating_add(1);
+    }
+
+    /// A buffer of `limbs` limbs was made.
+    pub(crate) fn hold(&mut self, limbs: usize) {
+        self.alive = self.alive.saturating_add(as_u64(limbs));
+        self.peak = self.peak.max(self.alive);
+    }
+
+    /// A buffer of `limbs` limbs was dropped or handed over as the result.
+    pub(crate) fn free(&mut self, limbs: usize) {
+        self.alive = self.alive.saturating_sub(as_u64(limbs));
     }
 }
 
@@ -149,6 +187,13 @@ pub(crate) fn as_u64(n: usize) -> u64 {
 /// `limbs` zero limbs, for a length the code holds as `usize`.
 pub(crate) fn limbs(n: usize) -> Result<Vec<u64>, Alloc> {
     zeroed::<u64>(as_u64(n))
+}
+
+/// `n` zero limbs, told to the counter as held.
+pub(crate) fn held(n: usize, counter: &mut Counter) -> Result<Vec<u64>, Alloc> {
+    let buffer = limbs(n)?;
+    counter.hold(n);
+    Ok(buffer)
 }
 
 /// The length of `limbs` without its zero limbs at the top.
@@ -261,9 +306,16 @@ impl BigInt {
         BigInt::from_limbs(&[value.unsigned_abs()], value < 0)
     }
 
-    /// A copy.
+    /// A copy whose [`room`](BigInt::room) is its number of limbs: 0 for zero (the room of
+    /// `zeroed(0)`, which reserves nothing).
     pub fn try_clone(&self) -> Result<BigInt, Alloc> {
         BigInt::from_limbs(self.limbs(), self.negative)
+    }
+
+    /// The limbs the value's buffer has room for (its capacity): at least its number of
+    /// limbs, and at most the `result_limbs` of the cost of the operation that made it.
+    pub fn room(&self) -> u64 {
+        as_u64(self.magnitude.limbs.capacity())
     }
 
     /// The BigInt of a buffer the module made: trimmed in place (its room is kept).
@@ -305,7 +357,10 @@ impl BigInt {
     /// −self (`#sec-numeric-types-bigint-unaryMinus`): a copy with the other sign; −0n is 0n.
     pub fn neg(&self, counter: &mut Counter) -> Result<BigInt, Alloc> {
         let copy = BigInt::from_limbs(self.limbs(), !self.negative)?;
-        counter.count(self.limbs().len());
+        let length = self.limbs().len();
+        counter.hold(length);
+        counter.count(length);
+        counter.free(length);
         Ok(copy)
     }
 
@@ -331,7 +386,7 @@ impl BigInt {
         if a.negative == b_negative || y.is_empty() || x.is_empty() {
             let (long, short) = if x.len() >= y.len() { (x, y) } else { (y, x) };
             let negative = if x.is_empty() { b_negative } else { a.negative };
-            let mut sum = limbs(long.len() + 1)?;
+            let mut sum = held(long.len() + 1, counter)?;
             if a.negative == b_negative {
                 let (body, top) = sum.split_at_mut(long.len());
                 let carry = add_into(body, long, short, counter);
@@ -345,15 +400,17 @@ impl BigInt {
                 }
                 counter.count(long.len());
             }
+            counter.free(sum.len());
             return Ok(BigInt::from_vec(sum, negative));
         }
         let (large, small, negative) = match cmp_limbs(x, y) {
             Ordering::Less => (y, x, b_negative),
             _ => (x, y, a.negative),
         };
-        let mut difference = limbs(large.len())?;
+        let mut difference = held(large.len(), counter)?;
         difference.copy_from_slice(large);
         let _ = sub_assign(&mut difference, small, counter);
+        counter.free(difference.len());
         Ok(BigInt::from_vec(difference, negative))
     }
 }
@@ -419,11 +476,14 @@ pub fn sub_cost(a: u64, b: u64) -> Cost {
 
 /// The bounds of the bit length of a + b for operands of `a` and `b` bits, of like signs when
 /// `same_sign` (zero counts as not negative): like signs `(max(a, b), max(a, b) + 1)`,
-/// opposite signs `(0, max(a, b) + 1)`.
+/// opposite signs `(0, max(a, b))`, as |a − b| is at most the larger of the two.
 pub fn add_bits(a: u64, b: u64, same_sign: bool) -> (u64, u64) {
     let long = a.max(b);
-    let upper = long.saturating_add(1);
-    if same_sign { (long, upper) } else { (0, upper) }
+    if same_sign {
+        (long, long.saturating_add(1))
+    } else {
+        (0, long)
+    }
 }
 
 /// The bounds of the bit length of a − b for operands of `a` and `b` bits whose signs are the
