@@ -15,6 +15,12 @@
 //! parse, one that loads the `_FIXTURE` file beside it, and one that names a file that does not
 //! exist. `tests/fixtures/module-cases/` holds fifteen more: parse negatives, the resolution of
 //! specifiers within and outside the case's directory, a cycle, an include and a JSON module.
+//! `tests/fixtures/modules-link/` holds three that link and run: one that reads a binding its
+//! fixture exports, one whose import resolves to nothing (a `resolution` negative) and one whose
+//! body throws (a `runtime` negative). `tests/fixtures/modules-link-phases/` holds the cases of
+//! each judgement of a module run (a negative met at the wrong phase or with the wrong name, an
+//! `async` module case, an assertion of the body), and under `planted/` three cases of the
+//! story's list with one expected value changed, beside two unchanged under `control/`.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -829,11 +835,11 @@ fn counted_refusals_are_counted_refused() -> TestResult {
 }
 
 /// The run lines of the modules-load tree, from one count with `--runs` into the file of the
-/// test `name`; the tree's directory line is checked first: `parse-error.js` passes, `loads.js`
-/// and `missing.js` fail.
+/// test `name`; the tree's directory line is checked first: `parse-error.js` and `loads.js`
+/// pass, `missing.js` fails.
 fn modules_load_lines(name: &str) -> Result<Vec<RunLine>, Box<dyn Error>> {
     let (printed, lines) = counted_runs("modules-load", name, &[])?;
-    assert_line(&printed, "test262 language/module-code 3 0 0 3 1 2 0");
+    assert_line(&printed, "test262 language/module-code 3 0 0 3 2 1 0");
     Ok(lines)
 }
 
@@ -875,9 +881,9 @@ fn a_module_case_with_a_parse_negative_passes_on_its_parse() -> TestResult {
 }
 
 /// A `_FIXTURE` file is no case; the loader loads it for the case that names it, so the graph
-/// of `loads.js` loads and the run ends on the cause of the module run that is not linked
-/// (`story:module-linking-and-evaluation` turns it into a pass), and the graph of `missing.js`
-/// is rejected with the `Error` the loader throws for the file it cannot read.
+/// of `loads.js` loads, links and runs, and passes (`story:module-linking-and-evaluation`), and
+/// the graph of `missing.js` is rejected with the `Error` the loader throws for the file it
+/// cannot read.
 #[test]
 fn a_fixture_is_loaded_and_is_no_case() -> TestResult {
     let lines = modules_load_lines("module-fixture")?;
@@ -893,11 +899,7 @@ fn a_fixture_is_loaded_and_is_no_case() -> TestResult {
     );
     assert_eq!(
         module_runs(&lines, "loads.js"),
-        [(
-            "module".to_string(),
-            "Failed".to_string(),
-            "a module run is not linked before story:module-linking-and-evaluation".to_string(),
-        )]
+        [("module".to_string(), "Passed".to_string(), String::new())]
     );
     let missing = module_runs(&lines, "missing.js");
     let thrown = "loading rejected: Error: test/language/module-code/absent_FIXTURE.js: ";
@@ -921,7 +923,6 @@ fn a_fixture_is_loaded_and_is_no_case() -> TestResult {
 #[test]
 fn the_module_cases_of_the_fixture_tree_have_their_outcomes() -> TestResult {
     let (_, lines) = counted_runs("module-cases", "module-cases", &[])?;
-    let not_linked = "a module run is not linked before story:module-linking-and-evaluation";
     let names_no_file = |specifier: &str| {
         format!("loading rejected: Error: {specifier}: names no file within the case's directory")
     };
@@ -938,17 +939,21 @@ fn the_module_cases_of_the_fixture_tree_have_their_outcomes() -> TestResult {
             "parse: SyntaxError: ".to_string(),
         ),
         ("nesting.js", "Failed", String::new()),
+        // `story:module-linking-and-evaluation`: a rejected load is judged against a
+        // `resolution` negative, and the fixture's parse error is the SyntaxError it names.
         (
             "resolution.js",
-            "Failed",
+            "Passed",
             "loading rejected: SyntaxError".to_string(),
         ),
-        ("raw.js", "Failed", not_linked.to_string()),
-        ("includes.js", "Failed", not_linked.to_string()),
-        ("dot.js", "Failed", not_linked.to_string()),
-        ("subdir.js", "Failed", not_linked.to_string()),
-        ("middle.js", "Failed", not_linked.to_string()),
-        ("cycle.js", "Failed", not_linked.to_string()),
+        // `story:module-linking-and-evaluation`: each graph that loads now links and runs, and
+        // its case passes.
+        ("raw.js", "Passed", String::new()),
+        ("includes.js", "Passed", String::new()),
+        ("dot.js", "Passed", String::new()),
+        ("subdir.js", "Passed", String::new()),
+        ("middle.js", "Passed", String::new()),
+        ("cycle.js", "Passed", String::new()),
         (
             "escape.js",
             "Failed",
@@ -980,6 +985,61 @@ fn the_module_cases_of_the_fixture_tree_have_their_outcomes() -> TestResult {
     Ok(())
 }
 
+/// The run lines of the modules-link tree, from one count with `--runs` into the file of the
+/// test `name`; the tree's directory line is checked first: its three cases pass.
+fn modules_link_lines(name: &str) -> Result<Vec<RunLine>, Box<dyn Error>> {
+    let (printed, lines) = counted_runs("modules-link", name, &[])?;
+    assert_line(&printed, "test262 language/module-code 3 0 0 3 3 0 0");
+    Ok(lines)
+}
+
+/// `story:module-linking-and-evaluation`: the graph of `links.js` loads, links and runs, and
+/// the case reads the binding its fixture exports, so it passes; the body of `throws.js` throws
+/// a `Test262Error`, which rejects the evaluation's promise and passes its `runtime` negative.
+/// No `_FIXTURE` file runs.
+#[test]
+fn a_module_graph_links_and_runs() -> TestResult {
+    let lines = modules_link_lines("modules-link-runs")?;
+    assert_eq!(
+        module_runs(&lines, "links.js"),
+        [("module".to_string(), "Passed".to_string(), String::new())]
+    );
+    let throws = module_runs(&lines, "throws.js");
+    assert!(
+        matches!(
+            throws.as_slice(),
+            [(mode, outcome, detail)]
+                if mode == "module" && outcome == "Passed" && detail.starts_with("threw Test262Error")
+        ),
+        "{throws:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| !field(line, 3).contains("_FIXTURE")),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
+/// `story:module-linking-and-evaluation`: `unresolvable.js` imports a name its fixture does not
+/// export; `link` throws a `SyntaxError`, which passes the case's `resolution` negative, and the
+/// body, which would fail it, does not run.
+#[test]
+fn a_resolution_negative_passes_on_the_link_error() -> TestResult {
+    let lines = modules_link_lines("modules-link-resolution")?;
+    let runs = module_runs(&lines, "unresolvable.js");
+    assert!(
+        matches!(
+            runs.as_slice(),
+            [(mode, outcome, detail)]
+                if mode == "module" && outcome == "Passed" && detail.starts_with("link: SyntaxError: ")
+        ),
+        "{runs:?}"
+    );
+    Ok(())
+}
+
 /// The loader refuses a specifier that leaves the case's directory: `escape.js` of the
 /// module-cases tree imports `../outside_FIXTURE.js`, a file that exists one directory up; the
 /// graph is rejected with the loader's `Error` that names the specifier, and the run fails on
@@ -997,5 +1057,61 @@ fn a_specifier_that_leaves_the_case_directory_rejects_the_graph() -> TestResult 
                 .to_string(),
         )]
     );
+    Ok(())
+}
+
+/// `story:module-linking-and-evaluation`: each judgement of a module run, in the fixture
+/// tree `modules-link-phases`: a `runtime` negative fails on a body that completes, on an
+/// error of another name and on an error of `link`; a `resolution` negative fails on a graph
+/// that links and on a link error of another name; an `async` module case is judged by what
+/// `$DONE` printed; an assertion of the body on an imported value is run and its failure fails
+/// the case.
+#[test]
+fn module_runs_are_judged_at_their_phase() -> TestResult {
+    let (_, lines) = counted_runs("modules-link-phases", "modules-link-phases", &[])?;
+    let expected = [
+        ("fulfilled-runtime.js", "Failed"),
+        ("wrong-runtime.js", "Failed"),
+        ("link-error-runtime.js", "Failed"),
+        ("resolution-at-runtime.js", "Failed"),
+        ("resolution-wrong-kind.js", "Failed"),
+        ("async-done.js", "Passed"),
+        ("async-fail.js", "Failed"),
+        ("assert-fails.js", "Failed"),
+        ("assert-passes.js", "Passed"),
+    ];
+    for (name, outcome) in expected {
+        let runs = module_runs(&lines, name);
+        assert!(
+            matches!(runs.as_slice(), [(mode, found, _)] if mode == "module" && found == outcome),
+            "{name}: {runs:?}"
+        );
+    }
+    assert!(module_runs(&lines, "dep_FIXTURE.js").is_empty());
+    Ok(())
+}
+
+/// Three cases of the story's list, copied from the test262 checkout with test262's
+/// own harness into `modules-link-phases/test/language/module-code/planted/`, each with one
+/// expected value changed (`results[1]`, the live value after the update, `second`), fail; two
+/// of them unchanged under `control/` pass. So their assertions run in the module body and a
+/// failed one fails the case.
+#[test]
+fn a_planted_wrong_value_fails_a_case_of_the_list() -> TestResult {
+    let (_, lines) = counted_runs("modules-link-phases", "modules-link-planted", &[])?;
+    let expected = [
+        ("planted/instn-iee-bndng-let.js", "Failed"),
+        ("planted/eval-gtbndng-indirect-update.js", "Failed"),
+        ("planted/instn-uniq-env-rec.js", "Failed"),
+        ("control/instn-iee-bndng-let.js", "Passed"),
+        ("control/eval-gtbndng-indirect-update.js", "Passed"),
+    ];
+    for (name, outcome) in expected {
+        let runs = module_runs(&lines, name);
+        assert!(
+            matches!(runs.as_slice(), [(mode, found, _)] if mode == "module" && found == outcome),
+            "{name}: {runs:?}"
+        );
+    }
     Ok(())
 }

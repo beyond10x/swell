@@ -14,11 +14,11 @@
 //! copied). The `let` and `const` bindings of a script live in the global environment's
 //! [[DeclarativeRecord]] (`env/global.rs`), which `InitGlobal` initializes.
 
-use crate::env::{EnvironmentRecord, NameTable, RecordNames, SlotNames};
+use crate::env::{EnvironmentRecord, ImportAccess, NameTable, RecordNames, SlotNames};
 use crate::host::Host;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
-use crate::interp::frame::{Entry, SlotValue};
+use crate::interp::frame::{Entry, ImportTarget, SlotValue};
 use crate::object::property::Key;
 use alloc::string::String;
 
@@ -167,7 +167,7 @@ impl<H: Host> Agent<H> {
                 let text = self.lexical_text(name);
                 Err(self.not_initialized(&text))
             }
-            Some(SlotValue::PrivateName(_)) | None => Err(self.fault()),
+            Some(SlotValue::PrivateName(_) | SlotValue::Import(_)) | None => Err(self.fault()),
         }
     }
 
@@ -194,7 +194,7 @@ impl<H: Host> Agent<H> {
                 let text = self.lexical_text(name);
                 Err(self.not_initialized(&text))
             }
-            Some(SlotValue::PrivateName(_)) | None => Err(self.fault()),
+            Some(SlotValue::PrivateName(_) | SlotValue::Import(_)) | None => Err(self.fault()),
         }
     }
 
@@ -215,7 +215,21 @@ impl<H: Host> Agent<H> {
             SlotValue::Value(value) => self.push_value(value),
             SlotValue::Uninitialized => self.env_not_initialized(hops, slot),
             SlotValue::PrivateName(_) => Err(self.fault()),
+            SlotValue::Import(target) => {
+                let value = self.through_import(target, ImportAccess::Read)?;
+                self.push_value(value)
+            }
         }
+    }
+
+    /// The write of an import binding, slot `slot` of the record `hops` outward, whose slot
+    /// holds `target`: the `TypeError` of `Agent::through_import`, named by the binding's name.
+    fn assign_import(&mut self, hops: u32, slot: u32, target: ImportTarget) -> Completion<()> {
+        let env = self.top_frame()?.env;
+        let handle = self.environment_at(env, hops)?;
+        let text = self.slot_name(handle, slot);
+        self.through_import(target, ImportAccess::Write(&text))
+            .map(drop)
     }
 
     /// `SetEnvChecked { hops, slot }`.
@@ -227,6 +241,7 @@ impl<H: Host> Agent<H> {
             SlotValue::Value(_) => self.set_slot(env, hops, slot, value),
             SlotValue::Uninitialized => self.env_not_initialized(hops, slot),
             SlotValue::PrivateName(_) => Err(self.fault()),
+            SlotValue::Import(target) => self.assign_import(hops, slot, target),
         }
     }
 
@@ -238,7 +253,7 @@ impl<H: Host> Agent<H> {
         match state {
             SlotValue::Value(_) => self.assign_const(&text),
             SlotValue::Uninitialized => Err(self.not_initialized(&text)),
-            SlotValue::PrivateName(_) => Err(self.fault()),
+            SlotValue::PrivateName(_) | SlotValue::Import(_) => Err(self.fault()),
         }
     }
 
@@ -253,6 +268,9 @@ impl<H: Host> Agent<H> {
             SlotValue::Value(_) => self.assign_const(&text),
             SlotValue::Uninitialized => Err(self.not_initialized(&text)),
             SlotValue::PrivateName(_) => Err(self.fault()),
+            SlotValue::Import(target) => self
+                .through_import(target, ImportAccess::Write(&text))
+                .map(drop),
         }
     }
 

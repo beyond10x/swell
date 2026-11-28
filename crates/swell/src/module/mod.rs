@@ -18,13 +18,14 @@
 //! and evaluation state (`link.rs`), the namespace object (`namespace.rs`), the asynchronous
 //! evaluation (`async_eval.rs`), the `import.meta` object (`import_meta.rs`) and the synthetic
 //! record of a JSON module (`json.rs`). Loading is `loading.rs`, ContinueDynamicImport
-//! `dynamic.rs`.
+//! `dynamic.rs`, linking `link.rs` and evaluation `evaluate.rs`.
 //!
 //! Kind site of the collector: [`ModuleRecord::trace`] (the realm, the constants' atoms,
 //! [[HostDefined]], the template objects, [[LoadedModules]] and the state of the later parts).
 
 pub(crate) mod async_eval;
 pub(crate) mod dynamic;
+pub(crate) mod evaluate;
 pub(crate) mod import_meta;
 pub(crate) mod json;
 pub(crate) mod link;
@@ -62,21 +63,8 @@ use namespace::NamespaceState;
 /// `Function` constructor is of the script kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScriptOrModule {
-    Script {
-        index: u32,
-        generation: u32,
-    },
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "story:module-linking-and-evaluation makes the first frame and function of a module"
-        )
-    )]
-    Module {
-        index: u32,
-        generation: u32,
-    },
+    Script { index: u32, generation: u32 },
+    Module { index: u32, generation: u32 },
 }
 
 impl ScriptOrModule {
@@ -89,13 +77,6 @@ impl ScriptOrModule {
     }
 
     /// The component of the module record `handle`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "story:module-linking-and-evaluation makes the first frame and function of a module"
-        )
-    )]
     pub(crate) fn module(handle: Handle) -> ScriptOrModule {
         ScriptOrModule::Module {
             index: handle.index,
@@ -232,7 +213,7 @@ impl ModuleRecord {
             status: ModuleStatus::New,
             loaded: Vec::new(),
             visited_by: 0,
-            link: LinkState,
+            link: LinkState::default(),
             namespace: NamespaceState,
             async_eval: AsyncState,
             import_meta: ImportMetaState,
@@ -333,7 +314,7 @@ impl<H: Host> Agent<H> {
             status: ModuleStatus::New,
             loaded,
             visited_by: 0,
-            link: LinkState,
+            link: LinkState::default(),
             namespace: NamespaceState,
             async_eval: AsyncState,
             import_meta: ImportMetaState,
@@ -474,7 +455,7 @@ mod tests {
 
     /// `engine.md`, decision 3, "Modules", item 3: the sizes of the types whose
     /// ScriptOrModule component changed (as on the base), of the component, of the record, of
-    /// a handle and of the answer of a finish.
+    /// a handle, of the answer of a finish and of the link state the record holds.
     #[test]
     fn the_types_that_hold_a_script_or_module_keep_their_sizes() {
         use core::mem::size_of;
@@ -492,10 +473,29 @@ mod tests {
             size_of::<Option<Handle>>(),
             size_of::<crate::host::FinishError>(),
             size_of::<Result<crate::host::outcome::Outcome<()>, crate::host::FinishError>>(),
+            size_of::<crate::module::link::LinkState>(),
         ];
         assert_eq!(
             sizes,
-            [224, 96, 32, 168, 208, 160, 12, 12, 112, 12, 16, 168, 168]
+            [
+                224, 96, 32, 168, 208, 160, 12, 12, 192, 12, 16, 168, 168, 80
+            ]
         );
+    }
+}
+
+/// The record and its link state at the sizes `story:module-linking-and-evaluation` reported.
+#[cfg(test)]
+mod sizes {
+    /// `ModuleRecord` 192 bytes and `LinkState` 80, with the field sizes the report names:
+    /// `environment` and `cycle_root` 16 each, `evaluation_error` 16, `top_level_capability` 16.
+    #[test]
+    fn module_record_and_link_state_keep_the_reported_sizes() {
+        use core::mem::size_of;
+        assert_eq!(size_of::<super::ModuleRecord>(), 192);
+        assert_eq!(size_of::<crate::module::link::LinkState>(), 80);
+        assert_eq!(size_of::<Option<crate::heap::arena::Handle>>(), 16);
+        assert_eq!(size_of::<Option<crate::value::Value>>(), 16);
+        assert_eq!(size_of::<Option<crate::value::ObjectRef>>(), 16);
     }
 }

@@ -1360,16 +1360,22 @@ macro_rules! scoped_op {
                     let host_defined = $cx.module_host_defined(module).map(|d| d.is_some());
                     let requests = $cx.requested_modules(module);
                     let status = $cx.module_status(module);
+                    let terminated = $cx.module_terminated(module);
+                    let error = $cx.module_evaluation_error(module).map(|e| e.is_some());
                     if is_foreign(origin, me) {
                         foreign_answer("cx.module_host_defined", &host_defined);
                         foreign_answer("cx.requested_modules", &requests);
                         foreign_answer("cx.module_status", &status);
+                        foreign_answer("cx.module_terminated", &terminated);
+                        foreign_answer("cx.module_evaluation_error", &error);
                     }
                     line.push_str(&format!(
-                        " {} {} {}",
+                        " {} {} {} {} {}",
                         shape(&host_defined),
                         shape(&requests),
-                        shape(&status)
+                        shape(&status),
+                        shape(&terminated),
+                        shape(&error)
                     ));
                 }
                 let count = pool!($cx).modules.len();
@@ -1643,8 +1649,37 @@ fn cx_op(cx: &mut Cx<'_, Scripted>) -> String {
         }
         // The module operations `Cx` and `HookCx` share (12 to 14), one share together.
         36 => {
-            let module_op = 12 + pool!(cx).rng.below(3);
-            scoped_op!(cx, module_op)
+            // The module operations: the three of `HookCx` and `Cx`, and `link` and
+            // `evaluate_module`, which are `Cx`'s alone, in one share.
+            let module_op = pool!(cx).rng.below(5);
+            if module_op < 3 {
+                return scoped_op!(cx, 12 + module_op);
+            }
+            let count = pool!(cx).module_refs.len();
+            if count == 0 {
+                return "cx.link or cx.evaluate_module(no module)".to_string();
+            }
+            let i = pool!(cx).rng.index(count);
+            let (origin, module) = pool!(cx).module_refs[i];
+            if module_op == 3 {
+                let answer = cx.link(module);
+                if is_foreign(origin, me) {
+                    foreign_answer("cx.link", &answer);
+                }
+                if let Ok(Err(swell::Abrupt::Throw(thrown))) = &answer {
+                    keep_value(&mut pool!(cx), me, *thrown);
+                }
+                format!("cx.link({module:?}) -> {}", shape(&answer))
+            } else {
+                let answer = cx.evaluate_module(module);
+                if is_foreign(origin, me) {
+                    foreign_answer("cx.evaluate_module", &answer);
+                }
+                if let Ok(completion) = &answer {
+                    keep_completion(&mut pool!(cx), me, completion);
+                }
+                format!("cx.evaluate_module({module:?}) -> {}", shape(&answer))
+            }
         }
         _ => {
             let count = pool!(cx).script_refs.len();
@@ -2304,9 +2339,40 @@ fn op_read(world: &mut World, a: usize) -> String {
 
 /// The entry points and reads of modules (`story:module-records-loading-and-module-runs`):
 /// `parse_module`, `load_requested_modules`, `finish_loading_imported_module` of a request the
-/// hook kept, and the reads of a `Module`.
+/// hook kept, and the reads of a `Module`; and `link` and `evaluate_module`
+/// (`story:module-linking-and-evaluation`), in the same share.
 fn op_module(world: &mut World, a: usize) -> String {
-    match world.pool.rng.below(4) {
+    match world.pool.rng.below(6) {
+        4 => {
+            let Some((origin, module)) = world.take_module() else {
+                return "link(no module)".to_string();
+            };
+            let answer = world.on(a, |agent| agent.link(&module));
+            if is_foreign(origin, a) {
+                foreign_answer("link", &answer);
+            }
+            let line = format!("link -> {}", shape(&answer));
+            if let Ok(Outcome::Throw(root)) = answer {
+                keep(&mut world.pool.rng, &mut world.pool.roots, (a, root));
+            }
+            world.pool.modules.push((origin, module));
+            line
+        }
+        5 => {
+            let Some((origin, module)) = world.take_module() else {
+                return "evaluate_module(no module)".to_string();
+            };
+            let answer = world.on(a, |agent| agent.evaluate_module(&module));
+            if is_foreign(origin, a) {
+                foreign_answer("evaluate_module", &answer);
+            }
+            let line = format!("evaluate_module -> {}", shape(&answer));
+            if let Ok(Outcome::Normal(root) | Outcome::Throw(root)) = answer {
+                keep(&mut world.pool.rng, &mut world.pool.roots, (a, root));
+            }
+            world.pool.modules.push((origin, module));
+            line
+        }
         0 => {
             let Some((origin, realm)) = world.take_realm() else {
                 return "parse_module(no realm)".to_string();
@@ -2411,27 +2477,102 @@ fn op_module(world: &mut World, a: usize) -> String {
             let Some((origin, module)) = world.take_module() else {
                 return "module reads(no module)".to_string();
             };
-            let (host_defined, requests, status) = world.on(a, |agent| {
+            let (host_defined, requests, status, terminated, error) = world.on(a, |agent| {
                 (
                     agent.module_host_defined(&module).map(|d| d.is_some()),
                     agent.requested_modules(&module),
                     agent.module_status(&module),
+                    agent.module_terminated(&module),
+                    agent.module_evaluation_error(&module).map(|e| e.is_some()),
                 )
             });
             if is_foreign(origin, a) {
                 foreign_answer("module_host_defined", &host_defined);
                 foreign_answer("requested_modules", &requests);
                 foreign_answer("module_status", &status);
+                foreign_answer("module_terminated", &terminated);
+                foreign_answer("module_evaluation_error", &error);
             }
             world.pool.modules.push((origin, module));
             format!(
-                "module reads -> {} {} {}",
+                "module reads -> {} {} {} {} {}",
                 shape(&host_defined),
                 shape(&requests),
-                shape(&status)
+                shape(&status),
+                shape(&terminated),
+                shape(&error)
             )
         }
     }
+}
+
+/// The module reads through `Agent` of `module`, made by agent `origin`, on agent `a`.
+fn agent_module_reads(world: &mut World, a: usize, origin: usize, module: &Module) -> String {
+    let (status, terminated, error) = world.on(a, |agent| {
+        (
+            agent.module_status(module),
+            agent.module_terminated(module),
+            agent.module_evaluation_error(module).map(|e| e.is_some()),
+        )
+    });
+    if is_foreign(origin, a) {
+        foreign_answer("module_status", &status);
+        foreign_answer("module_terminated", &terminated);
+        foreign_answer("module_evaluation_error", &error);
+    }
+    format!(
+        "{} {} {}",
+        shape(&status),
+        shape(&terminated),
+        shape(&error)
+    )
+}
+
+/// A module parsed at the start of each sequence in the first realm of agent `a`, read through
+/// `Agent` on both agents and through a `Cx` of `a`, then dropped: every sequence reaches the
+/// module reads, which the random choice of a module operation after a module was parsed
+/// reached too rarely for a part to fail on a broken read. It draws nothing from the sequence's
+/// generator and leaves the pool as it found it, so the operations after it are those the seed
+/// drew before it was added.
+fn op_first_module(world: &mut World, a: usize) -> String {
+    let Some(i) = world
+        .pool
+        .realms
+        .iter()
+        .position(|(origin, _)| *origin == a)
+    else {
+        return "first module(no realm)".to_string();
+    };
+    let (origin, realm) = world.pool.realms.remove(i);
+    let text = [
+        "import './a.js';",
+        "import { y } from './b.js'; export { y }; export let x = 1;",
+    ][a];
+    let answer = world.on(a, |agent| {
+        agent.parse_module(&realm, Source::Utf8(text), None)
+    });
+    let mut line = format!("first module({text:?}) -> {}", shape(&answer));
+    if let Ok(Parsed::Parsed(module)) = answer {
+        for reader in [a, 1 - a] {
+            let reads = agent_module_reads(world, reader, a, &module);
+            line.push_str(&format!(" reads on {reader} {reads}"));
+        }
+        let scoped = world.on(a, |agent| {
+            agent.with_cx(&realm, |cx| {
+                let module = cx.module_ref(&module)?;
+                let reads = format!(
+                    "{} {} {}",
+                    shape(&cx.module_status(module)),
+                    shape(&cx.module_terminated(module)),
+                    shape(&cx.module_evaluation_error(module).map(|e| e.is_some()))
+                );
+                Ok::<String, HostError>(reads)
+            })
+        });
+        line.push_str(&format!(" cx reads {scoped:?}"));
+    }
+    world.pool.realms.insert(i, (origin, realm));
+    line
 }
 
 /// Drop one realm, root, script or module: it is released at the agent's next safe point.
@@ -2585,6 +2726,17 @@ fn run_sequence(seed: u64) -> String {
             .expect_fault = false;
         let line = op_create_realm(&mut world, a);
         check_fault(&world, a, false, &line);
+        world.log(format!("{a}: {line}"));
+    }
+    for a in 0..2 {
+        let was_faulted = world.agents[a].state() == AgentState::Faulted;
+        world.agents[a]
+            .host_mut()
+            .state_mut::<FuzzHost>()
+            .expect_fault = false;
+        let line = op_first_module(&mut world, a);
+        check_fault(&world, a, was_faulted, &line);
+        check_agent(&world, a, was_faulted, &line);
         world.log(format!("{a}: {line}"));
     }
     for _ in 0..CALLS {

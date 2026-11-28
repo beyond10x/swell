@@ -2177,8 +2177,10 @@ leaves the graph as HOST-74, HOST-75 and HOST-76 say.
    promise pending and its modules `New` (HOST-76). A `link` that ended in `Terminated` puts
    every module that was `Unlinked` before the call back to `Unlinked` (HOST-75). An evaluation
    that ended in `Terminated` leaves each module that was evaluating at `Evaluating` with
-   `module_terminated` set, and a later `evaluate_module` of it, or of a module that imports it,
-   answers `Err(HostError::ModuleTerminated)` and runs no code (HOST-74).
+   `module_terminated` set, and a later `evaluate_module` of it, or of a `Linked` module whose
+   graph reaches it, answers `Err(HostError::ModuleTerminated)` and runs no code (HOST-74). A
+   module the walk had not reached stays `Linked` and keeps no promise, so no promise of the
+   call stays pending; `link` of an importer loaded later links it.
 
 ## 4. Values and the heap without unsafe code
 

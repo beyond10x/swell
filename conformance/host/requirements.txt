@@ -35,13 +35,13 @@ HOST-34 test swell::values::host_34_new_string_is_utf16_of_the_str
 HOST-35 test swell::scripts::host_35_utf8_and_utf16_sources_agree
 HOST-36 test swell::scripts::host_36_parse_error_has_the_realm_syntax_error_prototype
 HOST-37 test swell::scripts::host_37_throw_and_normal_completion_values
-HOST-38 pending slice 11
+HOST-38 test swell::modules::host_38_a_throwing_body_rejects_the_promise
 HOST-39 test swell::modules::host_39_load_requested_modules_never_throws
-HOST-40 pending slice 11
+HOST-40 test swell::modules::host_40_an_import_of_a_missing_export_throws_a_syntax_error_and_stays_unlinked
 HOST-41 test swell::host_overrides::host_41_a_global_object_that_refuses_a_clause_19_property_fails_create_realm
-HOST-42 pending slice 11
-HOST-43 pending slice 11
-HOST-44 pending slice 11
+HOST-42 test swell::modules::host_42_link_of_a_new_module_answers_module_status
+HOST-43 test swell::modules::host_43_evaluate_of_a_new_or_unlinked_module_answers_module_status
+HOST-44 test swell::modules::host_44_evaluate_inside_an_evaluation_answers_evaluation_in_progress
 HOST-45 test swell::misuse::host_45_realm_root_and_script_of_another_agent
 HOST-46 test swell::promise_reads::host_46_promise_state_of_a_value_that_is_no_promise_is_wrong_kind
 HOST-47 test swell::calls::host_47_call_and_construct_of_the_wrong_kind_throw_type_error
@@ -71,8 +71,8 @@ HOST-70 test swell::termination::host_70_agent_stays_alive_after_each_budget
 HOST-71 test swell::faults::host_71_injected_fault_at_each_call_faults_the_agent
 HOST-72 test swell::termination::host_72_a_host_function_cannot_end_a_termination
 HOST-73 test swell::generators::host_73_a_generator_running_at_a_step_budget_termination_throws_a_type_error_from_its_next_next
-HOST-74 pending slice 11
-HOST-75 pending slice 11
+HOST-74 test swell::modules::host_74_a_terminated_evaluation_leaves_evaluating_and_module_terminated
+HOST-75 test swell::modules::host_75_a_terminated_link_leaves_unlinked_and_a_larger_budget_links
 HOST-76 test swell::modules::host_76_a_memory_budget_ends_loading_and_leaves_the_graph_new
 HOST-77 test swell::jobs::host_77_a_termination_leaves_the_jobs_behind_it_queued
 HOST-78 test swell::promises::host_78_promise_jobs_and_host_microtasks_run_in_one_order
@@ -94,8 +94,8 @@ HOST-93 test swell::interrupt::host_93_clear_before_the_entry_lets_it_run
 HOST-94 test swell::interrupt::host_94_interrupt_handle_moves_into_a_thread
 HOST-95 test swell::interrupt::host_95_interrupt_on_a_faulted_agent_returns
 HOST-96 test swell::interrupt::host_96_interrupt_set_in_a_host_function_ends_the_run_after_it
-HOST-97 pending slice 11
-HOST-98 pending slice 11
+HOST-97 test swell::modules::host_97_status_through_parse_load_link_and_evaluate
+HOST-98 test swell::modules::host_98_a_host_function_in_the_body_reads_evaluating
 HOST-99 pending slice 11
 HOST-100 test swell::promise_reads::host_100_promise_state_and_is_handled_follow_the_promise
 HOST-101 test swell::promise_reads::host_101_a_promise_marked_as_handled_is_not_tracked_again
@@ -147,14 +147,14 @@ HOST-146 test swell::source_scan::host_146_only_agent_new_takes_seeds
 HOST-147 test swell::math_random::host_147_two_processes_print_the_same_bytes
 HOST-148 test swell::promises::host_148_the_host_can_tell_which_checkpoint_spent_its_budget
 HOST-149 test swell::doc::compile_fail::host_149_hook_cx_cannot_perform_a_microtask_checkpoint
-HOST-150 pending slice 11
+HOST-150 test swell::doc::compile_fail::host_150_hook_cx_cannot_evaluate_a_module
 HOST-151 pending slice 14
 HOST-152 test swell::eval_stack::host_152_deepest_reentry_evals_at_full_nesting
 HOST-153 test swell::misuse::host_153_a_module_or_request_of_another_agent_is_foreign
 HOST-154 pending slice 14
 HOST-155 test swell::builtins_global_this::host_155_global_this_is_the_setup_this_object
 HOST-156 test swell::lexical_declarations::host_156_evaluating_a_let_script_twice_throws_a_syntax_error
-HOST-157 pending slice 11
+HOST-157 test swell::faults::host_157_injected_fault_in_parse_module_or_link_faults_the_agent
 HOST-158 pending slice 11
 HOST-159 pending slice 11
 HOST-160 test swell::misuse::host_160_a_handle_returned_by_the_host_faults_the_agent

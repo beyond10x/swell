@@ -258,8 +258,9 @@ impl<H: Host> Agent<H> {
                     let text = self.key_text(name);
                     Err(self.not_initialized(&text))
                 }
-                // Only a private record holds a Private Name: a logic error here.
-                SlotValue::PrivateName(_) => Err(self.fault()),
+                // Only a private record holds a Private Name, and only a module environment an
+                // import binding: a logic error here.
+                SlotValue::PrivateName(_) | SlotValue::Import(_) => Err(self.fault()),
             };
         }
         let global = self.global_binding_object(realm)?;

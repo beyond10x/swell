@@ -85,11 +85,47 @@ impl Entry {
 /// a private record holds a Private Name (`docs/design/engine.md`, "Private names", item 1),
 /// which is no value: read where a value is expected it is a logic error of the engine
 /// (section 13), which faults the agent.
+///
+/// A slot of a module environment that an import binding names holds the binding it is bound
+/// to (`#sec-createimportbinding`, an indirect binding): a slot of another module's
+/// environment, [`ImportTarget`], read through at every access
+/// (`story:module-linking-and-evaluation`; `Agent::through_import` of `env/mod.rs`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SlotValue {
     Value(Value),
     Uninitialized,
     PrivateName(PrivateNameRef),
+    Import(ImportTarget),
+}
+
+/// The target of an import binding: slot `slot` of the environment record whose handle, without
+/// the agent's key, is `index` and `generation` (the key is put back from the heap, as
+/// `ScriptOrModule` puts it back), so that a slot stays as large as a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ImportTarget {
+    index: u32,
+    generation: u32,
+    pub(crate) slot: u32,
+}
+
+impl ImportTarget {
+    /// The target slot `slot` of the environment `env`.
+    pub(crate) fn new(env: Handle, slot: u32) -> ImportTarget {
+        ImportTarget {
+            index: env.index,
+            generation: env.generation,
+            slot,
+        }
+    }
+
+    /// The target environment's handle in the heap of `key`.
+    pub(crate) fn environment(self, key: u32) -> Handle {
+        Handle {
+            key,
+            index: self.index,
+            generation: self.generation,
+        }
+    }
 }
 
 impl SlotValue {
@@ -97,15 +133,25 @@ impl SlotValue {
     pub(crate) fn value(self) -> Option<Value> {
         match self {
             SlotValue::Value(value) => Some(value),
-            SlotValue::Uninitialized | SlotValue::PrivateName(_) => None,
+            SlotValue::Uninitialized | SlotValue::PrivateName(_) | SlotValue::Import(_) => None,
         }
     }
 
-    /// Report what the slot holds to the collector: a value's handle or a Private Name.
+    /// Report what the slot holds to the collector: a value's handle, a Private Name, or the
+    /// environment an import binding reads through.
     pub(crate) fn trace(self, mark: &mut Mark) {
         match self {
             SlotValue::Value(value) => mark.value(value),
             SlotValue::PrivateName(name) => mark.push(Item::PrivateName(name.handle)),
+            // The module record that owns the target environment reaches it too (the
+            // importer's environment marks its module, whose [[LoadedModules]] mark the
+            // target module, whose `LinkState::environment` marks the environment), but a slot
+            // that holds a handle marks it: no handle is held unmarked on the strength of
+            // another path, which a later change could cut.
+            SlotValue::Import(target) => {
+                let key = mark.key();
+                mark.push(Item::Environment(target.environment(key)));
+            }
             SlotValue::Uninitialized => {}
         }
     }

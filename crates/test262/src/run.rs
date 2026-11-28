@@ -16,9 +16,11 @@
 //! and with neither it fails with `async: the queue is empty and $DONE was not called`. A case
 //! with the flag `module` is parsed as a module, whose [[HostDefined]] names its file; a parse
 //! `negative` is judged on that parse. Otherwise the harness scripts run, then the case's graph
-//! is loaded through the loader of `host.rs` and a microtask checkpoint is performed: a
-//! rejected graph fails the run, and a loaded one fails with `a module run is not linked before
-//! story:module-linking-and-evaluation` until that story links and evaluates it.
+//! is loaded through the loader of `host.rs` and a microtask checkpoint is performed; the graph
+//! is linked and evaluated, with a microtask checkpoint after the evaluation. A rejected load
+//! and an error of `link` are judged by a `resolution` negative, and the evaluation's promise as
+//! a script's completion is: rejected is a throw a `runtime` negative names, fulfilled passes a
+//! case without a `negative`, and an `async` case is judged by what `print` received.
 //!
 //! A parse error is a `SyntaxError` whatever its cause, and the engine's parser gives it for three
 //! causes: an error ECMA-262 asks for, a construct of a later slice it refuses, and its nesting
@@ -551,7 +553,7 @@ fn run_scripts(
             agent,
             realm,
             (&scripts, text),
-            negative,
+            (negative, asynchronous),
             module,
             (steps, before),
         );
@@ -646,22 +648,52 @@ fn evaluate_harness(
     None
 }
 
-/// The cause of a module run whose graph loaded, until `story:module-linking-and-evaluation`
-/// links and evaluates it.
-const NOT_LINKED: &str = "a module run is not linked before story:module-linking-and-evaluation";
+/// The error `error` of a rejected load or of `link`, `what` naming which, judged by the case's
+/// `negative` (design, decision 11, "`negative`": `resolution`, "module loading or linking must
+/// fail with it"): a pass on the named error of the grammar, as a parse negative passes; a
+/// refusal or the nesting limit is a SyntaxError too but not the error the case names.
+fn resolution_judged(error: &Thrown, negative: &Negative<'_>, what: &str) -> End {
+    match negative {
+        Negative::Resolution(kind)
+            if error.name.as_deref() == Some(*kind)
+                && matches!(parse_kind(error), MessageKind::Grammar) =>
+        {
+            End::passed(format!("{what}: {error}"))
+        }
+        _ => End::failed(format!("{what}: {error}")),
+    }
+}
+
+/// Performs a microtask checkpoint, its steps added to `steps`: `None` when it completed, or
+/// the end of the run.
+fn module_checkpoint(agent: &mut Agent<RunnerHost>, steps: &mut u64) -> Option<End> {
+    let checkpoint = agent.perform_microtask_checkpoint();
+    *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
+    match checkpoint {
+        Ok(Evaluated::Normal(_)) => None,
+        Ok(Evaluated::Throw(_)) => Some(End::failed("checkpoint: threw")),
+        Ok(Evaluated::Terminated(termination)) => Some(End::terminated(termination, "checkpoint")),
+        Err(error) => Some(End::failed(format!("checkpoint: host error {error:?}"))),
+    }
+}
 
 /// A module run after its harness scripts parsed (design, decision 11, the bullet "Modules"):
 /// ParseModule of the case, whose [[HostDefined]] is its path ([`ModulePath`]); a case whose
 /// `negative` is a parse error is judged on the parse as a script case is. Otherwise the harness
 /// scripts are evaluated, then `load_requested_modules` of the case with that [[HostDefined]],
 /// the loader of `host.rs` finishing every load inside the hook, and a microtask checkpoint,
-/// their steps the run's. A rejected graph fails the run, with the cause the loader recorded
-/// or the reason; a pending one fails it; a fulfilled one fails with [`NOT_LINKED`].
+/// their steps the run's. A pending graph fails the run; a rejected one is judged by a
+/// `resolution` negative ([`resolution_judged`]), and fails with the cause the loader recorded
+/// when it recorded one. Then `link`, whose `Throw` is judged the same way; a case with a
+/// `resolution` negative whose graph linked fails. Then `evaluate_module` and a checkpoint, and
+/// the evaluation's promise: fulfilled passes a case without a `negative` (an `async` case is
+/// judged by [`judge_async`]), rejected is judged as a script's throw is for a `runtime`
+/// negative.
 fn run_module(
     agent: &mut Agent<RunnerHost>,
     realm: &Realm,
     (scripts, text): (&[(&String, Script)], &str),
-    negative: &Negative<'_>,
+    (negative, asynchronous): (&Negative<'_>, bool),
     module: &ModuleRun,
     (steps, before): (&mut u64, &mut Option<u64>),
 ) -> End {
@@ -697,27 +729,69 @@ fn run_module(
         Ok(Evaluated::Terminated(termination)) => return End::terminated(termination, "loading"),
         Err(error) => return End::failed(format!("loading: host error {error:?}")),
     };
-    let checkpoint = agent.perform_microtask_checkpoint();
-    *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
-    match checkpoint {
-        Ok(Evaluated::Normal(_)) => {}
-        Ok(Evaluated::Throw(_)) => return End::failed("checkpoint: threw"),
-        Ok(Evaluated::Terminated(termination)) => {
-            return End::terminated(termination, "checkpoint");
-        }
-        Err(error) => return End::failed(format!("checkpoint: host error {error:?}")),
+    if let Some(end) = module_checkpoint(agent, steps) {
+        return end;
     }
     match agent.promise_state(&promise) {
-        Ok(PromiseState::Fulfilled(_)) => End::failed(NOT_LINKED),
-        Ok(PromiseState::Rejected(reason)) => match agent.host_mut().load_cause.take() {
-            Some(cause) => End::failed(cause),
-            None => {
-                let error = describe(agent, realm, &reason);
-                End::failed(format!("loading rejected: {error}"))
-            }
+        Ok(PromiseState::Fulfilled(_)) => {}
+        Ok(PromiseState::Rejected(reason)) => {
+            return match agent.host_mut().load_cause.take() {
+                Some(cause) => End::failed(cause),
+                None => {
+                    let error = describe(agent, realm, &reason);
+                    resolution_judged(&error, negative, "loading rejected")
+                }
+            };
+        }
+        Ok(PromiseState::Pending) => return End::failed("loading: the graph's promise is pending"),
+        Err(error) => return End::failed(format!("loading: host error {error:?}")),
+    }
+    let linked = agent.link(&case);
+    *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
+    match linked {
+        Ok(Evaluated::Normal(())) => {}
+        Ok(Evaluated::Throw(thrown)) => {
+            let error = describe(agent, realm, &thrown);
+            return resolution_judged(&error, negative, "link");
+        }
+        Ok(Evaluated::Terminated(termination)) => return End::terminated(termination, "link"),
+        Err(error) => return End::failed(format!("link: host error {error:?}")),
+    }
+    if let Negative::Resolution(kind) = negative {
+        return End::failed(format!(
+            "the graph linked; a {kind} was expected at resolution"
+        ));
+    }
+    let evaluated = agent.evaluate_module(&case);
+    *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
+    let promise = match evaluated {
+        Ok(Evaluated::Normal(promise)) => promise,
+        Ok(Evaluated::Throw(_)) => return End::failed("evaluate_module: threw"),
+        Ok(Evaluated::Terminated(termination)) => return End::terminated(termination, "case"),
+        Err(error) => return End::failed(format!("evaluate_module: host error {error:?}")),
+    };
+    if let Some(end) = module_checkpoint(agent, steps) {
+        return end;
+    }
+    match agent.promise_state(&promise) {
+        Ok(PromiseState::Fulfilled(_)) => match negative {
+            Negative::Runtime(kind) => End::failed(format!(
+                "the case completed; a {kind} was expected at runtime"
+            )),
+            _ if asynchronous => judge_async(agent, steps),
+            _ => End::passed(""),
         },
-        Ok(PromiseState::Pending) => End::failed("loading: the graph's promise is pending"),
-        Err(error) => End::failed(format!("loading: host error {error:?}")),
+        Ok(PromiseState::Rejected(thrown)) => {
+            let error = describe(agent, realm, &thrown);
+            match negative {
+                Negative::Runtime(kind) if error.name.as_deref() == Some(*kind) => {
+                    End::passed(format!("threw {error}"))
+                }
+                _ => End::failed(format!("threw {error}")),
+            }
+        }
+        Ok(PromiseState::Pending) => End::failed("evaluate_module: the promise is pending"),
+        Err(error) => End::failed(format!("evaluate_module: host error {error:?}")),
     }
 }
 
