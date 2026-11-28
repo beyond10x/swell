@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T19:00:48Z",
+  "actor": "human:operator",
+  "artifact": "story:swell-num-bigint-powers-shifts-and-bits",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at 4f56200b, exit 0: 19 test binaries: 2776 passed, 0 failed, 2 ignored; gate-selftest: 119 passed, 0 failed; gate-time test-steps 61.5 of 120, cpu 304.3, load 26.04 on 32 cores; the run before it on the same head exited 201 on one line, gate-time test-steps 120.9 of 120 at a load of 35.26 on 32 cores, with every test passing",
+    "reference": "wave/big-3 4f56200b"
+  }
+}

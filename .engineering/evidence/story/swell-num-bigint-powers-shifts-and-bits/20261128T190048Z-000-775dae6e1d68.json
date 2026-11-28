@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T19:00:48Z",
+  "actor": "human:operator",
+  "artifact": "story:swell-num-bigint-powers-shifts-and-bits",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's runs on the head of its second correction 9c316258: bigint_ops:: 25 passed, the story's filter 85 passed, swell-num --test main 238 passed, --lib 8 passed; the CPU seconds of the 25 tests alone sum to 2.416 in the default mode and 2.464 at the full count; each of the 24 mutants of both passes and of both corrections (S1 to S7, S13, S14, P1 to P3, L1, L5, P8a to P8d, F1 to F6) fails a test by an assertion; the full run on wave/big-3 at 80819c5d, the head with this unit and the module records merged: test262 total 53801 8982 7 44812 37431 7379 2, against the run before the two merges 201 runs pass anew, none of them a case of slice 12 (no engine code calls swell_num::bigint yet), and none fails anew",
+    "reference": "conformance/test262/expected.digest at 80819c5d"
+  }
+}
