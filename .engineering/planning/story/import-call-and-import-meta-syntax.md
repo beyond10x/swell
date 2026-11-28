@@ -47,7 +47,7 @@ scope:
   path: crates/syntax/tests/sources/refused/dynamic-import.js
 - confidence: cited
   path: crates/syntax/tests/sources/refused/import-meta.js
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:04Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:04Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
@@ -103,3 +103,49 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 Evaluating `import()` and its `LoadRequest` (`story:dynamic-import`); evaluating `import.meta` and its hooks (`story:import-meta`); the Module goal, import and export declarations (`story:module-syntax-and-early-errors`); `import.source`, `import.defer` and the other stage 3 phases (excluded by the design, the epic's "Out of scope").
+
+## As delivered
+
+Delivered on `impl/importcall` at `ba00e109` (base `05f2ea63`; `ad9f8295` the work,
+`a8f2be9e`, `fffefe01` and `ba00e109` three corrections), after two adversary passes
+(`review-result:adversary-importcall-pass-1`, `review-result:adversary-importcall-pass-2`)
+and the coordinator's read (`review-result:importcall-coordinator-read`). Where the code
+differs from the text above, the code holds, and the stories that build on it read this
+list:
+
+- `Expr::ImportCall { specifier: ExprId, options: Option<ExprId> }` and `Expr::ImportMeta`
+  are the last two variants of `Expr`, after `Expr::Await` (the text above took
+  `NewTarget` for the last variant).
+- `new import(...)` is refused in `new_rest`, through the helper `import_call_after_new`:
+  `primary_kind` cannot see whether a `new` came before.
+- `import.meta` outside the Module goal is an error of the parser (`Parser::import_meta`,
+  "import.meta outside a module"), as `new.target` outside a function is, and not of
+  `early.rs`. It is answered in a Script, in eval code and in the parameters and the body
+  of each of the four dynamic functions.
+- `early.rs` has no new code: `Checker::target` and `pattern_target` refuse every node
+  that is not on their lists, so neither node is a target.
+- In `parser/statement.rs` one arm sends `import.` and `import(` to the expression
+  statement.
+- The messages: "import call with no argument", "import call with more than two
+  arguments", "spread argument in an import call", "import call after new", "keyword meta
+  must not contain escaped characters", "import.meta outside a module".
+- `HOLDS` has four lines: `namespace import`, `top-level await`, `dynamic import`,
+  `import.meta`. The two new holds are made in `primary_kind` and share the line `let span
+  = self.start();`: the story that lifts its hold last deletes that line with it.
+- A Script, eval code and a `Function` body can answer the hold `dynamic import`.
+  `import.meta` is held in a Module only.
+- The depth counter: one level of `import(` enters it 7 times (a call: 6), in either
+  argument position; `import_call_nesting_is_refused_at_its_depth` holds the count.
+- The compiler's arms of the two nodes (`crates/compiler/src/expression.rs` and
+  `resolve.rs`) answer `CompileError::Tree`, and the arm of `resolve.rs` pushes no child:
+  the story that compiles an ImportCall pushes `specifier` and `options`.
+- Two test files outside the scope above joined the unit by the coordinator's ruling:
+  `crates/syntax/tests/modules.rs` (the test
+  `export_and_import_in_a_script_are_syntax_errors` asserts the Script's early error for
+  `import.meta` and no hold) and `crates/syntax/tests/sources.rs` (the nesting kind
+  `import_call` of the stack test, 67 kinds).
+- The held source `module-import-meta.js` is compiled by the test
+  `held_sources_compile_once_nothing_in_them_is_held` of `crates/compiler/tests/compile.rs`
+  once `story:import-meta` lifts its hold.
+- `swell-syntax --lib --test main` runs 148 tests (134 on the base); the module
+  `import_call::` holds 14 of them.
