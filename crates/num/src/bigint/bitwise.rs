@@ -138,15 +138,27 @@ impl BigInt {
 }
 
 /// The bounds of the bit length of the result of `op` on operands of `a` and `b` bits with the
-/// given signs (`b` and `b_negative` are not read for [`Bitwise::Not`]); m = max(a, b).
+/// given signs (`b` and `b_negative` are not read for [`Bitwise::Not`]); m = max(a, b). A
+/// negative operand of a bits has the two's complement 2^∞ − |x| with |x| < 2^a: every bit from
+/// a up is 1. Each bound below is reached by some pair (`bitwise_bits_enclose_the_result`,
+/// keyed by the operation, the signs and the order of a and b).
 ///
-/// - `and`: both non-negative (0, min(a, b)); one negative (0, the bits of the other), as the
-///   result lies between 0 and it; both negative (m, m + 1), as the result is at most the
-///   smaller and at least −2^m.
+/// - `and`, both non-negative: a = b gives (a, a), as both have the bit a − 1 and the result is
+///   at most the smaller; otherwise (0, min(a, b)).
+/// - `and`, x ≥ 0 and y < 0 (and the other way round): the result lies between 0 and x, and
+///   keeps every bit of x from b up, so a > b gives (a, a) and a ≤ b gives (0, a).
+/// - `and`, both negative (m, m + 1): the result is at most the smaller (|r| ≥ max(|x|, |y|))
+///   and at least −2^m.
 /// - `or`: both non-negative (m, m), as the result is at least the larger and below 2^m; one
-///   negative (1, the bits of the negative one); both negative (1, min(a, b)), as the result lies
-///   between the larger and −1.
-/// - `xor`: like signs (0, m); unlike signs (1, m + 1), a negative result of at least −2^m.
+///   negative (1, the bits of the negative one); both negative (1, min(a, b)), as the result
+///   lies between the larger and −1.
+/// - `xor`, both non-negative: a = b gives (0, a − 1), as the bits a − 1 cancel; a ≠ b gives
+///   (m, m), as the bit m − 1 of the longer stays.
+/// - `xor`, both negative: the result is (|x| − 1) ^ (|y| − 1) ≥ 0, which is 0 only for |x| =
+///   |y|: a = b gives (0, m), a ≠ b gives (1, m).
+/// - `xor`, x ≥ 0 and y < 0 (and the other way round): the result is −(((|y| − 1) ^ x) + 1).
+///   For a > b, (|y| − 1) < 2^b ≤ 2^(a − 1) leaves the bit a − 1 of x, so |r| lies in
+///   (2^(a − 1), 2^a]: (a, a + 1). For a ≤ b, (1, m + 1).
 /// - `not`: −x − 1, for x ≥ 0 (a, a + 1) and 1 bit for 0, for x < 0 (a − 1, a).
 pub fn bitwise_bits(op: Bitwise, a: u64, a_negative: bool, b: u64, b_negative: bool) -> (u64, u64) {
     let m = a.max(b);
@@ -155,8 +167,11 @@ pub fn bitwise_bits(op: Bitwise, a: u64, a_negative: bool, b: u64, b_negative: b
         Bitwise::Not if a == 0 => (1, 1),
         Bitwise::Not => (a, a.saturating_add(1)),
         Bitwise::And => match (a_negative, b_negative) {
+            (false, false) if a == b => (a, a),
             (false, false) => (0, a.min(b)),
+            (true, false) if b > a => (b, b),
             (true, false) => (0, b),
+            (false, true) if a > b => (a, a),
             (false, true) => (0, a),
             (true, true) => (m, m.saturating_add(1)),
         },
@@ -166,8 +181,15 @@ pub fn bitwise_bits(op: Bitwise, a: u64, a_negative: bool, b: u64, b_negative: b
             (false, true) => (1, b),
             (true, true) => (1, a.min(b)),
         },
-        Bitwise::Xor if a_negative == b_negative => (0, m),
-        Bitwise::Xor => (1, m.saturating_add(1)),
+        Bitwise::Xor => match (a_negative, b_negative) {
+            (false, false) if a == b => (0, a.saturating_sub(1)),
+            (false, false) => (m, m),
+            (true, true) if a == b => (0, m),
+            (true, true) => (1, m),
+            (true, false) if b > a => (b, b.saturating_add(1)),
+            (false, true) if a > b => (a, a.saturating_add(1)),
+            _ => (1, m.saturating_add(1)),
+        },
     }
 }
 
@@ -201,6 +223,8 @@ fn mask_top(out: &mut [u64], bits: u64) {
 /// `BigInt.asUintN(bits, value)`'s arithmetic (`#sec-bigint.asuintn`): value modulo 2^bits. A
 /// non-negative value keeps its low `bits` bits; a negative one gives the low `bits` bits of its
 /// two's complement, ⌈bits / 64⌉ limbs whatever its length: `asUintN(200, −1n)` is 2^200 − 1.
+/// The operation has no limit of its own: a caller with a limit compares the lower bound of
+/// [`as_n_bits`] with it, and charges [`as_n_cost`], before it calls.
 pub fn as_uint_n(bits: u64, value: &BigInt, counter: &mut Counter) -> Result<BigInt, Alloc> {
     if bits == 0 || value.is_zero() {
         return Ok(BigInt::zero());

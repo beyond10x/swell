@@ -9,9 +9,14 @@
 //! step has at most b·k bits for a base of b bits, so it is held in ⌈b·k / 64⌉ limbs, and the
 //! next product takes exactly that many limbs of it as its operand, zero limbs at the top
 //! included. The limb operations of a power are then the sum of the `mul_cost` of its products,
-//! and [`pow_cost`] equals the counter. The products are written in turn into two buffers of
-//! the length of the last and largest product, both reserved before the first limb operation,
-//! so a power whose buffers cannot be reserved answers [`Power::Alloc`] before it computes.
+//! and [`pow_cost`] equals the counter: the cost is a function of the base's bit length and the
+//! exponent alone. Where |base| is near 2^(b − 1) the bound b·k is above the value's length,
+//! and the work is on the longer operands: for a base of 2 (b = 2, base^k of k + 1 bits) each
+//! operand has about twice the limbs of the value, a schoolbook product about four times its
+//! limb operations, and the result keeps about twice the room its limbs need. The products are
+//! written in turn into two buffers of the length of the last and largest product, both
+//! reserved before the first limb operation, so a power whose buffers cannot be reserved
+//! answers [`Power::Alloc`] before it computes.
 
 use super::mul::{by_length, mul_cost_with_steps, mul_into};
 use super::{Alloc, BigInt, Cost, Counter, held};
@@ -122,7 +127,9 @@ fn buffers(base_bits: u64, exponent: u64) -> (u128, u64) {
 }
 
 impl BigInt {
-    /// self ** exponent (`#sec-numeric-types-bigint-exponentiate`).
+    /// self ** exponent (`#sec-numeric-types-bigint-exponentiate`). The operation has no limit
+    /// of its own: a caller with a limit compares the lower bound of [`pow_bits`] with it, and
+    /// charges [`pow_cost`], before it calls.
     pub fn pow(&self, exponent: &BigInt, counter: &mut Counter) -> Result<BigInt, Power> {
         if exponent.is_negative() {
             return Err(Power::NegativeExponent);

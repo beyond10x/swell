@@ -15,7 +15,15 @@
 //! - [`text`]: `StringToBigInt` (`#sec-stringtobigint`) and the value of a BigInt literal
 //!   (`#sec-numericvalue`);
 //! - [`number`]: the Numbers: 𝔽(ℝ(x)), `NumberToBigInt` (`#sec-numbertobigint`) and the exact
-//!   comparison with a Number (`#sec-islessthan`, `#sec-islooselyequal`).
+//!   comparison with a Number (`#sec-islessthan`, `#sec-islooselyequal`);
+//! - [`pow`]: exponentiation by left-to-right binary exponentiation on operands of the lengths
+//!   its bit bounds give (`#sec-numeric-types-bigint-exponentiate`);
+//! - [`shift`]: the left and the signed right shift, a right shift of a negative value rounded
+//!   toward −∞ (`#sec-numeric-types-bigint-leftShift`,
+//!   `#sec-numeric-types-bigint-signedRightShift`);
+//! - [`bitwise`]: `and`, `or`, `xor` and `not` on the infinite two's complement
+//!   (`#sec-bigintbitwiseop`, `#sec-numeric-types-bigint-bitwiseNOT`) and the arithmetic of
+//!   `BigInt.asIntN` and `BigInt.asUintN` (`#sec-bigint.asintn`, `#sec-bigint.asuintn`).
 //!
 //! Every buffer whose length an operand sets is made by [`zeroed`], which asks for the room
 //! first and answers [`Alloc`] when it is refused, so an operation of any length fails as a
