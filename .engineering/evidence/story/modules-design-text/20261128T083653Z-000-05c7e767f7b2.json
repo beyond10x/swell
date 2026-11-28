@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T08:36:53Z",
+  "actor": "human:operator",
+  "artifact": "story:modules-design-text",
+  "kind": "story",
+  "revision": 5,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "the forge's run 46123152125 of check on a748cd54 (pull request 24), attempt 1, green, and task check-runner on the same head on the build node, exit 0: the gate's steps host-requirements-check, host-surface-check and site-data-check read the story's three files",
+    "reference": "host-requirements: 224 requirement(s), 224 line(s): 174 test, 50 pending, 0 omitted; host-requirements: pending by slice: 11:33 12:3 13:2 14:6 16:5 18:1; host-surface: 20 change(s) since 0.12.0, each named; gate-selftest: 119 passed, 0 failed"
+  }
+}

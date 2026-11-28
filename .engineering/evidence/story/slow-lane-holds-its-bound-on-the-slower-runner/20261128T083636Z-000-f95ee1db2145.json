@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T08:36:36Z",
+  "actor": "human:operator",
+  "artifact": "story:slow-lane-holds-its-bound-on-the-slower-runner",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "task check-runner and task slow on wave/big-2 at a748cd54, each one pool job on the build node, exit 0, before the push",
+    "reference": "gate-time test-steps 44.5 of 120, cpu 322.2, load 10.06 on 32 cores; gate-selftest: 119 passed, 0 failed; 19 test binaries: 2567 passed, 0 failed, 1 ignored; test: swell::main 1699 at opt-level 1, 106 at opt-level 0; slow-time lane 352.3 of 900, longest part slow-test262 245.5 of 600; slow-tests: 977 tests at opt-level 1, 116 at opt-level 0; realm-sizes: 314 tests at opt-level 1, 50 at opt-level 0; slow-build opt1 34.0 s, lib 35.0 s, collect 1.0 s"
+  }
+}
