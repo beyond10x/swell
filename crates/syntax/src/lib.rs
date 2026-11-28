@@ -388,8 +388,9 @@ pub fn parse_eval<'a>(
 /// [`parse_eval`] charged to `ledger` (the module's documentation). The ContainsArguments error
 /// of [`EvalContext::in_class_field_initializer`] is answered before a refusal the parser held in
 /// the eval code, as the parser's rule on holds orders every error before a held refusal
-/// (the field `held` of the parser, set by no construct while `HOLDS` is empty), so such eval
-/// code counts no refusal.
+/// (the field `held` of the parser, set by the constructs of the four lines of `HOLDS`, two of
+/// which, `dynamic import` and `import.meta`, a Script, eval code and a `Function` body can
+/// hold), so such eval code counts no refusal.
 pub fn parse_eval_with<'a>(
     source: &[u16],
     context: impl Into<EvalContext<'a>>,

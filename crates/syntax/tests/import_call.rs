@@ -10,8 +10,9 @@
 //! changes no test of this module.
 
 use swell_syntax::{
-    EvalContext, MessageKind, ParseOptions, SyntaxError, message_kind, parse_dynamic_function,
-    parse_eval, parse_module, parse_script,
+    EvalContext, MessageKind, ParseOptions, SyntaxError, message_kind,
+    parse_dynamic_async_function, parse_dynamic_async_generator_function, parse_dynamic_function,
+    parse_dynamic_generator_function, parse_eval, parse_module, parse_script,
 };
 
 const LIMIT: u32 = 1_000;
@@ -60,8 +61,27 @@ fn module_error(text: &str) -> Result<String, String> {
     )
 }
 
+/// The first error of `answer` as `(message, line, column)`, or `"parsed"` with 0 and 0: the
+/// answer whatever its kind, a held refusal included.
+fn first_answer<T>(answer: Result<T, Vec<SyntaxError>>) -> (String, u32, u32) {
+    match answer {
+        Ok(_) => ("parsed".to_string(), 0, 0),
+        Err(errors) => errors
+            .first()
+            .map(|e| (e.message.clone(), e.line, e.column))
+            .unwrap_or_else(|| ("no error".to_string(), 0, 0)),
+    }
+}
+
+/// An expected first error: (message, line, column).
+type Answer = (&'static str, u32, u32);
+
 const INVALID_TARGET: &str = "invalid assignment target";
 const INVALID_PATTERN_TARGET: &str = "invalid destructuring assignment target";
+const META_OUTSIDE_MODULE: &str = "import.meta outside a module";
+const HELD_CALL: &str = "dynamic import is not supported before slice 11";
+const HELD_META: &str = "import.meta is not supported before slice 11";
+const NESTING_100: &str = "nesting deeper than parser_nesting (100)";
 
 /// A source with an `import(...)` and an early error or a grammar error beside it answers that
 /// error, never the refusal the call holds: a held construct is refused only when the source has
@@ -220,7 +240,7 @@ fn escaped_import_and_escaped_meta_are_syntax_errors() {
 /// caller too, and so is the body of a `Function` (`#sec-createdynamicfunction`) and a Script.
 #[test]
 fn import_meta_in_eval_code_of_a_script_is_a_syntax_error() {
-    let message = Ok("import.meta outside a module".to_string());
+    let message = Ok(META_OUTSIDE_MODULE.to_string());
     let contexts = [
         EvalContext::from(false),
         EvalContext::from(true),
@@ -255,5 +275,366 @@ fn import_meta_in_eval_code_of_a_script_is_a_syntax_error() {
             message
         );
         assert_eq!(script_error(text), message, "{text:?}");
+    }
+}
+
+/// The grammar of ImportCall and ImportMeta against the draft's productions, in a Script and a
+/// module: what parses (held), at which position the hold stands, and the grammar errors; the
+/// arguments are `AssignmentExpression[+In]`, so `in` stands inside them in a `for` head.
+#[test]
+fn import_call_and_import_meta_grammar_in_both_goals() {
+    // (source, script answer, module answer); each answer (message, line, column).
+    let held_call = |line, column| (HELD_CALL, line, column);
+    let cases: &[(&str, Answer, Answer)] = &[
+        ("import(a,);", held_call(1, 1), held_call(1, 1)),
+        ("import(a, b,);", held_call(1, 1), held_call(1, 1)),
+        ("import(a,\n);", held_call(1, 1), held_call(1, 1)),
+        ("import(a = b);", held_call(1, 1), held_call(1, 1)),
+        ("for (import(a in b);;);", held_call(1, 6), held_call(1, 6)),
+        (
+            "for (x = import(a, b in c);;);",
+            held_call(1, 10),
+            held_call(1, 10),
+        ),
+        (
+            "function* g() { import(yield a, yield b); }",
+            held_call(1, 17),
+            held_call(1, 17),
+        ),
+        (
+            "import(yield);",
+            held_call(1, 1),
+            ("yield is a reserved word in strict mode code", 1, 8),
+        ),
+        (
+            "async function f() { import(await x); }",
+            held_call(1, 22),
+            held_call(1, 22),
+        ),
+        (
+            "import(await x);",
+            ("unexpected token x", 1, 14),
+            held_call(1, 1),
+        ),
+        ("import\n(a);", held_call(1, 1), held_call(1, 1)),
+        ("x\nimport(a);", held_call(2, 1), held_call(2, 1)),
+        ("import(a)(b)`t`[c]?.d;", held_call(1, 1), held_call(1, 1)),
+        ("new (import(a));", held_call(1, 6), held_call(1, 6)),
+        ("(a = import(b)) => 0;", held_call(1, 6), held_call(1, 6)),
+        (
+            "async (a = import(b)) => 0;",
+            held_call(1, 12),
+            held_call(1, 12),
+        ),
+        ("[a = import(b)] = c;", held_call(1, 6), held_call(1, 6)),
+        (
+            "class C extends import(a) {}",
+            held_call(1, 17),
+            held_call(1, 17),
+        ),
+        (
+            "import(a, import(b, import(c)));",
+            held_call(1, 1),
+            held_call(1, 1),
+        ),
+        (
+            "a?.import(b); x.import(a); ({ import(a) {} });",
+            ("parsed", 0, 0),
+            ("parsed", 0, 0),
+        ),
+        (
+            "class C { import(a) {} static import(b) {} }",
+            ("parsed", 0, 0),
+            ("parsed", 0, 0),
+        ),
+        (
+            "import(a,,);",
+            ("unexpected token ,", 1, 10),
+            ("unexpected token ,", 1, 10),
+        ),
+        (
+            "(import(a)) => 0;",
+            ("unexpected token =>", 1, 13),
+            ("unexpected token =>", 1, 13),
+        ),
+        (
+            "async (import(a)) => 0;",
+            ("unexpected token =>", 1, 19),
+            ("unexpected token =>", 1, 19),
+        ),
+        (
+            "import(a) => 0;",
+            ("unexpected token =>", 1, 11),
+            ("unexpected token =>", 1, 11),
+        ),
+        (
+            "(import(a)) = b;",
+            ("invalid assignment target", 1, 2),
+            ("invalid assignment target", 1, 2),
+        ),
+        (
+            "import(a)?.x = 1;",
+            ("invalid assignment target", 1, 1),
+            ("invalid assignment target", 1, 1),
+        ),
+        (
+            "new\nimport(a);",
+            ("import call after new", 2, 1),
+            ("import call after new", 2, 1),
+        ),
+        (
+            "new import;",
+            ("unexpected token import", 1, 5),
+            ("unexpected token import", 1, 5),
+        ),
+        (
+            "new import.meta();",
+            (META_OUTSIDE_MODULE, 1, 5),
+            (HELD_META, 1, 5),
+        ),
+        (
+            "import\n.\nmeta;",
+            (META_OUTSIDE_MODULE, 1, 1),
+            (HELD_META, 1, 1),
+        ),
+        (
+            "import /* c */ . /* c */ meta.x`t`;",
+            (META_OUTSIDE_MODULE, 1, 1),
+            (HELD_META, 1, 1),
+        ),
+        (
+            "impor\\u{74}(a);",
+            ("keyword import must not contain escaped characters", 1, 1),
+            ("keyword import must not contain escaped characters", 1, 1),
+        ),
+        (
+            "import.met\\u{61};",
+            ("keyword meta must not contain escaped characters", 1, 8),
+            ("keyword meta must not contain escaped characters", 1, 8),
+        ),
+        (
+            "(import.meta) = 1;",
+            (META_OUTSIDE_MODULE, 1, 2),
+            ("invalid assignment target", 1, 2),
+        ),
+    ];
+    for (text, script, module) in cases {
+        let s = first_answer(parse_script(&units(text), options()));
+        let m = first_answer(parse_module(&units(text), options()));
+        assert_eq!((s.0.as_str(), s.1, s.2), *script, "script {text:?}");
+        assert_eq!((m.0.as_str(), m.1, m.2), *module, "module {text:?}");
+    }
+}
+
+/// The early errors the walk of the tree finds (`early.rs`: a CoverInitializedName, a legacy
+/// octal literal in strict mode code, an undeclared private name) inside either argument of an
+/// ImportCall are reported, not the hold: the walk visits the specifier and the options.
+#[test]
+fn early_errors_inside_either_argument_are_reported() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "import({ b = 1 });",
+            "invalid shorthand property initializer",
+        ),
+        (
+            "import(\"a\", { b = 1 });",
+            "invalid shorthand property initializer",
+        ),
+        (
+            "\"use strict\"; import(010);",
+            "legacy octal literal in strict mode code",
+        ),
+        (
+            "\"use strict\"; import(\"a\", 010);",
+            "legacy octal literal in strict mode code",
+        ),
+        (
+            "\"use strict\"; import(\"a\", 010,);",
+            "legacy octal literal in strict mode code",
+        ),
+        (
+            "class C { m() { import(\"a\", this.#x); } }",
+            "private name #x is not declared in an enclosing class",
+        ),
+    ];
+    for (text, message) in cases {
+        assert_eq!(script_error(text), Ok(message.to_string()), "{text:?}");
+    }
+    for (text, message) in [
+        (
+            "import(\"a\", 010);",
+            "legacy octal literal in strict mode code",
+        ),
+        (
+            "x = import.meta; import(\"a\", { b = 1 });",
+            "invalid shorthand property initializer",
+        ),
+    ] {
+        assert_eq!(module_error(text), Ok(message.to_string()), "{text:?}");
+    }
+}
+
+/// The holds: the first held construct in the source is answered, an error before or after it
+/// wins, and a hold inside a function never called still holds (the hold is of the parse).
+#[test]
+fn the_first_hold_of_a_module_is_answered() {
+    let cases: &[(&str, Answer)] = &[
+        ("import(\"a\"); import.meta;", (HELD_CALL, 1, 1)),
+        ("import.meta; import(\"a\");", (HELD_META, 1, 1)),
+        (
+            "await import(\"a\");",
+            ("top-level await is not supported before slice 11", 1, 1),
+        ),
+        ("import(await a);", (HELD_CALL, 1, 1)),
+        (
+            "import * as ns from \"m\"; import(\"a\");",
+            ("namespace import is not supported before slice 11", 1, 8),
+        ),
+        (
+            "export * as ns from \"m\"; export default import.meta;",
+            ("namespace import is not supported before slice 11", 1, 8),
+        ),
+        ("function never() { import(\"a\"); }", (HELD_CALL, 1, 20)),
+        ("function never() { import.meta; }", (HELD_META, 1, 20)),
+        (
+            "import(\"a\"); import.meta.x = 1; break;",
+            ("break outside of a loop or switch", 1, 33),
+        ),
+        (
+            "break; import.meta;",
+            ("break outside of a loop or switch", 1, 1),
+        ),
+    ];
+    for (text, answer) in cases {
+        let m = first_answer(parse_module(&units(text), options()));
+        assert_eq!((m.0.as_str(), m.1, m.2), *answer, "module {text:?}");
+    }
+}
+
+/// Eval code: an error of PerformEval's flags (ContainsArguments with inClassFieldInitializer,
+/// AllPrivateIdentifiersValid) wins over the held `import()`, before it or after it.
+#[test]
+fn eval_code_errors_win_over_the_held_import_call() {
+    let field = EvalContext {
+        in_function: true,
+        in_method: true,
+        in_class_field_initializer: true,
+        ..EvalContext::from(false)
+    };
+    for (text, context, message) in [
+        (
+            "x = arguments; import(\"a\");",
+            field,
+            "arguments in eval code in a class field initializer",
+        ),
+        (
+            "import(\"a\"); x = arguments;",
+            field,
+            "arguments in eval code in a class field initializer",
+        ),
+        (
+            "import(\"a\", arguments);",
+            field,
+            "arguments in eval code in a class field initializer",
+        ),
+        (
+            "import(\"a\"); a.#x;",
+            EvalContext::from(false),
+            "private name #x is not declared in an enclosing class",
+        ),
+    ] {
+        let answer = parse_eval(&units(text), context, options());
+        assert_eq!(first_answer(answer).0, message, "{text:?} {context:?}");
+    }
+    let names = EvalContext {
+        private_names: &["#x"],
+        ..EvalContext::from(false)
+    };
+    let answer = parse_eval(&units("import(\"a\"); a.#x;"), names, options());
+    assert_eq!(first_answer(answer), (HELD_CALL.to_string(), 1, 1));
+}
+
+/// The nesting limit: each ImportCall takes its levels and gives them back, so many calls one
+/// after another stay within a small limit; nested calls past the limit, in either argument,
+/// fail with the nesting error alone.
+#[test]
+fn import_calls_give_back_their_nesting_levels() {
+    let limited = |n| ParseOptions { max_nesting: n };
+    let siblings = "import(a, b);\n".repeat(2_000);
+    let answer = parse_script(&units(&siblings), limited(40));
+    assert_eq!(first_answer(answer), (HELD_CALL.to_string(), 1, 1));
+    for (open, close) in [("import(", ")"), ("import(0, ", ")")] {
+        let deep = format!("{}0{}", open.repeat(5_000), close.repeat(5_000));
+        let errors = parse_script(&units(&deep), limited(1_000))
+            .err()
+            .unwrap_or_default();
+        assert_eq!(errors.len(), 1, "{open}");
+        assert_eq!(
+            errors[0].message, "nesting deeper than parser_nesting (1000)",
+            "{open}"
+        );
+        let shallow = format!("{}0{}", open.repeat(50), close.repeat(50));
+        let answer = parse_script(&units(&shallow), limited(1_000));
+        assert_eq!(
+            first_answer(answer),
+            (HELD_CALL.to_string(), 1, 1),
+            "{open}"
+        );
+    }
+}
+
+/// An ImportCall is an entry of the depth counter of its own: one nesting level of `import(`
+/// (or `import(0, `) enters `assignment`, `binary`, `unary`, `left_hand_side`,
+/// `member_or_new`, `primary` and `import_call`, 7 levels, since the ImportCall is parsed as a
+/// primary expression inside `member_or_new`. One level of `f(` enters 6: `assignment`,
+/// `binary`, `unary`, `left_hand_side`, `call_rest` and `arguments` (`member_or_new` and
+/// `primary` of the callee `f` have left before `left_hand_side` calls `call_rest`). Around the
+/// nest, an expression statement enters `script`, `body`, `statement`, `expression_statement`
+/// and `expression`, 5, and the innermost `0` enters `assignment` to `primary`, 6. So `n`
+/// levels of `import(` reach depth 11 + 7 n: at `parser_nesting` 100, 12 levels (95) are
+/// admitted and 13 (102) refused, in either argument; `n` levels of `f(` reach 11 + 6 n, 14
+/// (95) admitted and 15 (101) refused. Without the entry of `import_call` a level of `import(`
+/// would take 6, as one of `f(`, and 14 would be admitted.
+#[test]
+fn import_call_nesting_is_refused_at_its_depth() {
+    let limited = ParseOptions { max_nesting: 100 };
+    let nest = |open: &str, n: usize| format!("{}0{};", open.repeat(n), ")".repeat(n));
+    for (open, admitted, deepest) in [
+        ("import(", HELD_CALL, 12),
+        ("import(0, ", HELD_CALL, 12),
+        ("f(", "parsed", 14),
+    ] {
+        let at = first_answer(parse_script(&units(&nest(open, deepest)), limited));
+        assert_eq!(at.0, admitted, "{open:?} {deepest} levels");
+        let past = first_answer(parse_script(&units(&nest(open, deepest + 1)), limited));
+        assert_eq!(past.0, NESTING_100, "{open:?} {} levels", deepest + 1);
+    }
+}
+
+/// ImportMeta is no part of a FunctionBody or FormalParameters
+/// (`#sec-left-hand-side-expressions-static-semantics-early-errors`): the parameters and the
+/// body of each kind of dynamic function (`#sec-createdynamicfunction`: `Function`,
+/// `%GeneratorFunction%`, `%AsyncFunction%`, `%AsyncGeneratorFunction%`) answer the SyntaxError.
+#[test]
+fn import_meta_in_every_dynamic_function_is_a_syntax_error() {
+    type Entry = fn(&[u16], &[u16], ParseOptions) -> Result<swell_syntax::Script, Vec<SyntaxError>>;
+    let entries: [(&str, Entry); 4] = [
+        ("function", parse_dynamic_function),
+        ("generator", parse_dynamic_generator_function),
+        ("async", parse_dynamic_async_function),
+        ("async generator", parse_dynamic_async_generator_function),
+    ];
+    let message = Ok(META_OUTSIDE_MODULE.to_string());
+    for (kind, entry) in entries {
+        for (parameters, body) in [
+            ("", "import.meta;"),
+            ("", "return () => import.meta.url;"),
+            ("a = import.meta", ""),
+            ("a, { b } = import.meta", "return a;"),
+        ] {
+            let answer = entry(&units(parameters), &units(body), options());
+            let what = format!("{kind} ({parameters}) {{{body}}}");
+            assert_eq!(first_error(&what, answer), message, "{what}");
+        }
     }
 }
