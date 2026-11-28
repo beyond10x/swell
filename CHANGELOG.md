@@ -461,9 +461,15 @@ Every number below comes from the gate, `task check`, on the released commit.
   judged on its parse when its `negative` is a parse error (a refusal of a held construct
   does not pass one); otherwise its graph is loaded through the runner's loader, which
   resolves `./` and `../` against the referring module's file inside the case's directory,
-  keeps one module for each path and finishes every load inside the hook, and the run fails
-  with `a module run is not linked before story:module-linking-and-evaluation`. The 193
-  cases of the story's list, module cases with a parse negative, pass.
+  keeps one module for each path and finishes every load inside the hook. The 193 cases of
+  the story's list, module cases with a parse negative, pass.
+- `swell-test262` runs a module case to its end (`story:module-linking-and-evaluation`):
+  after the load the graph is linked and evaluated, the microtask checkpoint runs, and the
+  case is judged on the promise of the evaluation. A `resolution` negative is judged at the
+  load's rejection or at the throw of the link, by the error's name; a `runtime` negative on
+  a rejected promise, and a fulfilled promise fails it; a case with the flag `async` is
+  judged as a script's asynchronous case is. The 121 cases of the story's list pass: module
+  code without a top-level `await`, a namespace, `import.meta`, `import()` or a JSON module.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
@@ -961,8 +967,49 @@ Every number below comes from the gate, `task check`, on the released commit.
     the same call, sees the hook calls and the effects of those finishes after its call
     returns.
   - `HOST-39`, `HOST-56` to `HOST-63`, `HOST-67`, `HOST-76`, `HOST-138` and `HOST-153` have
-    tests (`swell::modules::*`, `swell::misuse::*`, a `compile_fail` doc test for `HOST-62`);
-    `HOST-157` stays pending until a module links.
+    tests (`swell::modules::*`, `swell::misuse::*`, a `compile_fail` doc test for `HOST-62`).
+- Module linking and evaluation (slice 11, `docs/design/host-interface.md` section 9,
+  `story:module-linking-and-evaluation`): `Agent::link` and `Agent::evaluate_module`,
+  `Cx::link` and `Cx::evaluate_module` from a host function (`HookCx` has neither,
+  HOST-150), `FaultPoint::Link`, and the two reads `Agent::module_terminated` and
+  `Agent::module_evaluation_error`, with the forms `module_terminated` and
+  `module_evaluation_error` on `Cx` and `HookCx`, which take a `ModuleRef` as
+  `module_status` does there.
+  - `link` links a module whose graph is loaded (Link() of the draft). It answers
+    `ModuleStatus` for a module that is `New`, `Linking` or `Evaluating`. A link error (an
+    import of a missing or ambiguous export) is a `SyntaxError` of the current realm and
+    leaves every module of the stack `Unlinked`; a `link` that a budget ends leaves every
+    module the call changed `Unlinked`, and a later call with a larger budget links
+    (HOST-75).
+  - `evaluate_module` evaluates a linked module (Evaluate() of the draft) and answers its
+    promise, never a `Throw` (HOST-38); a second call answers the same promise. It checks
+    the handle, then `EvaluationInProgress` inside an evaluation (HOST-44, of any module),
+    then the status: `ModuleStatus` for a `New`, `Unlinked` or `Linking` module, whatever
+    it imports (HOST-43). The promise is made and settled without a call, so no budget, no
+    `reentry_depth` and no `Promise` a script patched changes it.
+  - An evaluation that ends in `Terminated` leaves each module of the graph `Linked` with
+    no promise kept, `Evaluating` with `module_terminated` true, or `Evaluated`; no promise
+    is left pending. `evaluate_module` of a module left `Evaluating`, or of a `Linked`
+    module whose graph reaches one, answers `ModuleTerminated` and runs no code. The walk
+    that finds it runs only after a termination in the agent, enters `Linked` modules only
+    and spends one step for each module and each request. `link` never answers
+    `ModuleTerminated`: `link` of a module left `Evaluating` answers `ModuleStatus`, and a
+    module that imports one links.
+  - `HOST-74` changed: its words were "`evaluate_module` of it or of a module importing it
+    answers `Err(HostError::ModuleTerminated)`". It now says "of it, or of a `Linked`
+    module whose graph reaches it", and that an importer that is `New` or `Unlinked`
+    answers as HOST-43 says and `link` of it links it.
+  - `module_terminated` reads whether a terminated evaluation left the module `Evaluating`;
+    `module_evaluation_error` reads [[EvaluationError]] of the module's evaluation as a new
+    root, `None` while there is none.
+  - An import binding is read through its target's binding at every read, every write to
+    one is a `TypeError`, and a read before the target is initialised a `ReferenceError`.
+    A module body entered past `reentry_depth` does not run: its module is evaluated with
+    a `RangeError` as its error.
+  - `HOST-38`, `HOST-40`, `HOST-42`, `HOST-43`, `HOST-44`, `HOST-74`, `HOST-75`, `HOST-97`
+    and `HOST-98` have tests (`swell::modules::host_<n>_*`); `HOST-150` has a
+    `compile_fail` doc test and `HOST-157` a test of the fault points `ParseModule` and
+    `Link` (`swell::faults::*`).
 
 ## [0.12.0] - 2026-11-25
 
