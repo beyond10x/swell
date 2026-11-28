@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T13:23:46Z",
+  "actor": "human:operator",
+  "artifact": "story:swell-num-bigint-core",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at 5cd28296, exit 0 on its first run: 19 test binaries: 2705 passed, 0 failed, 1 ignored; gate-selftest: 119 passed, 0 failed; gate-time test-steps 49.7 of 120, cpu 332.8",
+    "reference": "wave/big-3 5cd28296"
+  }
+}
