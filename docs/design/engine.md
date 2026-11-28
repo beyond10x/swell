@@ -2659,22 +2659,39 @@ does not bound the forms, since they are not Strings.
   the draft holds no "implementation limit" at all, and its clauses 6.1.6.2 and 21.2 hold no
   "implementation-approximated", no "host-defined" and one "implementation-defined" only, of
   `BigInt.prototype.toLocaleString`; their `RangeError`s are a negative exponent, a zero divisor
-  or modulus and a Number that is not integral. The limit is a deviation of swell's own, listed
+  or modulus and a Number that is not integral, and, through the operations their steps call, a
+  radix outside 2 to 36 (`SnapToInteger(radix, truncate, 2, 36)` of `BigInt.prototype.toString`,
+  21.2.3.3) and a `bits` argument that is no index (`ToIndex(bits)` of `BigInt.asIntN` and
+  `BigInt.asUintN`, 21.2.2.1 and 21.2.2.2). The limit is a deviation of swell's own, listed
   as an omission of the sections it touches (`story:slice-12-conformance-close`). The code is
   `crates/num/src/bigint.rs` and its parts under `crates/num/src/bigint/`
   (`story:swell-num-bigint-core`). Karatsuba is used from `KARATSUBA_THRESHOLD` = 24 limbs of
   the shorter operand: the smallest length n at which `karatsuba_mul_count(n, n)` is below
   `schoolbook_mul_count(n, n)`, the limb operations each method performs for two operands of n
-  limbs, which equal the counter of `mul_with` at every length up to 96 and stay at most
-  2·a·b + 64; the test `the_karatsuba_threshold_is_where_its_count_falls_below_schoolbook`
-  derives it from them. The same 24, counted in chunks of digits, starts the divide and conquer
+  limbs, which equal the counter of `mul_with` at every length up to 96 and at every 53rd
+  length from 97 to 1,000, and stay at most 2·a·b + 64; the test
+  `the_karatsuba_threshold_is_where_its_count_falls_below_schoolbook` derives it from them. The same 24, counted in chunks of digits, starts the divide and conquer
   of the text both ways. Every operation has a cost function of its operands' lengths alone,
   `<op>_cost` (an upper bound of the limb operations, of the limbs of the temporaries alive at
   once and of the result's limbs), and `<op>_bits`, a lower and an upper bound of the result's
   bit length: the engine compares the lower bound with `bigint_bits` before it computes,
   precharges steps (decision 3, a step per limb operation) and memory (decision 4) from the
   cost, and compares the exact length after; the test `costs_bound_the_counted_limb_operations`
-  holds each cost between the operations counted and twice them plus 64.
+  holds each cost between the operations counted and twice them plus 64. The same test holds
+  `scratch_limbs + result_limbs` between the most limbs the operation held at once
+  (`Counter::peak_limbs`) and twice that plus 64, and the room of each result (`BigInt::room`,
+  the capacity of its limbs) at most `result_limbs`; `try_clone` gives a copy whose room is its
+  limbs. A cost function ends within a number of steps polylogarithmic in its arguments,
+  `u64::MAX` included, and its counts saturate
+  (`cost_functions_evaluate_polylogarithmically_many_steps`). A String or a literal is read in
+  two calls: a scan (`scan_string`, `scan_literal`), which allocates nothing and which the
+  engine charges a step per unit of the text, and the value of its significant digits
+  (`scanned_value`), charged by `from_radix_digits_cost` of their count; white space, a sign, a
+  prefix, separators and leading zeros cost no limb operation
+  (`a_text_is_charged_by_its_significant_digits`). The conversions to and from a Number
+  (`to_f64`, `from_f64`, `cmp_f64`) take the counter as every other operation does, and the
+  test `every_cost_function_is_held_by_the_cost_test` fails for a cost function the cost test
+  does not hold.
 - **`Math`.** `std` documents `powi powf exp exp2 ln log log2 log10 cbrt hypot sin cos tan asin
   acos atan atan2 sinh cosh tanh asinh acosh atanh exp_m1 ln_1p` (and more) as "The precision of
   this function is non-deterministic. This means it varies by platform, Rust version, and can
