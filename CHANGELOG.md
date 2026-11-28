@@ -469,6 +469,20 @@ Every number below comes from the gate, `task check`, on the released commit.
   limb operations and of the limbs it holds at once, and has a cost of its operands' lengths
   alone and bit bounds of its result, for the engine to charge and check before it computes.
   The engine does not use it yet, and no case of test262 moves.
+- In `swell_num::bigint`, the powers, shifts and bit operations of a BigInt
+  (`story:swell-num-bigint-powers-shifts-and-bits`): `pow` (a negative exponent is
+  `Power::NegativeExponent`, `0n ** 0n` is `1n`, a base of 0, 1 or −1 costs one limb operation
+  whatever the exponent, any other base is raised by left-to-right binary exponentiation);
+  `shl` and `shr` (a negative count shifts the other way, a negative value shifted right
+  rounds toward −∞); `and`, `or`, `xor` and `not` on the infinite two's complement in one pass,
+  with no complemented copy of an operand; and `as_int_n` and `as_uint_n`, the arithmetic of
+  `BigInt.asIntN` and `BigInt.asUintN`. Each has its cost (`pow_cost`, `shift_cost`,
+  `bitwise_cost`, `as_n_cost`) and its bit bounds (`pow_bits`, `shift_bits`, `bitwise_bits`,
+  `as_n_bits`). A power, a left shift and `as_uint_n` of a negative value have results far
+  longer than their operands and no limit of their own: the engine compares the lower bit
+  bound with its limit before it calls. A power multiplies untrimmed operands so that its
+  count of limb operations equals its cost; for a base of 2 that is about twice the limbs of
+  the value. The engine does not use these operations yet, and no case of test262 moves.
 
 ### Changed
 
