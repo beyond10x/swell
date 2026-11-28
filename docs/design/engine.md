@@ -2654,8 +2654,27 @@ does not bound the forms, since they are not Strings.
   4" below), schoolbook multiplication
   with Karatsuba above a size, Knuth's algorithm D for division, and radix conversion by divide and
   conquer. Sizes are bounded by the memory budget, and an operation whose result size is known in
-  advance to exceed the host's `BigInt` limit throws a `RangeError` before computing (whether
-  ECMA-262 words this allowance is not checked).
+  advance to exceed the host's `BigInt` limit throws a `RangeError` before computing. ECMA-262
+  words no allowance for that `RangeError` (checked on 2026-11-28 in the pinned draft `74c33d40`):
+  the draft holds no "implementation limit" at all, and its clauses 6.1.6.2 and 21.2 hold no
+  "implementation-approximated", no "host-defined" and one "implementation-defined" only, of
+  `BigInt.prototype.toLocaleString`; their `RangeError`s are a negative exponent, a zero divisor
+  or modulus and a Number that is not integral. The limit is a deviation of swell's own, listed
+  as an omission of the sections it touches (`story:slice-12-conformance-close`). The code is
+  `crates/num/src/bigint.rs` and its parts under `crates/num/src/bigint/`
+  (`story:swell-num-bigint-core`). Karatsuba is used from `KARATSUBA_THRESHOLD` = 24 limbs of
+  the shorter operand: the smallest length n at which `karatsuba_mul_count(n, n)` is below
+  `schoolbook_mul_count(n, n)`, the limb operations each method performs for two operands of n
+  limbs, which equal the counter of `mul_with` at every length up to 96 and stay at most
+  2·a·b + 64; the test `the_karatsuba_threshold_is_where_its_count_falls_below_schoolbook`
+  derives it from them. The same 24, counted in chunks of digits, starts the divide and conquer
+  of the text both ways. Every operation has a cost function of its operands' lengths alone,
+  `<op>_cost` (an upper bound of the limb operations, of the limbs of the temporaries alive at
+  once and of the result's limbs), and `<op>_bits`, a lower and an upper bound of the result's
+  bit length: the engine compares the lower bound with `bigint_bits` before it computes,
+  precharges steps (decision 3, a step per limb operation) and memory (decision 4) from the
+  cost, and compares the exact length after; the test `costs_bound_the_counted_limb_operations`
+  holds each cost between the operations counted and twice them plus 64.
 - **`Math`.** `std` documents `powi powf exp exp2 ln log log2 log10 cbrt hypot sin cos tan asin
   acos atan atan2 sinh cosh tanh asinh acosh atanh exp_m1 ln_1p` (and more) as "The precision of
   this function is non-deterministic. This means it varies by platform, Rust version, and can
@@ -7359,8 +7378,7 @@ works for both.
 
 ## Not checked
 
-- Whether ECMA-262 words an allowance for a `RangeError` when a `BigInt` result is too large, or
-  for an implementation limit on pattern nesting.
+- Whether ECMA-262 words an allowance for an implementation limit on pattern nesting.
 - The licence text of the Unicode data, and where the 17.0.0 emoji sequence files are published.
 - The time test262 takes and every speed cost, in this document's text. Corrected on 2026-11-23
   from "The Rust stack one re-entry needs ...: no code exists.": the Rust stack is measured
