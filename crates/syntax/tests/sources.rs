@@ -1111,6 +1111,7 @@ fn nested(kind: &str, n: usize) -> Option<Vec<u16>> {
         "class_heritage" => ("x = ", "class extends (", "0", ") {}", ";"),
         "class_field" => ("x = ", "class { x = ", "0", " }", ";"),
         "class_static_block" => ("x = ", "class { static { x = ", "0", " } }", ";"),
+        "import_call" => ("x = ", "import(", "0", ")", ";"),
         _ => return None,
     };
     let mut source = units(before);
@@ -1121,7 +1122,7 @@ fn nested(kind: &str, n: usize) -> Option<Vec<u16>> {
     Some(source)
 }
 
-const NESTING_KINDS: [&str; 66] = [
+const NESTING_KINDS: [&str; 67] = [
     "array",
     "paren",
     "block",
@@ -1188,6 +1189,7 @@ const NESTING_KINDS: [&str; 66] = [
     "class_heritage",
     "class_field",
     "class_static_block",
+    "import_call",
 ];
 
 /// The parse entries a source goes through: `parse_script`, `parse_eval` with a non-strict

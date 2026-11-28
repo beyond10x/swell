@@ -636,18 +636,13 @@ fn export_and_import_in_a_script_are_syntax_errors() {
     ] {
         assert_eq!(early_error(text).unwrap(), message, "{text:?}");
     }
-    // `import.meta` and `import()` stay refused (`story:import-call-and-import-meta-syntax`).
-    for (text, construct) in [
-        ("x = import.meta;", "import.meta"),
-        ("import(\"a\");", "dynamic import"),
-    ] {
-        let expected = vec![format!("{construct} is not supported before slice 11")];
-        for answer in [script(text).err(), module(text).err()] {
-            let errors = answer.unwrap_or_else(|| panic!("{text:?} parsed"));
-            let messages: Vec<String> = errors.into_iter().map(|e| e.message).collect();
-            assert_eq!(messages, expected, "{text:?}");
-        }
-    }
+    // `import.meta` in a Script is a SyntaxError (`story:import-call-and-import-meta-syntax`);
+    // the holds of `import.meta` and `import()` are shown by the held sources.
+    let errors = script("x = import.meta;")
+        .err()
+        .unwrap_or_else(|| panic!("import.meta parsed as a script"));
+    let messages: Vec<String> = errors.into_iter().map(|e| e.message).collect();
+    assert_eq!(messages, vec!["import.meta outside a module".to_string()]);
 }
 
 #[test]
