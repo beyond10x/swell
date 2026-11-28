@@ -63,7 +63,8 @@ pub struct NumericLiteral {
 /// The form and value of `text` when the whole of it is a `NumericLiteral` that is not a BigInt
 /// literal; `None` otherwise.
 ///
-/// A literal with the `BigIntLiteralSuffix` `n` is `None`: `BigInt` is slice 12's. Whether the
+/// A literal with the `BigIntLiteralSuffix` `n` is `None` here: its value is read by
+/// [`crate::bigint::literal_value`] from the same text without the `n`. Whether the
 /// character after a literal is allowed (`#sec-literals-numeric-literals`, "The SourceCharacter
 /// immediately following a NumericLiteral must not be an IdentifierStart or DecimalDigit") is the
 /// lexer's to check; it passes the literal's text alone.
