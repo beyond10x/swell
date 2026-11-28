@@ -58,7 +58,7 @@ scope:
   path: crates/compiler/tests/sources/module-this-is-undefined.disasm
 - confidence: inferred
   path: crates/compiler/tests/sources/module-this-is-undefined.js
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:06Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:06Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
@@ -113,3 +113,59 @@ test262. No case passes by this story; it shows the Script goal unchanged. In on
 ## Out of scope
 
 Module records, `parse_module` of the engine and loading (`story:module-records-loading-and-module-runs`); the import slot kind of the environment, filling the import slots, linking and running the body (`story:module-linking-and-evaluation`); top-level `await` (`story:top-level-await`); `import()` and `import.meta` (`story:dynamic-import`, `story:import-meta`).
+
+## As delivered
+
+Delivered on `impl/modcompile` at `d8b43ad2` (base `05f2ea63`; `aae15afa` the work,
+`3c2f45bc` and `d8b43ad2` two corrections, `a94f6668` the design's sentence on the slot
+order), after two adversary passes (`review-result:adversary-modcompile-pass-1`,
+`review-result:adversary-modcompile-pass-2`) and the coordinator's read
+(`review-result:modcompile-coordinator-read`). Where the code differs from the text above,
+the code holds, and the stories that build on it read this list:
+
+- `compile_module(&Module)` and `compile_module_with(&Module, &mut dyn Ledger)` answer
+  `Result<Code, CompileError>`. `Code::module` is `Some(ModuleCode)` for a module only; a
+  module's `var_names`, `function_declarations` and `lexical` of `Code` are empty.
+- `ModuleCode` has `scope` (an index into `Code::scopes`, the slot names of the module
+  environment with their marks), `slots: Vec<ModuleSlot>` (`Import`, `NamespaceImport`,
+  `Var`, `Function`, `Let`, `Const`, `Class`, `Default`), `requests: Vec<ModuleRequest {
+  specifier, attributes }>` in the order of the tree's requests, `imports:
+  Vec<ImportBinding { request, import_name, slot }>` with `ModuleImportName::Name(u32)` or
+  `Namespace`, `local_exports: Vec<LocalExport { export_name, slot }>`, `indirect_exports:
+  Vec<IndirectExport { export_name, request, import_name }>`, `star_exports: Vec<u32>`,
+  `function_declarations: Vec<ModuleFunction { function, slot }>` and `async_slot`.
+- The functions InitializeEnvironment instantiates are `ModuleCode::function_declarations`
+  (the text above: `function_declarations` of the code).
+- The slot order: the imports in the order of the import entries, then the `var` names in
+  the order of their first declaration, then the lexically declared names in source order,
+  a function declaration and `*default*` among them at their place (the text above:
+  imports first, then the rest in source order). The design text was corrected to it, and
+  `an_import_slot_comes_before_every_local_slot` holds it.
+- The marks of the slot names (`Code::scopes`): a `var`, a function and the slot of a
+  nameless default function are plain; a `let`, a class and `*default*` of an expression
+  or of a nameless class are lexical; a `const`, an import and a namespace import are
+  lexical and const. The line of a slot in the disassembly is `slot <i> <kind> "<name>"
+  plain|lexical|const`.
+- A read of an import is always checked (`GetEnvChecked`); a read of a `let` or `const` at
+  the top level after its declaration is unchecked, a read from inside a function is
+  checked. An assignment to an import is `AssignConstEnv` after the right-hand side.
+- `this` at the top level compiles to `Undefined`. Inside an arrow function and a direct
+  `eval` at the top level it reads the frame's `this`: the frame of a module body is made
+  with `this` undefined by `story:module-linking-and-evaluation`.
+- `arguments` at the top level compiles to the global lookup of the name, as every name
+  the module does not bind.
+- The body ends with `Undefined` and `Return`; the value of an expression statement is
+  dropped.
+- `Module::scope` is completed by the resolver in three places: top-level function names
+  are taken out of the var names, the import bindings come from `Module::import_entries`,
+  and `*default*` comes from the default export items (a nameless default function,
+  generator, async function, async generator and class, and a default expression).
+- An indirect export of an imported namespace has `ModuleImportName::Namespace`. The slot
+  kind `NamespaceImport` and that import name are reached by no source while the parser
+  holds a namespace import and `export * as`; one test reaches them through an edited
+  tree (`namespace_entries_compile_where_no_source_reaches`), and the sources of
+  `story:module-namespace-objects` reach them first.
+- The test `held_sources_compile_once_nothing_in_them_is_held` compiles a source named
+  `module-*` with nothing held through `compile_module`.
+- `swell-compiler --lib --test main` runs 46 tests (25 on the base): `compile::` 36
+  (the text above: 21), the library 10.
