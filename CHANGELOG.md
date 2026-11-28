@@ -456,6 +456,19 @@ Every number below comes from the gate, `task check`, on the released commit.
   slot (`slot <i> <kind> "<name>"` and the mark `plain`, `lexical` or `const`), request and
   entry. No case of test262 moves: a module runs from
   `story:module-records-loading-and-module-runs` and `story:module-linking-and-evaluation` on.
+- `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
+  twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
+  (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
+  multiplication (from `KARATSUBA_THRESHOLD`, 24 limbs, the length at which Karatsuba's count
+  of limb operations first falls below schoolbook's), division by Knuth's algorithm D, the text
+  in every radix from 2 to 36 both ways (divide and conquer from 24 chunks of digits),
+  `StringToBigInt` and the value of a BigInt literal, each read in two calls (a scan that
+  allocates nothing, and the value of its significant digits), the Number of a BigInt rounded
+  to nearest, `NumberToBigInt` and the exact comparison with a Number. Every buffer is
+  reserved first and a refusal is a value (`Alloc`); every operation takes a counter of its
+  limb operations and of the limbs it holds at once, and has a cost of its operands' lengths
+  alone and bit bounds of its result, for the engine to charge and check before it computes.
+  The engine does not use it yet, and no case of test262 moves.
 
 ### Changed
 
