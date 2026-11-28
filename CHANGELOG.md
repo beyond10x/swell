@@ -436,6 +436,26 @@ Every number below comes from the gate, `task check`, on the released commit.
   story's list pass in their 291 runs, 130 of the cases anew (the story's part run). One
   level of a nest of `import(` counts as 7 levels of `parser_nesting`, a level of a call
   as 6.
+- `swell-compiler` compiles a module (`story:module-code-compiles`): `compile_module` and
+  `compile_module_with` (charged to a ledger as `compile_script_with` is) turn a
+  `swell_syntax::Module` into a `Code` whose new field `module` (`ModuleCode`) holds the
+  layout of the module environment (one slot per top-level name: the import bindings first,
+  then the `var` names in the order of their first declaration, then the lexically declared
+  names in source order, a function declaration and `*default*` among them at their place;
+  each slot with its kind `ModuleSlot`), the module requests, the slot each import entry
+  fills and each local export names, the indirect and star exports, the functions
+  InitializeEnvironment instantiates, and `async_slot` ([[HasTLA]], `None` for every module
+  until top-level `await` is compiled). Every top-level name of a module resolves to its slot
+  of the module environment, never to the global object; a read of an import is checked, and
+  an assignment to an import binding compiles to the `TypeError` of a `const` binding, thrown
+  after the right-hand side is evaluated; `this` at the top level compiles to `undefined`;
+  `export default` of an expression stores into `*default*`, and a nameless default function,
+  generator, async function or class, and an anonymous function definition exported by
+  default, are named `default`. Import and `export ... from` declarations compile to nothing.
+  The disassembly of a module starts with `module locals <n> strict tla -` and one line per
+  slot (`slot <i> <kind> "<name>"` and the mark `plain`, `lexical` or `const`), request and
+  entry. No case of test262 moves: a module runs from
+  `story:module-records-loading-and-module-runs` and `story:module-linking-and-evaluation` on.
 
 ### Changed
 
