@@ -456,6 +456,14 @@ Every number below comes from the gate, `task check`, on the released commit.
   slot (`slot <i> <kind> "<name>"` and the mark `plain`, `lexical` or `const`), request and
   entry. No case of test262 moves: a module runs from
   `story:module-records-loading-and-module-runs` and `story:module-linking-and-evaluation` on.
+- `swell-test262` runs a case with the flag `module`
+  (`story:module-records-loading-and-module-runs`): the case is parsed by `parse_module` and
+  judged on its parse when its `negative` is a parse error (a refusal of a held construct
+  does not pass one); otherwise its graph is loaded through the runner's loader, which
+  resolves `./` and `../` against the referring module's file inside the case's directory,
+  keeps one module for each path and finishes every load inside the hook, and the run fails
+  with `a module run is not linked before story:module-linking-and-evaluation`. The 193
+  cases of the story's list, module cases with a parse negative, pass.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
@@ -922,6 +930,34 @@ Every number below comes from the gate, `task check`, on the released commit.
     breaks it keeps the elements added before the refusal, in source order; an accessor whose
     second half stands after the refused element keeps only its first half.
 - Requirements delivered: HOST-41, HOST-112, HOST-113, HOST-114, HOST-119, HOST-222, HOST-223.
+- Module records and their loading (slice 11, `docs/design/host-interface.md` section 9,
+  `story:module-records-loading-and-module-runs`): `Agent::parse_module`,
+  `Agent::load_requested_modules`, `Agent::finish_loading_imported_module`,
+  `Agent::module_host_defined`, `Agent::requested_modules` and `Agent::module_status`; on
+  `Cx` and `HookCx` the forms `parse_module`, `finish_loading_imported_module`,
+  `module_host_defined`, `requested_modules`, `module_status` and `module_ref`
+  (`load_requested_modules` is the agent's alone); `Module`, the handle of a module record; `FinishError`
+  with `FinishError::error` and `FinishError::request`, which hands the unfinished
+  `LoadRequest` back, and `FinishErrorKind` with `FinishErrorKind::Faulted`,
+  `FinishErrorKind::StaleHandle`, `FinishErrorKind::ForeignHandle`,
+  `FinishErrorKind::ModuleMismatch` and `FinishErrorKind::NotJsonModule`;
+  `FaultPoint::ParseModule`.
+  - A graph loads on a work stack of the agent: one step for each module visited, one for
+    each request read and one for each module that becomes `Unlinked`, each charged before
+    it is spent, and the stack, the graph's record and each list charged to the memory
+    budget.
+  - The promise of a graph is made and settled without a call: `load_requested_modules`
+    answers no `Throw` at any `reentry_depth` (HOST-39), and a call that a budget ends
+    leaves the graph whole (every module `Unlinked`, the promise fulfilled) or untouched
+    (every module `New`, the promise pending, HOST-76).
+  - A load finished by host code that the loader's walk called (the hook, and what it runs)
+    continues the graph when that code returns to the walk, the finishes of one call in
+    their order and before the next request of the same module; a load finished with no
+    walk below continues before the finish returns (HOST-59). Nothing nests on the Rust
+    stack, and `reentry_depth` changes nothing a host sees of a load.
+  - `HOST-39`, `HOST-56` to `HOST-63`, `HOST-67`, `HOST-76`, `HOST-138` and `HOST-153` have
+    tests (`swell::modules::*`, `swell::misuse::*`, a `compile_fail` doc test for `HOST-62`);
+    `HOST-157` stays pending until a module links.
 
 ## [0.12.0] - 2026-11-25
 
