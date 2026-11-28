@@ -18,7 +18,8 @@
 //! Private names (`#sec-names-and-keywords`) are read as one token, `#` and an identifier name.
 //!
 //! Refused here, each with the slice that brings it: BigInt literals (12) and the HTML-like
-//! comments of Annex B (`#sec-html-like-comments`, 18).
+//! comments of Annex B (`#sec-html-like-comments`, 18), in the Script goal only: the Module goal
+//! has none, and lexes `<!--` and `-->` as the punctuators they are (`Lexer::module`).
 //!
 //! The lexer runs once over the source and every loop advances by at least one code unit, so its
 //! work is linear in the length of the source; a part lexed again at the parser's request (a
@@ -165,6 +166,10 @@ pub(crate) struct Lexer<'a, 'm> {
     /// The position at or past which the lexer polls next: every [`POLL_INTERVAL`] code units it
     /// advances, from its start.
     next_poll: usize,
+    /// Whether the source is lexed for the Module goal, which has no HTML-like comments
+    /// (`#sec-html-like-comments`: the extension holds when the goal is Script): `<!--` and
+    /// `-->` are then punctuators. Set by `parser/module.rs` before the first token.
+    pub(crate) module: bool,
 }
 
 impl<'a, 'm> Lexer<'a, 'm> {
@@ -176,6 +181,7 @@ impl<'a, 'm> Lexer<'a, 'm> {
             line_start: 0,
             m,
             next_poll: 0,
+            module: false,
         }
     }
 
@@ -306,14 +312,15 @@ impl<'a, 'm> Lexer<'a, 'm> {
                 if self.multi_line_comment()? {
                     newline = true;
                 }
-            } else if (c == ascii(b'<')
-                && self.ahead(1) == Some(ascii(b'!'))
-                && self.ahead(2) == Some(ascii(b'-'))
-                && self.ahead(3) == Some(ascii(b'-')))
-                || (c == ascii(b'-')
-                    && (newline || self.pos == 0)
-                    && self.ahead(1) == Some(ascii(b'-'))
-                    && self.ahead(2) == Some(ascii(b'>')))
+            } else if !self.module
+                && ((c == ascii(b'<')
+                    && self.ahead(1) == Some(ascii(b'!'))
+                    && self.ahead(2) == Some(ascii(b'-'))
+                    && self.ahead(3) == Some(ascii(b'-')))
+                    || (c == ascii(b'-')
+                        && (newline || self.pos == 0)
+                        && self.ahead(1) == Some(ascii(b'-'))
+                        && self.ahead(2) == Some(ascii(b'>'))))
             {
                 return Err(self.refused("HTML-like comment", 18));
             } else {

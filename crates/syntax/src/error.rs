@@ -24,6 +24,17 @@ const REFUSED: &str = " is not supported before slice ";
 /// What stands before the limit, which a `)` follows, in the error of the nesting limit.
 const NESTING: &str = "nesting deeper than parser_nesting (";
 
+/// The grammar error of an ExportDeclaration where none stands: in a Script, whose grammar has
+/// none (`#sec-scripts`), and in a module anywhere but as a ModuleItem (`#sec-modules`), inside
+/// a block or a function.
+pub(crate) const EXPORT_OUTSIDE_MODULE: &str =
+    "export declaration outside the top level of a module";
+
+/// The grammar error of an ImportDeclaration where none stands, as [`EXPORT_OUTSIDE_MODULE`]
+/// (`#sec-scripts`, `#sec-modules`). An `import` before `(` or `.` is no declaration.
+pub(crate) const IMPORT_OUTSIDE_MODULE: &str =
+    "import declaration outside the top level of a module";
+
 /// The kind of a `SyntaxError` message of this crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageKind {

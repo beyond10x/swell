@@ -22,7 +22,9 @@
 //! generator methods of object literals (GeneratorMethod). Slice 10 adds the
 //! AsyncFunctionExpression, the AsyncArrowFunction (`async` and an identifier before `=>`, or a
 //! call of `async` read again as its parameters, `parser/function.rs`) and the AwaitExpression
-//! (`#sec-async-function-definitions`), a prefix operator where [Await] is set; elsewhere
+//! (`#sec-async-function-definitions`), a prefix operator where [Await] is set (and at the top
+//! level of a module, whose goal sets it: held as `top-level await` until slice 11's
+//! `story:top-level-await`); elsewhere
 //! `await` is an identifier, and `async` is one wherever no `async` function or arrow function
 //! starts; and the `async` methods of object literals (AsyncMethod). An `async function*` is an
 //! AsyncGeneratorExpression (`#sec-async-generator-function-definitions`), `yield*` in it
@@ -764,12 +766,16 @@ impl<'a, 'm> Parser<'a, 'm> {
 
     /// Pushes the prefix operators at the current token, each with where it starts; the `await`
     /// of an AwaitExpression in the code of a field initializer is refused at it
-    /// ([`AWAIT_IN_FIELD`]).
+    /// ([`AWAIT_IN_FIELD`]), and one at the top level of a module, where the Module goal's
+    /// `[+Await]` admits it, is held ([`Parser::await_at_top_level`]).
     #[inline(never)]
     fn prefix_operators(&mut self) -> R<()> {
         while let Some(prefix) = self.prefix() {
             if self.field_code && matches!(prefix, Prefix::Await) {
                 return self.fail_here(AWAIT_IN_FIELD);
+            }
+            if matches!(prefix, Prefix::Await) {
+                self.await_at_top_level();
             }
             let start = self.start();
             let m = self.m;

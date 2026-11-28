@@ -111,6 +111,16 @@
 //!   is a pattern binds no name twice and none a `var` of its block binds
 //!   (`#sec-try-statement-static-semantics-early-errors`).
 //!
+//! A module ([`check_module`], `story:module-syntax-and-early-errors`) is checked by the same
+//! walk over its statements in strict mode code, with the rules of the Module goal around it
+//! (`#sec-module-semantics-static-semantics-early-errors`,
+//! `#sec-imports-static-semantics-early-errors`, `#sec-exports-static-semantics-early-errors`):
+//! the frame of its top level holds the bindings of its imports and its top-level function
+//! declarations beside its `let`, `const` and class declarations; `await` is no identifier
+//! anywhere in it; a WithClause names no key twice; a string ModuleExportName is well-formed;
+//! no name is exported twice; and a binding `export { ... }` names is no string and no reserved
+//! word, and is declared by the module.
+//!
 //! The lexical names in scope are a stack of frames, each made as the walk enters the statement
 //! list (or the head) that declares them; a `var` or a top-level function declaration is checked
 //! against the frames of its own function. The frame of a block, a `case` block and a `try`,
@@ -136,14 +146,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::ast::{
-    Ast, BindingTarget, Child, Class, ClassElement, ClassKey, DeclKind, Expr, ExprId, ForInTarget,
-    ForInit, Function, FunctionId, FunctionKind, Name, NumberForm, NumberLiteral, PatternKind,
-    PatternTarget, PropertyKey, PropertyValue, RegExpLiteral, Span, Stmt, StmtId, StringLiteral,
-    SwitchCase, UnaryOp, VarDeclarator,
+    Ast, BindingTarget, Child, Class, ClassElement, ClassKey, DeclKind, ExportDeclaration, Expr,
+    ExprId, ForInTarget, ForInit, FromClause, Function, FunctionId, FunctionKind, ModuleExportName,
+    ModuleItem, Name, NumberForm, NumberLiteral, PatternKind, PatternTarget, PropertyKey,
+    PropertyValue, RegExpLiteral, Span, Stmt, StmtId, StringLiteral, SwitchCase, UnaryOp,
+    VarDeclarator,
 };
 use crate::error::{MessageKind, SyntaxError, message_kind};
 use crate::ledger::{HeapBytes, Meter, map_entry_bytes};
 use crate::regexp::PatternBudget;
+use crate::token::Keyword;
 
 /// The message of a `CoverInitializedName` (`a = 1` in an object literal) in a literal that is
 /// not read again as a pattern (`#sec-object-initializer-static-semantics-early-errors`).
@@ -257,6 +269,32 @@ const AWAIT_IN_ASYNC_PARAMETERS: &str = "await in the parameters of an async fun
 /// `#sec-async-arrow-function-definitions-static-semantics-early-errors`).
 const AWAIT_IN_ARROW_PARAMETERS: &str = "await in the parameters of an arrow function";
 
+/// The message of a legacy octal escape sequence in a string literal of strict mode code
+/// (`#sec-string-literals-early-errors`); the parser answers it for a string of a module's
+/// import or export declaration, which no walk of this file reads.
+pub(crate) const LEGACY_OCTAL_ESCAPE: &str = "legacy octal escape sequence in strict mode code";
+
+/// The message of `\8` or `\9` in a string literal of strict mode code, as
+/// [`LEGACY_OCTAL_ESCAPE`].
+pub(crate) const NON_OCTAL_DECIMAL_ESCAPE: &str = "\\8 or \\9 escape sequence in strict mode code";
+
+/// The message of `await` as a BindingIdentifier, IdentifierReference or LabelIdentifier
+/// anywhere in a module (`#sec-identifiers-static-semantics-early-errors`: the goal symbol is
+/// Module).
+const AWAIT_IN_MODULE: &str = "await may not be an identifier in a module";
+
+/// The message of a StringLiteral ModuleExportName whose SV is not well-formed UTF-16
+/// (`#sec-module-semantics-static-semantics-early-errors`, IsStringWellFormedUnicode).
+const EXPORT_NAME_NOT_WELL_FORMED: &str = "module export name is not well-formed Unicode";
+
+/// The message of a StringLiteral among the ReferencedBindings of `export NamedExports ;`
+/// (`#sec-exports-static-semantics-early-errors`).
+const STRING_LOCAL_IN_EXPORT: &str = "a string literal may not name a local binding in an export";
+
+/// The bytes an entry of the keys of one WithClause is charged while its duplicates are looked
+/// for: the key is the tree's.
+const KEY_ENTRY: usize = map_entry_bytes::<&[u16], ()>();
+
 /// The identifiers strict mode code reserves (`#sec-identifiers-static-semantics-early-errors`).
 const STRICT_RESERVED: [&str; 9] = [
     "implements",
@@ -291,25 +329,7 @@ pub(crate) fn check(
     private_names: &[&str],
     m: &Meter<'_>,
 ) -> Vec<SyntaxError> {
-    let mut checker = Checker {
-        ast,
-        m,
-        max_nesting,
-        errors: Vec::new(),
-        strict,
-        yields: false,
-        awaits: false,
-        parameters: None,
-        loops: 0,
-        breakables: 0,
-        labels: Vec::new(),
-        label_base: 0,
-        lexical: Vec::new(),
-        lexical_base: 0,
-        private: BTreeMap::new(),
-        arguments: None,
-        static_block_await: false,
-    };
+    let mut checker = Checker::new(ast, strict, max_nesting, m);
     for &name in private_names {
         if !checker.private.contains_key(name) && m.charge(PRIVATE_ENTRY).is_ok() {
             checker.private.insert(name, 1);
@@ -318,23 +338,59 @@ pub(crate) fn check(
     let frame = checker.frame(Names::List(body), &[], "");
     checker.push_frame(frame);
     checker.walk(body);
-    let Checker {
-        errors: mut found,
-        labels,
-        lexical,
-        private,
-        ..
-    } = checker;
-    m.release(labels);
-    m.release(lexical);
-    m.credit(private.len().saturating_mul(PRIVATE_ENTRY));
-    // The stable sort may take a buffer as long as the list: charged for the sort.
-    let scratch = found.len().saturating_mul(size_of::<SyntaxError>());
-    if m.charge(scratch).is_ok() {
-        found.sort_by_key(|e| (e.line, e.column));
-        m.credit(scratch);
+    checker.finish()
+}
+
+/// The early errors of the module whose items are `items` and whose statements are `body`
+/// (`#sec-module-semantics-static-semantics-early-errors`, `#sec-imports-static-semantics-early-errors`,
+/// `#sec-exports-static-semantics-early-errors`), in source order, beside those of every
+/// statement of the body as [`check`] finds them in strict mode code:
+///
+/// - the LexicallyDeclaredNames of the module (the bindings of its imports, its `let`, `const`
+///   and class declarations, and its top-level function declarations, which are lexical in a
+///   module) hold no duplicate and no name of its VarDeclaredNames;
+/// - each name an import binds is a BindingIdentifier of strict mode code;
+/// - `await` is no identifier anywhere in it;
+/// - a WithClause names no key twice; a StringLiteral ModuleExportName is well-formed;
+/// - the ExportedNames hold no duplicate;
+/// - each ReferencedBinding of `export NamedExports ;` is no StringLiteral and no reserved word,
+///   and is declared by the module (VarDeclaredNames or LexicallyDeclaredNames).
+///
+/// Charged as [`check`] is, with the module's VarDeclaredNames (an entry and the bytes of each
+/// name) and the exported names (the same) charged until the end.
+pub(crate) fn check_module(
+    ast: &Ast,
+    items: &[ModuleItem],
+    body: &[StmtId],
+    max_nesting: u32,
+    m: &Meter<'_>,
+) -> Vec<SyntaxError> {
+    let mut checker = Checker::new(ast, true, max_nesting, m);
+    checker.module = true;
+    let frame = checker.module_frame(items);
+    checker.push_frame(frame);
+    checker.module_items(items);
+    checker.walk(body);
+    checker.exported_bindings(items);
+    checker.finish()
+}
+
+/// Whether `name` may not be a ReferencedBinding of `export NamedExports ;`: a ReservedWord,
+/// or one of the identifiers strict mode code reserves (`#sec-exports-static-semantics-early-errors`).
+fn reserved_in_export(name: &str) -> bool {
+    Keyword::from_name(name).is_some() || name == "await" || STRICT_RESERVED.contains(&name)
+}
+
+/// UTF-16 code units shown as text, a lone surrogate as U+FFFD.
+struct Lossy<'a>(&'a [u16]);
+
+impl core::fmt::Display for Lossy<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for c in char::decode_utf16(self.0.iter().copied()) {
+            core::fmt::Write::write_char(f, c.unwrap_or(char::REPLACEMENT_CHARACTER))?;
+        }
+        Ok(())
     }
-    only_the_refusal(found, m)
 }
 
 /// ContainsArguments (`#sec-static-semantics-containsarguments`) of the eval code `body` of
@@ -518,9 +574,274 @@ struct Checker<'a, 'm> {
     /// class nested in it and its field initializers (which keep the [Await] around the class),
     /// and in an arrow function there that is not `async`; cleared by every other function.
     static_block_await: bool,
+    /// Whether the code checked is a module ([`check_module`]): `await` is no identifier in it,
+    /// and its top-level function declarations are lexical.
+    module: bool,
+    /// The VarDeclaredNames of the module, gathered by the walk, for the rule on exported
+    /// bindings ([`Checker::exported_bindings`]); an entry and a copy of each name charged.
+    module_vars: BTreeSet<String>,
 }
 
 impl<'a, 'm> Checker<'a, 'm> {
+    /// A checker at the top of code of strictness `strict`, outside every function.
+    fn new(ast: &'a Ast, strict: bool, max_nesting: u32, m: &'a Meter<'m>) -> Checker<'a, 'm> {
+        Checker {
+            ast,
+            m,
+            max_nesting,
+            errors: Vec::new(),
+            strict,
+            yields: false,
+            awaits: false,
+            parameters: None,
+            loops: 0,
+            breakables: 0,
+            labels: Vec::new(),
+            label_base: 0,
+            lexical: Vec::new(),
+            lexical_base: 0,
+            private: BTreeMap::new(),
+            arguments: None,
+            static_block_await: false,
+            module: false,
+            module_vars: BTreeSet::new(),
+        }
+    }
+
+    /// The errors found, in source order, as the parse answers them; everything the checker
+    /// still holds credited.
+    fn finish(self) -> Vec<SyntaxError> {
+        let m = self.m;
+        let Checker {
+            errors: mut found,
+            labels,
+            lexical,
+            private,
+            module_vars,
+            ..
+        } = self;
+        m.release(labels);
+        m.release(lexical);
+        m.release(module_vars);
+        m.credit(private.len().saturating_mul(PRIVATE_ENTRY));
+        // The stable sort may take a buffer as long as the list: charged for the sort.
+        let scratch = found.len().saturating_mul(size_of::<SyntaxError>());
+        if m.charge(scratch).is_ok() {
+            found.sort_by_key(|e| (e.line, e.column));
+            m.credit(scratch);
+        }
+        only_the_refusal(found, m)
+    }
+
+    /// The frame of the LexicallyDeclaredNames of a module (`#sec-module-semantics-static-semantics-lexicallydeclarednames`),
+    /// in source order: the BoundNames of each import, each checked as a BindingIdentifier,
+    /// and the names of each `let`, `const`, class and function declaration of its top level,
+    /// exported or not; an anonymous default export binds `*default*`, which no source can
+    /// name, and is left out.
+    fn module_frame(&mut self, items: &'a [ModuleItem]) -> BTreeSet<String> {
+        let mut frame = BTreeSet::new();
+        for item in items {
+            if self.m.visit().is_err() {
+                break;
+            }
+            match item {
+                ModuleItem::Import(declaration) => {
+                    for name in declaration.bound_names() {
+                        self.binding(name);
+                        self.frame_name(&mut frame, name, &[], "");
+                    }
+                }
+                ModuleItem::Export(
+                    ExportDeclaration::Declaration(s)
+                    | ExportDeclaration::DefaultDeclaration { statement: s, .. },
+                )
+                | ModuleItem::Stmt(s) => self.frame_statement(&mut frame, *s, &[], "", true),
+                ModuleItem::Export(_) => {}
+            }
+        }
+        frame
+    }
+
+    /// The early errors of the import and export declarations themselves: the keys of each
+    /// WithClause, the well-formedness of each StringLiteral ModuleExportName, the duplicates
+    /// of the ExportedNames (`#sec-module-semantics-static-semantics-early-errors`) and the
+    /// ReferencedBindings of `export NamedExports ;` that are a StringLiteral or a reserved word.
+    fn module_items(&mut self, items: &'a [ModuleItem]) {
+        let m = self.m;
+        let mut exported: BTreeSet<Vec<u16>> = BTreeSet::new();
+        for item in items {
+            if m.visit().is_err() {
+                break;
+            }
+            if let Some(from) = item.from() {
+                self.attribute_keys(from);
+            }
+            match item {
+                ModuleItem::Import(declaration) => {
+                    for specifier in &declaration.named {
+                        self.well_formed(&specifier.imported);
+                    }
+                }
+                ModuleItem::Export(declaration) => self.export_names(declaration, &mut exported),
+                ModuleItem::Stmt(_) => {}
+            }
+        }
+        m.release(exported);
+    }
+
+    /// WithClauseToAttributes (`#sec-withclausetoattributes`, step 2): a key twice in the
+    /// clause of `from` is a SyntaxError, at the second.
+    fn attribute_keys(&mut self, from: &'a FromClause) {
+        let mut keys: BTreeSet<&[u16]> = BTreeSet::new();
+        for entry in &from.with {
+            if self.m.visit().is_err() {
+                break;
+            }
+            if keys.contains(entry.key.as_slice()) {
+                let key = Lossy(&entry.key);
+                self.error(format!("duplicate import attribute key {key}"), entry.span);
+                continue;
+            }
+            if self.m.charge(KEY_ENTRY).is_err() {
+                break;
+            }
+            keys.insert(&entry.key);
+        }
+        self.m.credit(keys.len().saturating_mul(KEY_ENTRY));
+    }
+
+    /// A StringLiteral ModuleExportName is well-formed UTF-16
+    /// (`#sec-module-semantics-static-semantics-early-errors`).
+    fn well_formed(&mut self, name: &ModuleExportName) {
+        if let ModuleExportName::String { value, span } = name
+            && char::decode_utf16(value.iter().copied()).any(|c| c.is_err())
+        {
+            self.error(EXPORT_NAME_NOT_WELL_FORMED, *span);
+        }
+    }
+
+    /// The ExportedNames of `declaration` into `exported`, a duplicate an error at its second
+    /// occurrence, with the checks of its ModuleExportNames.
+    fn export_names(
+        &mut self,
+        declaration: &'a ExportDeclaration,
+        exported: &mut BTreeSet<Vec<u16>>,
+    ) {
+        let ast = self.ast;
+        match declaration {
+            ExportDeclaration::Star { .. } => {}
+            ExportDeclaration::StarAs { name, .. } => {
+                self.well_formed(name);
+                self.exported_name(name, exported);
+            }
+            ExportDeclaration::NamedFrom { specifiers, .. }
+            | ExportDeclaration::Named { specifiers, .. } => {
+                let local = matches!(declaration, ExportDeclaration::Named { .. });
+                for specifier in specifiers {
+                    if self.m.visit().is_err() {
+                        return;
+                    }
+                    self.well_formed(&specifier.local);
+                    if let Some(name) = &specifier.exported {
+                        self.well_formed(name);
+                    }
+                    if local {
+                        self.local_reference(&specifier.local);
+                    }
+                    self.exported_name(specifier.exported(), exported);
+                }
+            }
+            ExportDeclaration::Declaration(s) => {
+                for name in ast.declared_names(*s) {
+                    if self.m.visit().is_err() {
+                        return;
+                    }
+                    let key = self.m.utf16(&name.name);
+                    self.exported_key(key, name.span, exported);
+                }
+            }
+            ExportDeclaration::DefaultDeclaration { span, .. }
+            | ExportDeclaration::DefaultExpression { span, .. } => {
+                let key = self.m.utf16("default");
+                self.exported_key(key, *span, exported);
+            }
+        }
+    }
+
+    /// The exported name `name` into `exported`.
+    fn exported_name(&mut self, name: &ModuleExportName, exported: &mut BTreeSet<Vec<u16>>) {
+        let key = match name {
+            ModuleExportName::Identifier(n) => self.m.utf16(&n.name),
+            ModuleExportName::String { value, .. } => self.m.copy(value),
+        };
+        self.exported_key(key, name.span(), exported);
+    }
+
+    /// The exported name `key`, charged, into `exported`; already there, it is an error at
+    /// `span` (`#sec-module-semantics-static-semantics-early-errors`, ExportedNames).
+    fn exported_key(
+        &mut self,
+        key: Result<Vec<u16>, crate::ledger::Stop>,
+        span: Span,
+        exported: &mut BTreeSet<Vec<u16>>,
+    ) {
+        // A refusal stops the meter; the checks end at their next visit.
+        let Ok(key) = key else {
+            return;
+        };
+        if exported.contains(&key) {
+            self.error(format!("duplicate export name {}", Lossy(&key)), span);
+            self.m.release(key);
+            return;
+        }
+        let _ = self.m.insert(exported, key);
+    }
+
+    /// A ReferencedBinding of `export NamedExports ;`: no StringLiteral and no reserved word
+    /// (`#sec-exports-static-semantics-early-errors`).
+    fn local_reference(&mut self, local: &ModuleExportName) {
+        match local {
+            ModuleExportName::String { span, .. } => self.error(STRING_LOCAL_IN_EXPORT, *span),
+            ModuleExportName::Identifier(n) if reserved_in_export(&n.name) => {
+                self.error(
+                    format!("exported binding {} is a reserved word", n.name),
+                    n.span,
+                );
+            }
+            ModuleExportName::Identifier(_) => {}
+        }
+    }
+
+    /// Each ReferencedBinding of `export NamedExports ;` that is an identifier is declared by
+    /// the module: it is in its VarDeclaredNames or its LexicallyDeclaredNames
+    /// (`#sec-module-semantics-static-semantics-early-errors`, ExportedBindings). Read after the
+    /// walk, which gathered the VarDeclaredNames; the frame of the module is still the first.
+    fn exported_bindings(&mut self, items: &'a [ModuleItem]) {
+        for item in items {
+            if self.m.visit().is_err() {
+                return;
+            }
+            let ModuleItem::Export(ExportDeclaration::Named { specifiers, .. }) = item else {
+                continue;
+            };
+            for specifier in specifiers {
+                let ModuleExportName::Identifier(n) = &specifier.local else {
+                    continue;
+                };
+                if reserved_in_export(&n.name) {
+                    continue;
+                }
+                let declared = self.lexical.first().is_some_and(|f| f.contains(&n.name))
+                    || self.module_vars.contains(&n.name);
+                if !declared {
+                    self.error(
+                        format!("exported binding {} is not declared in the module", n.name),
+                        n.span,
+                    );
+                }
+            }
+        }
+    }
     /// A frame of the lexical names `names`, in source order: a name twice is an error, and so
     /// is one of `others` (the parameters or the catch parameter, named by `what`).
     fn frame(
@@ -696,6 +1017,12 @@ impl<'a, 'm> Checker<'a, 'm> {
         self.binding(name);
         if kind == DeclKind::Var {
             self.var_name(name);
+            if self.module && self.lexical_base == 0 && !self.module_vars.contains(&name.name) {
+                // A refusal stops the meter; the walk ends at its next node.
+                if let Ok(key) = self.m.string(&name.name) {
+                    let _ = self.m.insert(&mut self.module_vars, key);
+                }
+            }
         }
     }
 
@@ -778,6 +1105,10 @@ impl<'a, 'm> Checker<'a, 'm> {
 
     /// A `BindingIdentifier` in code of the current strictness, [Yield] and [Await].
     fn binding(&mut self, name: &Name) {
+        if self.module && name.name == "await" {
+            self.error(AWAIT_IN_MODULE, name.span);
+            return;
+        }
         if self.yields && name.name == "yield" {
             self.error(YIELD_IDENTIFIER, name.span);
             return;
@@ -850,9 +1181,9 @@ impl<'a, 'm> Checker<'a, 'm> {
             return;
         }
         if s.legacy_octal_escape {
-            self.error("legacy octal escape sequence in strict mode code", span);
+            self.error(LEGACY_OCTAL_ESCAPE, span);
         } else if s.non_octal_decimal_escape {
-            self.error("\\8 or \\9 escape sequence in strict mode code", span);
+            self.error(NON_OCTAL_DECIMAL_ESCAPE, span);
         }
     }
 
@@ -1187,9 +1518,11 @@ impl<'a, 'm> Checker<'a, 'm> {
                 }
             },
             // A function declaration at the top level of a body is var scoped; one in a block or
-            // a `case` block is a name of that block's frame, checked as the frame was made.
+            // a `case` block is a name of that block's frame, checked as the frame was made, and
+            // so is one at the top level of a module (LexicallyDeclaredNames of ModuleItem).
             Stmt::FunctionDeclaration(f) => {
                 if self.at_top_level()
+                    && !(self.module && self.lexical_base == 0)
                     && let Some(name) = self.ast.function(*f).and_then(|x| x.name.as_ref())
                 {
                     self.var_name(name);
@@ -1259,7 +1592,9 @@ impl<'a, 'm> Checker<'a, 'm> {
         let Some(Stmt::Labelled { label, body }) = self.ast.stmt(id).map(|n| &n.stmt) else {
             return false;
         };
-        if self.yields && label.name == "yield" {
+        if self.module && label.name == "await" {
+            self.error(AWAIT_IN_MODULE, label.span);
+        } else if self.yields && label.name == "yield" {
             self.error(YIELD_IDENTIFIER, label.span);
         } else if self.awaits && label.name == "await" {
             self.error(self.await_identifier(), label.span);
@@ -1293,7 +1628,9 @@ impl<'a, 'm> Checker<'a, 'm> {
         let span = node.span;
         match &node.expr {
             Expr::Identifier(n) => {
-                if self.yields && n == "yield" {
+                if self.module && n == "await" {
+                    self.error(AWAIT_IN_MODULE, span);
+                } else if self.yields && n == "yield" {
                     self.error(YIELD_IDENTIFIER, span);
                 } else if self.awaits && n == "await" {
                     self.error(self.await_identifier(), span);

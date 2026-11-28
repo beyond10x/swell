@@ -7,6 +7,12 @@
 //! the parser bounds by `parser_nesting` (every node records its `depth`, the length of the
 //! longest path from it to a leaf, and the parser refuses a node deeper than the limit).
 //! Every node records its source position.
+//!
+//! A module (16.2, `#sec-modules`, slice 11) is a list of [`ModuleItem`]s beside the arenas: an
+//! ImportDeclaration or ExportDeclaration is a value of its own, not a node, and every statement
+//! a module holds, the declaration of an `export` included, is a node of the statement arena.
+//! The records ParseModule computes from the items (`#sec-parsemodule`: [`ModuleRequest`],
+//! [`ImportEntry`], [`ExportEntry`]) are kept with them in `crate::Module`.
 
 use crate::ledger::HeapBytes;
 use alloc::boxed::Box;
@@ -696,7 +702,8 @@ pub enum FunctionKind {
 /// (`#sec-strict-mode-code`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Class {
-    /// The BindingIdentifier; a declaration always has one.
+    /// The BindingIdentifier; a declaration has one, but the declaration of `export default`
+    /// (`ClassDeclaration[+Default]`, `#sec-exports`) may not.
     pub name: Option<Name>,
     /// The LeftHandSideExpression of the ClassHeritage, `extends` and it.
     pub heritage: Option<ExprId>,
@@ -824,6 +831,241 @@ impl Class {
             };
         }
     }
+}
+
+/// A ModuleExportName (`#sec-modules`): an IdentifierName, reserved words included, or a
+/// StringLiteral, whose SV must be well-formed UTF-16
+/// (`#sec-module-semantics-static-semantics-early-errors`,
+/// `#sec-static-semantics-isstringwellformedunicode`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModuleExportName {
+    Identifier(Name),
+    /// The SV of the StringLiteral and its position.
+    String {
+        value: Vec<u16>,
+        span: Span,
+    },
+}
+
+impl ModuleExportName {
+    pub fn span(&self) -> Span {
+        match self {
+            ModuleExportName::Identifier(name) => name.span,
+            ModuleExportName::String { span, .. } => *span,
+        }
+    }
+}
+
+/// One entry `AttributeKey : StringLiteral` of a WithClause (`#sec-imports`): the PropName of
+/// its key (an IdentifierName or the SV of a StringLiteral), the SV of its value, and the
+/// position of its key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WithEntry {
+    pub key: Vec<u16>,
+    pub value: Vec<u16>,
+    pub span: Span,
+}
+
+/// The `from ModuleSpecifier` of a declaration, or the ModuleSpecifier of `import "m"`, with
+/// its WithClause: the SV of the specifier, the entries of the clause in source order (none
+/// without a clause and for `with {}`), and the position of the specifier.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FromClause {
+    pub specifier: Vec<u16>,
+    pub with: Vec<WithEntry>,
+    pub span: Span,
+}
+
+/// An ImportSpecifier (`#sec-imports`): the name imported and the ImportedBinding. For
+/// `import { x }` the name is the IdentifierName of the binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportSpecifier {
+    pub imported: ModuleExportName,
+    pub local: Name,
+}
+
+/// An ImportDeclaration (`#sec-imports`): `import ImportClause FromClause WithClause? ;` or
+/// `import ModuleSpecifier WithClause? ;`, the second with no binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportDeclaration {
+    /// The ImportedDefaultBinding.
+    pub default: Option<Name>,
+    /// The ImportedBinding of a NameSpaceImport, `* as name`.
+    pub namespace: Option<Name>,
+    /// The ImportSpecifiers of NamedImports, in source order (`{}` has none).
+    pub named: Vec<ImportSpecifier>,
+    pub from: FromClause,
+    /// From `import` to its `;` or the end of its last token.
+    pub span: Span,
+}
+
+impl ImportDeclaration {
+    /// The BoundNames (`#sec-static-semantics-boundnames`), in source order.
+    pub fn bound_names(&self) -> impl Iterator<Item = &Name> {
+        self.default
+            .iter()
+            .chain(self.namespace.iter())
+            .chain(self.named.iter().map(|s| &s.local))
+    }
+}
+
+/// An ExportSpecifier (`#sec-exports`): `name` or `name as exported`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportSpecifier {
+    /// The first ModuleExportName: a local binding without a FromClause, a name of the other
+    /// module with one.
+    pub local: ModuleExportName,
+    /// The second ModuleExportName, after `as`; `None` when there is none, and the name is
+    /// exported as `local`.
+    pub exported: Option<ModuleExportName>,
+}
+
+impl ExportSpecifier {
+    /// The name the specifier exports: the second ModuleExportName, or the first.
+    pub fn exported(&self) -> &ModuleExportName {
+        self.exported.as_ref().unwrap_or(&self.local)
+    }
+}
+
+/// An ExportDeclaration (`#sec-exports`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExportDeclaration {
+    /// `export * FromClause WithClause? ;`.
+    Star { from: FromClause, span: Span },
+    /// `export * as ModuleExportName FromClause WithClause? ;`.
+    StarAs {
+        name: ModuleExportName,
+        from: FromClause,
+        span: Span,
+    },
+    /// `export NamedExports FromClause WithClause? ;`.
+    NamedFrom {
+        specifiers: Vec<ExportSpecifier>,
+        from: FromClause,
+        span: Span,
+    },
+    /// `export NamedExports ;`, each specifier naming a local binding.
+    Named {
+        specifiers: Vec<ExportSpecifier>,
+        span: Span,
+    },
+    /// `export VariableStatement` or `export Declaration`: the statement of the declaration, a
+    /// statement of the module's body.
+    Declaration(StmtId),
+    /// `export default HoistableDeclaration` or `export default ClassDeclaration`: the
+    /// statement of the declaration, whose name may be absent (`[+Default]`; it then binds
+    /// `*default*`), and the position of `default`.
+    DefaultDeclaration { statement: StmtId, span: Span },
+    /// `export default AssignmentExpression ;`: an expression statement of the module's body
+    /// holding the expression, whose value is bound to `*default*`, and the position of
+    /// `default`.
+    DefaultExpression { statement: StmtId, span: Span },
+}
+
+impl ExportDeclaration {
+    /// The statement of the module's body the declaration holds, if any.
+    pub fn statement(&self) -> Option<StmtId> {
+        match self {
+            ExportDeclaration::Declaration(statement)
+            | ExportDeclaration::DefaultDeclaration { statement, .. }
+            | ExportDeclaration::DefaultExpression { statement, .. } => Some(*statement),
+            ExportDeclaration::Star { .. }
+            | ExportDeclaration::StarAs { .. }
+            | ExportDeclaration::NamedFrom { .. }
+            | ExportDeclaration::Named { .. } => None,
+        }
+    }
+
+    /// The FromClause of the declaration, if it has one: the declaration has one
+    /// ModuleRequest (`#sec-static-semantics-modulerequests`).
+    pub fn from(&self) -> Option<&FromClause> {
+        match self {
+            ExportDeclaration::Star { from, .. }
+            | ExportDeclaration::StarAs { from, .. }
+            | ExportDeclaration::NamedFrom { from, .. } => Some(from),
+            ExportDeclaration::Named { .. }
+            | ExportDeclaration::Declaration(_)
+            | ExportDeclaration::DefaultDeclaration { .. }
+            | ExportDeclaration::DefaultExpression { .. } => None,
+        }
+    }
+}
+
+/// A ModuleItem (`#sec-modules`), in source order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModuleItem {
+    Import(ImportDeclaration),
+    Export(ExportDeclaration),
+    /// A StatementListItem, a statement of the module's body.
+    Stmt(StmtId),
+}
+
+impl ModuleItem {
+    /// The FromClause of an import or export declaration that has one, whose ModuleRequest
+    /// the item contributes to ModuleRequests (`#sec-static-semantics-modulerequests`).
+    pub fn from(&self) -> Option<&FromClause> {
+        match self {
+            ModuleItem::Import(declaration) => Some(&declaration.from),
+            ModuleItem::Export(declaration) => declaration.from(),
+            ModuleItem::Stmt(_) => None,
+        }
+    }
+}
+
+/// An ImportAttribute Record (`#sec-modulerequest-record`): [[Key]] and [[Value]].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ImportAttribute {
+    pub key: Vec<u16>,
+    pub value: Vec<u16>,
+}
+
+/// A ModuleRequest Record (`#sec-modulerequest-record`): [[Specifier]] and [[Attributes]],
+/// sorted by key as WithClauseToAttributes sorts them (`#sec-withclausetoattributes`), each
+/// key once.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ModuleRequest {
+    pub specifier: Vec<u16>,
+    pub attributes: Vec<ImportAttribute>,
+}
+
+/// The [[ImportName]] of an ImportEntry Record (`#sec-importentry-record`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportName {
+    /// The StringValue of the name.
+    Name(String),
+    /// namespace: the request is for the module's namespace object.
+    Namespace,
+}
+
+/// An ImportEntry Record (`#sec-importentry-record`). [[ModuleRequest]] is an index into the
+/// module's requests (`Module::requests`), which hold each ModuleRequest Record once
+/// (ModuleRequestsEqual).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportEntry {
+    pub module_request: usize,
+    pub import_name: ImportName,
+    pub local_name: String,
+}
+
+/// The [[ImportName]] of an ExportEntry Record (`#sec-exportentry-record`) that is not null.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportImportName {
+    /// The StringValue of the name.
+    Name(String),
+    /// namespace: `export * as ns from "mod"`.
+    Namespace,
+    /// all-but-default: `export * from "mod"`.
+    AllButDefault,
+}
+
+/// An ExportEntry Record (`#sec-exportentry-record`). [[ModuleRequest]] is an index into the
+/// module's requests, as for an [`ImportEntry`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportEntry {
+    pub export_name: Option<String>,
+    pub module_request: Option<usize>,
+    pub import_name: Option<ExportImportName>,
+    pub local_name: Option<String>,
 }
 
 /// What scope analysis found for a function body or the script (`src/scope.rs`).
@@ -988,6 +1230,26 @@ impl Ast {
     /// only when it runs.
     pub fn is_direct_eval_callee(&self, callee: ExprId) -> bool {
         matches!(self.expr(callee).map(|n| &n.expr), Some(Expr::Identifier(name)) if name == "eval")
+    }
+
+    /// The BoundNames of the declaration statement `s` (`#sec-static-semantics-boundnames`), in
+    /// source order: the names of a `var`, `let` or `const` declaration, or the name of a
+    /// function or class declaration, none when it has none (`export default function () {}`).
+    pub fn declared_names(&self, s: StmtId) -> impl Iterator<Item = &Name> {
+        let statement = self.stmt(s).map(|n| &n.stmt);
+        let declarators: &[VarDeclarator] = match statement {
+            Some(Stmt::Var(_, declarators)) => declarators,
+            _ => &[],
+        };
+        let single = match statement {
+            Some(Stmt::FunctionDeclaration(f)) => self.function(*f).and_then(|f| f.name.as_ref()),
+            Some(Stmt::Class(class)) => class.name.as_ref(),
+            _ => None,
+        };
+        declarators
+            .iter()
+            .flat_map(|d| d.target.names())
+            .chain(single)
     }
 
     /// The number of children of the statement `id`: what a walk pushes for it.
@@ -1390,6 +1652,136 @@ impl HeapBytes for Function {
             .saturating_add(self.initializers.heap_bytes())
             .saturating_add(self.body.heap_bytes())
             .saturating_add(self.scope.heap_bytes())
+    }
+}
+
+impl HeapBytes for ModuleExportName {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ModuleExportName::Identifier(name) => name.heap_bytes(),
+            ModuleExportName::String { value, .. } => value.heap_bytes(),
+        }
+    }
+}
+
+impl HeapBytes for WithEntry {
+    fn heap_bytes(&self) -> usize {
+        self.key
+            .heap_bytes()
+            .saturating_add(self.value.heap_bytes())
+    }
+}
+
+impl HeapBytes for FromClause {
+    fn heap_bytes(&self) -> usize {
+        self.specifier
+            .heap_bytes()
+            .saturating_add(self.with.heap_bytes())
+    }
+}
+
+impl HeapBytes for ImportSpecifier {
+    fn heap_bytes(&self) -> usize {
+        self.imported
+            .heap_bytes()
+            .saturating_add(self.local.heap_bytes())
+    }
+}
+
+impl HeapBytes for ImportDeclaration {
+    fn heap_bytes(&self) -> usize {
+        self.default
+            .heap_bytes()
+            .saturating_add(self.namespace.heap_bytes())
+            .saturating_add(self.named.heap_bytes())
+            .saturating_add(self.from.heap_bytes())
+    }
+}
+
+impl HeapBytes for ExportSpecifier {
+    fn heap_bytes(&self) -> usize {
+        self.local
+            .heap_bytes()
+            .saturating_add(self.exported.heap_bytes())
+    }
+}
+
+impl HeapBytes for ExportDeclaration {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ExportDeclaration::Star { from, .. } => from.heap_bytes(),
+            ExportDeclaration::StarAs { name, from, .. } => {
+                name.heap_bytes().saturating_add(from.heap_bytes())
+            }
+            ExportDeclaration::NamedFrom {
+                specifiers, from, ..
+            } => specifiers.heap_bytes().saturating_add(from.heap_bytes()),
+            ExportDeclaration::Named { specifiers, .. } => specifiers.heap_bytes(),
+            ExportDeclaration::Declaration(_)
+            | ExportDeclaration::DefaultDeclaration { .. }
+            | ExportDeclaration::DefaultExpression { .. } => 0,
+        }
+    }
+}
+
+impl HeapBytes for ModuleItem {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ModuleItem::Import(declaration) => declaration.heap_bytes(),
+            ModuleItem::Export(declaration) => declaration.heap_bytes(),
+            ModuleItem::Stmt(_) => 0,
+        }
+    }
+}
+
+impl HeapBytes for ImportAttribute {
+    fn heap_bytes(&self) -> usize {
+        self.key
+            .heap_bytes()
+            .saturating_add(self.value.heap_bytes())
+    }
+}
+
+impl HeapBytes for ModuleRequest {
+    fn heap_bytes(&self) -> usize {
+        self.specifier
+            .heap_bytes()
+            .saturating_add(self.attributes.heap_bytes())
+    }
+}
+
+impl HeapBytes for ImportName {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ImportName::Name(name) => name.heap_bytes(),
+            ImportName::Namespace => 0,
+        }
+    }
+}
+
+impl HeapBytes for ImportEntry {
+    fn heap_bytes(&self) -> usize {
+        self.import_name
+            .heap_bytes()
+            .saturating_add(self.local_name.heap_bytes())
+    }
+}
+
+impl HeapBytes for ExportImportName {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ExportImportName::Name(name) => name.heap_bytes(),
+            ExportImportName::Namespace | ExportImportName::AllButDefault => 0,
+        }
+    }
+}
+
+impl HeapBytes for ExportEntry {
+    fn heap_bytes(&self) -> usize {
+        self.export_name
+            .heap_bytes()
+            .saturating_add(self.import_name.heap_bytes())
+            .saturating_add(self.local_name.heap_bytes())
     }
 }
 
