@@ -725,8 +725,10 @@ macro_rules! scoped_methods {
             /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request`
             /// with `result`, as [`Agent::finish_loading_imported_module`] does it, inside the
             /// running entry: inside the hook that was handed `request`, the graph's loading
-            /// goes on before the hook returns (HOST-59). The handles are checked first, then
-            /// the sticky termination, then the referrer's module for the request (HOST-63).
+            /// goes on before the hook returns (HOST-59), or, past `reentry_depth`, when the
+            /// hook returns, in the same order (`module/loading.rs`, "Nesting"). The handles
+            /// are checked first, then the sticky termination, then the referrer's module for
+            /// the request (HOST-63).
             #[expect(
                 clippy::result_large_err,
                 reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"

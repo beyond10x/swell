@@ -260,6 +260,21 @@ impl<H: Host> Agent<H> {
         source: Source<'_>,
         host_defined: Option<HostDefined>,
     ) -> Completion<ModuleAnswer> {
+        match self.module_code(realm, source)? {
+            Ok((code, copy)) => self
+                .make_module_record(realm, code, copy, host_defined)
+                .map(ModuleAnswer::Module),
+            Err(errors) => Ok(ModuleAnswer::Errors(errors)),
+        }
+    }
+
+    /// The parse and the compile of ParseModule: the code of `source` with its charged copy, or
+    /// the errors as `SyntaxError` objects of `realm`.
+    fn module_code(
+        &mut self,
+        realm: Handle,
+        source: Source<'_>,
+    ) -> Completion<Result<(Code, SourceCopy), Vec<Value>>> {
         let options = ParseOptions {
             max_nesting: self.limits.parser_nesting,
         };
@@ -269,7 +284,7 @@ impl<H: Host> Agent<H> {
             Ok(tree) => tree,
             Err(Failure::Errors(errors)) => {
                 self.credit_source_copy(copy);
-                return self.syntax_errors(realm, errors).map(ModuleAnswer::Errors);
+                return self.syntax_errors(realm, errors).map(Err);
             }
             Err(Failure::Stopped(stop)) => {
                 self.credit_source_copy(copy);
@@ -282,12 +297,9 @@ impl<H: Host> Agent<H> {
         self.heap
             .accounting
             .credit(u64::try_from(charged).unwrap_or(u64::MAX));
-        let (code, copy) = match self.compiled_with_source(realm, compiled, copy)? {
-            Ok(made) => made,
-            Err(error) => return Ok(ModuleAnswer::Errors(vec![error])),
-        };
-        self.make_module_record(realm, code, copy, host_defined)
-            .map(ModuleAnswer::Module)
+        Ok(self
+            .compiled_with_source(realm, compiled, copy)?
+            .map_err(|error| vec![error]))
     }
 
     /// The Module Record of `code` in `realm`, as [`Agent::make_script_record`] makes a script
@@ -381,9 +393,13 @@ impl<H: Host> Agent<H> {
 #[cfg(test)]
 mod tests {
     use super::{ModuleRecord, ScriptOrModule};
+    use crate::heap::arena::Handle;
     use crate::heap::collect::{Item, Mark, mark_phase};
-    use crate::host::hooks::test_host::{agent_with, limits};
-    use crate::script::ScriptRecord;
+    use crate::host::Source;
+    use crate::host::hooks::test_host::{agent_with, agent_with_realm, enter, limits};
+    use crate::script::{ScriptRecord, vec_bytes};
+    use alloc::format;
+    use alloc::string::String;
 
     /// `engine.md`, decision 3, "Modules", item 3: the component of either kind reports its
     /// record, so a collection whose only reference to a module record is a component of the
@@ -422,5 +438,37 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// `engine.md`, decision 3, "Modules", item 1: a module record is charged what a script
+    /// record of the same code is charged and the room of [[LoadedModules]] besides, one
+    /// `Option<Handle>` per request: the bytes each record owns, read when it is freed, differ by
+    /// that room for 0, 1 and 100 requests.
+    #[test]
+    fn a_module_record_is_charged_its_loaded_modules() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let realm = agent.heap.roots.get_realm(&realm.0).unwrap();
+        for requests in [0_usize, 1, 100] {
+            let source: String = (0..requests)
+                .map(|i| format!("import './m{i}.js';"))
+                .collect();
+            let made = [(); 2].map(|()| match agent.module_code(realm, Source::Utf8(&source)) {
+                Ok(Ok(made)) => made,
+                _ => panic!("{requests} requests did not compile"),
+            });
+            let [(code, copy), (script_code, script_copy)] = made;
+            let module = agent.make_module_record(realm, code, copy, None).unwrap();
+            let script = agent
+                .make_script_record(realm, script_code, script_copy, None, false)
+                .unwrap();
+            let module_bytes = agent.heap.modules.free(module).unwrap();
+            let script_bytes = agent.heap.scripts.free(script).unwrap();
+            assert_eq!(
+                module_bytes - script_bytes,
+                vec_bytes::<Option<Handle>>(requests),
+                "{requests} requests"
+            );
+        }
     }
 }

@@ -13,15 +13,31 @@
 //! before it is made. A visit whose module is past its last request does the steps after the
 //! draft's loop (3 to 6): the graph's [[PendingModulesCount]] goes down by one, and at 0 every
 //! visited module that is still `New` becomes `Unlinked` (one step each, charged before any
-//! changes) and the graph's promise is resolved.
+//! changes) and the graph's promise is fulfilled.
+//!
+//! The promise. The graph's PromiseCapability Record is made by no call: the draft's
+//! `! NewPromiseCapability(%Promise%)` constructs, through the intrinsic constructor, a pending
+//! promise whose prototype is the current realm's %Promise.prototype%, and its resolving
+//! functions are reached by no code but the loader's steps (3.b of ContinueModuleLoading, 5.c
+//! of InnerModuleLoading). So the loader makes the promise object alone, roots it in the
+//! graph's state, and performs what those calls perform: the reject function called with a
+//! value is RejectPromise, and the resolve function called with undefined, not an Object, is
+//! FulfillPromise; neither is called twice, since [[IsLoading]] is false before either. No
+//! step is spent and no `reentry_depth` is counted for them, so neither can throw, as `!` says.
 //!
 //! Nesting. A load finished inside the hook continues the graph before the hook returns
 //! (HOST-59): the finish pushes the visit of the loaded module and runs the walk over what it
 //! pushed, a nested loop, as the draft's recursion does. Each nested loop is counted
 //! (`Agent::load_nesting`) with the running builtins against `reentry_depth`, which bounds the
-//! Rust stack as every re-entry is bounded; at the bound the finish leaves its visit on the
-//! stack, where the loop below takes it next, when the hook returns, in the order the draft
-//! gives: no hook call moves and the graph ends the same.
+//! Rust stack as every re-entry is bounded. At the bound a finish does not continue the graph:
+//! it leaves its ContinueModuleLoading, with its module or its thrown value, on the list
+//! `Agent::load_left`, and so does every later finish while that list holds one, at any depth.
+//! When the host code returns to the innermost walk, its loop moves the list onto its stack,
+//! the first finish's on top, before it takes anything else: each continuation runs with its
+//! whole subtree before the next one, and all of them before the next request of the module
+//! whose hook call it was. That is the order of the draft's recursion, so the hook calls of a
+//! graph come in one sequence at every `reentry_depth` and the graph ends the same; what moves
+//! is only when the host sees the effects of such a finish: after its hook call returns.
 //!
 //! Visited. [[Visited]] is a list of the graph, charged as it grows; a module also keeps the
 //! number of the last graph that put it there (`ModuleRecord::visited_by`), so "Visited does
@@ -31,13 +47,22 @@
 //! Termination (decision 10). A walk that a budget, an interrupt or a fault ends drops its
 //! visits and ends every graph it was walking: [[IsLoading]] false, the promise left pending,
 //! the modules that were `New` left `New` (HOST-76), and a later finish of one of its loads
-//! answers `Normal(())` and changes nothing.
+//! answers `Normal(())` and changes nothing. The end of a graph is one step no budget divides:
+//! the steps of the change to `Unlinked` are charged first, and FulfillPromise charges nothing
+//! before it sets the promise's state, so the visited modules become `Unlinked` and the promise
+//! fulfilled with nothing between them. What can still end the run after it is the queueing of
+//! the promise's reactions (a step and an entry each), as for every promise of the engine; such
+//! a run leaves the modules `Unlinked` and the promise fulfilled. A run that ends is so in one
+//! of two states: the modules `New` and the promise pending, or the modules `Unlinked` and the
+//! promise fulfilled. A rejection likewise: RejectPromise sets the state before it charges
+//! anything (the rejection tracker, the reactions), so the promise is pending or rejected.
 //!
 //! The roots. A `LoadRequest` roots its referrer and holds its payload; the payload `Graph`
 //! holds the graph's state, which roots the graph's first module (every module the walk visits
-//! is reached from it through [[LoadedModules]]) and the resolving functions of its promise,
-//! and charges its own box and its list through `HostBytes`, given back when it drops. A
-//! request dropped unfinished releases them at the next safe point (HOST-67).
+//! is reached from it through [[LoadedModules]]) and its promise, and charges its own box and
+//! its list through `HostBytes`, given back when it drops. A request dropped unfinished
+//! releases them at the next safe point (HOST-67). A continuation left at the nesting bound
+//! roots its thrown value; its module is in its referrer's [[LoadedModules]].
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -46,18 +71,20 @@ use core::cell::Cell;
 use crate::heap::arena::Handle;
 use crate::host::agent::Agent;
 use crate::host::host_bytes::HostBytes;
-use crate::host::outcome::{Abrupt, Completion, ModuleStatus, Termination};
+use crate::host::outcome::{Completion, ModuleStatus, Termination};
 use crate::host::{
     ErrorKind, HookCx, Host, HostDefined, ImportAttribute, LoadParts, LoadRequest, Referrer,
 };
+use crate::realm::intrinsics::Intrinsic;
 use crate::script::{exact, vec_bytes};
-use crate::value::{ModuleRef, Root, Value};
+use crate::value::{ModuleRef, ObjectRef, Root, Value};
 
-/// The resolving functions of a PromiseCapability Record (`#sec-promisecapability-records`),
-/// rooted: the promise is reached through them.
+/// A PromiseCapability Record (`#sec-promisecapability-records`) of the intrinsic %Promise%:
+/// its [[Promise]], rooted. Its [[Resolve]] and [[Reject]] are not made: no code but the engine
+/// reaches them, so the engine performs their steps on the promise (the module documentation,
+/// "The promise").
 pub(crate) struct Capability {
-    pub(crate) resolve: Root,
-    pub(crate) reject: Root,
+    pub(crate) promise: Root,
 }
 
 /// The GraphLoadingState Record of LoadRequestedModules (Table 45), shared by the graph's load
@@ -101,12 +128,20 @@ pub(crate) enum LoadPayload {
     Dynamic(Capability),
 }
 
-/// One entry of the walk: the module InnerModuleLoading visits, of the graph `graph`, and the
-/// index of the next request of its [[RequestedModules]] the loop reads.
+/// One entry of the walk, of the graph `graph`.
 pub(crate) struct Visit {
     graph: Rc<GraphLoadingState>,
-    module: Handle,
-    next: u32,
+    work: Work,
+}
+
+/// What an entry of the walk does.
+enum Work {
+    /// The loop of InnerModuleLoading over the module's [[RequestedModules]], from the index
+    /// `next`.
+    Requests { module: Handle, next: u32 },
+    /// ContinueModuleLoading with the result of a finish made at the nesting bound (the module
+    /// documentation, "Nesting"): a module, or the root of a thrown value.
+    Continue(Result<Handle, Root>),
 }
 
 /// What the walk reads of one request of a module.
@@ -130,9 +165,20 @@ impl<H: Host> Agent<H> {
         module: Handle,
         host_defined: Option<HostDefined>,
     ) -> Completion<Value> {
-        let capability = self.new_intrinsic_promise_capability()?;
         let charge =
             self.scoped_charge_host_bytes(u64::try_from(GRAPH_BYTES).unwrap_or(u64::MAX))?;
+        // 1. Let pc be ! NewPromiseCapability(%Promise%). Construct(%Promise%, « executor »)
+        // makes a pending promise whose [[Prototype]] is the current realm's
+        // %Promise.prototype% (OrdinaryCreateFromConstructor with newTarget %Promise%, steps 3
+        // to 8 of `#sec-promise-executor`) and hands the executor resolving functions that only
+        // the loader can reach; the loader performs their steps itself (the module
+        // documentation, "The promise"), so the promise alone is made, with no call, and is
+        // rooted before anything else can collect.
+        let prototype = self.current_intrinsic(Intrinsic::PromisePrototype)?;
+        let promise = self.new_promise_object(prototype)?;
+        let capability = Capability {
+            promise: self.heap.roots.add(Value::Object(promise)),
+        };
         self.graph_count = self.graph_count.saturating_add(1);
         let graph = Rc::new(GraphLoadingState {
             number: self.graph_count,
@@ -142,10 +188,7 @@ impl<H: Host> Agent<H> {
             visited: Cell::new(Vec::new()),
             visited_charge: Cell::new(None),
             host_defined,
-            capability: Capability {
-                resolve: self.heap.roots.add(capability.resolve),
-                reject: self.heap.roots.add(capability.reject),
-            },
+            capability,
             _module: self.heap.roots.add_module(module),
             _charge: charge,
         });
@@ -160,7 +203,7 @@ impl<H: Host> Agent<H> {
         if walked.is_err() {
             graph.terminate();
         }
-        walked.map(|()| Value::Object(capability.promise))
+        walked.map(|()| Value::Object(promise))
     }
 
     /// Whether `request` may be finished with `result`, read before anything changes: the
@@ -228,14 +271,17 @@ impl<H: Host> Agent<H> {
         let LoadRequest { payload, .. } = request;
         match payload {
             LoadPayload::Graph(graph) => {
-                let base = self.loading.len();
-                let continued = match self.continue_loading(&graph, result) {
-                    Ok(()) if self.may_nest() => self.walk_from(base),
-                    Ok(()) => Ok(()),
-                    Err(abrupt) => {
-                        self.end_walk(base);
-                        Err(abrupt)
+                let continued = if self.may_nest() {
+                    let base = self.loading.len();
+                    match self.continue_loading(&graph, result) {
+                        Ok(()) => self.walk_from(base),
+                        Err(abrupt) => {
+                            self.end_walk(base);
+                            Err(abrupt)
+                        }
                     }
+                } else {
+                    self.leave_continuation(&graph, result)
                 };
                 if continued.is_err() {
                     graph.terminate();
@@ -246,15 +292,72 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// Whether a finish runs the walk it continues in a loop of its own: always when no walk
-    /// runs below it; inside a hook while the nested loops and the running builtins stay
-    /// within `reentry_depth` (the module documentation, "Nesting").
+    /// Whether a finish continues its graph in a loop of its own: always when no walk runs
+    /// below it; inside one while no finish left its continuation for the innermost walk and
+    /// the nested loops and the running builtins stay within `reentry_depth` (the module
+    /// documentation, "Nesting").
     fn may_nest(&self) -> bool {
         let below = usize::try_from(self.load_nesting)
             .unwrap_or(usize::MAX)
             .saturating_add(self.activations.len());
         self.load_nesting == 0
-            || below < usize::try_from(self.limits.reentry_depth).unwrap_or(usize::MAX)
+            || (self.load_left.is_empty()
+                && below < usize::try_from(self.limits.reentry_depth).unwrap_or(usize::MAX))
+    }
+
+    /// Leave ContinueModuleLoading of `graph` with `result` to the innermost walk, after the
+    /// continuations left before it (the module documentation, "Nesting"); nothing for a graph
+    /// that stopped loading (ContinueModuleLoading, step 1). Its entry is charged before it is
+    /// kept.
+    fn leave_continuation(
+        &mut self,
+        graph: &Rc<GraphLoadingState>,
+        result: Result<Handle, Value>,
+    ) -> Completion<()> {
+        if !graph.is_loading.get() {
+            return Ok(());
+        }
+        let mut left = core::mem::take(&mut self.load_left);
+        let reserved = self.reserve_vec(&mut left, 1);
+        let pushed = reserved.map(|()| {
+            left.push(Visit {
+                graph: Rc::clone(graph),
+                work: Work::Continue(result.map_err(|value| self.heap.roots.add(value))),
+            })
+        });
+        self.load_left = left;
+        match pushed {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(self.fault()),
+            Err(abrupt) => Err(abrupt),
+        }
+    }
+
+    /// Move the continuations left at the nesting bound onto the walk, the first finish's on
+    /// top, the walk's room charged before. The move is one per finish the host made, which
+    /// the finish paid for; the steps of each are spent when the walk takes it.
+    fn take_left(&mut self) -> Completion<()> {
+        if self.load_left.is_empty() {
+            return Ok(());
+        }
+        let mut left = core::mem::take(&mut self.load_left);
+        let mut loading = core::mem::take(&mut self.loading);
+        let reserved = self.reserve_vec(&mut loading, left.len());
+        let moved = reserved.map(|()| {
+            while let Some(visit) = left.pop() {
+                if loading.push(visit).is_err() {
+                    return false;
+                }
+            }
+            true
+        });
+        self.loading = loading;
+        self.load_left = left;
+        match moved {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(self.fault()),
+            Err(abrupt) => Err(abrupt),
+        }
     }
 
     /// ContinueModuleLoading (`#sec-ContinueModuleLoading`): nothing once the graph stopped
@@ -271,9 +374,42 @@ impl<H: Host> Agent<H> {
         match result {
             Ok(module) => self.visit_module(graph, module),
             Err(error) => {
+                let promise = self.graph_promise(graph)?;
                 graph.is_loading.set(false);
-                self.settle(&graph.capability.reject, error)
+                // 3.b. Perform ! Call(state.[[PromiseCapability]].[[Reject]], undefined,
+                // « moduleCompletion.[[Value]] »). The reject function is reached by no code
+                // but the loader, and [[IsLoading]] was true, so it was not called before: its
+                // steps are RejectPromise(promise, reason) (`#sec-createresolvingfunctions`,
+                // step 4). RejectPromise sets the state before it charges anything.
+                self.reject_promise(promise, error)
             }
+        }
+    }
+
+    /// ContinueModuleLoading of a continuation left at the nesting bound, with `result`; a
+    /// thrown value stays rooted until the promise holds it.
+    fn continue_left(
+        &mut self,
+        graph: &Rc<GraphLoadingState>,
+        result: Result<Handle, Root>,
+    ) -> Completion<()> {
+        let read = match &result {
+            Ok(module) => Ok(*module),
+            Err(thrown) => match self.heap.roots.get(thrown) {
+                Ok(value) => Err(value),
+                Err(_) => return Err(self.fault()),
+            },
+        };
+        let continued = self.continue_loading(graph, read);
+        drop(result);
+        continued
+    }
+
+    /// The promise of `graph`'s PromiseCapability Record.
+    fn graph_promise(&mut self, graph: &GraphLoadingState) -> Completion<ObjectRef> {
+        match self.heap.roots.get(&graph.capability.promise) {
+            Ok(Value::Object(promise)) => Ok(promise),
+            _ => Err(self.fault()),
         }
     }
 
@@ -305,8 +441,7 @@ impl<H: Host> Agent<H> {
         let pushed = reserved.map(|()| {
             loading.push(Visit {
                 graph: Rc::clone(graph),
-                module,
-                next: 0,
+                work: Work::Requests { module, next: 0 },
             })
         });
         self.loading = loading;
@@ -378,7 +513,8 @@ impl<H: Host> Agent<H> {
 
     /// Steps 3 to 6 of InnerModuleLoading: one load of the graph less; at none left the graph
     /// stops loading, every visited module still `New` becomes `Unlinked`, and the promise is
-    /// resolved with undefined (HOST-60).
+    /// fulfilled with undefined (HOST-60), with nothing charged between the two (the module
+    /// documentation, "Termination").
     fn module_loaded(&mut self, graph: &GraphLoadingState) -> Completion<()> {
         let Some(pending) = graph.pending.get().checked_sub(1) else {
             return Err(self.fault());
@@ -387,6 +523,7 @@ impl<H: Host> Agent<H> {
         if pending > 0 {
             return Ok(());
         }
+        let promise = self.graph_promise(graph)?;
         let visited = graph.visited.take();
         if let Err(abrupt) = self.charge_steps(u64::try_from(visited.len()).unwrap_or(u64::MAX)) {
             graph.pending.set(1);
@@ -402,20 +539,13 @@ impl<H: Host> Agent<H> {
             }
         }
         graph.visited.set(visited);
-        self.settle(&graph.capability.resolve, Value::Undefined)
-    }
-
-    /// Call the resolving function `function` roots with `value`: `!` in the draft, so a throw
-    /// is a broken invariant.
-    fn settle(&mut self, function: &Root, value: Value) -> Completion<()> {
-        let Ok(function) = self.heap.roots.get(function) else {
-            return Err(self.fault());
-        };
-        match self.call_value(function, Value::Undefined, &[value]) {
-            Ok(_) => Ok(()),
-            Err(Abrupt::Throw(_)) => Err(self.fault()),
-            Err(abrupt) => Err(abrupt),
-        }
+        // 5.c. Perform ! Call(state.[[PromiseCapability]].[[Resolve]], undefined,
+        // « undefined »). The resolve function is reached by no code but the loader, and
+        // [[IsLoading]] was true, so it was not called before; undefined is not an Object, so
+        // its steps are FulfillPromise(promise, undefined) (`#sec-createresolvingfunctions`,
+        // step 2.e). FulfillPromise sets the state before it charges anything: the queueing of
+        // the reactions is all that can end the run after the change above.
+        self.fulfill_promise(promise, Value::Undefined)
     }
 
     /// The loop of InnerModuleLoading over the visits above `base`, counted as one more loop
@@ -431,30 +561,53 @@ impl<H: Host> Agent<H> {
         walked
     }
 
-    /// Drop the visits above `base`, each ending its graph.
+    /// Drop the visits above `base` and the continuations left for the innermost walk, each
+    /// ending its graph.
     fn end_walk(&mut self, base: usize) {
         while self.loading.len() > base {
             if let Some(visit) = self.loading.pop() {
                 visit.graph.terminate();
             }
         }
+        while let Some(visit) = self.load_left.pop() {
+            visit.graph.terminate();
+        }
     }
 
     /// Step 2.d of InnerModuleLoading for the visit on top, until the stack is back at
-    /// `base`: a graph that stopped loading drops its visit; a visit past its last request
-    /// ends with steps 3 to 6; otherwise one step, and the next request is read: an
-    /// unsupported attribute rejects the graph with a `SyntaxError` and calls no hook
+    /// `base`, the continuations left at the nesting bound taken first: a graph that stopped
+    /// loading drops its entry; a continuation runs ContinueModuleLoading; a visit past its
+    /// last request ends with steps 3 to 6; otherwise one step, and the next request is read:
+    /// an unsupported attribute rejects the graph with a `SyntaxError` and calls no hook
     /// (HOST-58), a loaded module is visited, any other request goes to the host.
     fn walk(&mut self, base: usize) -> Completion<()> {
-        while self.loading.len() > base {
+        loop {
+            self.take_left()?;
+            if self.loading.len() <= base {
+                break;
+            }
             let Some(top) = self.loading.last() else {
                 break;
             };
-            let (graph, module, next) = (Rc::clone(&top.graph), top.module, top.next);
+            let graph = Rc::clone(&top.graph);
+            let requests = match top.work {
+                Work::Requests { module, next } => Some((module, next)),
+                Work::Continue(_) => None,
+            };
             if !graph.is_loading.get() {
                 self.loading.pop();
                 continue;
             }
+            let Some((module, next)) = requests else {
+                if let Some(Visit {
+                    work: Work::Continue(result),
+                    ..
+                }) = self.loading.pop()
+                {
+                    self.continue_left(&graph, result)?;
+                }
+                continue;
+            };
             let read = self.read_request(module, next)?;
             if let RequestRead::End = read {
                 self.loading.pop();
@@ -462,8 +615,12 @@ impl<H: Host> Agent<H> {
                 continue;
             }
             self.charge_steps(1)?;
-            if let Some(top) = self.loading.last_mut() {
-                top.next = next.saturating_add(1);
+            if let Some(Visit {
+                work: Work::Requests { next: at, .. },
+                ..
+            }) = self.loading.last_mut()
+            {
+                *at = next.saturating_add(1);
             }
             match read {
                 RequestRead::End => {}
@@ -584,5 +741,59 @@ impl<H: Host> Agent<H> {
         H::host_load_imported_module(&mut HookCx { agent: self }, request);
         self.scope.truncate(start);
         self.running()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GRAPH_BYTES;
+    use crate::heap::arena::Handle;
+    use crate::host::Source;
+    use crate::host::agent::Agent;
+    use crate::host::hooks::test_host::{NoHooks, agent_with_realm, enter};
+    use crate::module::ModuleAnswer;
+    use crate::script::vec_bytes;
+    use crate::value::{Realm, Root, Value};
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    /// The record ParseModule makes of `text` in `realm`, with a root that keeps it.
+    fn parse(agent: &mut Agent<NoHooks>, realm: &Realm, text: &str) -> (Handle, Root) {
+        let realm = agent.heap.roots.get_realm(&realm.0).unwrap();
+        match agent.parse_module_in(realm, Source::Utf8(text), None) {
+            Ok(ModuleAnswer::Module(module)) => (module, agent.heap.roots.add_module(module)),
+            _ => panic!("{text:?} did not parse"),
+        }
+    }
+
+    /// The module documentation, "The roots": a graph charges the box of its record and the
+    /// room of its [[Visited]] through `HostBytes`, given back when it drops. A graph of one
+    /// module drops at the end of `load_requested`, and the credit of its dropped charges is the
+    /// record's box and a room of 4 handles; a graph of 6 modules (the first's 5 requests
+    /// loaded, by the test, with modules that have none) grows [[Visited]] to 8 handles. The
+    /// charged bytes are read before and after that credit.
+    #[test]
+    fn a_graph_is_charged_its_record_and_its_visited_list() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let (lone, _lone) = parse(&mut agent, &realm, "");
+        let children: Vec<(Handle, Root)> = (0..5).map(|_| parse(&mut agent, &realm, "")).collect();
+        let source: String = (0..5).map(|i| format!("import './m{i}.js';")).collect();
+        let (first, _first) = parse(&mut agent, &realm, &source);
+        let record = agent.heap.modules.get_mut(first).unwrap();
+        for (slot, (child, _)) in record.loaded.iter_mut().zip(&children) {
+            *slot = Some(*child);
+        }
+        let graph = u64::try_from(GRAPH_BYTES).unwrap();
+        for (module, room) in [(lone, 4), (first, 8)] {
+            agent.credit_dropped_host_bytes();
+            let promise = agent.load_requested(module, None);
+            assert!(matches!(promise, Ok(Value::Object(_))), "{promise:?}");
+            let held = agent.heap.accounting.used();
+            agent.credit_dropped_host_bytes();
+            let credited = held - agent.heap.accounting.used();
+            assert_eq!(credited, graph + vec_bytes::<Handle>(room), "room {room}");
+        }
     }
 }

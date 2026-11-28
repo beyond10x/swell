@@ -225,6 +225,10 @@ pub struct Agent<H: Host> {
     /// How many finishes of a load continue a walk inside a hook below this one
     /// (`module/loading.rs`, "Nesting").
     pub(crate) load_nesting: u32,
+    /// The continuations of finishes made at the nesting bound while the innermost walk runs
+    /// host code, in the order of the finishes, for that walk's loop to take next
+    /// (`module/loading.rs`, "Nesting").
+    pub(crate) load_left: crate::heap::accounting::ChargedVec<crate::module::loading::Visit>,
     /// How many graph loadings `load_requested_modules` started, the number of the last
     /// (`module/loading.rs`, "Visited").
     pub(crate) graph_count: u64,
@@ -325,6 +329,7 @@ impl<H: Host> Agent<H> {
             scoped_modules: Vec::new(),
             loading: crate::heap::accounting::ChargedVec::new(),
             load_nesting: 0,
+            load_left: crate::heap::accounting::ChargedVec::new(),
             graph_count: 0,
             collect_pending: false,
             refusals: 0,
@@ -832,7 +837,18 @@ impl<H: Host> Agent<H> {
             .map_err(|_| HostError::StaleHandle)?
             .realm
             .ok_or(HostError::StaleHandle)?;
-        Ok(self.outermost_entry(realm, |agent| agent.load_requested(handle, host_defined)))
+        let outcome =
+            self.outermost_entry(realm, |agent| agent.load_requested(handle, host_defined));
+        Ok(match outcome {
+            Outcome::Normal(promise) => Outcome::Normal(promise),
+            // LoadRequestedModules throws nothing (HOST-39): a thrown value here is a broken
+            // engine invariant.
+            Outcome::Throw(_) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
     }
 
     /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request` with
