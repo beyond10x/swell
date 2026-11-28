@@ -1749,6 +1749,9 @@ impl<'a, 'm> Resolver<'a, 'm> {
             | Expr::Number(_)
             | Expr::String(_)
             | Expr::RegExp(_) => {}
+            // Held by the parser, as in `expression.rs`.
+            Expr::ImportCall { .. } => return Err(malformed("an import call, which is held")),
+            Expr::ImportMeta => return Err(malformed("import.meta, which is held")),
             Expr::Identifier(name) => self.occur(Site::Expr(id), name),
             Expr::Array(elements) => {
                 children.extend(elements.iter().flatten().map(|e| Walk::Expr(*e)))

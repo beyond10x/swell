@@ -340,6 +340,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Expr::This => t.push(emit(Instruction::This))?,
             // `#sec-meta-properties-runtime-semantics-evaluation`: GetNewTarget.
             Expr::NewTarget => t.push(emit(Instruction::NewTarget))?,
+            // Held by the parser (`dynamic import`, `import.meta`), so a source with either never
+            // reaches the compiler; `story:dynamic-import` and `story:import-meta` fill the arms.
+            Expr::ImportCall { .. } => return Err(malformed("an import call, which is held")),
+            Expr::ImportMeta => return Err(malformed("import.meta, which is held")),
             // `#sec-identifiers-runtime-semantics-evaluation`: ResolveBinding, then GetValue.
             Expr::Identifier(_) => {
                 let instruction = match self.binding(Site::Expr(id))? {

@@ -76,7 +76,10 @@
 //!   expression, and a Use Strict Directive with a list that is not simple, a parameter its body
 //!   declares lexically, duplicate parameters and the redeclaration of an async generator
 //!   declaration in a block or a `case` block are those of every function;
-//! - `#sec-static-semantics-assignmenttargettype`: an AwaitExpression is no assignment target;
+//! - `#sec-static-semantics-assignmenttargettype`: an AwaitExpression is no assignment target,
+//!   and neither is an ImportCall (`#sec-import-calls`) or ImportMeta (`#sec-meta-properties`),
+//!   in parentheses or not ([`Checker::target`] takes neither); ImportMeta outside the Module
+//!   goal is the parser's error (`parser/expression.rs`);
 //! - `#sec-class-definitions-static-semantics-early-errors` for the elements of a class
 //!   ([`Checker::class_element_early_errors`]): a field named `constructor`, a static one named
 //!   `prototype` or `constructor`, `#constructor`, a private name declared twice but for a

@@ -18,9 +18,10 @@
 //! A class declaration stands where a declaration does and is parsed whole, its heritage held
 //! (`parser/class.rs`). An `import` or `export` declaration is a ModuleItem only
 //! (`parser/module.rs`): as a statement, in a Script or inside a module, it is a SyntaxError;
-//! `import.meta` and `import()` are refused until `story:import-call-and-import-meta-syntax`
-//! (11). Refused are the Annex B forms `if (x) function f() {}`, `L: function f() {}` and
-//! `for (var a = 0 in o)` (18); the `var` binding and the duplicate declarations Annex B gives
+//! `import.meta` and `import(` start an ExpressionStatement (`parser/expression.rs`, which holds
+//! both until their stories of slice 11). Refused are the Annex B forms
+//! `if (x) function f() {}`, `L: function f() {}` and `for (var a = 0 in o)` (18); the `var`
+//! binding and the duplicate declarations Annex B gives
 //! a function declaration in a block of non-strict code (B.3.2) wait for slice 18 too, so that
 //! such code parses and answers as strict code does until then. An object or array binding
 //! pattern (`#sec-destructuring-binding-patterns`) stands where a declarator, a for-in or for-of
@@ -242,16 +243,17 @@ impl<'a, 'm> Parser<'a, 'm> {
                 // goal reads one at its top level (`parser/module.rs`) and never asks for a
                 // statement there.
                 Keyword::Export => return self.fail_here(error::EXPORT_OUTSIDE_MODULE),
+                // `import(` and `import.` start an ExpressionStatement, whose ImportCall or
+                // ImportMeta `parser/expression.rs` makes.
                 Keyword::Import => {
                     let next = match &self.peek()?.kind {
                         TokenKind::Punct(p) => Some(*p),
                         _ => None,
                     };
-                    return match next {
-                        Some(Punct::Dot) => self.refuse("import.meta", 11),
-                        Some(Punct::LParen) => self.refuse("dynamic import", 11),
-                        _ => self.fail_here(error::IMPORT_OUTSIDE_MODULE),
-                    };
+                    match next {
+                        Some(Punct::Dot | Punct::LParen) => Parser::expression_statement,
+                        _ => return self.fail_here(error::IMPORT_OUTSIDE_MODULE),
+                    }
                 }
                 _ => Parser::expression_statement,
             },
