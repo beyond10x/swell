@@ -52,10 +52,33 @@ fn threshold() -> usize {
 }
 
 /// The chunks of the text of a magnitude of `n` limbs: big ≥ 2^(bits − 1), so big^c > the
-/// magnitude once (bits − 1)·c ≥ 64·n.
+/// magnitude once (bits − 1)·c ≥ 64·n. Exact: 64·n passes no `u128`.
+fn chunks_exact(n: u64, bits: u32) -> u128 {
+    u128::from(n)
+        .saturating_mul(64)
+        .div_ceil(u128::from(bits.saturating_sub(1).max(1)))
+}
+
+/// [`chunks_exact`], and `u64::MAX` where it passes `u64`.
 fn chunks_for(n: u64, bits: u32) -> u64 {
-    n.saturating_mul(64)
-        .div_ceil(u64::from(bits.saturating_sub(1).max(1)))
+    saturated(chunks_exact(n, bits))
+}
+
+/// A count as `u64`: `u64::MAX` where it passes `u64`, the exact value below.
+fn saturated(n: u128) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// The length of the text of a value of `limbs` limbs, at most, exact in `u128`: the digits of
+/// its chunks and a sign; 1 for zero.
+fn text_len(limbs: u64, radix: u32) -> u128 {
+    if limbs == 0 {
+        return 1;
+    }
+    let (k, _, bits) = chunk(radix);
+    chunks_exact(limbs, bits)
+        .saturating_mul(u128::from(as_u64(k)))
+        .saturating_add(1)
 }
 
 /// The index i of the power a value of `c` chunks is cut by: the largest with 2^(i+1) ≤ c.
@@ -392,7 +415,8 @@ fn triangle(n: u64) -> u64 {
             .unwrap_or(0)
             .saturating_mul(n.saturating_add(1))
     } else {
-        n.saturating_mul(n.saturating_add(1).checked_div(2).unwrap_or(0))
+        // n odd: (n + 1)/2 = ⌊n/2⌋ + 1, which passes no `u64`.
+        n.saturating_mul(n.checked_div(2).unwrap_or(0).saturating_add(1))
     }
 }
 
@@ -422,12 +446,17 @@ fn powers_cost(top: u32, steps: &mut u64) -> (u64, u64) {
 /// The bounds of the limbs of P_i, trimmed: at most 2^i (P_i < 2^(64·2^i)), at least
 /// ⌈((bits − 1)·2^i + 1) / 64⌉ (P_i ≥ 2^((bits − 1)·2^i)).
 fn power_limbs(i: u32, bits: u32) -> (u64, u64) {
+    // From i = 64 both pass `u64`: P_i ≥ 2^(58·2^64).
+    if i >= u64::BITS {
+        return (u64::MAX, u64::MAX);
+    }
     let high = pow2(i);
-    let low = u64::from(bits.saturating_sub(1))
-        .saturating_mul(high)
+    // In `u128`, where (bits − 1)·2^i + 1 is exact.
+    let low = u128::from(bits.saturating_sub(1))
+        .saturating_mul(u128::from(high))
         .saturating_add(1)
         .div_ceil(64);
-    (low.clamp(1, high), high)
+    (saturated(low).clamp(1, high), high)
 }
 
 /// The most limb operations of a division of `w` limbs by a divisor of n limbs, n from `low`
@@ -518,19 +547,15 @@ impl TextCost<'_> {
 }
 
 /// The length of the text `to_radix` makes of a value of `limbs` limbs, at most: the digits
-/// of ⌈64·limbs / (bits − 1)⌉ chunks and a sign; 1 for zero.
+/// of ⌈64·limbs / (bits − 1)⌉ chunks and a sign; 1 for zero; `u64::MAX` where that passes
+/// `u64` (from about 2^58 limbs on), never a finite length below it.
 pub fn to_radix_len(limbs: u64, radix: u32) -> u64 {
-    if limbs == 0 {
-        return 1;
-    }
-    let (k, _, bits) = chunk(radix);
-    chunks_for(limbs, bits)
-        .saturating_mul(as_u64(k))
-        .saturating_add(1)
+    saturated(text_len(limbs, radix))
 }
 
 /// The cost of `to_radix` of a value of `limbs` limbs; `result_limbs` is the text's length
-/// in limbs of 8 bytes.
+/// in limbs of 8 bytes. Where the text's chunks pass `u64`, each of the three is `u64::MAX`:
+/// the text alone is longer.
 pub fn to_radix_cost(limbs: u64, radix: u32) -> Cost {
     to_radix_cost_with_steps(limbs, radix, &mut 0)
 }
@@ -539,7 +564,7 @@ pub fn to_radix_cost(limbs: u64, radix: u32) -> Cost {
 #[doc(hidden)]
 pub fn to_radix_cost_with_steps(limbs: u64, radix: u32, steps: &mut u64) -> Cost {
     let length = to_radix_len(limbs, radix);
-    let result_limbs = length.div_ceil(8);
+    let result_limbs = saturated(text_len(limbs, radix).div_ceil(8));
     if limbs == 0 {
         return Cost {
             limb_ops: 1,
@@ -548,7 +573,15 @@ pub fn to_radix_cost_with_steps(limbs: u64, radix: u32, steps: &mut u64) -> Cost
         };
     }
     let (k, _, bits) = chunk(radix);
-    let c = chunks_for(limbs, bits);
+    // Past `u64` chunks the text has more than 2^64·k digits, its buffer more than 2^64 limbs,
+    // and the powers that cut it at least 2^64 − 1 limbs: every count reaches `u64::MAX`.
+    let Ok(c) = u64::try_from(chunks_exact(limbs, bits)) else {
+        return Cost {
+            limb_ops: u64::MAX,
+            scratch_limbs: u64::MAX,
+            result_limbs: u64::MAX,
+        };
+    };
     let (powers_ops, powers_scratch, powers_held) = if c < KARATSUBA_THRESHOLD {
         (0, 0, 0)
     } else {

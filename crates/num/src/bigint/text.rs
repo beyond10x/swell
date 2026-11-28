@@ -18,7 +18,7 @@
 //! not charge.
 
 use super::radix::read_digits;
-use super::{Alloc, BigInt, Counter};
+use super::{Alloc, BigInt, Counter, as_u64};
 use crate::parse::is_str_white_space;
 
 /// What a scan found: the radix, the sign, and the significant digits, from `start` up to
@@ -33,8 +33,12 @@ pub struct Scanned {
     pub end: usize,
 }
 
-/// The value of a digit in `radix`, for an ASCII digit or letter of either case.
+/// The value of a digit in `radix`, for an ASCII digit or letter of either case; none for a
+/// radix outside 2 to 36.
 fn digit(unit: u32, radix: u32) -> Option<u8> {
+    if !(2..=36).contains(&radix) {
+        return None;
+    }
     char::from_u32(unit)?
         .to_digit(radix)
         .and_then(|value| u8::try_from(value).ok())
@@ -164,15 +168,28 @@ pub fn scan_literal(text: &[u8]) -> Option<Scanned> {
 
 /// The value of what `scan_string` or `scan_literal` found in the same text: its significant
 /// digits read in their order, a separator skipped, with the sign of the scan. Its cost is
-/// `from_radix_digits_cost(scanned.digits, scanned.radix)`. A text other than the scanned one
-/// gives some value and no panic.
+/// `from_radix_digits_cost(scanned.digits, scanned.radix)`.
+///
+/// A scan that does not fit the text (made from another text or written by hand) answers
+/// without a panic and within that cost: a unit of the span that is no digit of the radix, and
+/// a digit past the span's end or outside the text, is read as 0; a radix outside 2 to 36 gives
+/// 0n, with no reservation and no limb operation; a count of digits no text can hold (more
+/// than `isize::MAX`) is [`Alloc`], refused before anything is reserved; a count a text can
+/// hold but no reservation can meet is [`Alloc`] from the reservation.
 pub fn scanned_value<U: Copy + Into<u32>>(
     scanned: Scanned,
     text: &[U],
     counter: &mut Counter,
 ) -> Result<BigInt, Alloc> {
     let radix = scanned.radix;
+    // A slice holds at most `isize::MAX` bytes, so no text has more digits than that.
+    if scanned.digits > as_u64(isize::MAX.unsigned_abs()) {
+        return Err(Alloc);
+    }
     let n = usize::try_from(scanned.digits).map_err(|_| Alloc)?;
+    if !(2..=36).contains(&radix) {
+        return Ok(BigInt::zero());
+    }
     let mut digits = text
         .get(scanned.start..scanned.end)
         .unwrap_or_default()

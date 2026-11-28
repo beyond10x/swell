@@ -110,7 +110,9 @@ pub struct Cost {
 /// operation holds, told when each is made and when it is dropped or handed over as the
 /// result, with the most of them alive at once. The caller makes one and reads it after; the
 /// engine passes one and does not read it. It counts in every build, since the integration
-/// tests are a crate of their own.
+/// tests are a crate of their own. After an operation answered [`Alloc`], the limbs it had told
+/// stay counted, so `peak_limbs` of a counter used again is an upper bound; a caller that wants
+/// the peak of one operation gives it a new counter.
 #[doc(hidden)]
 #[derive(Debug, Default)]
 pub struct Counter {

@@ -961,9 +961,11 @@ fn costs_bound_the_counted_limb_operations() {
     assert_value_within("from_f64 of f64::MAX", &c, from_f64_cost(), &max);
 }
 
-/// Every `pub fn <name>_cost` of `bigint.rs` and of each file of `bigint/` is one the cost
-/// test holds, and each name the cost test lists is such a function: a cost function added
-/// later without a test fails here.
+/// Every public function named `<name>_cost` of `bigint.rs` and of each file of `bigint/`,
+/// whatever qualifiers stand between `pub` and `fn` (`const`, `unsafe`, `async`, `extern`) and
+/// however they are spaced, is one the cost test holds, and each name the cost test lists is
+/// such a function: a cost function added later without a test fails here. `pub(crate)` and
+/// the like are not public.
 #[test]
 fn every_cost_function_is_held_by_the_cost_test() {
     let sources = [
@@ -985,8 +987,19 @@ fn every_cost_function_is_held_by_the_cost_test() {
     assert_eq!(files, read, "the files of {}", directory.display());
     let mut found = Vec::new();
     for (file, source) in sources {
-        for rest in source.split("pub fn ").skip(1) {
-            let name: String = rest
+        let words: Vec<&str> = source.split_whitespace().collect();
+        for (i, _) in words.iter().enumerate().filter(|&(_, &word)| word == "fn") {
+            let qualifiers = ["const", "unsafe", "async", "extern", "\"C\"", "\"Rust\""];
+            let mut first = i;
+            while first > 0 && qualifiers.contains(&words[first - 1]) {
+                first -= 1;
+            }
+            if first == 0 || words[first - 1] != "pub" {
+                continue;
+            }
+            let name: String = words
+                .get(i + 1)
+                .unwrap_or(&"")
                 .chars()
                 .take_while(|&c| c.is_ascii_alphanumeric() || c == '_')
                 .collect();
@@ -2707,30 +2720,104 @@ fn what_a_cost_function_costs_at_large_lengths() {
     }
 }
 
-/// The steps the recursive cost functions evaluate at 2^10, 2^20, 2^40 and 2^63 limbs (or
-/// digits), read from their counting variants, against bounds of their recursions in the bit
-/// length L of the argument.
+/// The bit length of n.
+fn bit_length(n: u64) -> u64 {
+    u64::from(64 - n.leading_zeros())
+}
+
+/// The most steps a product evaluates whose longer operand has L bits. It is a chain of at most
+/// L + 1 links, the longer length at most halved, rounded up, from one link to the next, so the
+/// squares of link j have at most L − j bits. A link evaluates one step and one chain of
+/// squares, one level for each halving while a length is at least 24 (the highest length of
+/// level t is at most m/2^t + 3), at most max(L − j − 3, 1) levels, each one step and one for
+/// each of at most 4 lengths: Σ over j from 0 to L of 1 + 5·max(L − j − 3, 1). The most steps
+/// over the arguments of the tests below, in a run: 8,984, at L = 64 (this bound there: 9,540).
+fn product_steps(l: u64) -> u64 {
+    (0..=l)
+        .map(|j| 1 + 5 * (l - j).saturating_sub(3).max(1))
+        .sum()
+}
+
+/// The most steps of the square of 2^j limbs: one link and, from 2^5 limbs, a chain of
+/// squares of j − 3 levels (2^(j − t) to 2^(j − t) + 2 at level t, a level below while that
+/// is at least 24), each one step and one for each of at most 3 lengths: 1 + 4·max(j − 3, 0).
+fn square_steps(j: u64) -> u64 {
+    1 + 4 * j.saturating_sub(3)
+}
+
+/// The most steps of `to_radix_cost` of n limbs, L the bit length of n. The c ≤ 64n/58 + 1
+/// chunks have at most L + 1 bits, so the powers go to P_top with top ≤ L − 1: the squares of
+/// 2^j limbs for j from 0 to L − 2. The writer evaluates each cut of the chain of high parts
+/// (at most two a level), each full power once (one a level) and the top, one step each: at
+/// most 3L + 1. The most steps over the arguments of the tests below, in a run: 7,026, at
+/// L = 63 (this bound there: 7,096).
+fn text_steps(l: u64) -> u64 {
+    (0..l.saturating_sub(1)).map(square_steps).sum::<u64>() + 3 * l + 1
+}
+
+/// The most steps of `from_radix_digits_cost` of n digits, L the bit length of n. The
+/// c ≤ n/12 + 1 chunks (k ≥ 12) have at most L − 3 bits, so the powers go to top ≤ L − 5: the
+/// squares of 2^j limbs for j from 0 to L − 6. For each level i of a cut, from 3 (24 chunks) to
+/// L − 5, the reader multiplies the cut's high part, below 2^(i + 2) chunks, by P_i, within
+/// product_steps(i + 2); reads the full power of the level once, with its square; and takes
+/// at most 6 steps for the cuts and the reads below 24 chunks. A level the chain of high parts
+/// cuts twice (the high part still at or above 2^(i + 1) chunks) is counted once: its products
+/// are far from product_steps(i + 2), the most of the worst shape of i + 2 bits. The most steps
+/// over the arguments of the tests below, in a run: 139,438, at L = 63 (this bound there:
+/// 178,087).
+fn value_steps(l: u64) -> u64 {
+    let powers: u64 = (0..l.saturating_sub(5)).map(square_steps).sum();
+    let cuts: u64 = (3..=l.saturating_sub(5))
+        .map(|i| product_steps(i + 2) + square_steps(i) + 6)
+        .sum();
+    powers + cuts + 1
+}
+
+/// The most steps of each cost function over some arguments, and the bound there.
+#[derive(Default)]
+struct MostSteps {
+    steps: u64,
+    bound: u64,
+    what: String,
+}
+
+impl MostSteps {
+    fn see(&mut self, steps: u64, bound: u64, what: impl FnOnce() -> String) {
+        assert!(steps <= bound, "{}: {steps} steps > {bound}", what());
+        if steps > self.steps {
+            *self = MostSteps {
+                steps,
+                bound,
+                what: what(),
+            };
+        }
+    }
+
+    /// The bound where the most steps were taken is at most twice those steps.
+    fn assert_tight(&self, name: &str) {
+        eprintln!(
+            "{name}: most steps {} at {}, bound {}",
+            self.steps, self.what, self.bound
+        );
+        assert!(
+            self.bound <= 2 * self.steps,
+            "{name}: the bound {} at {} is more than twice its {} steps",
+            self.bound,
+            self.what,
+            self.steps
+        );
+    }
+}
+
+/// The steps the recursive cost functions evaluate at 2^10, 2^20, 2^40, 2^62 and 2^63 limbs
+/// (or digits), read from their counting variants, against a bound of each function in the
+/// bit length L of the argument, at most twice the most steps it takes.
 #[test]
 fn cost_functions_evaluate_polylogarithmically_many_steps() {
-    // A product of a and b limbs (L the bit length of the longer) is a chain of links, the
-    // longer length at most halved, rounded up, from one to the next: at most L + 1 links. A
-    // link evaluates one step and the squares of at most one level chain, of at most 4 lengths
-    // a level; a level evaluates one step and one for each length, and a level is below
-    // another only while its longest is at least 24, which takes at most L − 3 levels. So a
-    // product evaluates at most (L + 1)·(1 + 5L) steps.
-    let product = |l: u64| (l + 1) * (1 + 5 * l);
-    // The text of c chunks (L its bit length) makes the powers, one product of squares for each
-    // of at most L of them, and writes along a chain of at most 2L cuts of high parts and at
-    // most L full powers, each evaluated once and calling two parts: at most
-    // L·(1 + 1 + 5L) + 1 + 2·3L steps.
-    let text = |l: u64| l * (2 + 5 * l) + 1 + 6 * l;
-    // The value of c chunks reads along the same cuts, and each cut evaluated also costs a
-    // product: at most text(L) + 3L·product(L) steps.
-    let value = |l: u64| text(l) + 3 * l * product(l);
-    let bit_length = |n: u64| u64::from(64 - n.leading_zeros());
-    let mut table = Vec::new();
-    for n in [1u64 << 10, 1 << 20, 1 << 40, 1 << 63] {
-        let l = bit_length(n);
+    let mut products = MostSteps::default();
+    let mut texts = MostSteps::default();
+    let mut values = MostSteps::default();
+    for n in [1u64 << 10, 1 << 20, 1 << 40, 1 << 62, 1 << 63] {
         for (a, b) in [
             (n, n),
             (n, n / 2),
@@ -2739,46 +2826,34 @@ fn cost_functions_evaluate_polylogarithmically_many_steps() {
             (n, 25),
             (n, n - 1),
         ] {
+            let bound = product_steps(bit_length(a.max(b)));
             let mut steps = 0;
             let _ = bigint::karatsuba_mul_count_with_steps(a, b, &mut steps);
-            assert!(
-                steps <= product(l),
-                "karatsuba_mul_count({a}, {b}): {steps} steps > {}",
-                product(l)
-            );
+            MostSteps::see(&mut products, steps, bound, || {
+                format!("karatsuba_mul_count({a}, {b})")
+            });
             let mut steps = 0;
             let _ = bigint::mul_cost_with_steps(a, b, &mut steps);
-            assert!(
-                steps <= product(l),
-                "mul_cost({a}, {b}): {steps} steps > {}",
-                product(l)
-            );
-            table.push(("mul_cost", a, b, steps));
+            MostSteps::see(&mut products, steps, bound, || {
+                format!("mul_cost({a}, {b})")
+            });
         }
         for radix in [2, 10, 36] {
-            // Chunks of at least 57 bits: c ≤ 64n/57 + 1 < 2n + 1, of at most L + 1 bits.
             let mut steps = 0;
             let _ = bigint::to_radix_cost_with_steps(n, radix, &mut steps);
-            assert!(
-                steps <= text(l + 1),
-                "to_radix_cost({n}, {radix}): {steps} steps > {}",
-                text(l + 1)
-            );
-            table.push(("to_radix_cost", n, u64::from(radix), steps));
-            // c = ⌈n / k⌉ chunks of the digits, at most L bits.
+            MostSteps::see(&mut texts, steps, text_steps(bit_length(n)), || {
+                format!("to_radix_cost({n}, {radix})")
+            });
             let mut steps = 0;
             let _ = bigint::from_radix_digits_cost_with_steps(n, radix, &mut steps);
-            assert!(
-                steps <= value(l),
-                "from_radix_digits_cost({n}, {radix}): {steps} steps > {}",
-                value(l)
-            );
-            table.push(("from_radix_digits_cost", n, u64::from(radix), steps));
+            MostSteps::see(&mut values, steps, value_steps(bit_length(n)), || {
+                format!("from_radix_digits_cost({n}, {radix})")
+            });
         }
     }
-    for (name, a, b, steps) in table {
-        eprintln!("{name}({a}, {b}): {steps} steps");
-    }
+    MostSteps::assert_tight(&products, "products");
+    MostSteps::assert_tight(&texts, "to_radix_cost");
+    MostSteps::assert_tight(&values, "from_radix_digits_cost");
 }
 
 /// The count of `karatsuba_mul_count`'s recursion with the method of each product chosen by
@@ -2875,5 +2950,957 @@ fn the_count_functions_beyond_96_and_where_karatsuba_counts_more() {
         "lengths 24 to 4,096 where Karatsuba counts more than schoolbook: {} {:?}; lengths where choosing each product by the two counts counts fewer than mul: {cheaper}",
         more.len(),
         more
+    );
+}
+
+/// The count of `mul` against `mul_cost`, and of `mul_with(Karatsuba)` against
+/// `karatsuba_mul_count`, for `a` × `b` limbs.
+fn assert_mul_counts_agree(lcg: &mut Lcg, a: usize, b: usize) {
+    let (x, y) = pair(lcg, a, b);
+    let (a64, b64) = (a as u64, b as u64);
+    let mut c = Counter::new();
+    let product = x.mul(&y, &mut c).unwrap();
+    assert_eq!(
+        mul_cost(a64, b64).limb_ops,
+        c.limb_ops(),
+        "mul_cost {a} × {b}"
+    );
+    if a.min(b) >= threshold() {
+        // mul is Karatsuba at the top here: the same product, the same count.
+        assert_eq!(
+            karatsuba_mul_count(a64, b64),
+            c.limb_ops(),
+            "karatsuba_mul_count {a} × {b}"
+        );
+    } else {
+        let mut k = Counter::new();
+        let other = mul_with(Method::Karatsuba, &x, &y, &mut k).unwrap();
+        assert_eq!(
+            karatsuba_mul_count(a64, b64),
+            k.limb_ops(),
+            "karatsuba_mul_count {a} × {b}"
+        );
+        assert_eq!(product, other, "{a} × {b}");
+    }
+}
+
+/// Every balanced length from 97 to 1,000 that `the_count_functions_equal_the_counter` steps
+/// over (it takes every 53rd) whose remainder by 2 is `parity`. Gate count: every seventh of
+/// them; the full count reads all.
+fn assert_mul_counts_between_the_steps(parity: usize) {
+    let mut lcg = Lcg::new(0xa201 + parity as u64);
+    let every = if full_counts() { 1 } else { 7 };
+    for n in (97..=1_000usize)
+        .filter(|n| (n - 97) % 53 != 0 && n % 2 == parity)
+        .step_by(every)
+    {
+        assert_mul_counts_agree(&mut lcg, n, n);
+    }
+}
+
+#[test]
+fn mul_counts_equal_the_counter_at_odd_lengths_between_the_steps() {
+    assert_mul_counts_between_the_steps(1);
+}
+
+#[test]
+fn mul_counts_equal_the_counter_at_even_lengths_between_the_steps() {
+    assert_mul_counts_between_the_steps(0);
+}
+
+#[test]
+fn mul_counts_equal_the_counter_around_powers_of_two() {
+    // Just below, at and just above each power of two to 4,096, balanced and against about
+    // half (the cut of the slicing) and about a third. Gate count: to 2,048; the full count
+    // adds 4,096.
+    let mut lcg = Lcg::new(0xa203);
+    let top = if full_counts() { 12 } else { 11 };
+    for k in 5..=top {
+        let p = 1usize << k;
+        for n in [p - 1, p, p + 1] {
+            assert_mul_counts_agree(&mut lcg, n, n);
+            assert_mul_counts_agree(&mut lcg, n, n / 2);
+            assert_mul_counts_agree(&mut lcg, n, n / 2 + 1);
+            assert_mul_counts_agree(&mut lcg, n, n / 2 + 2);
+            assert_mul_counts_agree(&mut lcg, n, n / 3 + 1);
+        }
+    }
+}
+
+#[test]
+fn mul_counts_equal_the_counter_at_ratios_that_are_no_power_of_two() {
+    let mut lcg = Lcg::new(0xa204);
+    for (a, b) in [
+        (1_000, 300),
+        (999, 333),
+        (3_000, 1_001),
+        (4_096, 1_365),
+        (4_095, 1_366),
+        (2_049, 700),
+        (4_096, 3_000),
+        (4_000, 2_001),
+        (1_537, 512),
+        (1_500, 1_001),
+        (777, 25),
+        (4_096, 23),
+        (4_096, 47),
+        (4_096, 49),
+        (3_001, 97),
+        (2_500, 1_667),
+        (1_023, 341),
+        (1_025, 342),
+        (100, 99),
+        (101, 34),
+        (47, 24),
+        (48, 23),
+    ] {
+        assert_mul_counts_agree(&mut lcg, a, b);
+    }
+    // Random pairs to 4,096 limbs. Gate count: 10; the full count: 30.
+    let pairs = if full_counts() { 30 } else { 10 };
+    for _ in 0..pairs {
+        let a = lcg.length(24, 4_096);
+        let b = lcg.length(1, a);
+        assert_mul_counts_agree(&mut lcg, a, b);
+    }
+}
+
+/// The arguments of the sweeps of steps: 0 to 3, the ends of `u64`, 2^k − 1, 2^k and 2^k + 1
+/// at the edges of the lengths the recursions cut at and up to 2^63, and 20 random values of
+/// random bit lengths, from `lcg`.
+fn sweep_arguments(lcg: &mut Lcg) -> Vec<u64> {
+    let mut args: Vec<u64> = vec![0, 1, 2, 3, u64::MAX - 1, u64::MAX];
+    for k in [
+        5u32, 10, 11, 20, 23, 24, 31, 40, 47, 57, 58, 59, 60, 61, 62, 63,
+    ] {
+        let p = 1u64 << k;
+        args.extend([p - 1, p, p + 1]);
+    }
+    for _ in 0..20 {
+        let shift = lcg.below(60) as u32;
+        args.push(lcg.next() >> shift);
+    }
+    args.sort_unstable();
+    args.dedup();
+    args
+}
+
+#[test]
+fn product_steps_stay_within_their_bound_at_odd_arguments() {
+    // Each argument against 12 second operands: itself, one less, about a half, a third and
+    // two fifths, the threshold and its neighbours, 1,000, 1 and a random one.
+    let mut lcg = Lcg::new(0xa202);
+    let mut most = MostSteps::default();
+    for n in sweep_arguments(&mut lcg) {
+        let random = lcg.next() % n.max(1) + 1;
+        for b in [
+            n,
+            n.saturating_sub(1),
+            n / 2 + 1,
+            n / 3 + 1,
+            n / 5 * 2 + 1,
+            n.div_ceil(2),
+            23,
+            24,
+            25,
+            1_000,
+            1,
+            random,
+        ] {
+            let bound = product_steps(bit_length(n.max(b)));
+            let mut steps = 0;
+            let _ = bigint::karatsuba_mul_count_with_steps(n, b, &mut steps);
+            most.see(steps, bound, || format!("karatsuba_mul_count({n}, {b})"));
+            let mut steps = 0;
+            let _ = bigint::mul_cost_with_steps(n, b, &mut steps);
+            most.see(steps, bound, || format!("mul_cost({n}, {b})"));
+        }
+    }
+    eprintln!(
+        "products: most steps {} at {}, bound {}",
+        most.steps, most.what, most.bound
+    );
+}
+
+/// The steps of `to_radix_cost` and `from_radix_digits_cost` over the sweep's arguments in
+/// `radices`: in each of them from 2^57 on, and below 2^57 in 2, 3, 7, 10, 16, 31 and 36 only.
+/// Gate count: from 2^57 on, every eighth argument; the full count reads all.
+fn assert_text_and_value_steps_in(radices: std::ops::RangeInclusive<u32>) {
+    let args = sweep_arguments(&mut Lcg::new(0xa202));
+    let every = if full_counts() { 1 } else { 8 };
+    let long: Vec<u64> = args
+        .iter()
+        .copied()
+        .filter(|&n| n >= 1 << 57)
+        .step_by(every)
+        .collect();
+    let (mut texts, mut values) = (MostSteps::default(), MostSteps::default());
+    for radix in radices {
+        let short = args
+            .iter()
+            .copied()
+            .filter(|&n| n < 1 << 57 && [2, 3, 7, 10, 16, 31, 36].contains(&radix));
+        for n in short.chain(long.iter().copied()) {
+            let l = bit_length(n);
+            let mut steps = 0;
+            let _ = bigint::to_radix_cost_with_steps(n, radix, &mut steps);
+            texts.see(steps, text_steps(l), || {
+                format!("to_radix_cost({n}, {radix})")
+            });
+            let mut steps = 0;
+            let _ = bigint::from_radix_digits_cost_with_steps(n, radix, &mut steps);
+            values.see(steps, value_steps(l), || {
+                format!("from_radix_digits_cost({n}, {radix})")
+            });
+        }
+    }
+    eprintln!(
+        "most steps: text {} at {} (bound {}), value {} at {} (bound {})",
+        texts.steps, texts.what, texts.bound, values.steps, values.what, values.bound
+    );
+}
+
+/// One test of the sweep of text and value steps for each group of radices, each group about
+/// as long as the others at the full count.
+macro_rules! text_and_value_steps_in {
+    ($($name:ident: $radices:expr;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_text_and_value_steps_in($radices);
+            }
+        )*
+    };
+}
+
+text_and_value_steps_in! {
+    text_and_value_steps_stay_within_their_bounds_in_radices_2_to_4: 2..=4;
+    text_and_value_steps_stay_within_their_bounds_in_radices_5_to_8: 5..=8;
+    text_and_value_steps_stay_within_their_bounds_in_radices_9_to_12: 9..=12;
+    text_and_value_steps_stay_within_their_bounds_in_radices_13_to_17: 13..=17;
+    text_and_value_steps_stay_within_their_bounds_in_radices_18_to_22: 18..=22;
+    text_and_value_steps_stay_within_their_bounds_in_radices_23_to_26: 23..=26;
+    text_and_value_steps_stay_within_their_bounds_in_radices_27_to_30: 27..=30;
+    text_and_value_steps_stay_within_their_bounds_in_radices_31_to_33: 31..=33;
+    text_and_value_steps_stay_within_their_bounds_in_radices_34_to_36: 34..=36;
+}
+
+#[test]
+fn a_scan_written_by_hand_never_panics_or_reserves_beyond_its_cost() {
+    let texts = ["123", "  -0x1f  ", "0b1_0", "zz", "", "\u{feff}1", "9_9"];
+    let mut failures = Vec::new();
+    for text in texts {
+        let wide = units(text);
+        let narrow = text.as_bytes().to_vec();
+        let len = wide.len().max(narrow.len());
+        for radix in [0u32, 1, 2, 8, 10, 16, 36, 37, u32::MAX] {
+            for (start, end) in [
+                (0, len),
+                (1, len),
+                (len, 0),
+                (0, len + 3),
+                (len + 3, len + 9),
+                (usize::MAX, usize::MAX),
+                (0, usize::MAX),
+            ] {
+                let span = end.saturating_sub(start).min(len) as u64;
+                for digits in [0, 1, span, span + 1, 3 * span + 50, 1_000] {
+                    for negative in [false, true] {
+                        let scanned = Scanned {
+                            radix,
+                            negative,
+                            digits,
+                            start,
+                            end,
+                        };
+                        let cost = from_radix_digits_cost(digits, radix);
+                        let what = format!("{text:?} as {scanned:?}");
+                        for (form, outcome) in [
+                            (
+                                "units",
+                                std::panic::catch_unwind(|| {
+                                    let mut c = Counter::new();
+                                    let value = scanned_value(scanned, &wide, &mut c);
+                                    (value, c.limb_ops(), c.peak_limbs())
+                                }),
+                            ),
+                            (
+                                "bytes",
+                                std::panic::catch_unwind(|| {
+                                    let mut c = Counter::new();
+                                    let value = scanned_value(scanned, &narrow, &mut c);
+                                    (value, c.limb_ops(), c.peak_limbs())
+                                }),
+                            ),
+                        ] {
+                            match outcome {
+                                Err(_) => failures.push(format!("{form} {what}: panicked")),
+                                Ok((Err(Alloc), _, _)) => {
+                                    failures.push(format!("{form} {what}: Err(Alloc)"))
+                                }
+                                Ok((Ok(value), ops, peak)) => {
+                                    let limbs = limbs_of(&value);
+                                    if ops > cost.limb_ops
+                                        || peak > cost.scratch_limbs + cost.result_limbs
+                                        || limbs > cost.result_limbs
+                                        || value.room() > cost.result_limbs
+                                        || (value.is_zero() && value.is_negative())
+                                    {
+                                        failures.push(format!(
+                                            "{form} {what}: ops {ops}, peak {peak}, limbs {limbs}, room {} against {cost:?}",
+                                            value.room()
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // A count of digits no reservation can meet is refused, not attempted.
+    for radix in [0u32, 2, 10, 36, 37] {
+        let scanned = Scanned {
+            radix,
+            negative: false,
+            digits: u64::MAX,
+            start: 0,
+            end: 3,
+        };
+        let outcome = std::panic::catch_unwind(|| {
+            scanned_value(scanned, &units("123"), &mut Counter::new()).is_err()
+        });
+        if !matches!(outcome, Ok(true)) {
+            failures.push(format!("{scanned:?}: {outcome:?}, not Err(Alloc)"));
+        }
+    }
+    let panics = failures.iter().filter(|f| f.ends_with("panicked")).count();
+    for failure in failures.iter().take(12) {
+        eprintln!("{failure}");
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of the misused scans failed, {panics} of them by a panic; the first: {:?}",
+        failures.len(),
+        failures.first()
+    );
+}
+
+#[test]
+fn the_scans_at_the_edges_of_both_grammars() {
+    // StringToBigInt (7.1.16): StrWhiteSpace_opt alone is 0; a sign only before decimal
+    // digits; a prefix with no sign and at least one digit; no separator, suffix, exponent.
+    for (text, expected) in [
+        ("", Some(BigInt::zero())),
+        ("   ", Some(BigInt::zero())),
+        ("\u{feff}\u{2028}\t\u{a0}\u{3000}", Some(BigInt::zero())),
+        ("-0", Some(BigInt::zero())),
+        ("+0", Some(BigInt::zero())),
+        ("-000", Some(BigInt::zero())),
+        ("0X1F", Some(from_i128(31))),
+        ("0B101", Some(from_i128(5))),
+        ("0O17", Some(from_i128(15))),
+        (" 0x1 ", Some(from_i128(1))),
+        ("0x000", Some(BigInt::zero())),
+        ("-0x1", None),
+        ("+0x1", None),
+        ("-0b1", None),
+        ("0x-1", None),
+        ("0x", None),
+        ("0b", None),
+        ("0o", None),
+        (" 0O ", None),
+        ("00x1", None),
+        ("0xg", None),
+        ("0b2", None),
+        ("0o8", None),
+        ("_1", None),
+        ("1_", None),
+        ("1_0", None),
+        ("0x_1", None),
+        ("1n", None),
+        ("1e3", None),
+        ("1.0", None),
+        ("1.", None),
+        (".1", None),
+        ("Infinity", None),
+        ("-Infinity", None),
+        ("--1", None),
+        ("+-1", None),
+        ("- 1", None),
+        ("1 2", None),
+        ("+", None),
+        ("-", None),
+        ("\u{663}", None),
+        ("\u{ff11}", None),
+        ("\u{200b}1", None),
+        ("\u{85}1", None),
+    ] {
+        let got = string_to_bigint(text);
+        assert_eq!(got, expected, "StringToBigInt({text:?})");
+        if let Some(value) = got {
+            assert!(!(value.is_zero() && value.is_negative()), "{text:?}: −0n");
+        }
+    }
+    // A BigInt literal as the lexer keeps it (the suffix n left off): 0 alone or a first digit
+    // other than 0, a separator only between two digits, prefixes of either case, no sign.
+    for (text, expected) in [
+        ("0", Some(BigInt::zero())),
+        ("1_000", Some(from_i128(1_000))),
+        ("0X1_F", Some(from_i128(31))),
+        ("0B1", Some(from_i128(1))),
+        ("0O7", Some(from_i128(7))),
+        ("0x0_0", Some(BigInt::zero())),
+        ("0b0_1", Some(from_i128(1))),
+        ("", None),
+        (" ", None),
+        ("0x", None),
+        ("0X", None),
+        ("0x_1", None),
+        ("0o_7", None),
+        ("0x1_", None),
+        ("_1", None),
+        ("1_", None),
+        ("1__0", None),
+        ("0_1", None),
+        ("0_0", None),
+        ("01", None),
+        ("00", None),
+        ("-1", None),
+        ("+1", None),
+        ("0b2", None),
+        ("0.5", None),
+        ("1n", None),
+        ("1e3", None),
+        (" 1", None),
+        ("1 ", None),
+    ] {
+        assert_eq!(literal(text), expected, "the literal {text:?}n");
+    }
+    // A scan of a decimal String with a sign: digits and span agree; of a literal with
+    // separators, the span holds the separators and the digits do not.
+    let scanned = scan_string(&units(" -00120 ")).unwrap();
+    assert_eq!(
+        (
+            scanned.radix,
+            scanned.negative,
+            scanned.digits,
+            scanned.start,
+            scanned.end
+        ),
+        (10, true, 3, 4, 7)
+    );
+    let scanned = scan_literal(b"1_2_3").unwrap();
+    assert_eq!((scanned.digits, scanned.start, scanned.end), (3, 0, 5));
+}
+
+/// to_radix of x in `radix` and the digits read back, against their costs and the peak.
+fn assert_text_both_ways_within(x: &BigInt, radix: u32, what: &str) {
+    let la = limbs_of(x);
+    let mut c = Counter::new();
+    let s = x.to_radix(radix, &mut c).unwrap();
+    let length = s.len() as u64;
+    assert!(
+        length <= to_radix_len(la, radix),
+        "to_radix {what} radix {radix}: length"
+    );
+    let room = (s.capacity() as u64).div_ceil(8);
+    assert_within(
+        &format!("to_radix {what} radix {radix}"),
+        &c,
+        to_radix_cost(la, radix),
+        length.div_ceil(8),
+        room,
+    );
+    let text = std::str::from_utf8(&s).unwrap();
+    let digits = digit_values(text.trim_start_matches('-'));
+    let mut c = Counter::new();
+    let back = BigInt::from_radix_digits(radix, &digits, &mut c).unwrap();
+    assert_eq!(back, abs(x), "{what} radix {radix} read back");
+    assert_value_within(
+        &format!("from_radix_digits of {what} radix {radix}"),
+        &c,
+        from_radix_digits_cost(digits.len() as u64, radix),
+        &back,
+    );
+}
+
+#[test]
+fn peak_and_room_on_division_text_and_digit_edges() {
+    let mut lcg = Lcg::new(0xa205);
+    // Division by one limb, by a divisor of the dividend's length, by a longer one, and of 0.
+    for (a, b) in [
+        (1, 1),
+        (2, 1),
+        (5, 1),
+        (40, 1),
+        (300, 1),
+        (2, 2),
+        (3, 3),
+        (24, 24),
+        (100, 100),
+        (1, 2),
+        (1, 5),
+        (3, 4),
+        (24, 25),
+        (100, 300),
+        (0, 1),
+        (0, 3),
+    ] {
+        for (nx, ny) in [(false, false), (true, false), (false, true), (true, true)] {
+            let x = if a == 0 {
+                BigInt::zero()
+            } else {
+                operand(&mut lcg, a, nx)
+            };
+            let y = operand(&mut lcg, b, ny);
+            let mut divisors = vec![y.try_clone().unwrap()];
+            if a == b && a > 0 {
+                // Equal to the dividend, one more and one less in magnitude.
+                divisors.push(x.try_clone().unwrap());
+                divisors.push(from_limbs(add(&abs(&x), &from_i128(1)).limbs(), ny));
+                divisors.push(from_limbs(sub(&abs(&x), &from_i128(1)).limbs(), ny));
+            }
+            for y in divisors.iter().filter(|y| !y.is_zero()) {
+                let (la, lb) = (limbs_of(&x), limbs_of(y));
+                let what = format!("{la} by {lb} limbs, signs {nx} {ny}");
+                let mut c = Counter::new();
+                let q = x.div(y, &mut c).unwrap();
+                assert_value_within(&format!("div {what}"), &c, div_cost(la, lb), &q);
+                let mut c = Counter::new();
+                let r = x.rem(y, &mut c).unwrap();
+                assert_value_within(&format!("rem {what}"), &c, rem_cost(la, lb), &r);
+            }
+        }
+    }
+    // to_radix of zero and of one limb in radix 2 and 36 (and 10).
+    for radix in [2, 10, 36] {
+        let mut c = Counter::new();
+        let s = BigInt::zero().to_radix(radix, &mut c).unwrap();
+        assert_eq!(s, b"0");
+        assert_within(
+            &format!("to_radix of zero radix {radix}"),
+            &c,
+            to_radix_cost(0, radix),
+            1,
+            (s.capacity() as u64).div_ceil(8),
+        );
+        for limb in [1u64, 35, 36, 1 << 63, u64::MAX] {
+            for negative in [false, true] {
+                let x = from_limbs(&[limb], negative);
+                assert_text_both_ways_within(&x, radix, &format!("{limb} negative {negative}"));
+            }
+        }
+    }
+    // from_radix_digits of one digit in every radix, and at the cut of the divide and conquer
+    // (23, 24 and 25 chunks of k digits, one digit either side).
+    for radix in 2..=36u32 {
+        for d in [0u8, 1, (radix - 1) as u8] {
+            let mut c = Counter::new();
+            let v = BigInt::from_radix_digits(radix, &[d], &mut c).unwrap();
+            assert_eq!(v, from_i128(i128::from(d)));
+            assert_value_within(
+                &format!("one digit {d} radix {radix}"),
+                &c,
+                from_radix_digits_cost(1, radix),
+                &v,
+            );
+        }
+    }
+    for radix in [2u32, 7, 10, 36] {
+        let k = chunk_digits(radix);
+        for chunks in [23usize, 24, 25] {
+            for n in [chunks * k - 1, chunks * k, chunks * k + 1] {
+                for leading_zero in [false, true] {
+                    let digits: Vec<u8> = (0..n)
+                        .map(|j| {
+                            if j == 0 {
+                                if leading_zero {
+                                    0
+                                } else {
+                                    1 + lcg.below(u64::from(radix) - 1) as u8
+                                }
+                            } else {
+                                lcg.below(u64::from(radix)) as u8
+                            }
+                        })
+                        .collect();
+                    let mut c = Counter::new();
+                    let v = BigInt::from_radix_digits(radix, &digits, &mut c).unwrap();
+                    assert_eq!(
+                        text(&v, radix).trim_start_matches('0'),
+                        digits_text(&digits).trim_start_matches('0')
+                    );
+                    assert_value_within(
+                        &format!("{n} digits radix {radix}, leading zero {leading_zero}"),
+                        &c,
+                        from_radix_digits_cost(n as u64, radix),
+                        &v,
+                    );
+                }
+            }
+        }
+    }
+    // The text at lengths around powers of two, where the cost tables keep full powers.
+    for n in [127usize, 128, 129, 255, 256, 257, 511, 512, 513] {
+        let x = operand(&mut lcg, n, n % 2 == 0);
+        for radix in [3, 7, 36] {
+            assert_text_both_ways_within(&x, radix, &format!("{n} limbs"));
+        }
+        let ones = from_limbs(&vec![u64::MAX; n], false);
+        assert_text_both_ways_within(&ones, 10, &format!("{n} limbs of ones"));
+    }
+    for n in [1_023usize, 1_024, 1_025, 2_047, 2_048] {
+        let x = operand(&mut lcg, n, false);
+        assert_text_both_ways_within(&x, 10, &format!("{n} limbs"));
+    }
+}
+
+#[test]
+fn cmp_f64_of_seventeen_limbs_and_at_the_bit_length_of_the_number() {
+    use Ordering::{Equal, Greater, Less};
+    let check = |x: &BigInt, value: f64, expected: Option<Ordering>, what: &str| {
+        let mut c = Counter::new();
+        assert_eq!(
+            x.cmp_f64(value, &mut c),
+            expected,
+            "{what} against {value:e}"
+        );
+        assert_within(
+            &format!("cmp_f64 of {what} against {value:e}"),
+            &c,
+            cmp_f64_cost(limbs_of(x)),
+            0,
+            0,
+        );
+    };
+    let mut lcg = Lcg::new(0xa206);
+    let mut power = vec![0u64; 16];
+    power.push(1);
+    let random = operand(&mut lcg, 17, false).limbs().to_vec();
+    for (name, limbs) in [
+        ("2^1024", power),
+        ("17 limbs of ones", vec![u64::MAX; 17]),
+        ("17 random limbs", random),
+        ("40 limbs", vec![3u64; 40]),
+    ] {
+        for negative in [false, true] {
+            let x = from_limbs(&limbs, negative);
+            let what = format!("{name}, negative {negative}");
+            let outside = Some(if negative { Less } else { Greater });
+            for value in [
+                f64::MAX,
+                -f64::MAX,
+                2f64.powi(1023),
+                -(2f64.powi(1023)),
+                1.0,
+                -1.0,
+                0.0,
+                -0.0,
+                f64::MIN_POSITIVE,
+                5e-324,
+                -5e-324,
+            ] {
+                check(&x, value, outside, &what);
+            }
+            check(&x, f64::INFINITY, Some(Less), &what);
+            check(&x, f64::NEG_INFINITY, Some(Greater), &what);
+            check(&x, f64::NAN, None, &what);
+        }
+    }
+    // f64::MAX as a BigInt: 16 limbs, bit length 1,024 = 53 + its exponent 971.
+    let one = from_i128(1);
+    let max = from_f64(f64::MAX).unwrap();
+    assert_eq!((max.bit_len(), limbs_of(&max)), (1_024, 16));
+    check(&max, f64::MAX, Some(Equal), "f64::MAX");
+    check(&add(&max, &one), f64::MAX, Some(Greater), "f64::MAX + 1");
+    check(&sub(&max, &one), f64::MAX, Some(Less), "f64::MAX − 1");
+    let below_power = sub(
+        &from_limbs(
+            &{
+                let mut l = vec![0u64; 16];
+                l.push(1);
+                l
+            },
+            false,
+        ),
+        &one,
+    );
+    check(&below_power, f64::MAX, Some(Greater), "2^1024 − 1");
+    let neg_max = max.neg(&mut Counter::new()).unwrap();
+    check(&neg_max, -f64::MAX, Some(Equal), "−f64::MAX");
+    check(&neg_max, f64::MAX, Some(Less), "−f64::MAX");
+    // Every binade: 2^k and its neighbours against 2^k, and the largest 53-bit significand at
+    // each exponent from 0 to 971 against its integer and its neighbours.
+    for k in 0..=1_023u32 {
+        let f = f64::from_bits((u64::from(k) + 1_023) << 52);
+        let p = pow2(k, false);
+        check(&p, f, Some(Equal), &format!("2^{k}"));
+        check(&add(&p, &one), f, Some(Greater), &format!("2^{k} + 1"));
+        check(&sub(&p, &one), f, Some(Less), &format!("2^{k} − 1"));
+        let n = pow2(k, true);
+        check(&n, -f, Some(Equal), &format!("−2^{k}"));
+        check(&n, f, Some(Less), &format!("−2^{k}"));
+        if (52..=1_023).contains(&k) {
+            let top = f64::from_bits(((u64::from(k) + 1_023) << 52) | ((1 << 52) - 1));
+            let x = from_f64(top).unwrap();
+            assert_eq!(x.bit_len(), u64::from(k) + 1);
+            check(&x, top, Some(Equal), &format!("top of binade {k}"));
+            check(
+                &add(&x, &one),
+                top,
+                Some(Greater),
+                &format!("top of binade {k} + 1"),
+            );
+            check(
+                &sub(&x, &one),
+                top,
+                Some(Less),
+                &format!("top of binade {k} − 1"),
+            );
+        }
+    }
+}
+
+#[test]
+fn to_radix_len_saturates_where_its_length_passes_u64() {
+    // The largest value of `limbs` limbs has about 64·limbs / log2(radix) digits: the length,
+    // a bound of the text, is at least that, and u64::MAX where that passes u64::MAX, as every
+    // count of the module saturates. (0.1 % below, for the rounding of f64.)
+    let mut wrong = Vec::new();
+    for radix in 2..=36u32 {
+        for limbs in [
+            1u64 << 56,
+            1 << 57,
+            1 << 58,
+            1 << 59,
+            1 << 60,
+            1 << 62,
+            1 << 63,
+            u64::MAX,
+        ] {
+            let digits = 64.0 * limbs as f64 / f64::from(radix).log2();
+            let need = if digits >= u64::MAX as f64 {
+                u64::MAX
+            } else {
+                (digits * 0.999) as u64
+            };
+            let length = to_radix_len(limbs, radix);
+            if length < need {
+                wrong.push((radix, limbs, length, need));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} lengths below the digits of the largest value (radix, limbs, length, digits): {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(6)]
+    );
+}
+
+#[test]
+fn mul_counts_within_2ab_plus_64_past_the_tested_lengths() {
+    // The design's "stay at most 2·a·b + 64", which a later story uses for products of up to
+    // 262,145 limbs: every b from 1 to 300 against long a, and balanced lengths around each
+    // power of two to 2^20 (the unit's test reads pairs to 300 and b to 48).
+    let mut over = Vec::new();
+    let mut check = |a: u64, b: u64| {
+        let bound = 2 * a * b + 64;
+        let cost = mul_cost(a, b).limb_ops;
+        let count = karatsuba_mul_count(a, b);
+        if cost > bound || count > bound {
+            over.push((a, b, cost, count, bound));
+        }
+    };
+    for b in 1..=300u64 {
+        for a in [301u64, 1_000, 4_097, 10_007, 65_536, 262_145, 1 << 20] {
+            check(a, b);
+        }
+    }
+    for k in 1..=20u32 {
+        let p = 1u64 << k;
+        for n in [p - 1, p, p + 1] {
+            check(n, n);
+            check(n, n / 2 + 1);
+            check(n, n / 3 + 1);
+        }
+    }
+    check(262_145, 262_145);
+    assert!(
+        over.is_empty(),
+        "(a, b, mul_cost, karatsuba_mul_count, 2ab + 64): {over:?}"
+    );
+}
+
+/// A radix outside 2 to 36 makes no function of the text panic, divide by zero or loop: each
+/// takes 0 and 1 as 2 and 37 to `u32::MAX` as 36, and the value of a scan with such a radix is
+/// 0n, read with no reservation and no limb operation.
+#[test]
+fn a_radix_outside_2_to_36_is_taken_as_2_or_36_and_a_scan_of_it_reads_nothing() {
+    let mut lcg = Lcg::new(0x5ad1);
+    for (radix, nearest) in [(0u32, 2u32), (1, 2), (37, 36), (u32::MAX, 36)] {
+        for n in [
+            0u64,
+            1,
+            2,
+            23,
+            24,
+            1_000,
+            1 << 40,
+            1 << 58,
+            1 << 62,
+            u64::MAX,
+        ] {
+            assert_eq!(
+                to_radix_len(n, radix),
+                to_radix_len(n, nearest),
+                "to_radix_len({n}, {radix})"
+            );
+            assert_eq!(
+                to_radix_cost(n, radix),
+                to_radix_cost(n, nearest),
+                "to_radix_cost({n}, {radix})"
+            );
+            assert_eq!(
+                from_radix_digits_cost(n, radix),
+                from_radix_digits_cost(n, nearest),
+                "from_radix_digits_cost({n}, {radix})"
+            );
+            assert_eq!(
+                from_radix_digits_bits(n, radix),
+                from_radix_digits_bits(n, nearest),
+                "from_radix_digits_bits({n}, {radix})"
+            );
+        }
+        for limbs in [0usize, 1, 3, 30] {
+            let negative = lcg.coin();
+            let x = operand(&mut lcg, limbs, negative);
+            let (mut c, mut d) = (Counter::new(), Counter::new());
+            assert_eq!(
+                x.to_radix(radix, &mut c).unwrap(),
+                x.to_radix(nearest, &mut d).unwrap(),
+                "to_radix of {limbs} limbs in {radix}"
+            );
+            assert_eq!(
+                (c.limb_ops(), c.peak_limbs()),
+                (d.limb_ops(), d.peak_limbs())
+            );
+        }
+        let digits: Vec<u8> = (0..500).map(|_| lcg.below(36) as u8).collect();
+        let (mut c, mut d) = (Counter::new(), Counter::new());
+        assert_eq!(
+            BigInt::from_radix_digits(radix, &digits, &mut c).unwrap(),
+            BigInt::from_radix_digits(nearest, &digits, &mut d).unwrap(),
+            "from_radix_digits in {radix}"
+        );
+        assert_eq!(
+            (c.limb_ops(), c.peak_limbs()),
+            (d.limb_ops(), d.peak_limbs())
+        );
+        for text in ["123", "zz", "", "-0x1f"] {
+            let len = text.len();
+            for digits in [0, 1, 3, 1_000] {
+                for negative in [false, true] {
+                    let scanned = Scanned {
+                        radix,
+                        negative,
+                        digits,
+                        start: 0,
+                        end: len,
+                    };
+                    let mut c = Counter::new();
+                    let value = scanned_value(scanned, &units(text), &mut c).unwrap();
+                    assert!(
+                        value.is_zero() && !value.is_negative(),
+                        "{text:?} as {scanned:?}"
+                    );
+                    assert_eq!(
+                        (c.limb_ops(), c.peak_limbs(), value.room()),
+                        (0, 0, 0),
+                        "{text:?} as {scanned:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The most limbs an operation holds at once is the sum of the buffers alive together, named
+/// one by one, for a division of each shape of algorithm D, a product above the threshold, a
+/// text and a value of digits in their divide-and-conquer range.
+#[test]
+fn the_peak_of_an_operation_is_the_sum_of_its_buffers() {
+    let mut lcg = Lcg::new(0x9ea4);
+    let peak = |run: &mut dyn FnMut(&mut Counter)| {
+        let mut c = Counter::new();
+        run(&mut c);
+        c.peak_limbs()
+    };
+    for (a, b, buffers) in [
+        // A divisor of one limb: the quotient (a limbs) and the remainder (1).
+        (40usize, 1usize, 40 + 1),
+        // A divisor of the dividend's length: the shifted divisor (b), the shifted dividend
+        // (a + 1), the quotient (a − b + 1) and the remainder (b).
+        (30, 30, 30 + 31 + 1 + 30),
+        // A dividend of twice the divisor's length: the same four buffers.
+        (60, 30, 30 + 61 + 31 + 30),
+        // A dividend shorter than the divisor: the remainder, a copy of it (a).
+        (5, 9, 5),
+    ] {
+        let (x, y) = pair(&mut lcg, a, b);
+        let held = peak(&mut |c| {
+            let _ = x.div_rem(&y, c).unwrap();
+        });
+        assert_eq!(held, buffers, "div_rem of {a} by {b} limbs");
+    }
+    // 48 × 48 limbs by Karatsuba's method: the product (96), and while the middle product is
+    // formed, the scratch of the top level (the sums of the halves, 25 limbs each, and their
+    // product, 50) and that of the middle product's own level, 25 × 25 split at 13 (14 + 14
+    // and 28). The products of the halves, 24 × 24, held 4·12 + 4 = 52 limbs before and let
+    // them go.
+    let (x, y) = pair(&mut lcg, 48, 48);
+    let held = peak(&mut |c| {
+        let _ = x.mul(&y, c).unwrap();
+    });
+    assert_eq!(held, 96 + (25 + 25 + 50) + (14 + 14 + 28), "mul of 48 × 48");
+    // The decimal text of 24 limbs: 25 chunks of 19 digits, cut at P_3 = 10^152 (8 limbs).
+    // The text's buffer (25·19 + 1 = 476 bytes, 60 limbs of 8), the powers P_0 to P_3 (1 + 2 +
+    // 4 + 8 limbs) and, in the division by P_3, its shifted divisor (8), shifted dividend
+    // (25), quotient (17) and remainder (8). The halves written after it hold less.
+    let x = operand(&mut lcg, 24, true);
+    let held = peak(&mut |c| {
+        let _ = x.to_radix(10, c).unwrap();
+    });
+    assert_eq!(
+        held,
+        60 + (1 + 2 + 4 + 8) + (8 + 25 + 17 + 8),
+        "to_radix of 24 limbs"
+    );
+    // The value of 456 decimal digits in a String: 24 chunks cut at P_3 into 16 and 8. The
+    // value (24 limbs), the powers P_0 to P_3 (15), the high part's value (16) and the low
+    // part's (8); both halves are read by Horner's rule, which holds nothing, and multiplied
+    // into the value in place.
+    let digits: String = (0..456)
+        .map(|i| {
+            let d = if i == 0 {
+                1 + lcg.below(9)
+            } else {
+                lcg.below(10)
+            };
+            char::from(b'0' + d as u8)
+        })
+        .collect();
+    let text = units(&format!(" -{digits} "));
+    let scanned = scan_string(&text).unwrap();
+    assert_eq!(scanned.digits, 456);
+    let held = peak(&mut |c| {
+        let _ = scanned_value(scanned, &text, c).unwrap();
+    });
+    assert_eq!(
+        held,
+        24 + (1 + 2 + 4 + 8) + 16 + 8,
+        "the value of 456 digits"
     );
 }
