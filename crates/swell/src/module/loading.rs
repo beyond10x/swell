@@ -25,19 +25,26 @@
 //! FulfillPromise; neither is called twice, since [[IsLoading]] is false before either. No
 //! step is spent and no `reentry_depth` is counted for them, so neither can throw, as `!` says.
 //!
-//! Nesting. A load finished inside the hook continues the graph before the hook returns
-//! (HOST-59): the finish pushes the visit of the loaded module and runs the walk over what it
-//! pushed, a nested loop, as the draft's recursion does. Each nested loop is counted
-//! (`Agent::load_nesting`) with the running builtins against `reentry_depth`, which bounds the
-//! Rust stack as every re-entry is bounded. At the bound a finish does not continue the graph:
-//! it leaves its ContinueModuleLoading, with its module or its thrown value, on the list
-//! `Agent::load_left`, and so does every later finish while that list holds one, at any depth.
-//! When the host code returns to the innermost walk, its loop moves the list onto its stack,
-//! the first finish's on top, before it takes anything else: each continuation runs with its
-//! whole subtree before the next one, and all of them before the next request of the module
-//! whose hook call it was. That is the order of the draft's recursion, so the hook calls of a
-//! graph come in one sequence at every `reentry_depth` and the graph ends the same; what moves
-//! is only when the host sees the effects of such a finish: after its hook call returns.
+//! Walks do not nest. A walk runs only where no walk runs below it on the Rust stack
+//! (`Agent::walking`), so the Rust stack does not grow with the graph (decision 3, "Modules",
+//! item 1: no recursion whose depth the graph chooses) and nothing of a load counts against
+//! `reentry_depth`. A finish with no walk below (after `load_requested_modules` returned, from
+//! a job, from a host function, from a hook no walk called) continues its graph before it
+//! returns: it pushes the visit of the loaded module and runs the walk over it. A finish made
+//! by host code that a walk called (the load hook, and whatever that hook runs) does not: it
+//! leaves its ContinueModuleLoading, with its module or its thrown value, on the list
+//! `Agent::load_left`. When the host code returns to the walk, the walk's loop moves the list
+//! onto its stack, the first finish's on top, before it reads anything else: each continuation
+//! runs with its whole subtree before the next one, and all of them before the next request of
+//! the module whose hook call it was (HOST-59).
+//!
+//! For a host that finishes, inside a hook call, only the request of that call, the hook calls
+//! come in the order of the draft's recursion, depth first, and the graph ends as the draft's.
+//! What differs from the draft: a host that finishes several requests in one hook call, or reads
+//! the graph after its finish in the same call, sees the hook calls and the effects of those
+//! finishes only after its call returns, where the draft's recursion has made them inside each
+//! finish. The result equals that of the same finishes made after `load_requested_modules`
+//! returned, at every `reentry_depth`.
 //!
 //! Visited. [[Visited]] is a list of the graph, charged as it grows; a module also keeps the
 //! number of the last graph that put it there (`ModuleRecord::visited_by`), so "Visited does
@@ -61,8 +68,8 @@
 //! holds the graph's state, which roots the graph's first module (every module the walk visits
 //! is reached from it through [[LoadedModules]]) and its promise, and charges its own box and
 //! its list through `HostBytes`, given back when it drops. A request dropped unfinished
-//! releases them at the next safe point (HOST-67). A continuation left at the nesting bound
-//! roots its thrown value; its module is in its referrer's [[LoadedModules]].
+//! releases them at the next safe point (HOST-67). A continuation left for the walk roots its
+//! thrown value; its module is in its referrer's [[LoadedModules]].
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -82,7 +89,9 @@ use crate::value::{ModuleRef, ObjectRef, Root, Value};
 /// A PromiseCapability Record (`#sec-promisecapability-records`) of the intrinsic %Promise%:
 /// its [[Promise]], rooted. Its [[Resolve]] and [[Reject]] are not made: no code but the engine
 /// reaches them, so the engine performs their steps on the promise (the module documentation,
-/// "The promise").
+/// "The promise"). `story:dynamic-import` settles a rejection with RejectPromise and a
+/// namespace through the steps of a promise resolve function, because a namespace object can
+/// export `then`.
 pub(crate) struct Capability {
     pub(crate) promise: Root,
 }
@@ -139,8 +148,8 @@ enum Work {
     /// The loop of InnerModuleLoading over the module's [[RequestedModules]], from the index
     /// `next`.
     Requests { module: Handle, next: u32 },
-    /// ContinueModuleLoading with the result of a finish made at the nesting bound (the module
-    /// documentation, "Nesting"): a module, or the root of a thrown value.
+    /// ContinueModuleLoading with the result of a finish made by host code the walk called (the
+    /// module documentation, "Walks do not nest"): a module, or the root of a thrown value.
     Continue(Result<Handle, Root>),
 }
 
@@ -292,21 +301,14 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// Whether a finish continues its graph in a loop of its own: always when no walk runs
-    /// below it; inside one while no finish left its continuation for the innermost walk and
-    /// the nested loops and the running builtins stay within `reentry_depth` (the module
-    /// documentation, "Nesting").
+    /// Whether a finish continues its graph in a walk of its own: exactly when no walk runs
+    /// below it (the module documentation, "Walks do not nest").
     fn may_nest(&self) -> bool {
-        let below = usize::try_from(self.load_nesting)
-            .unwrap_or(usize::MAX)
-            .saturating_add(self.activations.len());
-        self.load_nesting == 0
-            || (self.load_left.is_empty()
-                && below < usize::try_from(self.limits.reentry_depth).unwrap_or(usize::MAX))
+        !self.walking
     }
 
-    /// Leave ContinueModuleLoading of `graph` with `result` to the innermost walk, after the
-    /// continuations left before it (the module documentation, "Nesting"); nothing for a graph
+    /// Leave ContinueModuleLoading of `graph` with `result` to the walk below, after the
+    /// continuations left before it (the module documentation, "Walks do not nest"); nothing for a graph
     /// that stopped loading (ContinueModuleLoading, step 1). Its entry is charged before it is
     /// kept.
     fn leave_continuation(
@@ -333,7 +335,7 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// Move the continuations left at the nesting bound onto the walk, the first finish's on
+    /// Move the continuations left by host code the walk called onto the walk, the first finish's on
     /// top, the walk's room charged before. The move is one per finish the host made, which
     /// the finish paid for; the steps of each are spent when the walk takes it.
     fn take_left(&mut self) -> Completion<()> {
@@ -386,7 +388,7 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// ContinueModuleLoading of a continuation left at the nesting bound, with `result`; a
+    /// ContinueModuleLoading of a continuation left for the walk, with `result`; a
     /// thrown value stays rooted until the promise holds it.
     fn continue_left(
         &mut self,
@@ -548,20 +550,21 @@ impl<H: Host> Agent<H> {
         self.fulfill_promise(promise, Value::Undefined)
     }
 
-    /// The loop of InnerModuleLoading over the visits above `base`, counted as one more loop
-    /// (the module documentation, "Nesting"); on a termination every graph with a visit above
-    /// `base` ends and its visits go.
+    /// The loop of InnerModuleLoading over the visits above `base`, with `Agent::walking` set
+    /// while it runs and put back after it, however it ended (the module documentation, "Walks
+    /// do not nest"); on a termination every graph with a visit above `base` ends and its
+    /// visits go. Called only where no walk runs.
     fn walk_from(&mut self, base: usize) -> Completion<()> {
-        self.load_nesting = self.load_nesting.saturating_add(1);
+        self.walking = true;
         let walked = self.walk(base);
-        self.load_nesting = self.load_nesting.saturating_sub(1);
+        self.walking = false;
         if walked.is_err() {
             self.end_walk(base);
         }
         walked
     }
 
-    /// Drop the visits above `base` and the continuations left for the innermost walk, each
+    /// Drop the visits above `base` and the continuations left for the walk, each
     /// ending its graph.
     fn end_walk(&mut self, base: usize) {
         while self.loading.len() > base {
@@ -575,7 +578,7 @@ impl<H: Host> Agent<H> {
     }
 
     /// Step 2.d of InnerModuleLoading for the visit on top, until the stack is back at
-    /// `base`, the continuations left at the nesting bound taken first: a graph that stopped
+    /// `base`, the continuations left for it taken first: a graph that stopped
     /// loading drops its entry; a continuation runs ContinueModuleLoading; a visit past its
     /// last request ends with steps 3 to 6; otherwise one step, and the next request is read:
     /// an unsupported attribute rejects the graph with a `SyntaxError` and calls no hook

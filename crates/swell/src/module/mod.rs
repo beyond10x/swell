@@ -471,4 +471,31 @@ mod tests {
             );
         }
     }
+
+    /// `engine.md`, decision 3, "Modules", item 3: the sizes of the types whose
+    /// ScriptOrModule component changed (as on the base), of the component, of the record, of
+    /// a handle and of the answer of a finish.
+    #[test]
+    fn the_types_that_hold_a_script_or_module_keep_their_sizes() {
+        use core::mem::size_of;
+        let sizes = [
+            size_of::<crate::interp::frame::Frame>(),
+            size_of::<crate::object::ecmascript_function::EcmascriptFunction>(),
+            size_of::<crate::env::SlotNames>(),
+            size_of::<crate::env::EnvironmentRecord>(),
+            size_of::<crate::object::ObjectRecord>(),
+            size_of::<crate::host::jobs::Entry<crate::host::hooks::test_host::NoHooks>>(),
+            size_of::<ScriptOrModule>(),
+            size_of::<Option<ScriptOrModule>>(),
+            size_of::<ModuleRecord>(),
+            size_of::<Handle>(),
+            size_of::<Option<Handle>>(),
+            size_of::<crate::host::FinishError>(),
+            size_of::<Result<crate::host::outcome::Outcome<()>, crate::host::FinishError>>(),
+        ];
+        assert_eq!(
+            sizes,
+            [224, 96, 32, 168, 208, 160, 12, 12, 112, 12, 16, 168, 168]
+        );
+    }
 }

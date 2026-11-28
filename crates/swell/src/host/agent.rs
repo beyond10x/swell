@@ -222,12 +222,12 @@ pub struct Agent<H: Host> {
     pub(crate) scoped_modules: Vec<Handle>,
     /// The entries of the walk of InnerModuleLoading (`module/loading.rs`), outermost first.
     pub(crate) loading: crate::heap::accounting::ChargedVec<crate::module::loading::Visit>,
-    /// How many finishes of a load continue a walk inside a hook below this one
-    /// (`module/loading.rs`, "Nesting").
-    pub(crate) load_nesting: u32,
-    /// The continuations of finishes made at the nesting bound while the innermost walk runs
-    /// host code, in the order of the finishes, for that walk's loop to take next
-    /// (`module/loading.rs`, "Nesting").
+    /// A walk of the loader runs: a finish made now leaves its continuation for it
+    /// (`module/loading.rs`, "Walks do not nest").
+    pub(crate) walking: bool,
+    /// The continuations of finishes made by host code the running walk called, in the order
+    /// of the finishes, for that walk's loop to take next (`module/loading.rs`, "Walks do not
+    /// nest").
     pub(crate) load_left: crate::heap::accounting::ChargedVec<crate::module::loading::Visit>,
     /// How many graph loadings `load_requested_modules` started, the number of the last
     /// (`module/loading.rs`, "Visited").
@@ -328,7 +328,7 @@ impl<H: Host> Agent<H> {
             scoped_scripts: Vec::new(),
             scoped_modules: Vec::new(),
             loading: crate::heap::accounting::ChargedVec::new(),
-            load_nesting: 0,
+            walking: false,
             load_left: crate::heap::accounting::ChargedVec::new(),
             graph_count: 0,
             collect_pending: false,
@@ -854,8 +854,10 @@ impl<H: Host> Agent<H> {
     /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request` with
     /// `result`, a module or a thrown value, as an outermost entry whose current realm is the
     /// referrer's: the referrer keeps the module for the request, and the graph's loading goes
-    /// on (a thrown value rejects the graph's promise, HOST-61). It answers `Normal(())`, never
-    /// `Throw`, also when the graph stopped loading, which it then leaves as it is. The request
+    /// on before it returns (a thrown value rejects the graph's promise, HOST-61): no walk of
+    /// the loader runs below an outermost entry (`module/loading.rs`, "Walks do not nest",
+    /// HOST-59). It answers `Normal(())`, never `Throw`, also when the graph stopped loading,
+    /// which it then leaves as it is. The request
     /// is handed back in a `FinishError`, nothing changed, for a faulted agent, a request, module
     /// or value of another agent, a stale module or value, and a referrer that holds another
     /// module for the request (HOST-63). A safe point.

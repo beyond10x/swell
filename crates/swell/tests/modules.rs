@@ -16,13 +16,13 @@ use crate::support;
 
 use std::rc::Rc;
 
-use support::host::{limits, seeds, stack_thread, stack_with_room};
+use support::host::{limits, seeds, stack_thread};
 use support::scripted::{Hooks, Scripted};
 use swell::{
     Agent, AgentState, Completion, Cx, ErrorKind, FinishError, FinishErrorKind, HookCx, HostCall,
     HostData, HostDefined, HostError, ImportAttribute, Limits, LoadRequest, Module, ModuleRef,
-    ModuleStatus, Outcome, Parsed, PromiseState, PropertyKey, Realm, RealmRef, Referrer, Root,
-    Source, Termination, Tracer, Value,
+    ModuleStatus, ObjectRef, Outcome, Parsed, PromiseState, PropertyKey, Realm, RealmRef, Referrer,
+    RejectionOperation, Root, Source, Termination, Tracer, Value,
 };
 
 /// The state of the host of these tests.
@@ -54,6 +54,8 @@ struct Loader {
     churn: Option<Root>,
     /// A module a host microtask of the tests parsed.
     job_module: Option<ModuleRef>,
+    /// The promise of a graph the plan hook reads after each of its finishes.
+    watch: Option<Root>,
 }
 
 /// The module the hook finishes `specifier` with: the first module, one parsed before in this
@@ -366,44 +368,166 @@ fn host_58_an_unsupported_attribute_rejects_with_a_syntax_error_and_calls_no_hoo
     assert_eq!(status(&agent, &module_a), ModuleStatus::New);
 }
 
-/// The graph of HOST-59: `./a.js` imports `./b.js`, which imports nothing.
-const SOURCES_59: [(&str, &str); 2] = [("./a.js", "import './b.js';"), ("./b.js", "")];
+/// The graph of HOST-59: the first module imports `./k.js`, which imports `./a.js`, `./b.js`
+/// and `./c.js`; `./a.js` imports `./a1.js` and `./b.js` imports `./b1.js`.
+const SOURCES_59: [(&str, &str); 6] = [
+    (
+        "./k.js",
+        "import './a.js'; import './b.js'; import './c.js';",
+    ),
+    ("./a.js", "import './a1.js';"),
+    ("./a1.js", ""),
+    ("./b.js", "import './b1.js';"),
+    ("./b1.js", ""),
+    ("./c.js", ""),
+];
 
-/// HOST-59: a load finished inside the hook continues the graph before the hook returns: the
-/// hook of `./b.js` runs and the graph's promise is fulfilled inside the hook of `./a.js`;
-/// the graph ends as when each load is finished after `load_requested_modules` returned.
-#[test]
-fn host_59_a_load_finished_inside_the_hook_continues_before_it_returns() {
+/// The statuses of the modules `agent` parsed for the graph of `root` (the host's `parsed`
+/// list and `extra`), by specifier.
+fn statuses(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    root: &Module,
+    extra: &[(String, ModuleRef)],
+) -> Vec<(String, Result<ModuleStatus, HostError>)> {
+    let mut parsed = loader(agent).parsed.clone();
+    parsed.extend_from_slice(extra);
+    let mut read = vec![("root".to_string(), Ok(status(agent, root)))];
+    for (name, module) in parsed {
+        read.push((
+            name,
+            agent.with_cx(realm, |cx| cx.module_status(module)).unwrap(),
+        ));
+    }
+    read.sort_by(|left, right| left.0.cmp(&right.0));
+    read
+}
+
+/// How a load ended: the hook calls, the promise and the statuses of its modules.
+type Ended = (
+    Vec<String>,
+    String,
+    Vec<(String, Result<ModuleStatus, HostError>)>,
+);
+
+/// The load of the graph of HOST-59 with every request kept, each finished after
+/// `load_requested_modules` returned, the first kept first.
+fn host_59_finished_late() -> Ended {
     let (mut agent, realm) = agent();
-    loader(&mut agent).inside = true;
-    loader(&mut agent).sources = SOURCES_59
-        .iter()
-        .map(|(name, source)| (name.to_string(), source.to_string()))
-        .collect();
-    let root = module(&mut agent, &realm, "import './a.js';");
-    let inside = load(&mut agent, &root, None);
-    assert_eq!(
-        loader(&mut agent).events,
-        ["load ./a.js", "load ./b.js", "done ./b.js", "done ./a.js"]
-    );
-    let inside_state = promise(&mut agent, &realm, &inside);
+    let root = module(&mut agent, &realm, "import './k.js';");
+    let graph = load(&mut agent, &root, None);
+    let mut made = Vec::new();
+    loop {
+        let mut kept = loads(&mut agent);
+        if kept.is_empty() {
+            break;
+        }
+        let request = kept.remove(0);
+        loader(&mut agent).loads = kept;
+        let name = String::from_utf16(request.specifier()).unwrap();
+        let (_, source) = SOURCES_59.iter().find(|(file, _)| *file == name).unwrap();
+        let loaded = module(&mut agent, &realm, source);
+        let handle = agent
+            .with_cx(&realm, |cx| cx.module_ref(&loaded))
+            .unwrap()
+            .unwrap();
+        made.push((name, handle));
+        finish(&mut agent, request, &loaded);
+    }
+    let settled = promise(&mut agent, &realm, &graph);
+    let read = statuses(&mut agent, &realm, &root, &made);
+    (calls(&mut agent), settled, read)
+}
 
-    let (mut later, later_realm) = agent_with(limits());
-    let later_root = module(&mut later, &later_realm, "import './a.js';");
-    let after = load(&mut later, &later_root, None);
-    let [a] = <[LoadRequest; 1]>::try_from(loads(&mut later)).unwrap();
-    let module_a = module(&mut later, &later_realm, SOURCES_59[0].1);
-    finish(&mut later, a, &module_a);
-    let [b] = <[LoadRequest; 1]>::try_from(loads(&mut later)).unwrap();
-    let module_b = module(&mut later, &later_realm, SOURCES_59[1].1);
-    finish(&mut later, b, &module_b);
-    assert_eq!(calls(&mut later), ["./a.js", "./b.js"]);
-    assert_eq!(calls(&mut agent), ["./a.js", "./b.js"]);
-    assert_eq!(inside_state, "Fulfilled(Undefined)");
-    assert_eq!(promise(&mut later, &later_realm, &after), inside_state);
-    assert_eq!(status(&agent, &root), ModuleStatus::Unlinked);
-    assert_eq!(status(&later, &later_root), ModuleStatus::Unlinked);
-    assert_eq!(status(&later, &module_b), ModuleStatus::Unlinked);
+/// HOST-59: a load finished by host code that a walk called continues the graph when that
+/// code returns to the walk, the finishes of one call in their order and before the next
+/// request of the same module, at every `reentry_depth`; a load finished with no walk below
+/// continues before the finish returns; the result equals that of the loads finished after
+/// `load_requested_modules` returned. The test finishes `./k.js` from outside a walk; the
+/// walk that finish runs calls the hooks of `./k.js`'s requests: the hook of `./a.js` keeps
+/// it, the hook of `./b.js` finishes `./a.js` and then `./b.js`, every other hook finishes
+/// its own request. After each finish inside a hook, still inside it, no hook call was made
+/// and the graph is as before: the promise pending, every module `New`. When the hook of
+/// `./b.js` returns, the walk takes the finish of `./a.js` with its subtree (`./a1.js`), then
+/// the finish of `./b.js` with its (`./b1.js`), and only then reads `./c.js`, the next request
+/// of `./k.js`. The finish of `./k.js` has made all those calls when it returns, and the graph
+/// ends as with every load finished late.
+#[test]
+fn host_59_a_finish_under_a_walk_continues_when_the_hook_returns_one_outside_before_it_returns() {
+    let plan = [
+        ("./b.js", vec!["./a.js", "./b.js"]),
+        ("./a1.js", vec!["./a1.js"]),
+        ("./b1.js", vec!["./b1.js"]),
+        ("./c.js", vec!["./c.js"]),
+    ];
+    let late = host_59_finished_late();
+    for reentry_depth in [0_u32, 1, 64] {
+        let (mut agent, realm) = plan_agent(reentry_depth, &plan, &SOURCES_59);
+        let root = module(&mut agent, &realm, "import './k.js';");
+        let graph = load(&mut agent, &root, None);
+        let [k] = <[LoadRequest; 1]>::try_from(loads(&mut agent)).unwrap();
+        let watched = agent.with_cx(&realm, |cx| cx.duplicate(&graph)).unwrap();
+        loader(&mut agent).watch = Some(watched.unwrap());
+        let module_k = module(&mut agent, &realm, SOURCES_59[0].1);
+        let handle_k = agent
+            .with_cx(&realm, |cx| cx.module_ref(&module_k))
+            .unwrap()
+            .unwrap();
+        finish(&mut agent, k, &module_k);
+        let settled = promise(&mut agent, &realm, &graph);
+        let seen = (
+            reentry_depth,
+            std::mem::take(&mut loader(&mut agent).events),
+        );
+        assert_eq!(
+            seen,
+            (
+                reentry_depth,
+                [
+                    r#"./a.js finished: calls ["./k.js", "./a.js", "./b.js"], Pending, all New"#,
+                    r#"./b.js finished: calls ["./k.js", "./a.js", "./b.js"], Pending, all New"#,
+                    r#"./a1.js finished: calls ["./k.js", "./a.js", "./b.js", "./a1.js"], Pending, all New"#,
+                    r#"./b1.js finished: calls ["./k.js", "./a.js", "./b.js", "./a1.js", "./b1.js"], Pending, all New"#,
+                    r#"./c.js finished: calls ["./k.js", "./a.js", "./b.js", "./a1.js", "./b1.js", "./c.js"], Pending, all New"#,
+                ]
+                .map(String::from)
+                .to_vec()
+            )
+        );
+        assert_eq!(
+            (reentry_depth, settled.as_str()),
+            (reentry_depth, "Fulfilled(Undefined)"),
+            "the finish from outside a walk made its hook calls before it returned"
+        );
+        let read = statuses(
+            &mut agent,
+            &realm,
+            &root,
+            &[("./k.js".to_string(), handle_k)],
+        );
+        let mut called = calls(&mut agent);
+        assert_eq!(
+            called,
+            ["./k.js", "./a.js", "./b.js", "./a1.js", "./b1.js", "./c.js"],
+            "reentry_depth {reentry_depth}"
+        );
+        let mut late_calls = late.0.clone();
+        called.sort();
+        late_calls.sort();
+        assert_eq!(
+            (called, settled, read),
+            (late_calls, late.1.clone(), late.2.clone()),
+            "reentry_depth {reentry_depth} against the late finishes"
+        );
+    }
+    assert_eq!(late.2.len(), 7);
+    assert!(
+        late.2
+            .iter()
+            .all(|(_, read)| *read == Ok(ModuleStatus::Unlinked)),
+        "{:?}",
+        late.2
+    );
 }
 
 /// HOST-60: until the last pending load is finished the graph's modules read `New` and the
@@ -648,8 +772,8 @@ fn load_chain(limits: Limits) -> (String, Vec<String>) {
 /// load finished inside the hook, spends a step per module visited and per request read and
 /// the steps that make the modules `Unlinked`: with 300 steps per entry it ends in
 /// `Terminated(StepBudget)`, with 100,000 the graph is fulfilled. With `reentry_depth` 8 the
-/// finishes past the eighth nested walk leave their visits to the walk below, and the hook
-/// calls come in the same order.
+/// hook calls come in the same order, since no walk nests (`module/loading.rs`, "Walks do not
+/// nest").
 #[test]
 fn a_graph_of_many_modules_ends_in_step_budget() {
     let (ended, _) = load_chain(Limits {
@@ -676,7 +800,9 @@ fn a_graph_of_many_modules_ends_in_step_budget() {
 /// A cycle (`./a.js`, the first module, imports `./b.js`, which imports `./a.js`), every load
 /// finished inside the hook from a table with one module per specifier: each request is asked
 /// for once, the second file is parsed once, the walk stops at the module it visited, and both
-/// modules end `Unlinked` with the promise fulfilled.
+/// modules end `Unlinked` with the promise fulfilled. Each finish inside a hook continues
+/// when the hook returns (`module/loading.rs`, "Walks do not nest"), so the hook of `./a.js`
+/// starts after the hook of `./b.js` ended.
 #[test]
 fn a_cycle_of_modules_loads_each_once() {
     let (mut agent, realm) = agent();
@@ -692,7 +818,7 @@ fn a_cycle_of_modules_loads_each_once() {
     assert_eq!(calls(&mut agent), ["./b.js", "./a.js"]);
     assert_eq!(
         loader(&mut agent).events,
-        ["load ./b.js", "load ./a.js", "done ./a.js", "done ./b.js"]
+        ["load ./b.js", "done ./b.js", "load ./a.js", "done ./a.js"]
     );
     let parsed: Vec<ModuleRef> = loader(&mut agent)
         .parsed
@@ -893,14 +1019,12 @@ const FINISH_KEPT_AT_B: Hooks = Hooks {
     ..Hooks::PROVIDED
 };
 
-/// `module/loading.rs`, "Nesting": at the bound of the nested walks the hook calls come in
-/// the order of the draft's recursion. The first module imports `./a.js` and `./b.js`; the hook of `./b.js` finishes `./a.js`
-/// (which imports `./x.js`) and then `./b.js` (which imports `./y.js`). In the draft's recursion
-/// the first finish asks for `./x.js` before the second asks for `./y.js`; the order of the
-/// hook calls is the same with `reentry_depth` 256 and with 1, where both finishes are at the
-/// bound.
+/// `module/loading.rs`, "Walks do not nest": the finishes of one hook call are taken in their
+/// order. The first module imports `./a.js` and `./b.js`; the hook of `./b.js` finishes `./a.js`
+/// (which imports `./x.js`) and then `./b.js` (which imports `./y.js`). The walk asks for
+/// `./x.js` before `./y.js`, with `reentry_depth` 256 and with 1.
 #[test]
-fn finishes_at_the_nesting_bound_keep_the_order_of_the_hook_calls() {
+fn the_finishes_of_one_hook_call_keep_the_order_of_the_hook_calls() {
     let mut orders = Vec::new();
     for reentry_depth in [256_u32, 1] {
         let (mut agent, realm) = agent_with_hooks(
@@ -1144,25 +1268,63 @@ fn a_finish_of_an_ended_graph_leaves_loaded_modules_as_they_were() {
     );
 }
 
-/// Point 3 of the brief, decision 10 and `Limits::min_stack_bytes`. A chain of
-/// 1,000 modules, every load finished inside the hook, nests its walks up to `reentry_depth`
-/// and loads on the stack `limits` promise (seven eighths of it).
+/// Point 3 of the brief, decision 3 ("Modules", item 1), decision 10 and
+/// `Limits::min_stack_bytes`. A chain of 1,000 modules, every load finished inside its hook
+/// call, nests no walk: it loads with `reentry_depth` 0 and 64 with the same hook calls, each
+/// on a thread whose stack is what its limits promise.
 #[test]
-fn a_chain_of_a_thousand_modules_loads_on_the_promised_stack() {
-    let room = stack_with_room(limits());
-    let answer = stack_thread(room)
-        .spawn(|| {
-            let (mut agent, realm) = agent();
-            loader(&mut agent).inside = true;
-            loader(&mut agent).sources = chain(999);
-            let root = module(&mut agent, &realm, "import './m1.js';");
-            let graph = load(&mut agent, &root, None);
-            (promise(&mut agent, &realm, &graph), calls(&mut agent).len())
-        })
-        .unwrap()
-        .join()
-        .unwrap();
-    assert_eq!(answer, ("Fulfilled(Undefined)".to_string(), 999));
+fn a_chain_of_a_thousand_modules_loads_without_nesting_at_every_reentry_depth() {
+    let mut runs = Vec::new();
+    for reentry_depth in [0_u32, 64] {
+        let limits = Limits {
+            reentry_depth,
+            ..limits()
+        };
+        let answer = stack_thread(limits.min_stack_bytes())
+            .spawn(move || {
+                let (mut agent, realm) = agent_with(limits);
+                loader(&mut agent).inside = true;
+                loader(&mut agent).sources = chain(999);
+                let root = module(&mut agent, &realm, "import './m1.js';");
+                let graph = load(&mut agent, &root, None);
+                (promise(&mut agent, &realm, &graph), calls(&mut agent))
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        runs.push(answer);
+    }
+    let expected: Vec<String> = (1..=999).map(|i| format!("./m{i}.js")).collect();
+    assert_eq!(runs[0], ("Fulfilled(Undefined)".to_string(), expected));
+    assert_eq!(runs[1], runs[0], "reentry_depth 64 against 0");
+}
+
+/// `module/loading.rs`, "Walks do not nest", and decision 10: a walk a budget ended leaves no
+/// walk running. A request kept from a first graph, finished with no walk below after a
+/// second graph's walk ended in `Terminated(StepBudget)`, runs its own walk before the finish
+/// returns: the first graph is fulfilled.
+#[test]
+fn a_finish_after_a_walk_a_budget_ended_runs_its_own_walk() {
+    let (mut agent, realm) = agent_with(Limits {
+        steps_per_entry: 300,
+        ..limits()
+    });
+    let first = module(&mut agent, &realm, "import './q.js';");
+    let graph = load(&mut agent, &first, None);
+    let [q] = <[LoadRequest; 1]>::try_from(loads(&mut agent)).unwrap();
+    loader(&mut agent).inside = true;
+    loader(&mut agent).sources = chain(199);
+    let second = module(&mut agent, &realm, "import './m1.js';");
+    let ended = agent.load_requested_modules(&second, None).unwrap();
+    assert!(
+        matches!(ended, Outcome::Terminated(Termination::StepBudget)),
+        "{ended:?}"
+    );
+    loader(&mut agent).inside = false;
+    let module_q = module(&mut agent, &realm, "");
+    finish(&mut agent, q, &module_q);
+    assert_eq!(promise(&mut agent, &realm, &graph), "Fulfilled(Undefined)");
+    assert_eq!(status(&agent, &first), ModuleStatus::Unlinked);
 }
 
 /// The host function `note`: it records its first argument, a String, in the host's notes.
@@ -1432,7 +1594,7 @@ fn a_memory_budget_ends_a_graph_before_its_end_or_after_it() {
     );
 }
 
-/// The hook of the nesting test: it keeps `./a.js` and `./b.js`; handed `./c.js` it finishes the
+/// The hook of the order test: it keeps `./a.js` and `./b.js`; handed `./c.js` it finishes the
 /// requests it keeps, in the order it was handed them, and then `./c.js`; it finishes every
 /// other request at once. Each with the module of the table of sources.
 fn finish_kept_at_c(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
@@ -1464,16 +1626,15 @@ const FINISH_KEPT_AT_C: Hooks = Hooks {
     ..Hooks::PROVIDED
 };
 
-/// `module/loading.rs`, "Nesting" (correction 1, ruling 2): the hook calls of a graph come in
-/// one sequence at every `reentry_depth`. The first module imports `./a.js`, `./b.js` and
-/// `./c.js`; the hook of `./c.js` finishes three requests: `./a.js` and `./b.js`, kept from two
-/// earlier hook calls, and `./c.js`. Below them `./a.js` imports `./a1.js`, which imports
-/// `./a2.js`; `./b.js` imports `./b1.js`; `./c.js` imports `./c1.js`; those are finished inside
-/// their hooks. With `reentry_depth` 0 and 1 all three finishes of the hook of `./c.js` are at
-/// the bound; with 2 they nest and the finishes inside the hooks below them are at the bound;
-/// with 64 nothing is. The draft's recursion walks each finished module's subtree at its
-/// finish: `./a.js`, `./b.js`, `./c.js`, `./a1.js`, `./a2.js`, `./b1.js`, `./c1.js`; every depth
-/// gives that sequence, every module `Unlinked` and the promise fulfilled.
+/// `module/loading.rs`, "Walks do not nest" (correction 1, ruling 2; correction 2, ruling 1):
+/// the hook calls of a graph come in one sequence at every `reentry_depth`. The first module
+/// imports `./a.js`, `./b.js` and `./c.js`; the hook of `./c.js` finishes three requests:
+/// `./a.js` and `./b.js`, kept from two earlier hook calls, and `./c.js`. Below them `./a.js`
+/// imports `./a1.js`, which imports `./a2.js`; `./b.js` imports `./b1.js`; `./c.js` imports
+/// `./c1.js`; those are finished inside their hooks. When the hook of `./c.js` returns, the
+/// walk takes its three finishes in their order, each with its whole subtree: `./a.js`,
+/// `./b.js`, `./c.js`, `./a1.js`, `./a2.js`, `./b1.js`, `./c1.js`; every depth gives that
+/// sequence, every module `Unlinked` and the promise fulfilled.
 #[test]
 fn the_hook_calls_of_a_graph_come_in_one_order_at_every_reentry_depth() {
     let sources = [
@@ -1653,7 +1814,7 @@ fn a_module_parsed_in_a_job_lives_until_the_job_ends() {
     assert_eq!(gone, Err(HostError::StaleHandle));
 }
 
-/// The hook of the test of many finishes at the bound: it keeps every `./m<i>.js`; handed
+/// The hook of the test of many finishes in one hook call: it keeps every `./m<i>.js`; handed
 /// `./m19.js` it finishes them all in the order it was handed them; it finishes every other
 /// request at once. Each with the module of the table of sources.
 fn finish_twenty_at_once(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
@@ -1683,13 +1844,12 @@ const FINISH_TWENTY_AT_ONCE: Hooks = Hooks {
     ..Hooks::PROVIDED
 };
 
-/// `module/loading.rs`, "Nesting": with `reentry_depth` 0, twenty finishes in one hook call
-/// are all at the bound, more than the walk's first room holds; the walk takes them in the
-/// order of the finishes, each with the module below it (`./m<i>.js` imports `./c<i>.js`):
-/// the hook calls are `./m0.js` to `./m19.js`, then `./c0.js` to `./c19.js`, and the graph is
-/// fulfilled.
+/// `module/loading.rs`, "Walks do not nest": twenty finishes in one hook call, more than the
+/// walk's first room holds; the walk takes them in the order of the finishes, each with the
+/// module below it (`./m<i>.js` imports `./c<i>.js`): the hook calls are `./m0.js` to
+/// `./m19.js`, then `./c0.js` to `./c19.js`, and the graph is fulfilled.
 #[test]
-fn twenty_finishes_at_the_bound_are_taken_in_their_order() {
+fn twenty_finishes_in_one_hook_call_are_taken_in_their_order() {
     let (mut agent, realm) = agent_with_hooks(
         FINISH_TWENTY_AT_ONCE,
         Limits {
@@ -1715,4 +1875,503 @@ fn twenty_finishes_at_the_bound_are_taken_in_their_order() {
     assert_eq!(calls(&mut agent), expected);
     assert_eq!(promise(&mut agent, &realm, &graph), "Fulfilled(Undefined)");
     assert_eq!(status(&agent, &root), ModuleStatus::Unlinked);
+}
+
+thread_local! {
+    /// What the plan hook does when it is handed a specifier: the actions it runs after it
+    /// keeps the request ([`plan_hook`]).
+    static PLAN: std::cell::RefCell<Vec<(&'static str, Vec<&'static str>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The request the host keeps for `name`, the first it was handed.
+fn take_kept(cx: &mut HookCx<'_, Scripted>, name: &str) -> Option<LoadRequest> {
+    let loads = &mut cx.host_mut().state_mut::<Loader>().loads;
+    let at = loads
+        .iter()
+        .position(|request| String::from_utf16_lossy(request.specifier()) == name)?;
+    Some(loads.remove(at))
+}
+
+/// Finish `request` with the module of the table of sources, or with the thrown Number 7;
+/// with a watched graph, note after the finish returned the hook calls so far, whether the
+/// graph's promise is pending, and whether every module the hook parsed is `New`.
+fn plan_finish(cx: &mut HookCx<'_, Scripted>, request: LoadRequest, thrown: bool) {
+    let name = String::from_utf16(request.specifier()).unwrap();
+    let answer = if thrown {
+        cx.finish_loading_imported_module(request, Err(Value::Number(7.0)))
+    } else {
+        let module = module_for(cx, &name).unwrap();
+        cx.finish_loading_imported_module(request, Ok(module))
+    };
+    assert!(matches!(answer, Ok(Ok(()))), "{name}: {answer:?}");
+    let Some(watched) = cx.host_mut().state_mut::<Loader>().watch.take() else {
+        return;
+    };
+    let pending = matches!(cx.promise_state(&watched), Ok(PromiseState::Pending));
+    let state = cx.host_mut().state_mut::<Loader>();
+    let (called, parsed) = (state.calls.clone(), state.parsed.clone());
+    let all_new = parsed
+        .iter()
+        .all(|(_, module)| cx.module_status(*module) == Ok(ModuleStatus::New));
+    let state = cx.host_mut().state_mut::<Loader>();
+    state.watch = Some(watched);
+    state.events.push(format!(
+        "{name} finished: calls {called:?}, {}, {}",
+        if pending { "Pending" } else { "settled" },
+        if all_new { "all New" } else { "not all New" }
+    ));
+}
+
+/// A hook that keeps every request, then runs the actions of the plan for its specifier: a
+/// specifier finishes the kept request of it with its module, `!` and a specifier with a
+/// thrown value, and `*` finishes the kept requests one by one, the oldest first, until the
+/// host keeps none (a host that drains its queue in the hook).
+fn plan_hook(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
+    let specifier = String::from_utf16(request.specifier()).unwrap();
+    let state = cx.host_mut().state_mut::<Loader>();
+    state.calls.push(specifier.clone());
+    state.loads.push(request);
+    let actions = PLAN.with(|plan| {
+        plan.borrow()
+            .iter()
+            .find(|(name, _)| *name == specifier)
+            .map(|(_, actions)| actions.clone())
+    });
+    for action in actions.unwrap_or_default() {
+        if action == "*" {
+            loop {
+                let state = cx.host_mut().state_mut::<Loader>();
+                if state.loads.is_empty() {
+                    break;
+                }
+                let request = state.loads.remove(0);
+                plan_finish(cx, request, false);
+            }
+        } else if let Some(name) = action.strip_prefix('!') {
+            if let Some(request) = take_kept(cx, name) {
+                plan_finish(cx, request, true);
+            }
+        } else if let Some(request) = take_kept(cx, action) {
+            plan_finish(cx, request, false);
+        }
+    }
+}
+
+const PLAN_HOOKS: Hooks = Hooks {
+    host_load_imported_module: plan_hook,
+    ..Hooks::PROVIDED
+};
+
+/// An agent with the plan hook, the plan `plan` and the table `sources`, at `reentry_depth`.
+fn plan_agent(
+    reentry_depth: u32,
+    plan: &[(&'static str, Vec<&'static str>)],
+    sources: &[(&str, &str)],
+) -> (Agent<Scripted>, Realm) {
+    PLAN.with(|kept| *kept.borrow_mut() = plan.to_vec());
+    let (mut agent, realm) = agent_with_hooks(
+        PLAN_HOOKS,
+        Limits {
+            reentry_depth,
+            ..limits()
+        },
+    );
+    loader(&mut agent).sources = sources
+        .iter()
+        .map(|(name, source)| (name.to_string(), source.to_string()))
+        .collect();
+    (agent, realm)
+}
+
+/// The graphs of the roots `roots`, loaded one after the other with the plan `plan` and the
+/// table `sources`, at `reentry_depth`: the hook calls of each `load_requested_modules`, then
+/// each graph's promise and each root's status.
+fn run_plan(
+    reentry_depth: u32,
+    plan: &[(&'static str, Vec<&'static str>)],
+    sources: &[(&str, &str)],
+    roots: &[&str],
+) -> Vec<String> {
+    let (mut agent, realm) = plan_agent(reentry_depth, plan, sources);
+    let mut seen = Vec::new();
+    let mut graphs = Vec::new();
+    let mut modules = Vec::new();
+    for source in roots {
+        let root = module(&mut agent, &realm, source);
+        loader(&mut agent).parsed.clear();
+        graphs.push(load(&mut agent, &root, None));
+        seen.push(format!("calls {:?}", calls(&mut agent)));
+        modules.push(root);
+    }
+    for (graph, root) in graphs.iter().zip(&modules) {
+        let settled = promise(&mut agent, &realm, graph);
+        seen.push(format!("{settled} {:?}", status(&agent, root)));
+    }
+    seen
+}
+
+/// `module/loading.rs`, "Walks do not nest" (correction 2, ruling 1): a host that finishes
+/// several requests in one hook call sees what they cause after the call returns, at every
+/// `reentry_depth`. The host keeps every request; handed `./b.js` it finishes what it keeps,
+/// the oldest first, until it keeps none. The first module imports `./a.js` and `./b.js`;
+/// `./a.js` imports `./x.js`, which imports `./z.js`; `./b.js` imports `./y.js`. The finishes
+/// of `./a.js` and `./b.js` are made by host code the walk called, so each leaves its
+/// continuation for the walk and asks for nothing before it returns: the host's queue is empty
+/// after the second, and its hook call ends. The walk then takes the two finishes and asks for
+/// `./x.js` and `./y.js`, which the host keeps, as it keeps every request it is handed outside
+/// the hook of `./b.js`. So the hook calls are `./a.js`, `./b.js`, `./x.js`, `./y.js`, the promise
+/// is pending and the modules are `New`, at `reentry_depth` 0, 1 and 64. The same host drains
+/// its queue once more after `load_requested_modules` returned: those finishes have no walk
+/// below, so the finish of `./x.js` asks for `./z.js` before it returns, the host finishes it in
+/// turn, and the graph is fulfilled with `./z.js` called last.
+#[test]
+fn a_host_that_drains_its_requests_in_a_hook_sees_their_loads_when_the_hook_returns() {
+    let plan = [("./b.js", vec!["*"])];
+    let sources = [
+        ("./a.js", "import './x.js';"),
+        ("./x.js", "import './z.js';"),
+        ("./z.js", ""),
+        ("./b.js", "import './y.js';"),
+        ("./y.js", ""),
+    ];
+    let mut runs = Vec::new();
+    for reentry_depth in [0_u32, 1, 64] {
+        let (mut agent, realm) = plan_agent(reentry_depth, &plan, &sources);
+        let root = module(&mut agent, &realm, "import './a.js'; import './b.js';");
+        let graph = load(&mut agent, &root, None);
+        let mut seen = vec![
+            format!("calls {:?}", calls(&mut agent)),
+            format!(
+                "{} {:?}",
+                promise(&mut agent, &realm, &graph),
+                status(&agent, &root)
+            ),
+        ];
+        loop {
+            let mut kept = loads(&mut agent);
+            if kept.is_empty() {
+                break;
+            }
+            let request = kept.remove(0);
+            loader(&mut agent).loads = kept;
+            let name = String::from_utf16(request.specifier()).unwrap();
+            let (_, source) = sources.iter().find(|(file, _)| *file == name).unwrap();
+            let loaded = module(&mut agent, &realm, source);
+            finish(&mut agent, request, &loaded);
+        }
+        seen.push(format!("calls {:?}", calls(&mut agent)));
+        seen.push(format!(
+            "{} {:?}",
+            promise(&mut agent, &realm, &graph),
+            status(&agent, &root)
+        ));
+        runs.push((reentry_depth, seen));
+    }
+    for (reentry_depth, seen) in &runs {
+        assert_eq!(
+            seen,
+            &[
+                r#"calls ["./a.js", "./b.js", "./x.js", "./y.js"]"#,
+                "Pending New",
+                r#"calls ["./z.js"]"#,
+                "Fulfilled(Undefined) Unlinked",
+            ],
+            "reentry_depth {reentry_depth}"
+        );
+    }
+}
+
+/// `module/loading.rs`, "Walks do not nest": graphs the order test does not hold, each the
+/// same at `reentry_depth` 0, 1 and 64. (a) One hook call finishes requests of two graphs: the
+/// first graph's `./a.js`, kept across the two `load_requested_modules` calls, then its own.
+/// (b) A hook call finishes a request of a module deeper than its own (`./a1.js` of `./a.js`),
+/// then its own request last. (c) A finish with a thrown value between two finishes with
+/// modules.
+#[test]
+fn finishes_of_two_graphs_of_a_deeper_module_and_a_throw_keep_one_order_at_every_depth() {
+    let two_graphs = (
+        vec![
+            ("./b.js", vec!["./a.js", "./b.js"]),
+            ("./a1.js", vec!["./a1.js"]),
+            ("./b1.js", vec!["./b1.js"]),
+            ("./c.js", vec!["./c.js"]),
+        ],
+        vec![
+            ("./a.js", "import './a1.js';"),
+            ("./a1.js", ""),
+            ("./b.js", "import './b1.js';"),
+            ("./b1.js", ""),
+            ("./c.js", ""),
+        ],
+        vec!["import './a.js';", "import './b.js'; import './c.js';"],
+        vec![
+            r#"calls ["./a.js"]"#,
+            r#"calls ["./b.js", "./a1.js", "./b1.js", "./c.js"]"#,
+            "Fulfilled(Undefined) Unlinked",
+            "Fulfilled(Undefined) Unlinked",
+        ],
+    );
+    let deeper = (
+        vec![
+            ("./a.js", vec!["./a.js"]),
+            ("./c.js", vec!["./a1.js", "./c.js"]),
+            ("./a2.js", vec!["./a2.js"]),
+            ("./c1.js", vec!["./c1.js"]),
+        ],
+        vec![
+            ("./a.js", "import './a1.js';"),
+            ("./a1.js", "import './a2.js';"),
+            ("./a2.js", ""),
+            ("./c.js", "import './c1.js';"),
+            ("./c1.js", ""),
+        ],
+        vec!["import './a.js'; import './c.js';"],
+        vec![
+            r#"calls ["./a.js", "./a1.js", "./c.js", "./a2.js", "./c1.js"]"#,
+            "Fulfilled(Undefined) Unlinked",
+        ],
+    );
+    let thrown_between = (
+        vec![
+            ("./c.js", vec!["./a.js", "!./b.js", "./c.js"]),
+            ("./a1.js", vec!["./a1.js"]),
+            ("./b1.js", vec!["./b1.js"]),
+            ("./c1.js", vec!["./c1.js"]),
+        ],
+        vec![
+            ("./a.js", "import './a1.js';"),
+            ("./a1.js", ""),
+            ("./b.js", "import './b1.js';"),
+            ("./b1.js", ""),
+            ("./c.js", "import './c1.js';"),
+            ("./c1.js", ""),
+        ],
+        vec!["import './a.js'; import './b.js'; import './c.js';"],
+        vec![
+            r#"calls ["./a.js", "./b.js", "./c.js", "./a1.js"]"#,
+            "Rejected(Number(7.0)) New",
+        ],
+    );
+    for (name, (plan, sources, roots, expected)) in [
+        ("two graphs", two_graphs),
+        ("a deeper request", deeper),
+        ("a throw between", thrown_between),
+    ] {
+        for reentry_depth in [64, 1, 0] {
+            let seen = run_plan(reentry_depth, &plan, &sources, &roots);
+            assert_eq!(seen, expected, "{name}, reentry_depth {reentry_depth}");
+        }
+    }
+}
+
+/// A rejection tracker that notes each of its calls.
+fn note_tracker(cx: &mut HookCx<'_, Scripted>, _promise: ObjectRef, operation: RejectionOperation) {
+    cx.host_mut()
+        .state_mut::<Loader>()
+        .notes
+        .push(format!("tracker {operation:?}"));
+}
+
+const NOTE_TRACKER: Hooks = Hooks {
+    host_load_imported_module,
+    host_promise_rejection_tracker: note_tracker,
+    ..Hooks::PROVIDED
+};
+
+/// `module/loading.rs`, "The promise" (correction 1, ruling 1). The graph's promise is a
+/// promise of the module's realm, which `load_requested_modules` enters (LoadRequestedModules,
+/// step 1, `%Promise%` of the current realm): in a second realm its prototype is that realm's
+/// `Promise.prototype` and it is `instanceof Promise` there and not in the first realm; `then`
+/// from a script before the end and after it runs its reaction; the rejection of an unhandled
+/// graph promise calls the tracker with `Reject` once, and a reaction added later with
+/// `Handle`.
+#[test]
+fn the_graph_promise_is_a_promise_of_the_module_realm() {
+    let (mut agent, realm) = agent_with_hooks(NOTE_TRACKER, limits());
+    define_note(&mut agent, &realm);
+    let other = match support::host::create_realm(&mut agent, None, None).unwrap() {
+        Outcome::Normal(other) => other,
+        answer => panic!("create_realm answered {answer:?}"),
+    };
+    define_note(&mut agent, &other);
+    let fulfilled = module(&mut agent, &other, "import './a.js';");
+    let rejected = module(&mut agent, &other, "import './b.js';");
+    let one = load(&mut agent, &fulfilled, None);
+    let two = load(&mut agent, &rejected, None);
+    let [a, b] = <[LoadRequest; 2]>::try_from(loads(&mut agent)).unwrap();
+    set_global(&mut agent, &other, "one", &one);
+    set_global(&mut agent, &realm, "two", &two);
+    run(
+        &mut agent,
+        &other,
+        "note(String(Object.getPrototypeOf(one) === Promise.prototype));\
+         note(String(one instanceof Promise));\
+         one.then((v) => note('fulfilled ' + v));",
+    );
+    run(&mut agent, &realm, "note(String(two instanceof Promise));");
+    let module_a = module(&mut agent, &other, "");
+    finish(&mut agent, a, &module_a);
+    assert!(matches!(
+        agent.perform_microtask_checkpoint(),
+        Ok(Outcome::Normal(_))
+    ));
+    let thrown = number(&mut agent, &other, 61.0);
+    let finished = agent.finish_loading_imported_module(b, Err(&thrown));
+    assert!(matches!(finished, Ok(Outcome::Normal(()))), "{finished:?}");
+    set_global(&mut agent, &other, "two", &two);
+    run(
+        &mut agent,
+        &other,
+        "two.then(null, (e) => note('caught ' + e)); one.then(() => note('after'));",
+    );
+    assert!(matches!(
+        agent.perform_microtask_checkpoint(),
+        Ok(Outcome::Normal(_))
+    ));
+    assert_eq!(
+        loader(&mut agent).notes,
+        [
+            "true",
+            "true",
+            "false",
+            "fulfilled undefined",
+            "tracker Reject",
+            "tracker Handle",
+            "caught 61",
+            "after"
+        ]
+    );
+}
+
+/// HOST-58 for a request of a module below the first. The first module imports `./a.js`,
+/// finished inside the hook; `./a.js` imports `./x.js`, then `./j.json` with an attribute the
+/// host does not support, then `./y.js`. The draft's loop over the requests of `./a.js` asks
+/// for `./x.js`, rejects at the second request and returns: the hook calls are `./a.js` and
+/// `./x.js`, the promise is rejected with a `SyntaxError`, and every module stays `New`.
+#[test]
+fn an_unsupported_attribute_below_the_first_module_rejects_after_the_requests_before_it() {
+    let (mut agent, realm) = agent();
+    loader(&mut agent).inside = true;
+    loader(&mut agent).sources = vec![
+        (
+            "./a.js".to_string(),
+            "import './x.js'; import './j.json' with { type: 'json' }; import './y.js';"
+                .to_string(),
+        ),
+        ("./x.js".to_string(), String::new()),
+        ("./y.js".to_string(), String::new()),
+    ];
+    let root = module(&mut agent, &realm, "import './a.js';");
+    let graph = load(&mut agent, &root, None);
+    assert_eq!(calls(&mut agent), ["./a.js", "./x.js"]);
+    assert_eq!(promise(&mut agent, &realm, &graph), "Rejected(SyntaxError)");
+    assert_eq!(status(&agent, &root), ModuleStatus::New);
+}
+
+/// A request whose agent was dropped. Dropped after its agent it panics nowhere; given to
+/// another agent it is handed back with `ForeignHandle`.
+#[test]
+fn a_request_outlives_its_agent() {
+    let (mut gone, gone_realm) = agent();
+    let root = module(&mut gone, &gone_realm, "import './a.js'; import './b.js';");
+    let graph = load(&mut gone, &root, None);
+    let [a, b] = <[LoadRequest; 2]>::try_from(loads(&mut gone)).unwrap();
+    drop(gone);
+    drop(b);
+    drop((root, graph, gone_realm));
+    let (mut other, realm) = agent();
+    let module_x = module(&mut other, &realm, "");
+    match other.finish_loading_imported_module(a, Ok(&module_x)) {
+        Err(FinishError {
+            error: FinishErrorKind::ForeignHandle,
+            request,
+        }) => drop(request),
+        answer => panic!("{answer:?}"),
+    }
+    assert_eq!(other.state(), AgentState::Alive);
+}
+
+/// A rejection tracker that finishes the request the host keeps, with a module it parses
+/// there.
+fn finish_in_the_tracker(
+    cx: &mut HookCx<'_, Scripted>,
+    _promise: ObjectRef,
+    operation: RejectionOperation,
+) {
+    let state = cx.host_mut().state_mut::<Loader>();
+    if operation != RejectionOperation::Reject || state.loads.is_empty() {
+        return;
+    }
+    let request = state.loads.remove(0);
+    let realm = state.realm.unwrap();
+    let module = match cx.parse_module(realm, Source::Utf8(""), None).unwrap() {
+        Parsed::Parsed(module) => module,
+        other => panic!("{other:?}"),
+    };
+    let answer = cx.finish_loading_imported_module(request, Ok(module));
+    cx.host_mut()
+        .state_mut::<Loader>()
+        .notes
+        .push(format!("tracker finish {answer:?}"));
+}
+
+const FINISH_IN_THE_TRACKER: Hooks = Hooks {
+    host_load_imported_module,
+    host_promise_rejection_tracker: finish_in_the_tracker,
+    ..Hooks::PROVIDED
+};
+
+/// A host microtask that finishes the request the host keeps, with a module it parses there.
+fn finish_in_a_job(cx: &mut Cx<'_, Scripted>) {
+    let state = cx.host_mut().state_mut::<Loader>();
+    let request = state.loads.remove(0);
+    let realm = state.realm.unwrap();
+    let module = match cx.parse_module(realm, Source::Utf8(""), None).unwrap() {
+        Parsed::Parsed(module) => module,
+        other => panic!("{other:?}"),
+    };
+    let answer = cx.finish_loading_imported_module(request, Ok(module));
+    cx.host_mut()
+        .state_mut::<Loader>()
+        .notes
+        .push(format!("job finish {answer:?}"));
+}
+
+/// Decision 5 (`parse_module` and a finish are on `HookCx` and `Cx`) and "Walks do not nest": a
+/// finish made inside the rejection tracker that the rejection of another graph calls, with no
+/// walk below, and one made inside a host microtask, each with a module parsed there, load
+/// their graphs before they return.
+#[test]
+fn finishes_inside_another_hook_and_inside_a_job_load_their_graphs() {
+    let (mut agent, realm) = agent_with_hooks(FINISH_IN_THE_TRACKER, limits());
+    let failing = module(&mut agent, &realm, "import './f.js';");
+    let first = load(&mut agent, &failing, None);
+    let [f] = <[LoadRequest; 1]>::try_from(loads(&mut agent)).unwrap();
+    let tracked = module(&mut agent, &realm, "import './t.js';");
+    let second = load(&mut agent, &tracked, None);
+    let thrown = number(&mut agent, &realm, 5.0);
+    let finished = agent.finish_loading_imported_module(f, Err(&thrown));
+    assert!(matches!(finished, Ok(Outcome::Normal(()))), "{finished:?}");
+    assert_eq!(promise(&mut agent, &realm, &first), "Rejected(Number(5.0))");
+    assert_eq!(loader(&mut agent).notes, ["tracker finish Ok(Ok(()))"]);
+    assert_eq!(promise(&mut agent, &realm, &second), "Fulfilled(Undefined)");
+    assert_eq!(status(&agent, &tracked), ModuleStatus::Unlinked);
+
+    let in_job = module(&mut agent, &realm, "import './j.js';");
+    let third = load(&mut agent, &in_job, None);
+    agent
+        .queue_microtask(&realm, Box::new(finish_in_a_job))
+        .unwrap();
+    assert!(matches!(
+        agent.perform_microtask_checkpoint(),
+        Ok(Outcome::Normal(_))
+    ));
+    assert_eq!(
+        loader(&mut agent).notes,
+        ["tracker finish Ok(Ok(()))", "job finish Ok(Ok(()))"]
+    );
+    assert_eq!(promise(&mut agent, &realm, &third), "Fulfilled(Undefined)");
+    assert_eq!(status(&agent, &in_job), ModuleStatus::Unlinked);
+    assert_eq!(agent.state(), AgentState::Alive);
 }

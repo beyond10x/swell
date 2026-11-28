@@ -56,7 +56,7 @@ HOST-55 pending slice 11
 HOST-56 test swell::modules::host_56_one_hook_call_per_request_in_order
 HOST-57 test swell::modules::host_57_the_request_carries_specifier_attributes_referrer_and_host_defined
 HOST-58 test swell::modules::host_58_an_unsupported_attribute_rejects_with_a_syntax_error_and_calls_no_hook
-HOST-59 test swell::modules::host_59_a_load_finished_inside_the_hook_continues_before_it_returns
+HOST-59 test swell::modules::host_59_a_finish_under_a_walk_continues_when_the_hook_returns_one_outside_before_it_returns
 HOST-60 test swell::modules::host_60_the_last_load_makes_the_graph_unlinked_and_fulfils
 HOST-61 test swell::modules::host_61_a_thrown_finish_rejects_and_later_finishes_change_nothing
 HOST-62 test swell::doc::compile_fail::host_62_a_load_request_cannot_be_finished_twice

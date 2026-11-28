@@ -13,7 +13,8 @@
 //! without end), and one without the flag that prints the failure line.
 //! `tests/fixtures/modules-load/` holds three cases with the flag `module`: one judged on its
 //! parse, one that loads the `_FIXTURE` file beside it, and one that names a file that does not
-//! exist.
+//! exist. `tests/fixtures/module-cases/` holds fifteen more: parse negatives, the resolution of
+//! specifiers within and outside the case's directory, a cycle, an include and a JSON module.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -836,7 +837,8 @@ fn modules_load_lines(name: &str) -> Result<Vec<RunLine>, Box<dyn Error>> {
     Ok(lines)
 }
 
-/// The runs of the case `name` of the modules-load tree, as (mode, outcome, detail).
+/// The runs of the case `name` of `test/language/module-code/` of a tree, as (mode, outcome,
+/// detail).
 fn module_runs(lines: &[RunLine], name: &str) -> Vec<(String, String, String)> {
     let path = format!("test/language/module-code/{name}");
     runs_of(lines, &path)
@@ -853,7 +855,8 @@ fn module_runs(lines: &[RunLine], name: &str) -> Vec<(String, String, String)> {
 
 /// A case with the flag `module` runs once, as a module (`story:module-records-loading-and-
 /// module-runs`): it is parsed with `parse_module`, and a parse `negative` is judged on that
-/// parse, as for a script case.
+/// parse, as for a script case. The case's error, `var await;`, is one of the module grammar
+/// only: run as a script the case would parse and fail.
 #[test]
 fn a_module_case_with_a_parse_negative_passes_on_its_parse() -> TestResult {
     let lines = modules_load_lines("module-parse-negative")?;
@@ -905,6 +908,94 @@ fn a_fixture_is_loaded_and_is_no_case() -> TestResult {
                 if mode == "module" && outcome == "Failed" && detail.starts_with(thrown)
         ),
         "{missing:?}"
+    );
+    Ok(())
+}
+
+/// The cases of the fixture tree `module-cases`, each with the outcome and the start of the
+/// detail of its one module run. A parse negative passes on an error of the module grammar only
+/// (`var await;` parses as a script), fails when the module parses and at the nesting limit;
+/// the loader resolves `./`, `./dir/` and `../` within the case's directory, refuses a
+/// specifier that leaves it, an absolute path and a bare specifier, reads one file once for two
+/// spellings and a cycle, and no `_FIXTURE` file runs.
+#[test]
+fn the_module_cases_of_the_fixture_tree_have_their_outcomes() -> TestResult {
+    let (_, lines) = counted_runs("module-cases", "module-cases", &[])?;
+    let not_linked = "a module run is not linked before story:module-linking-and-evaluation";
+    let names_no_file = |specifier: &str| {
+        format!("loading rejected: Error: {specifier}: names no file within the case's directory")
+    };
+    let expected: Vec<(&str, &str, String)> = vec![
+        ("var-await.js", "Passed", "parse: SyntaxError: ".to_string()),
+        (
+            "parses.js",
+            "Failed",
+            "the case parsed; a SyntaxError was expected at parse".to_string(),
+        ),
+        (
+            "html-comment.js",
+            "Passed",
+            "parse: SyntaxError: ".to_string(),
+        ),
+        ("nesting.js", "Failed", String::new()),
+        (
+            "resolution.js",
+            "Failed",
+            "loading rejected: SyntaxError".to_string(),
+        ),
+        ("raw.js", "Failed", not_linked.to_string()),
+        ("includes.js", "Failed", not_linked.to_string()),
+        ("dot.js", "Failed", not_linked.to_string()),
+        ("subdir.js", "Failed", not_linked.to_string()),
+        ("middle.js", "Failed", not_linked.to_string()),
+        ("cycle.js", "Failed", not_linked.to_string()),
+        (
+            "escape.js",
+            "Failed",
+            names_no_file("../outside_FIXTURE.js"),
+        ),
+        ("absolute.js", "Failed", names_no_file("/two_FIXTURE.js")),
+        ("bare.js", "Failed", names_no_file("two_FIXTURE.js")),
+        ("json.js", "Failed", String::new()),
+    ];
+    let mut wrong = Vec::new();
+    for (name, outcome, detail) in &expected {
+        let runs = module_runs(&lines, name);
+        let right = matches!(
+            runs.as_slice(),
+            [(mode, got, text)] if mode == "module" && got == outcome && text.starts_with(detail.as_str())
+        );
+        if !right {
+            wrong.push(format!("{name}: {runs:?}"));
+        }
+    }
+    let fixtures: Vec<&str> = lines
+        .iter()
+        .map(|line| field(line, 3))
+        .filter(|path| path.contains("_FIXTURE"))
+        .collect();
+    assert!(fixtures.is_empty(), "{fixtures:?}");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(lines.len(), expected.len(), "{lines:?}");
+    Ok(())
+}
+
+/// The loader refuses a specifier that leaves the case's directory: `escape.js` of the
+/// module-cases tree imports `../outside_FIXTURE.js`, a file that exists one directory up; the
+/// graph is rejected with the loader's `Error` that names the specifier, and the run fails on
+/// it.
+#[test]
+fn a_specifier_that_leaves_the_case_directory_rejects_the_graph() -> TestResult {
+    let (_, lines) = counted_runs("module-cases", "module-case-escape", &[])?;
+    assert_eq!(
+        module_runs(&lines, "escape.js"),
+        [(
+            "module".to_string(),
+            "Failed".to_string(),
+            "loading rejected: Error: ../outside_FIXTURE.js: names no file within the case's \
+             directory"
+                .to_string(),
+        )]
     );
     Ok(())
 }

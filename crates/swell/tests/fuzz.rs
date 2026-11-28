@@ -1411,16 +1411,21 @@ macro_rules! scoped_op {
     }};
 }
 
-/// One operation of a setup closure's `HookCx`.
+/// One operation of a setup closure's `HookCx`; the three module operations (12 to 14) take one
+/// share of thirteen together.
 fn hook_op(cx: &mut HookCx<'_, Scripted>) -> String {
-    let choice = cx.host_mut().state_mut::<FuzzHost>().pool.rng.below(15);
+    let rng = &mut cx.host_mut().state_mut::<FuzzHost>().pool.rng;
+    let choice = match rng.below(13) {
+        12 => 12 + rng.below(3),
+        other => other,
+    };
     scoped_op!(cx, choice)
 }
 
 /// One operation of a `Cx`: the shared ones, and those that run code.
 fn cx_op(cx: &mut Cx<'_, Scripted>) -> String {
     let me = cx.host().state::<FuzzHost>().index;
-    let choice = pool!(cx).rng.below(39);
+    let choice = pool!(cx).rng.below(37);
     if choice < 12 {
         return scoped_op!(cx, choice);
     }
@@ -1636,8 +1641,11 @@ fn cx_op(cx: &mut Cx<'_, Scripted>) -> String {
             }
             line
         }
-        // The module operations `Cx` and `HookCx` share (12 to 14).
-        36..=38 => scoped_op!(cx, choice - 24),
+        // The module operations `Cx` and `HookCx` share (12 to 14), one share together.
+        36 => {
+            let module_op = 12 + pool!(cx).rng.below(3);
+            scoped_op!(cx, module_op)
+        }
         _ => {
             let count = pool!(cx).script_refs.len();
             if count == 0 {
@@ -2586,7 +2594,7 @@ fn run_sequence(seed: u64) -> String {
             .host_mut()
             .state_mut::<FuzzHost>()
             .expect_fault = false;
-        let line = match world.pool.rng.below(26) {
+        let line = match world.pool.rng.below(25) {
             0..=2 => op_create_realm(&mut world, a),
             3..=7 => op_with_cx(&mut world, a),
             8..=11 => op_parse_script(&mut world, a),
@@ -2594,7 +2602,7 @@ fn run_sequence(seed: u64) -> String {
             16 => op_call(&mut world, a, false),
             17 => op_call(&mut world, a, true),
             18..=21 => op_read(&mut world, a),
-            22 | 23 => op_module(&mut world, a),
+            22 => op_module(&mut world, a),
             _ => op_release(&mut world),
         };
         check_fault(&world, a, was_faulted, &line);

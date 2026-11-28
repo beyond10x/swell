@@ -724,11 +724,14 @@ macro_rules! scoped_methods {
 
             /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request`
             /// with `result`, as [`Agent::finish_loading_imported_module`] does it, inside the
-            /// running entry: inside the hook that was handed `request`, the graph's loading
-            /// goes on before the hook returns (HOST-59), or, past `reentry_depth`, when the
-            /// hook returns, in the same order (`module/loading.rs`, "Nesting"). The handles
-            /// are checked first, then the sticky termination, then the referrer's module for
-            /// the request (HOST-63).
+            /// running entry. Made by host code that a walk of the loader called (the hook
+            /// `host_load_imported_module`, and what it runs), it leaves the graph's loading to
+            /// that walk, which goes on with it when the host code returns, the finishes of one
+            /// call in their order and before the next request of the same module, at every
+            /// `reentry_depth`; made with no walk below, the graph's loading goes on before it
+            /// returns (HOST-59, `module/loading.rs`, "Walks do not nest"). The handles are
+            /// checked first, then the sticky termination, then the referrer's module for the
+            /// request (HOST-63).
             #[expect(
                 clippy::result_large_err,
                 reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"
