@@ -1111,6 +1111,7 @@ fn nested(kind: &str, n: usize) -> Option<Vec<u16>> {
         "class_heritage" => ("x = ", "class extends (", "0", ") {}", ";"),
         "class_field" => ("x = ", "class { x = ", "0", " }", ";"),
         "class_static_block" => ("x = ", "class { static { x = ", "0", " } }", ";"),
+        "import_call" => ("x = ", "import(", "0", ")", ";"),
         _ => return None,
     };
     let mut source = units(before);
@@ -1121,7 +1122,7 @@ fn nested(kind: &str, n: usize) -> Option<Vec<u16>> {
     Some(source)
 }
 
-const NESTING_KINDS: [&str; 66] = [
+const NESTING_KINDS: [&str; 67] = [
     "array",
     "paren",
     "block",
@@ -1188,6 +1189,7 @@ const NESTING_KINDS: [&str; 66] = [
     "class_heritage",
     "class_field",
     "class_static_block",
+    "import_call",
 ];
 
 /// The parse entries a source goes through: `parse_script`, `parse_eval` with a non-strict
@@ -1215,7 +1217,8 @@ fn parse_through(entry: Entry, source: &[u16], limit: u32) -> Result<Script, Vec
 /// nesting error alone (`Some(false)`), or fail otherwise (`None`). A source whose one error is
 /// the refusal of a line of [`swell_syntax::HOLDS`] counts as parsed: the parse and the early
 /// errors reached the end of the source before the hold was answered (the parser's rule on
-/// holds; no line of `HOLDS` is left since `story:private-fields-and-private-in`).
+/// holds; `HOLDS` has four lines, and a Script, eval code and a `Function` body hold
+/// `dynamic import`, which the kind `import_call` meets through each entry).
 fn admitted(entry: Entry, kind: &str, n: usize, limit: u32) -> Option<bool> {
     let source = nested(kind, n)?;
     let held = |message: &str| {

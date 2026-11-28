@@ -42,10 +42,14 @@
 //! `#sec-relational-operators`), whose private name stands only directly before `in`, where a
 //! relational expression may start, and holds `private name in`.
 //!
-//! A ClassExpression is parsed whole, its heritage held (`parser/class.rs`). Refused, each with
-//! its slice:
-//! `super` in an arrow function in a method and in eval code (8), `import.meta` and dynamic
-//! `import` (11).
+//! Slice 11 adds the ImportCall (`#sec-import-calls`), `import ( AssignmentExpression[+In] ,opt
+//! )` with an optional second argument, a CallExpression and no MemberExpression; and ImportMeta
+//! (`#sec-meta-properties`), `import.meta`, in the Module goal only. Both are parsed whole with
+//! their early errors and held at their `import` (`dynamic import` until `story:dynamic-import`,
+//! `import.meta` until `story:import-meta`).
+//!
+//! A ClassExpression is parsed whole, its heritage held (`parser/class.rs`). Refused, with its
+//! slice: `super` in an arrow function in a method and in eval code (8).
 //!
 //! The functions that stay on the Rust stack while the parser recurses (each one an entry of the
 //! depth counter) are kept small: they look at tokens through helpers that return a small value,
@@ -100,6 +104,26 @@ const TEMPLATE_AFTER_OPTIONAL_CHAIN: &str = "template literal after an optional 
 /// code whose context has `in_function` (`#sec-scripts-static-semantics-early-errors`; PerformEval,
 /// steps 11 and 12.e, `#sec-performeval`).
 const NEW_TARGET_OUTSIDE_FUNCTION: &str = "new.target outside a function";
+
+/// ImportMeta where the goal symbol is not Module
+/// (`#sec-left-hand-side-expressions-static-semantics-early-errors`): a Script, eval code, which
+/// PerformEval parses as a Script (`#sec-performeval`, step 12.a), and the parameters and body
+/// of a `Function` (`#sec-createdynamicfunction`).
+const IMPORT_META_OUTSIDE_MODULE: &str = "import.meta outside a module";
+
+/// `import ( )`: an ImportCall has one or two AssignmentExpressions (`#sec-import-calls`).
+const IMPORT_CALL_NO_ARGUMENT: &str = "import call with no argument";
+
+/// A third argument of an ImportCall (`#sec-import-calls`).
+const IMPORT_CALL_THIRD_ARGUMENT: &str = "import call with more than two arguments";
+
+/// `... AssignmentExpression` among the arguments of an ImportCall, whose arguments are
+/// AssignmentExpressions and no ArgumentList (`#sec-import-calls`).
+const IMPORT_CALL_SPREAD: &str = "spread argument in an import call";
+
+/// `new import(...)`: `new` takes a MemberExpression (`#sec-new-operator`), and an ImportCall is
+/// a CallExpression (`#sec-left-hand-side-expressions`).
+const NEW_IMPORT_CALL: &str = "import call after new";
 
 /// A UnaryExpression (`delete`, `void`, `typeof`, `+`, `-`, `~`, `!` or `await` and its operand)
 /// outside parentheses as the left operand of `**`: ExponentiationExpression is
@@ -1031,6 +1055,7 @@ impl<'a, 'm> Parser<'a, 'm> {
             self.leave();
             return Ok(id);
         }
+        self.import_call_after_new()?;
         let callee = self.member_or_new()?;
         let id = self.reserve_new(callee);
         if self.is(Punct::LParen) {
@@ -1229,9 +1254,16 @@ impl<'a, 'm> Parser<'a, 'm> {
                         TokenKind::Punct(p) => Some(*p),
                         _ => None,
                     };
+                    let span = self.start();
                     return match next {
-                        Some(Punct::Dot) => self.refuse("import.meta", 11),
-                        Some(Punct::LParen) => self.refuse("dynamic import", 11),
+                        Some(Punct::Dot) => {
+                            self.hold("import.meta", 11, span);
+                            Ok(Parser::import_meta)
+                        }
+                        Some(Punct::LParen) => {
+                            self.hold("dynamic import", 11, span);
+                            Ok(Parser::import_call)
+                        }
                         _ => self.unexpected(),
                     };
                 }
@@ -1259,6 +1291,111 @@ impl<'a, 'm> Parser<'a, 'm> {
             TokenKind::NoSubstitutionTemplate(_) | TokenKind::TemplateHead(_) => Parser::template,
             _ => return self.unexpected(),
         })
+    }
+
+    /// `ImportCall : import ( AssignmentExpression[+In] ,opt )` and `import (
+    /// AssignmentExpression[+In] , AssignmentExpression[+In] ,opt )` (`#sec-import-calls`) at the
+    /// current `import`, which `(` follows: the specifier and, when a second argument follows,
+    /// the options. An argument missing, a spread argument and a third argument are grammar
+    /// errors. Its [Yield] and [Await] are those around it.
+    fn import_call(&mut self) -> R<ExprId> {
+        // This entry counts `import(` as one level more than a call, by its own frame; the
+        // test `import_call_nesting_is_refused_at_its_depth` holds the count.
+        self.enter()?;
+        let start = self.start();
+        self.import_call_open()?;
+        let specifier = self.assignment(false)?;
+        let options = if self.import_call_second()? {
+            let options = self.assignment(false)?;
+            self.import_call_close()?;
+            Some(options)
+        } else {
+            None
+        };
+        let e = self.make(Expr::ImportCall { specifier, options }, start)?;
+        self.leave();
+        Ok(e)
+    }
+
+    /// Consumes the `import` and the `(` of an ImportCall, which no `)` (no argument) and no
+    /// `...` (a spread) may follow.
+    #[inline(never)]
+    fn import_call_open(&mut self) -> R<()> {
+        self.advance()?;
+        self.advance()?;
+        if self.is(Punct::RParen) {
+            return self.fail_here(IMPORT_CALL_NO_ARGUMENT);
+        }
+        if self.is(Punct::Ellipsis) {
+            return self.fail_here(IMPORT_CALL_SPREAD);
+        }
+        Ok(())
+    }
+
+    /// After the specifier of an ImportCall: whether a second argument follows, consuming the
+    /// `,` before it; or the closing `)`, with the trailing comma before it if there is one. The
+    /// second argument is no spread.
+    #[inline(never)]
+    fn import_call_second(&mut self) -> R<bool> {
+        if self.eat(Punct::RParen)? {
+            return Ok(false);
+        }
+        self.expect(Punct::Comma)?;
+        if self.eat(Punct::RParen)? {
+            return Ok(false);
+        }
+        if self.is(Punct::Ellipsis) {
+            return self.fail_here(IMPORT_CALL_SPREAD);
+        }
+        Ok(true)
+    }
+
+    /// After the options of an ImportCall: the closing `)`, with the trailing comma before it if
+    /// there is one; anything else after that comma is a third argument.
+    #[inline(never)]
+    fn import_call_close(&mut self) -> R<()> {
+        if self.eat(Punct::RParen)? {
+            return Ok(());
+        }
+        self.expect(Punct::Comma)?;
+        if self.eat(Punct::RParen)? {
+            return Ok(());
+        }
+        self.fail_here(IMPORT_CALL_THIRD_ARGUMENT)
+    }
+
+    /// The `import` of an ImportCall right after `new`: `new import(...)` is no expression of
+    /// the grammar ([`NEW_IMPORT_CALL`]). A leaf, so its locals stay out of
+    /// [`Parser::new_rest`]'s frame.
+    #[inline(never)]
+    fn import_call_after_new(&mut self) -> R<()> {
+        if self.is_keyword(Keyword::Import) && self.peek()?.kind == TokenKind::Punct(Punct::LParen)
+        {
+            return self.fail_here(NEW_IMPORT_CALL);
+        }
+        Ok(())
+    }
+
+    /// `ImportMeta : import . meta` (`#sec-meta-properties`) at the current `import`, which `.`
+    /// follows: `meta` written without an escape (`#sec-keywords-and-reserved-words`), and in
+    /// the Module goal only; anywhere else it is [`IMPORT_META_OUTSIDE_MODULE`]. A leaf, as
+    /// `new.target` is.
+    #[inline(never)]
+    fn import_meta(&mut self) -> R<ExprId> {
+        let start = self.start();
+        self.advance()?;
+        self.advance()?;
+        if !matches!(&self.tok.kind, TokenKind::Name(n) if n == "meta") {
+            return self.unexpected();
+        }
+        if self.tok.escaped {
+            return self.fail_here(crate::early::escaped_keyword("meta"));
+        }
+        self.advance()?;
+        if !self.module {
+            return self.fail_at(IMPORT_META_OUTSIDE_MODULE, start);
+        }
+        self.make(Expr::ImportMeta, start)
     }
 
     /// Whether the `super` at the current token stands here, and as what (`#sec-super-keyword`):

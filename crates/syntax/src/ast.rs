@@ -477,6 +477,19 @@ pub enum Expr {
     /// the grammar's [Await] is set: in the parameters or the body of an `async` function or
     /// arrow function.
     Await(ExprId),
+    /// An ImportCall (`#sec-import-calls`), `import ( AssignmentExpression ,opt )` or `import (
+    /// AssignmentExpression , AssignmentExpression ,opt )`: the specifier and, with a second
+    /// argument, the options. A CallExpression, no MemberExpression (`new import(x)` is no
+    /// expression), and no valid assignment target. Held as `dynamic import` until
+    /// `story:dynamic-import`.
+    ImportCall {
+        specifier: ExprId,
+        options: Option<ExprId>,
+    },
+    /// `import.meta`, the MetaProperty ImportMeta (`#sec-meta-properties`): in the Module goal
+    /// only (`#sec-left-hand-side-expressions-static-semantics-early-errors`), and no valid
+    /// assignment target. Held as `import.meta` until `story:import-meta`.
+    ImportMeta,
 }
 
 /// One template string of a `TemplateLiteral` (`#sec-templatestring`), as UTF-16 code units:
@@ -1464,6 +1477,8 @@ impl HeapBytes for Expr {
         match self {
             Expr::This
             | Expr::NewTarget
+            | Expr::ImportCall { .. }
+            | Expr::ImportMeta
             | Expr::Null
             | Expr::Boolean(_)
             | Expr::Function(_)
@@ -1801,12 +1816,19 @@ impl Expr {
         match self {
             Expr::This
             | Expr::NewTarget
+            | Expr::ImportMeta
             | Expr::Identifier(_)
             | Expr::Null
             | Expr::Boolean(_)
             | Expr::Number(_)
             | Expr::String(_)
             | Expr::RegExp(_) => {}
+            Expr::ImportCall { specifier, options } => {
+                f(Child::Expr(*specifier));
+                if let Some(options) = options {
+                    f(Child::Expr(*options));
+                }
+            }
             Expr::Array(elements) => {
                 for e in elements.iter().flatten() {
                     f(Child::Expr(*e));
