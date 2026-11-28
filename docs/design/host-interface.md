@@ -667,7 +667,7 @@ answers finding 5.
 | `link` on a module whose [[Status]] is `new` | Link step 1: "Assert: module.[[Status]] is one of unlinked, linked, evaluating-async, or evaluated." (`ecma262:sec-moduledeclarationlinking`) | `Err(ModuleStatus { found: New })` |
 | `evaluate_module` on `new` or `unlinked` | Evaluate step 2: "Assert: module.[[Status]] is one of linked, evaluating-async, or evaluated." (`ecma262:sec-moduleevaluation`) | `Err(ModuleStatus { found })` |
 | `cx.evaluate_module` while another Evaluate runs in the agent | Evaluate step 1: "Assert: This call to Evaluate is not happening at the same time as another call to Evaluate within the surrounding agent." | `Err(EvaluationInProgress)` |
-| `evaluate_module` on a module whose graph holds a module cut by a termination | none (decision 10) | `Err(ModuleTerminated)` |
+| `evaluate_module` on a module a termination left `evaluating`, or on a `linked` module whose graph reaches one | none (decision 10) | `Err(ModuleTerminated)` |
 | any handle of another agent | an agent's constituents "belong exclusively to that agent" (`ecma262:sec-agents`) | `Err(ForeignHandle)` |
 | a freed handle or a released root | none | `Err(StaleHandle)` |
 | a value of the wrong kind where the interface needs a kind (`promise_state` of a non-promise) | none | `Err(WrongKind { expected })` |
@@ -1032,8 +1032,14 @@ step of the draft meets a state its assertions exclude.
   function (`Array.fromAsync`) whose steps ran leaves its promise pending for good and closes no
   iterator; one suspended at an Await is continued by a later checkpoint (HOST-208).
 - **Module evaluation.** Every module on the evaluation stack (status `evaluating`) stays
-  `evaluating` and is marked terminated; `evaluate_module` of any module whose graph reaches a
-  marked module answers `Err(ModuleTerminated)`. Left unmarked, the next Evaluate would meet
+  `evaluating` and is marked terminated; `evaluate_module` of a marked module, or of a linked
+  module whose graph reaches one, answers `Err(ModuleTerminated)`. A module the walk had not
+  reached stays `linked`, with no [[TopLevelCapability]] kept, and no promise of the call stays
+  pending. `link` is not refused: a marked module is past linking, an importer loaded later
+  links against it, and its `evaluate_module` is the call that is refused; an importer that
+  is not linked answers its status first (HOST-43). The walk that looks for a marked module
+  runs only after a termination in the agent and does not enter an `evaluated` module, below
+  which every module ended its evaluation. Left unmarked, the next Evaluate would meet
   "Assert: module.[[Status]] is one of linked, evaluating-async, or evaluated." (Evaluate step
   2), and an importer would pass it by "If module.[[Status]] is evaluating, return index."
   (`ecma262:sec-innermoduleevaluation`) and run against uninitialised bindings. Setting it to
@@ -1097,7 +1103,7 @@ entry and does not count on what the run left.
 
 **HOST-73** (ecma262:sec-generatorvalidate) A generator whose body was running when the run ended in `Terminated(StepBudget)` throws a `TypeError` from its next `next()` in a later entry. [slice 7]
 
-**HOST-74** (ecma262:sec-moduleevaluation) A module graph whose evaluation ended in `Terminated` leaves each module that was evaluating at `Evaluating` with `module_terminated` true, and `evaluate_module` of it or of a module importing it answers `Err(HostError::ModuleTerminated)` without running code. [slice 11]
+**HOST-74** (ecma262:sec-moduleevaluation) A module graph whose evaluation ended in `Terminated` leaves each module that was evaluating at `Evaluating` with `module_terminated` true, and `evaluate_module` of it, or of a `Linked` module whose graph reaches it, answers `Err(HostError::ModuleTerminated)` without running code; an importer that is `New` or `Unlinked` answers as HOST-43 says, and `link` of it links it. [slice 11]
 
 **HOST-75** (ecma262:sec-moduledeclarationlinking) A `link` that ends in `Terminated` leaves every module of the graph that was `Unlinked` before the call at `Unlinked`, and a later `link` with a larger budget answers `Normal(())`. [slice 11]
 
