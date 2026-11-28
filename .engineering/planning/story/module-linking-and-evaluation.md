@@ -58,7 +58,7 @@ scope:
   path: crates/test262/tests/fixtures/modules-link
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:07Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:07Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
@@ -116,3 +116,111 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 Namespace objects and `import * as` (`story:module-namespace-objects`); top-level `await`, the async parts of evaluation and HOST-99 (`story:top-level-await`); `import.meta` (`story:import-meta`); JSON modules and the synthetic kind's ResolveExport (`story:json-modules`); `import()` (`story:dynamic-import`); the ESS target (`story:ess-target-module-commands`); determinism over modules, HOST-159 (`story:module-determinism-and-emulated-loading`).
+
+## As delivered
+
+Delivered on `impl/modlink` at `a1dcf26e` (base `4f56200b`; `d8ed0db9` the work, `db45a743`
+and `aaeece29` two corrections, `a1dcf26e` the design's words on HOST-74), after two
+adversary passes (`review-result:adversary-modlink-pass-1`,
+`review-result:adversary-modlink-pass-2`) and the coordinator's read
+(`review-result:modlink-coordinator-read`). Where the code differs from the text above, the
+code holds, and the stories that build on it read this list:
+
+- Size: 57 files, 6,240 lines added (the text above: about 1,800), 1,879 of them under
+  `crates/swell/src`; `crates/swell/tests/modules.rs` holds 92 tests (37 on the base; the
+  text above counts 29), the runner's `run::` 36 (32 on the base).
+- The list of cases is 121, not 122: `test/language/module-code/instn-named-bndng-dflt-star.js`
+  imports a namespace beside a default and moved to the list of
+  `story:module-namespace-objects`.
+- The text above says `eval("var x")` in module code beside an import `x` is a
+  `SyntaxError`. It is not: module code is strict, so the eval declares `x` in its own
+  variable environment (`#sec-evaldeclarationinstantiation`, step 3 runs for an eval that
+  is not strict). The code follows the draft, and the `SlotKind::Import` arm of
+  `dynamic_code.rs` is reached by no module code.
+- Entry points: `Agent::link`, `Agent::evaluate_module`, `Cx::link`, `Cx::evaluate_module`
+  (`HookCx` has neither, HOST-150), `FaultPoint::Link`, and, beyond the text above, the two
+  reads the design declares beside `module_status`: `Agent::module_terminated` and
+  `Agent::module_evaluation_error` (the module's own [[EvaluationError]], else its cycle
+  root's, as a new root that is not charged), both also on `Cx` and `HookCx` taking a
+  `ModuleRef`.
+- `link`: answers `ModuleStatus` for a module that is `New`, `Linking` or `Evaluating`, a
+  module a terminated evaluation left included, and never `ModuleTerminated`; an importer
+  of a marked module links. A link error is a `SyntaxError` of the current realm
+  (`link_error(message)`) and puts every module of the stack back to `Unlinked`; a `link`
+  that a budget ended puts every module the call changed back to `Unlinked` (HOST-75).
+  Steps: one for each module InnerModuleLinking visits and one for each request it reads,
+  one for each pair of a module and a name ResolveExport visits, one for each slot of an
+  environment and each function InitializeEnvironment makes; `link` of a `Linked` module 1.
+- `evaluate_module` checks the handle, then `EvaluationInProgress` (HOST-44, of any
+  module), then the status: `ModuleStatus` for `New`, `Unlinked` and `Linking`;
+  `ModuleTerminated` for a module a terminated evaluation left `Evaluating`, with no walk;
+  the promise of an `Evaluated` module, with no walk; for a `Linked` module, and only after
+  a termination in the agent, a walk for a marked module that enters `Linked` modules only
+  and spends one step for each module and each request (199 for a chain of 100), a hit
+  answering `ModuleTerminated` with no code run. HOST-74 changed its words with this unit
+  (it said "or of a module importing it"): an importer that is `New` or `Unlinked` answers
+  its status, and `link` of it links it. The section "Which call runs" of
+  `module/evaluate.rs` holds the order and the reason of each cut.
+- An evaluation that ends in `Terminated` leaves each module of the graph in one of three
+  states: `Linked` with no [[TopLevelCapability]] kept, `Evaluating` with
+  `module_terminated` set, or `Evaluated`. No promise is left pending: every way out that
+  is not the draft's drops the capability (`drop_capability`). Steps of an evaluation: one
+  for each module visited and each request read, then the body's (an empty body 3): a lone
+  module with an empty body 4, each further module of a chain 5.
+- The promise of [[TopLevelCapability]] is made and settled with no call, as the loader's
+  is: a promise object of the current realm's `%Promise.prototype%` (`new_promise_object`),
+  settled by `fulfill_promise` and `reject_promise`. `evaluate_module` answers no `Throw`
+  (HOST-38); a script that patched `Promise` changes nothing.
+- A module body runs in `run_module_frame` (`module/evaluate.rs`): the environment and the
+  variable environment are the module environment, `this` is undefined, there is no
+  function, the ScriptOrModule component is the module, the code is strict. A body entered
+  past the re-entry bound never runs: the `RangeError` is kept as [[EvaluationError]], the
+  promise rejects, and the module stays `Evaluated` with that error for good. [[HasTLA]]
+  is read from the compiled `async_slot` in `evaluation_done`; `Some` faults until
+  `story:top-level-await`.
+- `ModuleRecord` is 192 bytes (112 on the base), `LinkState` 80: `environment`,
+  `dfs_index`, `cycle_root`, `evaluation_error`, `top_level_capability`,
+  `module_terminated`, `visited_by`. [[DFSAncestorIndex]] is not on the record: each walk
+  keeps it in a charged list (`dfs_indices`, `new_dfs_index`, `lower_ancestor` in
+  `module/link.rs`). The library test
+  `module::sizes::module_record_and_link_state_keep_the_reported_sizes` holds both sizes.
+  `SlotValue` (16 bytes), `Frame` (224) and `EnvironmentRecord` (168) kept theirs. The
+  agent gained the fields `evaluating`, `evaluation_terminated` and `module_walks`. Link,
+  ResolveExport, GetExportedNames and InnerModuleEvaluation run on charged stacks of their
+  own call, not on a list the agent holds; the Rust stack does not grow with the graph.
+- An import is a slot of its own kind (`SlotKind::Import`, `SlotValue::Import(ImportTarget)`)
+  read through `Agent::through_import(target, ImportAccess)`, which is `#[inline(never)]`;
+  every write to an import is a `TypeError` of the module's realm, a read before the
+  target's initialisation a `ReferenceError`. No branch stands before an existing match of
+  a slot's readers but one, inside the arm of a constant name. The collector's mark
+  through an import slot is redundant with the path over the module record and stays, with
+  a comment that says so.
+- For `story:module-namespace-objects`: `Agent::resolve_export(module, ExportName) ->
+  Completion<Resolution>` with `Resolution::{Binding { module, slot }, Namespace(Handle),
+  Null, Ambiguous}`; `Agent::exported_names(module) -> Completion<ChargedVec<ExportName>>`
+  walks star exports last to first where the draft goes depth first, so nothing but that
+  story's sort may read its order, and it carries a `dead_code` expect until that story
+  calls it; a namespace import faults in `initialize_environment` until then.
+- For `story:json-modules`: `SyntheticState` has four stub methods (`exported_names`
+  answers `&[]`, `resolve_export` `None`, `link` and `evaluate` `Ok(())`).
+- Tests of the requirements: HOST-38, HOST-40, HOST-42, HOST-43, HOST-44, HOST-74, HOST-75,
+  HOST-97, HOST-98, HOST-150 (a `compile_fail` doc test on `HookCx` and a compiling twin on
+  `Cx`) and HOST-157; 9 lines of `conformance/host/requirements.txt` stay pending for slice
+  11.
+- The runner (`crates/test262/src/run.rs`, `run_module(negative, asynchronous)`): loads,
+  links, evaluates, runs the checkpoint and judges the promise. A `resolution` negative is
+  judged at the load's rejection or at the `Throw` of `link`, by the error's name; a
+  `runtime` negative on a rejected promise (a fulfilled one fails it); an asynchronous
+  case goes to `judge_async`. Fixture trees: `modules-link` (3 cases) and
+  `modules-link-phases`.
+- `crates/swell/tests/fuzz.rs`: every sequence of `fuzz::host_3_` starts with
+  `op_first_module`, which parses one module for each agent, reads it through both agents
+  and a `Cx` and drops it, and draws nothing from the generator. The eight parts take 0.910
+  to 1.165 CPU seconds each alone in the default mode (the least of three rounds on a
+  loaded node); one single reading of part 3 under that load was 1.572.
+- The sweeps of the step budget take a budget every 7 steps (`SWEEP_STRIDE`); a run at
+  every step was made once on `db45a743` and is repeated by hand at the next change of
+  `module/evaluate.rs`.
+- Not done: no test reaches the cycle-root branch of `module_evaluation_error`
+  (`story:top-level-await` does); the ScriptOrModule of a job queued by module code is read
+  by nothing yet; no task of the gate runs the formatter's check.
