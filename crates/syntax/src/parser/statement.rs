@@ -16,8 +16,10 @@
 //! function declaration does, and neither stands as the body of a statement or as a labelled
 //! item, in any code (`parser/function.rs`).
 //! A class declaration stands where a declaration does and is parsed whole, its heritage held
-//! (`parser/class.rs`). Refused are the declarations of later slices: `import`
-//! and `export` (11), and the Annex B forms `if (x) function f() {}`, `L: function f() {}` and
+//! (`parser/class.rs`). An `import` or `export` declaration is a ModuleItem only
+//! (`parser/module.rs`): as a statement, in a Script or inside a module, it is a SyntaxError;
+//! `import.meta` and `import()` are refused until `story:import-call-and-import-meta-syntax`
+//! (11). Refused are the Annex B forms `if (x) function f() {}`, `L: function f() {}` and
 //! `for (var a = 0 in o)` (18); the `var` binding and the duplicate declarations Annex B gives
 //! a function declaration in a block of non-strict code (B.3.2) wait for slice 18 too, so that
 //! such code parses and answers as strict code does until then. An object or array binding
@@ -36,6 +38,7 @@ use crate::ast::{
     PatternKind, Span, Stmt, StmtId, SwitchCase, VarDeclarator,
 };
 use crate::early;
+use crate::error;
 use crate::scope;
 use crate::token::{Keyword, Punct, TokenKind};
 use alloc::vec::Vec;
@@ -73,7 +76,7 @@ const LEXICAL_AS_STATEMENT: &str = "lexical declaration where a statement must s
 
 /// Whether a token after `let` starts the binding of a LexicalDeclaration: a name or a binding
 /// pattern (`#sec-let-and-const-declarations`).
-fn starts_binding(kind: &TokenKind) -> bool {
+pub(super) fn starts_binding(kind: &TokenKind) -> bool {
     matches!(
         kind,
         TokenKind::Name(_) | TokenKind::Punct(Punct::LBracket) | TokenKind::Punct(Punct::LBrace)
@@ -235,7 +238,10 @@ impl<'a, 'm> Parser<'a, 'm> {
                     Place::Body | Place::Block => Parser::var_statement,
                     _ => return self.fail_here(LEXICAL_AS_STATEMENT),
                 },
-                Keyword::Export => return self.refuse("export declaration", 11),
+                // An ImportDeclaration or ExportDeclaration is a ModuleItem only: the Module
+                // goal reads one at its top level (`parser/module.rs`) and never asks for a
+                // statement there.
+                Keyword::Export => return self.fail_here(error::EXPORT_OUTSIDE_MODULE),
                 Keyword::Import => {
                     let next = match &self.peek()?.kind {
                         TokenKind::Punct(p) => Some(*p),
@@ -244,7 +250,7 @@ impl<'a, 'm> Parser<'a, 'm> {
                     return match next {
                         Some(Punct::Dot) => self.refuse("import.meta", 11),
                         Some(Punct::LParen) => self.refuse("dynamic import", 11),
-                        _ => self.refuse("import declaration", 11),
+                        _ => self.fail_here(error::IMPORT_OUTSIDE_MODULE),
                     };
                 }
                 _ => Parser::expression_statement,
@@ -299,7 +305,7 @@ impl<'a, 'm> Parser<'a, 'm> {
 
     /// Pushes `stmt`, which started at `start` and ends at the previous token.
     #[inline(never)]
-    fn make_stmt(&mut self, stmt: Stmt, start: Span) -> R<StmtId> {
+    pub(super) fn make_stmt(&mut self, stmt: Stmt, start: Span) -> R<StmtId> {
         let span = self.finish(start);
         self.push_stmt(stmt, span)
     }
@@ -382,7 +388,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         Ok(s)
     }
 
-    fn function_declaration_statement(&mut self) -> R<StmtId> {
+    pub(super) fn function_declaration_statement(&mut self) -> R<StmtId> {
         self.enter()?;
         let start = self.start();
         let id = self.function_declaration()?;
@@ -456,10 +462,24 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// A `BindingIdentifier` or a `LabelIdentifier`; a name written with an escape may not spell a
     /// reserved word. Where a binding pattern may stand it is read first
     /// ([`Parser::pattern_literal`]).
+    ///
+    /// The first call after `parser/module.rs` set [`Parser::default_declaration`] reads the
+    /// name of the declaration of `export default`, which may have none
+    /// (`HoistableDeclaration[+Default]`, `ClassDeclaration[+Default]`, `#sec-exports`): at a
+    /// token that is no name it answers an empty name, which allocates nothing, and
+    /// `parser/module.rs` takes it off the function or class once the declaration is read.
     #[inline(never)]
     pub(super) fn binding_identifier(&mut self) -> R<Name> {
-        self.check_escaped_keyword()?;
         let span = self.start();
+        if core::mem::take(&mut self.default_declaration)
+            && !matches!(self.tok.kind, TokenKind::Name(_))
+        {
+            return Ok(Name {
+                name: alloc::string::String::new(),
+                span,
+            });
+        }
+        self.check_escaped_keyword()?;
         match &self.tok.kind {
             TokenKind::Name(n) => {
                 let name = super::copy_name(self.m, n);
@@ -476,7 +496,7 @@ impl<'a, 'm> Parser<'a, 'm> {
 
     /// A `VariableStatement`, or a `LexicalDeclaration` (`let` or `const`, whose early errors
     /// are `early.rs`'s).
-    fn var_statement(&mut self) -> R<StmtId> {
+    pub(super) fn var_statement(&mut self) -> R<StmtId> {
         self.enter()?;
         let start = self.start();
         let id = self.reserve_declaration();
@@ -744,12 +764,14 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// (`for ( [lookahead ∉ { let, async of }] LeftHandSideExpression of ...`), and `async of`
     /// there reads as the head of an `async` arrow function whose `=>` is missing; after
     /// `for await (` only `let` is excluded (`for await ( [lookahead ≠ let]
-    /// LeftHandSideExpression of ...`), so `async` before `of` is an identifier there.
+    /// LeftHandSideExpression of ...`), so `async` before `of` is an identifier there. A
+    /// `for await` at the top level of a module is held ([`Parser::await_at_top_level`]).
     fn for_head(&mut self, id: StmtId) -> R<bool> {
         self.enter()?;
         self.advance()?;
         let awaits = self.awaits && self.is_name("await");
         if awaits {
+            self.await_at_top_level();
             self.advance()?;
         }
         self.expect(Punct::LParen)?;

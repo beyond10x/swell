@@ -260,17 +260,48 @@ fn held_constructs(path: &Path, result: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-/// A source under `held/` holds constructs a story of slice 8 parses whole and refuses at the
-/// end of the parse while the construct is a line of `HOLDS` ("Held sources" of
-/// `story:class-syntax-and-early-errors`; the list is empty since
-/// `story:private-fields-and-private-in`, so every held source parses).
+/// Whether the source at `path` is read in the Module goal: its file name starts with
+/// `module-` (`story:module-syntax-and-early-errors`).
+fn is_module_source(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("module-"))
+}
+
+/// `text` parsed in the Module goal with the nesting limit of these tests.
+fn parse_as_module(text: &str) -> Result<swell_syntax::Module, Vec<SyntaxError>> {
+    swell_syntax::parse_module(&units(text), ParseOptions { max_nesting: LIMIT })
+}
+
+/// The checks of a held source of the Module goal none of whose constructs is held any more:
+/// it parses through `parse_module` as written and with a `"use strict";` prologue, as a valid
+/// module does.
+fn module_parses_in_both_modes(path: &Path, text: &str) -> Result<(), String> {
+    for (mode, source) in [
+        ("as written", text.to_string()),
+        ("with \"use strict\"", with_use_strict(text)),
+    ] {
+        if let Err(errors) = parse_as_module(&source) {
+            return Err(format!("{} {mode}: {errors:?}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// A source under `held/` holds constructs a story parses whole and refuses at the end of the
+/// parse while the construct is a line of `HOLDS` ("Held sources" of
+/// `story:class-syntax-and-early-errors`; the holds of slice 8 are lifted since
+/// `story:private-fields-and-private-in`, and slice 11 holds its own from
+/// `story:module-syntax-and-early-errors`).
 /// Its header names each of them, `held "<construct>", ...`, in the order of their first
-/// tokens. The first one that is still a line of [`swell_syntax::HOLDS`] is the one the source
-/// answers, as written and with a `"use strict";` prologue: exactly `<construct> is not
-/// supported before slice <n>`, a refusal of slice n for [`message_kind`]. A source none of
-/// whose constructs is held any more parses as a source under `valid/` does. Every line of
-/// `HOLDS` is named by a header, so a hold without a held source fails. Which construct is
-/// still held is read from the parser's list, never from the fixture.
+/// tokens. A source whose file name starts with `module-` is read in the Module goal, through
+/// `parse_module`; every other one as a Script. The first construct that is still a line of
+/// [`swell_syntax::HOLDS`] is the one the source answers, as written and with a `"use strict";`
+/// prologue: exactly `<construct> is not supported before slice <n>`, a refusal of slice n for
+/// [`message_kind`]. A source none of whose constructs is held any more parses as a source
+/// under `valid/` does, and a module source as a valid module does (through `parse_module`, in
+/// both modes). Every line of `HOLDS` is named by a header, so a hold without a held source
+/// fails. Which construct is still held is read from the parser's list, never from the fixture.
 #[test]
 fn held_sources_answer_their_first_construct_still_held() {
     let files = sources("held").unwrap();
@@ -283,9 +314,14 @@ fn held_sources_answer_their_first_construct_still_held() {
             .iter()
             .find_map(|c| swell_syntax::HOLDS.iter().find(|(h, _)| h == c));
         named.extend(constructs);
+        let in_module = is_module_source(path);
         let Some(&(construct, slice)) = still else {
             parsed += 1;
-            parses_in_both_modes(path, text).unwrap();
+            if in_module {
+                module_parses_in_both_modes(path, text).unwrap();
+            } else {
+                parses_in_both_modes(path, text).unwrap();
+            }
             continue;
         };
         held += 1;
@@ -294,7 +330,12 @@ fn held_sources_answer_their_first_construct_still_held() {
             ("as written", text.to_string()),
             ("with \"use strict\"", with_use_strict(text)),
         ] {
-            let errors = parse(&source).err().unwrap_or_else(|| {
+            let answer = if in_module {
+                parse_as_module(&source).map(|_| ())
+            } else {
+                parse(&source).map(|_| ())
+            };
+            let errors = answer.err().unwrap_or_else(|| {
                 panic!("{} {mode}: parsed, expected {expected:?}", path.display())
             });
             assert_eq!(messages(&errors), expected, "{} {mode}", path.display());

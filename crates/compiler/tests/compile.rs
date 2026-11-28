@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use swell_compiler::bytecode::{Code, FunctionTemplate, HandlerKind, Instruction, Slot};
 use swell_compiler::disasm::disassemble;
 use swell_compiler::{compile_eval, compile_script};
-use swell_syntax::{ParseOptions, Script, parse_eval, parse_script};
+use swell_syntax::{ParseOptions, Script, parse_eval, parse_module, parse_script};
 
 /// The host's `parser_nesting` these tests parse with.
 const LIMIT: u32 = 1_000;
@@ -149,7 +149,9 @@ fn disassembly_matches_for_each_source() {
 /// `swell_syntax::HOLDS` answers the refusal of the first such construct and is never compiled;
 /// every other source compiles. So no source reaches an arm of the compiler that answers a held
 /// kind of the tree with `CompileError::Tree`, and the story that lifts a hold is the one whose
-/// sources must compile from then on.
+/// sources must compile from then on. A source whose name starts with `module-` is parsed in the
+/// Module goal (`parse_module`); one with nothing held fails the test until the compiler takes
+/// a module (`story:module-code-compiles`).
 #[test]
 fn held_sources_compile_once_nothing_in_them_is_held() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../syntax/tests/sources/held");
@@ -173,7 +175,16 @@ fn held_sources_compile_once_nothing_in_them_is_held() {
             let construct = quoted.trim_matches('"');
             swell_syntax::HOLDS.iter().find(|(h, _)| *h == construct)
         });
-        let answer = parse_script(&units(&text), ParseOptions { max_nesting: LIMIT });
+        let in_module = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("module-"));
+        let options = ParseOptions { max_nesting: LIMIT };
+        let answer = if in_module {
+            parse_module(&units(&text), options).map(|_| None)
+        } else {
+            parse_script(&units(&text), options).map(Some)
+        };
         match still {
             Some((construct, slice)) => {
                 held += 1;
@@ -192,6 +203,9 @@ fn held_sources_compile_once_nothing_in_them_is_held() {
                 compiled += 1;
                 let script =
                     answer.unwrap_or_else(|e| panic!("{}: does not parse: {e:?}", path.display()));
+                let Some(script) = script else {
+                    panic!("{}: a module source with nothing held", path.display());
+                };
                 if let Err(error) = compile_script(&script) {
                     panic!("{}: does not compile: {error}", path.display());
                 }
