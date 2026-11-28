@@ -2708,7 +2708,25 @@ does not bound the forms, since they are not Strings.
   conversions to and from a Number
   (`to_f64`, `from_f64`, `cmp_f64`) take the counter as every other operation does, and the
   test `every_cost_function_is_held_by_the_cost_test` fails for a cost function the cost test
-  does not hold.
+  does not hold. The powers, shifts and bit operations (`pow`, `shl`, `shr`, `and`, `or`,
+  `xor`, `not`, `as_int_n`, `as_uint_n`) have the same form, and their tests are
+  `bigint_ops::`. A power forms its products on untrimmed operands whose lengths the base's bit
+  length b and the exponent decide alone (⌈b·k / 64⌉ limbs for base^k), in two buffers of the
+  length of its last product, reserved before the first limb operation, so its count equals
+  `pow_cost`, the sum of the `mul_cost` of at most two products per bit of the exponent; a
+  base of 0, 1 or −1 costs one limb operation whatever the exponent. The price of that form:
+  where |base| is near 2^(b − 1) the operands are longer than the value, and for a base of 2
+  they have about twice its limbs and the result keeps about twice the room
+  (`a_power_of_2_works_on_twice_the_limbs_of_its_value`). A power, a left shift (a right
+  shift by a negative count is one) and `as_uint_n` of a negative value have results far
+  longer than their operands and no limit of their own: the lower bounds of `pow_bits`,
+  `shift_bits` and `as_n_bits` are what the engine compares with `bigint_bits` before it
+  calls. A lower bound of `bitwise_bits` is a bound to refuse by and not the result's
+  length; no pair of values of up to 9 bits passes a bound
+  (`bitwise_bits_hold_for_every_pair_of_values_of_up_to_9_bits`). Each operation tells the
+  counter of every buffer it frees: run twice on one counter it peaks as once
+  (`an_operation_run_twice_on_one_counter_peaks_as_once`), and its peak equals the sum of
+  its buffers (`bigint_ops::the_peak_of_an_operation_is_the_sum_of_its_buffers`).
 - **`Math`.** `std` documents `powi powf exp exp2 ln log log2 log10 cbrt hypot sin cos tan asin
   acos atan atan2 sinh cosh tanh asinh acosh atanh exp_m1 ln_1p` (and more) as "The precision of
   this function is non-deterministic. This means it varies by platform, Rust version, and can
