@@ -1228,23 +1228,17 @@ impl<H: Host> Cx<'_, H> {
 
     /// Link() (`#sec-moduledeclarationlinking`) of `module` and its graph, as
     /// [`Agent::link`] answers it, inside the running entry, on its steps: the `SyntaxError`
-    /// it throws is handed out, and a graph a terminated evaluation left answers
-    /// `Err(ModuleTerminated)` (HOST-74). It runs no code and calls no hook. `HookCx` has no
-    /// `link`.
+    /// it throws, of the current realm, is handed out; a module a terminated evaluation left
+    /// answers `Err(ModuleStatus { found: Evaluating })`. It runs no code and calls no hook.
+    /// `HookCx` has no `link`.
     pub fn link(&mut self, module: ModuleRef) -> Result<Completion<()>, HostError> {
         let agent = &mut *self.agent;
         agent.alive()?;
-        let record = agent.module_record(module.handle)?;
-        crate::module::link::linkable(record.status, record.link.module_terminated)?;
-        match agent
+        let status = agent.module_record(module.handle)?.status;
+        crate::module::link::linkable(status)?;
+        let completion = agent
             .begin()
-            .and_then(|()| agent.reaches_terminated(module.handle))
-        {
-            Ok(true) => return Err(HostError::ModuleTerminated),
-            Ok(false) => {}
-            Err(abrupt) => return Ok(Err(abrupt)),
-        }
-        let completion = agent.link_module(module.handle);
+            .and_then(|()| agent.link_module(module.handle));
         Ok(hand_out_throw(agent, completion))
     }
 
@@ -1253,7 +1247,8 @@ impl<H: Host> Cx<'_, H> {
     /// promise, handed out. Called by host code while an evaluation runs (a host function
     /// module code called, and what it runs) it answers `Err(EvaluationInProgress)` and the
     /// outer evaluation goes on (HOST-44). Inside a run it is a re-entry, counted against
-    /// `reentry_depth` as `evaluate_script` is. `HookCx` has no `evaluate_module` (HOST-150).
+    /// `reentry_depth` as `evaluate_script` is. The checks, their order and their cost are
+    /// `module/evaluate.rs`, "Which call runs". `HookCx` has no `evaluate_module` (HOST-150).
     pub fn evaluate_module(&mut self, module: ModuleRef) -> Result<Completion<Value>, HostError> {
         let agent = &mut *self.agent;
         agent.alive()?;

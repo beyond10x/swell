@@ -483,3 +483,19 @@ mod tests {
         );
     }
 }
+
+/// The record and its link state at the sizes `story:module-linking-and-evaluation` reported.
+#[cfg(test)]
+mod sizes {
+    /// `ModuleRecord` 192 bytes and `LinkState` 80, with the field sizes the report names:
+    /// `environment` and `cycle_root` 16 each, `evaluation_error` 16, `top_level_capability` 16.
+    #[test]
+    fn module_record_and_link_state_keep_the_reported_sizes() {
+        use core::mem::size_of;
+        assert_eq!(size_of::<super::ModuleRecord>(), 192);
+        assert_eq!(size_of::<crate::module::link::LinkState>(), 80);
+        assert_eq!(size_of::<Option<crate::heap::arena::Handle>>(), 16);
+        assert_eq!(size_of::<Option<crate::value::Value>>(), 16);
+        assert_eq!(size_of::<Option<crate::value::ObjectRef>>(), 16);
+    }
+}

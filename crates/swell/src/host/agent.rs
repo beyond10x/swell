@@ -972,8 +972,9 @@ impl<H: Host> Agent<H> {
     }
 
     /// Whether an evaluation that ended in `Terminated` left `module` `Evaluating` (HOST-74,
-    /// decision 10): such a module, and every module whose graph reaches it, answers
-    /// `Err(ModuleTerminated)` to `link` and `evaluate_module`. A read.
+    /// decision 10): such a module, and every `Linked` module whose graph reaches it, answers
+    /// `Err(ModuleTerminated)` to `evaluate_module`; `link` of it answers
+    /// `Err(ModuleStatus { found: Evaluating })`. A read.
     pub fn module_terminated(&self, module: &Module) -> Result<bool, HostError> {
         self.alive()?;
         let handle = self.heap.roots.get_module(&module.0)?;
@@ -1002,6 +1003,12 @@ impl<H: Host> Agent<H> {
         if let Some(error) = record.link.evaluation_error {
             return Ok(Some(error));
         }
+        // The cycle root's. A module of a stack a throw ended has its own (above), so without
+        // top-level `await` this branch finds `None`; `story:top-level-await` reaches it:
+        // Evaluate reads [[EvaluationError]] from the cycle root for a module that is
+        // `evaluating-async` or `evaluated` (`#sec-moduleevaluation`, step 3), and a module of
+        // a cycle whose root a job rejects has no error of its own
+        // (`#sec-async-module-execution-rejected`).
         match record.link.cycle_root {
             Some(root) if root != handle => Ok(self.module_record(root)?.link.evaluation_error),
             _ => Ok(None),
@@ -1014,22 +1021,19 @@ impl<H: Host> Agent<H> {
     /// a `SyntaxError` for an import or an indirect export that resolves to nothing or to more
     /// than one binding, the module then `Unlinked` (HOST-40). A module whose status is `New`
     /// answers `Err(ModuleStatus { found: New })` and is left as it is (HOST-42), as do
-    /// `Linking` and `Evaluating`, which the draft's Link excludes; a graph a terminated
-    /// evaluation left answers `Err(ModuleTerminated)` (HOST-74). It runs no code and calls
-    /// no hook; the walk spends a step per module visited and per request read, and one that
-    /// ends in `Terminated` leaves every module it changed `Unlinked` (HOST-75). A safe point.
+    /// `Linking` and `Evaluating`, which the draft's Link excludes: a module a terminated
+    /// evaluation left is `Evaluating` and answers so, and a walk that reaches it passes it as
+    /// any module past linking, whose environment stands (`ModuleTerminated` is
+    /// `evaluate_module`'s alone, HOST-74). It runs no code and calls no hook; the walk spends
+    /// a step per module visited and per request read, and one that ends in `Terminated` leaves
+    /// every module it changed `Unlinked` (HOST-75). A safe point.
     pub fn link(&mut self, module: &Module) -> Result<Outcome<()>, HostError> {
         self.alive()?;
         let handle = self.heap.roots.get_module(&module.0)?;
         let record = self.module_record(handle)?;
         let realm = record.realm.ok_or(HostError::StaleHandle)?;
-        crate::module::link::linkable(record.status, record.link.module_terminated)?;
-        let mut terminated = false;
+        crate::module::link::linkable(record.status)?;
         let outcome = self.outermost_entry(realm, |agent| {
-            if agent.reaches_terminated(handle)? {
-                terminated = true;
-                return Ok(Value::Undefined);
-            }
             let linked = agent.link_module(handle);
             #[cfg(feature = "fault-injection")]
             let linked = if agent.injected(FaultPoint::Link) {
@@ -1039,9 +1043,6 @@ impl<H: Host> Agent<H> {
             };
             linked.map(|()| Value::Undefined)
         });
-        if terminated {
-            return Err(HostError::ModuleTerminated);
-        }
         Ok(match outcome {
             Outcome::Normal(_) => Outcome::Normal(()),
             Outcome::Throw(thrown) => Outcome::Throw(thrown),
@@ -1055,15 +1056,21 @@ impl<H: Host> Agent<H> {
     /// before the call returns for a graph without top-level `await`: fulfilled, or rejected
     /// with what a body threw, never `Throw` (HOST-38); a later call for a module of an
     /// evaluated graph answers the same promise. A module whose status is `New` or `Unlinked`
-    /// answers `Err(ModuleStatus { found })` and runs no code (HOST-43); a graph a terminated
-    /// evaluation left answers `Err(ModuleTerminated)` and runs no code (HOST-74). An evaluation
-    /// that ends in `Terminated` leaves each module that was evaluating `Evaluating`. A safe
-    /// point.
+    /// answers `Err(ModuleStatus { found })` and runs no code (HOST-43), whatever it imports; a
+    /// module a terminated evaluation left `Evaluating`, and a `Linked` module whose graph
+    /// reaches one, answer `Err(ModuleTerminated)` and run no code (HOST-74); the checks, their
+    /// order and their cost are `module/evaluate.rs`, "Which call runs". An evaluation that
+    /// ends in `Terminated` leaves each module that was evaluating `Evaluating`. A safe point.
     pub fn evaluate_module(&mut self, module: &Module) -> Result<Outcome<Root>, HostError> {
         self.alive()?;
         let handle = self.heap.roots.get_module(&module.0)?;
         let record = self.module_record(handle)?;
         let realm = record.realm.ok_or(HostError::StaleHandle)?;
+        // HOST-44 before the status, as `Cx::evaluate_module` checks it: no code inside an
+        // entry holds `&mut Agent`, so `evaluating` is never set here.
+        if self.evaluating {
+            return Err(HostError::EvaluationInProgress);
+        }
         crate::module::evaluate::evaluable(record.status, record.link.module_terminated)?;
         let mut terminated = false;
         let outcome = self.outermost_entry(realm, |agent| {

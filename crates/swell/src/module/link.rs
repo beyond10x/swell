@@ -197,13 +197,12 @@ struct LinkVisit {
     pending: Option<Handle>,
 }
 
-/// Whether `link` may be called on a module of `status`, whose `module_terminated` is
-/// `terminated`: Link asserts one of `unlinked`, `linked`, `evaluating-async` and `evaluated`;
-/// a module a terminated evaluation left answers `Err(ModuleTerminated)` (HOST-74), any other
-/// `Err(ModuleStatus)` (HOST-42).
-pub(crate) fn linkable(status: ModuleStatus, terminated: bool) -> Result<(), HostError> {
+/// Whether `link` may be called on a module of `status`: Link asserts one of `unlinked`,
+/// `linked`, `evaluating-async` and `evaluated`; any other answers `Err(ModuleStatus)` (HOST-42).
+/// A module a terminated evaluation left is `evaluating` and answers so: `ModuleTerminated`
+/// is `evaluate_module`'s alone (`docs/design/host-interface.md`, decision 10, HOST-74).
+pub(crate) fn linkable(status: ModuleStatus) -> Result<(), HostError> {
     match status {
-        ModuleStatus::Evaluating if terminated => Err(HostError::ModuleTerminated),
         ModuleStatus::New | ModuleStatus::Linking | ModuleStatus::Evaluating => {
             Err(HostError::ModuleStatus { found: status })
         }
@@ -278,11 +277,16 @@ impl<H: Host> Agent<H> {
         Ok(())
     }
 
-    /// A `SyntaxError` of the realm of `module`, thrown.
-    fn link_error(&mut self, module: Handle, message: &str) -> Abrupt {
-        let realm = self.heap.modules.get(module).ok().and_then(|r| r.realm);
-        let Some(realm) = realm else {
-            return self.fault();
+    /// A `SyntaxError` of the current realm, thrown: InitializeEnvironment throws it before the
+    /// module's context is pushed (`#sec-source-text-module-record-initialize-environment`,
+    /// steps 1 and 7), so it is of the realm `evaluate_module` makes its promise in, the
+    /// realm of the entry or of the host function that called `link`
+    /// (`docs/design/host-interface.md`, the realm of `with_cx`). A `TypeError` or
+    /// `ReferenceError` of an import is thrown by running code, of the module's realm.
+    fn link_error(&mut self, message: &str) -> Abrupt {
+        let realm = match self.current_realm() {
+            Ok(realm) => realm,
+            Err(abrupt) => return abrupt,
         };
         match self.new_error_in(realm, ErrorKind::SyntaxError, message) {
             Ok(error) => Abrupt::Throw(Value::Object(error)),
@@ -564,7 +568,7 @@ impl<H: Host> Agent<H> {
             match self.resolve_export(module, name.clone())? {
                 Resolution::Null | Resolution::Ambiguous => {
                     let message = format!("the export {} cannot be resolved", name.text());
-                    return Err(self.link_error(module, &message));
+                    return Err(self.link_error(&message));
                 }
                 Resolution::Binding { .. } | Resolution::Namespace(_) => {}
             }
@@ -597,7 +601,7 @@ impl<H: Host> Agent<H> {
                         "an ambiguous export"
                     };
                     let message = format!("the requested module has {what} named {}", name.text());
-                    return Err(self.link_error(module, &message));
+                    return Err(self.link_error(&message));
                 }
             };
             self.set_module_slot(env, import.slot, SlotValue::Import(target))?;

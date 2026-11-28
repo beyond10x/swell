@@ -2506,6 +2506,75 @@ fn op_module(world: &mut World, a: usize) -> String {
     }
 }
 
+/// The module reads through `Agent` of `module`, made by agent `origin`, on agent `a`.
+fn agent_module_reads(world: &mut World, a: usize, origin: usize, module: &Module) -> String {
+    let (status, terminated, error) = world.on(a, |agent| {
+        (
+            agent.module_status(module),
+            agent.module_terminated(module),
+            agent.module_evaluation_error(module).map(|e| e.is_some()),
+        )
+    });
+    if is_foreign(origin, a) {
+        foreign_answer("module_status", &status);
+        foreign_answer("module_terminated", &terminated);
+        foreign_answer("module_evaluation_error", &error);
+    }
+    format!(
+        "{} {} {}",
+        shape(&status),
+        shape(&terminated),
+        shape(&error)
+    )
+}
+
+/// A module parsed at the start of each sequence in the first realm of agent `a`, read through
+/// `Agent` on both agents and through a `Cx` of `a`, then dropped: every sequence reaches the
+/// module reads, which the random choice of a module operation after a module was parsed
+/// reached too rarely for a part to fail on a broken read. It draws nothing from the sequence's
+/// generator and leaves the pool as it found it, so the operations after it are those the seed
+/// drew before it was added.
+fn op_first_module(world: &mut World, a: usize) -> String {
+    let Some(i) = world
+        .pool
+        .realms
+        .iter()
+        .position(|(origin, _)| *origin == a)
+    else {
+        return "first module(no realm)".to_string();
+    };
+    let (origin, realm) = world.pool.realms.remove(i);
+    let text = [
+        "import './a.js';",
+        "import { y } from './b.js'; export { y }; export let x = 1;",
+    ][a];
+    let answer = world.on(a, |agent| {
+        agent.parse_module(&realm, Source::Utf8(text), None)
+    });
+    let mut line = format!("first module({text:?}) -> {}", shape(&answer));
+    if let Ok(Parsed::Parsed(module)) = answer {
+        for reader in [a, 1 - a] {
+            let reads = agent_module_reads(world, reader, a, &module);
+            line.push_str(&format!(" reads on {reader} {reads}"));
+        }
+        let scoped = world.on(a, |agent| {
+            agent.with_cx(&realm, |cx| {
+                let module = cx.module_ref(&module)?;
+                let reads = format!(
+                    "{} {} {}",
+                    shape(&cx.module_status(module)),
+                    shape(&cx.module_terminated(module)),
+                    shape(&cx.module_evaluation_error(module).map(|e| e.is_some()))
+                );
+                Ok::<String, HostError>(reads)
+            })
+        });
+        line.push_str(&format!(" cx reads {scoped:?}"));
+    }
+    world.pool.realms.insert(i, (origin, realm));
+    line
+}
+
 /// Drop one realm, root, script or module: it is released at the agent's next safe point.
 fn op_release(world: &mut World) -> String {
     match world.pool.rng.below(4) {
@@ -2657,6 +2726,17 @@ fn run_sequence(seed: u64) -> String {
             .expect_fault = false;
         let line = op_create_realm(&mut world, a);
         check_fault(&world, a, false, &line);
+        world.log(format!("{a}: {line}"));
+    }
+    for a in 0..2 {
+        let was_faulted = world.agents[a].state() == AgentState::Faulted;
+        world.agents[a]
+            .host_mut()
+            .state_mut::<FuzzHost>()
+            .expect_fault = false;
+        let line = op_first_module(&mut world, a);
+        check_fault(&world, a, was_faulted, &line);
+        check_agent(&world, a, was_faulted, &line);
         world.log(format!("{a}: {line}"));
     }
     for _ in 0..CALLS {

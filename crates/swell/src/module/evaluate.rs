@@ -16,7 +16,9 @@
 //! and one for each of its code's two instructions, `Undefined` and `Return`). A module a chain
 //! adds thus costs 5 steps when its body is empty. Making and
 //! settling the promise spend none; the walk of [`Agent::reaches_terminated`] runs only once
-//! an evaluation of the agent has terminated, and spends one step per module and per request.
+//! an evaluation of the agent has terminated, only for a `linked` module, and spends one step
+//! per module it takes from its list and one per request it reads, each before ("Which call
+//! runs"): for a chain of n `linked` modules, 2n - 1.
 //!
 //! The asynchronous part is left at its synchronous values for `story:top-level-await`:
 //! [[HasTLA]] is read from the code's `async_slot` where step 12 reads it
@@ -44,8 +46,31 @@
 //! call made is dropped from [[TopLevelCapability]] (it was never handed out), so each module
 //! reads `linked` with no promise kept, `evaluating` and marked, or `evaluated` with its
 //! promise settled, and no promise stays pending. `Agent::evaluation_terminated` is then set,
-//! after which an evaluation or a link first walks its graph for a marked module
+//! after which an evaluation of a `linked` module first walks its graph for a marked module
 //! ([`Agent::reaches_terminated`]) and answers `Err(ModuleTerminated)` before any code runs.
+//! `link` neither walks nor answers `ModuleTerminated`: a marked module is `evaluating`, which
+//! `link` answers with `Err(ModuleStatus)`, and a walk of `link` that reaches one passes it as
+//! any module past linking (InnerModuleLinking, step 2), its environment standing; an importer
+//! loaded after the termination links and reads `linked` (the design gives
+//! `ModuleTerminated` to `evaluate_module` alone, `docs/design/host-interface.md`, decision 10).
+//!
+//! Which call runs (HOST-43, HOST-44, HOST-74). `Agent::evaluate_module` and
+//! `Cx::evaluate_module` check, in this order, before any step:
+//! 1. the handle (`StaleHandle`, `ForeignHandle`);
+//! 2. `EvaluationInProgress` when an evaluation runs (HOST-44), whatever the module's status;
+//! 3. the status ([`evaluable`]): `new`, `unlinked` and `linking` answer
+//!    `ModuleStatus { found }` (HOST-43: a module that is not linked answers its status,
+//!    whatever it imports); `evaluating` with `module_terminated` answers `ModuleTerminated`
+//!    with no walk, since the module itself is the marked one; `evaluated` (and
+//!    `evaluating-async`) goes on to step 5 of Evaluate with no walk, since every module below
+//!    an `evaluated` one ended its evaluation and none is marked.
+//!
+//! Then, inside the entry, only for a `linked` module and only once an evaluation of the agent
+//! has terminated (before that no module is marked, and the walk would find nothing): the walk
+//! for a marked module, which enters `linked` modules only (an `evaluated` one for the reason
+//! above), at one step per module taken from its list and one per request read, each charged
+//! before. A hit answers `ModuleTerminated` and runs no code; a budget that ends the walk ends
+//! the call as any termination of the entry, with no module changed.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -73,9 +98,9 @@ struct EvaluationVisit {
 }
 
 /// Whether `evaluate_module` may be called on a module of `status`, whose `module_terminated`
-/// is `terminated`: `New` and `Unlinked` answer `Err(ModuleStatus)` (HOST-43); `Evaluating` is
-/// a graph a termination left (HOST-74) or one being evaluated (HOST-44); `Linking` holds only
-/// inside `link`.
+/// is `terminated` ("Which call runs", step 3): `New` and `Unlinked` answer `Err(ModuleStatus)`
+/// (HOST-43); `Evaluating` is a module a termination left (HOST-74) or one being evaluated
+/// (HOST-44, which the callers check first); `Linking` holds only inside `link`.
 pub(crate) fn evaluable(status: ModuleStatus, terminated: bool) -> Result<(), HostError> {
     match status {
         ModuleStatus::New | ModuleStatus::Unlinked | ModuleStatus::Linking => {
@@ -88,13 +113,17 @@ pub(crate) fn evaluable(status: ModuleStatus, terminated: bool) -> Result<(), Ho
 }
 
 impl<H: Host> Agent<H> {
-    /// Whether the graph of `module` reaches a module a terminated evaluation left (HOST-74),
-    /// read only once an evaluation has terminated in this agent: a walk through the modules
-    /// that are `unlinked`, `linked` or `evaluating` (a module a terminated evaluation marked
-    /// is reached through no other: an `evaluated` module's graph was done before it), one
-    /// step per module visited and per request read.
+    /// Whether `module`, `Linked`, reaches a module a terminated evaluation left (HOST-74),
+    /// read only once an evaluation has terminated in this agent (the module documentation,
+    /// "Which call runs"): a walk that enters only `linked` modules, one step per module taken
+    /// from its list and per request read, each charged before. Any other status of `module`
+    /// answers `false` with no walk and no step.
     pub(crate) fn reaches_terminated(&mut self, module: Handle) -> Completion<bool> {
-        if !self.evaluation_terminated {
+        let linked = matches!(
+            self.heap.modules.get(module).map(|record| record.status),
+            Ok(ModuleStatus::Linked)
+        );
+        if !self.evaluation_terminated || !linked {
             return Ok(false);
         }
         let walk = self.next_module_walk();
@@ -112,10 +141,10 @@ impl<H: Host> Agent<H> {
             if record.link.module_terminated {
                 return Ok(true);
             }
-            if !matches!(
-                record.status,
-                ModuleStatus::Unlinked | ModuleStatus::Linked | ModuleStatus::Evaluating
-            ) {
+            // A module that is neither marked nor `linked` is not entered: below an `evaluated`
+            // or `evaluating-async` one every module ended its evaluation, and an `evaluating`
+            // one not marked is being evaluated, which HOST-44 refused before.
+            if record.status != ModuleStatus::Linked {
                 continue;
             }
             let mut next = 0u32;
@@ -377,6 +406,10 @@ impl<H: Host> Agent<H> {
         let (Some(realm), Some(env)) = (realm, env) else {
             return Err(self.fault());
         };
+        // A body entered past `reentry_depth` is a `RangeError` the evaluation throws: Evaluate
+        // keeps it as [[EvaluationError]] like any throw of a body (step 9), the promise
+        // rejects (HOST-38: never `Throw`), and the module is `evaluated` with that error for
+        // good, as the draft has it for a body that throws; a later call answers that promise.
         let entered = self.enter_code(None)?;
         let result = self.run_module_frame(module, realm, env, compiled);
         self.leave_code(entered);
