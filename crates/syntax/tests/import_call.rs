@@ -611,6 +611,53 @@ fn import_call_nesting_is_refused_at_its_depth() {
     }
 }
 
+/// A nest that mixes `import(`, `import(0, ` and `f(` is refused at the depth the two counts of
+/// `import_call_nesting_is_refused_at_its_depth` give together: 11 + 7 per `import(` (either
+/// position) + 6 per `f(`, refused when it passes `parser_nesting` 100.
+#[test]
+fn mixed_nest_is_refused_at_the_summed_depth() {
+    let limited = ParseOptions { max_nesting: 100 };
+    let alternate = |first: &str, second: &str, n: usize| {
+        let opens: String = (0..n)
+            .map(|i| if i % 2 == 0 { first } else { second })
+            .collect();
+        format!("{opens}0{};", ")".repeat(n))
+    };
+    let prefix = |a: usize, b: usize| {
+        format!(
+            "{}{}0{};",
+            "import(".repeat(a),
+            "f(".repeat(b),
+            ")".repeat(a + b)
+        )
+    };
+    let cases: Vec<(String, usize)> = vec![
+        (prefix(5, 9), 100),
+        (prefix(6, 8), 101),
+        (prefix(1, 13), 96),
+        (prefix(1, 14), 102),
+        (prefix(2, 12), 97),
+        (prefix(3, 11), 98),
+        (prefix(4, 10), 99),
+        (alternate("import(", "f(", 13), 96),
+        (alternate("import(", "f(", 14), 102),
+        (alternate("f(", "import(", 13), 95),
+        (alternate("f(", "import(", 14), 102),
+        (alternate("import(0, ", "f(", 13), 96),
+        (alternate("f(", "import(0, ", 14), 102),
+        (alternate("import(", "import(0, ", 12), 95),
+        (alternate("import(0, ", "import(", 13), 102),
+    ];
+    for (text, depth) in cases {
+        let answer = first_answer(parse_script(&units(&text), limited));
+        if depth > 100 {
+            assert_eq!(answer.0, NESTING_100, "{text} (depth {depth})");
+        } else {
+            assert_eq!(answer.0, HELD_CALL, "{text} (depth {depth})");
+        }
+    }
+}
+
 /// ImportMeta is no part of a FunctionBody or FormalParameters
 /// (`#sec-left-hand-side-expressions-static-semantics-early-errors`): the parameters and the
 /// body of each kind of dynamic function (`#sec-createdynamicfunction`: `Function`,

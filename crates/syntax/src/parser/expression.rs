@@ -1299,6 +1299,8 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// the options. An argument missing, a spread argument and a third argument are grammar
     /// errors. Its [Yield] and [Await] are those around it.
     fn import_call(&mut self) -> R<ExprId> {
+        // This entry counts `import(` as one level more than a call, by its own frame; the
+        // test `import_call_nesting_is_refused_at_its_depth` holds the count.
         self.enter()?;
         let start = self.start();
         self.import_call_open()?;
