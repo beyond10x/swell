@@ -368,15 +368,15 @@
         },
         "K1.language": {
           "status": "measured",
-          "value": 21774,
+          "value": 21968,
           "of": 23832,
-          "percent": "91.3",
+          "percent": "92.1",
           "unit": "cases",
           "basis": "swell-runner-2a1ade30",
           "secondary": {
-            "value": 21774,
+            "value": 21968,
             "of": 23300,
-            "percent": "93.4",
+            "percent": "94.2",
             "label": "of the cases swell's runner runs"
           },
           "source": {
@@ -389,15 +389,15 @@
         },
         "K1.staging": {
           "status": "measured",
-          "value": 997,
+          "value": 1004,
           "of": 1487,
-          "percent": "67.0",
+          "percent": "67.5",
           "unit": "cases",
           "basis": "swell-runner-2a1ade30",
           "secondary": {
-            "value": 997,
+            "value": 1004,
             "of": 1474,
-            "percent": "67.6",
+            "percent": "68.1",
             "label": "of the cases swell's runner runs"
           },
           "source": {
@@ -410,15 +410,15 @@
         },
         "K1.total": {
           "status": "measured",
-          "value": 37230,
+          "value": 37431,
           "of": 53801,
-          "percent": "69.1",
+          "percent": "69.5",
           "unit": "cases",
           "basis": "swell-runner-2a1ade30",
           "secondary": {
-            "value": 37230,
+            "value": 37431,
             "of": 44812,
-            "percent": "83.0",
+            "percent": "83.5",
             "label": "of the cases swell's runner runs"
           },
           "source": {
