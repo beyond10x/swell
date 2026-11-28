@@ -462,6 +462,7 @@ impl<'a, H: Host> Cx<'a, H> {   // the same methods on HookCx
     pub fn root(&mut self, value: Value) -> Result<Root, HostError>;
     pub fn get(&mut self, root: &Root) -> Result<Value, HostError>;
     pub fn realm_ref(&self, realm: &Realm) -> Result<RealmRef, HostError>;
+    pub fn module_ref(&self, module: &Module) -> Result<ModuleRef, HostError>;   // slice 11
     pub fn new_string(&mut self, text: &str) -> Completion<StringRef>;
     pub fn new_string_utf16(&mut self, units: &[u16]) -> Completion<StringRef>;
     pub fn to_utf16(&self, string: StringRef) -> Result<Vec<u16>, HostError>;
@@ -948,13 +949,27 @@ fn host_finalize_import_meta(cx: &mut HookCx<'_, Self>, import_meta: ObjectRef, 
 A dropped `LoadRequest` releases its roots at the next safe point; its graph's promise then
 never settles, which is the host's choice.
 
+A finish made by host code that a walk of the loader called (the hook
+`host_load_imported_module`, and what it runs) does not continue the graph in a walk of its
+own: it leaves its ContinueModuleLoading for that walk, which takes the continuations when the
+host code returns to it, in the order of the finishes, each with its whole subtree before the
+next and all of them before the next request of the module whose hook call it was. A finish
+with no walk below (after `load_requested_modules` returned, from a job, from a host function)
+continues the graph before it returns. So the Rust stack does not grow with the graph
+(`engine.md` decision 3, "Modules", item 1) and `reentry_depth` changes nothing a host sees of
+a load. For a host that finishes, inside a hook call, only the request of that call, the hook
+calls come in the order of the draft's recursion, depth first. Rejected: a walk nested in each
+finish made inside a hook, counted against `reentry_depth`, with the hand-over only at the
+bound; a host that finishes several requests in one hook call then gets other hook calls and
+another end of its graph at a small `reentry_depth` than at a large one.
+
 **HOST-56** (ecma262:sec-InnerModuleLoading) `load_requested_modules` calls `host_load_imported_module` once for each request of each `new` module of the graph that has no loaded module yet and whose attribute keys are all in `SUPPORTED_IMPORT_ATTRIBUTES`, in the order of [[RequestedModules]]. [slice 11]
 
 **HOST-57** (ecma262:sec-HostLoadImportedModule) The `LoadRequest` carries the specifier and attributes as written in the source, the referring module, and the `host_defined` value given to `load_requested_modules`. [slice 11]
 
 **HOST-58** (ecma262:sec-InnerModuleLoading) A request with an attribute key not in `SUPPORTED_IMPORT_ATTRIBUTES` causes no hook call, and the promise of `load_requested_modules` is rejected with a `SyntaxError`. [slice 11]
 
-**HOST-59** (ecma262:sec-HostLoadImportedModule) A load finished inside the hook through `cx.finish_loading_imported_module` continues the graph's loading before the hook returns, and the result equals that of a load finished after `load_requested_modules` returned. [slice 11]
+**HOST-59** (ecma262:sec-HostLoadImportedModule) A load finished by host code that a walk of the loader called (the hook `host_load_imported_module`, and what it runs) continues the graph's loading when that host code returns to the walk, the finishes of one call in their order and before the next request of the same module, at every `reentry_depth`; a load finished with no walk below continues before the finish returns; the result equals that of a load finished after `load_requested_modules` returned. [slice 11]
 
 **HOST-60** (ecma262:sec-InnerModuleLoading) When the last pending load of a graph is finished with a module, every module the graph visited whose status was `New` reads `Unlinked`, and the promise reads `Fulfilled(undefined)`. [slice 11]
 
