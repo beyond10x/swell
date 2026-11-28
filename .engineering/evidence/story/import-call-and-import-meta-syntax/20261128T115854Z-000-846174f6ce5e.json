@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T11:58:54Z",
+  "actor": "human:operator",
+  "artifact": "story:import-call-and-import-meta-syntax",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the story's part run on the unit branch at ad9f8295, read again by the adversary's passes: passed 1137 bound 1137 B 1007 F 130 R 0; test262-slice 11 152 291 0 0 152 152 0 0; the full run on wave/big-3 at 22f1951f, the head with this unit and the unit of story:module-code-compiles merged: test262 total 53801 8982 7 44812 37230 7580 2 and test262-slice 11 1281 1833 0 0 1281 155 1126 0, 130 cases passing anew against the run before the two units (37100 and 25)",
+    "reference": "conformance/test262/expected.txt at 46286852"
+  }
+}

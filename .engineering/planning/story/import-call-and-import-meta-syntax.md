@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:import-call-and-import-meta-syntax
 kind: story
-status: active
+status: implemented
 title: import() and import.meta parsed whole with their early errors, then held until the stories that run them
 summary: ImportCall with options and import.meta (Module goal only) in the tree with their early errors and assignment-target rules; held dynamic import and import.meta; compiler arms answer CompileError::Tree. Order 2; 152 cases (130 failing on the base).
 relations:
@@ -47,10 +47,11 @@ scope:
   path: crates/syntax/tests/sources/refused/dynamic-import.js
 - confidence: cited
   path: crates/syntax/tests/sources/refused/import-meta.js
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:04Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:04Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-28T11:58:55Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
