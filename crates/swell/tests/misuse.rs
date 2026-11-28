@@ -479,6 +479,14 @@ fn stale(agent: &mut Agent<Scripted>, realm: &Realm) -> Bad {
             ));
             assert_eq!(cx.evaluate_script(bad.script), Err(HostError::StaleHandle));
             assert_eq!(cx.module_status(bad.module), Err(HostError::StaleHandle));
+            assert_eq!(
+                cx.module_terminated(bad.module),
+                Err(HostError::StaleHandle)
+            );
+            assert!(matches!(
+                cx.module_evaluation_error(bad.module),
+                Err(HostError::StaleHandle)
+            ));
             assert_eq!(cx.link(bad.module), Err(HostError::StaleHandle));
             assert_eq!(cx.evaluate_module(bad.module), Err(HostError::StaleHandle));
         })
@@ -592,6 +600,14 @@ macro_rules! scoped_answers {
             shape($cx.requested_modules(bad.module)),
         ));
         $out.push(("module_status", shape($cx.module_status(bad.module))));
+        $out.push((
+            "module_terminated",
+            shape($cx.module_terminated(bad.module)),
+        ));
+        $out.push((
+            "module_evaluation_error",
+            shape($cx.module_evaluation_error(bad.module)),
+        ));
     }};
 }
 
@@ -770,7 +786,7 @@ fn misuse_changes_nothing(
         support::host::create_realm(agent, Some(&mut setup), None),
         Ok(Outcome::Normal(_))
     ));
-    assert_eq!(answers.len(), 14);
+    assert_eq!(answers.len(), 16);
     for (name, answer) in &answers {
         assert_eq!(*answer, Err(expected), "HookCx {name}");
     }
@@ -1003,8 +1019,19 @@ fn agent_entries_refuse_foreign(
             shape(agent.requested_modules(other_module)),
         ),
         ("module_status", shape(agent.module_status(other_module))),
+        (
+            "module_terminated",
+            shape(agent.module_terminated(other_module)),
+        ),
+        (
+            "module_evaluation_error",
+            shape(agent.module_evaluation_error(other_module)),
+        ),
         ("link", shape(agent.link(other_module))),
-        ("evaluate_module", shape(agent.evaluate_module(other_module))),
+        (
+            "evaluate_module",
+            shape(agent.evaluate_module(other_module)),
+        ),
         (
             "queue_microtask",
             shape(agent.queue_microtask(
@@ -1326,6 +1353,11 @@ fn host_48_a_faulted_agent_answers_faulted_everywhere() {
         ),
         ("requested_modules", shape(agent.requested_modules(&module))),
         ("module_status", shape(agent.module_status(&module))),
+        ("module_terminated", shape(agent.module_terminated(&module))),
+        (
+            "module_evaluation_error",
+            shape(agent.module_evaluation_error(&module)),
+        ),
         ("link", shape(agent.link(&module))),
         ("evaluate_module", shape(agent.evaluate_module(&module))),
         ("last_entry_steps", shape(agent.last_entry_steps())),

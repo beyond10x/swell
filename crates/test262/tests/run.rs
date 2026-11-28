@@ -17,7 +17,10 @@
 //! specifiers within and outside the case's directory, a cycle, an include and a JSON module.
 //! `tests/fixtures/modules-link/` holds three that link and run: one that reads a binding its
 //! fixture exports, one whose import resolves to nothing (a `resolution` negative) and one whose
-//! body throws (a `runtime` negative).
+//! body throws (a `runtime` negative). `tests/fixtures/modules-link-phases/` holds the cases of
+//! each judgement of a module run (a negative met at the wrong phase or with the wrong name, an
+//! `async` module case, an assertion of the body), and under `planted/` three cases of the
+//! story's list with one expected value changed, beside two unchanged under `control/`.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -1011,7 +1014,9 @@ fn a_module_graph_links_and_runs() -> TestResult {
         "{throws:?}"
     );
     assert!(
-        lines.iter().all(|line| !field(line, 3).contains("_FIXTURE")),
+        lines
+            .iter()
+            .all(|line| !field(line, 3).contains("_FIXTURE")),
         "{lines:?}"
     );
     Ok(())
@@ -1052,5 +1057,61 @@ fn a_specifier_that_leaves_the_case_directory_rejects_the_graph() -> TestResult 
                 .to_string(),
         )]
     );
+    Ok(())
+}
+
+/// `story:module-linking-and-evaluation`: each judgement of a module run, in the fixture
+/// tree `modules-link-phases`: a `runtime` negative fails on a body that completes, on an
+/// error of another name and on an error of `link`; a `resolution` negative fails on a graph
+/// that links and on a link error of another name; an `async` module case is judged by what
+/// `$DONE` printed; an assertion of the body on an imported value is run and its failure fails
+/// the case.
+#[test]
+fn module_runs_are_judged_at_their_phase() -> TestResult {
+    let (_, lines) = counted_runs("modules-link-phases", "modules-link-phases", &[])?;
+    let expected = [
+        ("fulfilled-runtime.js", "Failed"),
+        ("wrong-runtime.js", "Failed"),
+        ("link-error-runtime.js", "Failed"),
+        ("resolution-at-runtime.js", "Failed"),
+        ("resolution-wrong-kind.js", "Failed"),
+        ("async-done.js", "Passed"),
+        ("async-fail.js", "Failed"),
+        ("assert-fails.js", "Failed"),
+        ("assert-passes.js", "Passed"),
+    ];
+    for (name, outcome) in expected {
+        let runs = module_runs(&lines, name);
+        assert!(
+            matches!(runs.as_slice(), [(mode, found, _)] if mode == "module" && found == outcome),
+            "{name}: {runs:?}"
+        );
+    }
+    assert!(module_runs(&lines, "dep_FIXTURE.js").is_empty());
+    Ok(())
+}
+
+/// Three cases of the story's list, copied from the test262 checkout with test262's
+/// own harness into `modules-link-phases/test/language/module-code/planted/`, each with one
+/// expected value changed (`results[1]`, the live value after the update, `second`), fail; two
+/// of them unchanged under `control/` pass. So their assertions run in the module body and a
+/// failed one fails the case.
+#[test]
+fn a_planted_wrong_value_fails_a_case_of_the_list() -> TestResult {
+    let (_, lines) = counted_runs("modules-link-phases", "modules-link-planted", &[])?;
+    let expected = [
+        ("planted/instn-iee-bndng-let.js", "Failed"),
+        ("planted/eval-gtbndng-indirect-update.js", "Failed"),
+        ("planted/instn-uniq-env-rec.js", "Failed"),
+        ("control/instn-iee-bndng-let.js", "Passed"),
+        ("control/eval-gtbndng-indirect-update.js", "Passed"),
+    ];
+    for (name, outcome) in expected {
+        let runs = module_runs(&lines, name);
+        assert!(
+            matches!(runs.as_slice(), [(mode, found, _)] if mode == "module" && found == outcome),
+            "{name}: {runs:?}"
+        );
+    }
     Ok(())
 }

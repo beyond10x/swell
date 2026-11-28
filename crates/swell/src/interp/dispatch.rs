@@ -749,9 +749,8 @@ impl<H: Host> Agent<H> {
         let value = self.top_frame()?.locals.get(position).copied();
         match value {
             Some(SlotValue::Value(value)) => self.replace(0, value),
-            Some(SlotValue::Uninitialized | SlotValue::PrivateName(_) | SlotValue::Import(_)) | None => {
-                Err(self.fault())
-            }
+            Some(SlotValue::Uninitialized | SlotValue::PrivateName(_) | SlotValue::Import(_))
+            | None => Err(self.fault()),
         }
     }
 

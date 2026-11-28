@@ -74,7 +74,9 @@ impl<H: Host> Agent<H> {
         let env = self.top_frame()?.env;
         match self.slot_state(env, hops, slot)? {
             SlotValue::PrivateName(name) => Ok(name),
-            SlotValue::Value(_) | SlotValue::Uninitialized | SlotValue::Import(_) => Err(self.fault()),
+            SlotValue::Value(_) | SlotValue::Uninitialized | SlotValue::Import(_) => {
+                Err(self.fault())
+            }
         }
     }
 

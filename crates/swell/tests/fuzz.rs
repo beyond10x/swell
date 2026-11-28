@@ -1360,16 +1360,22 @@ macro_rules! scoped_op {
                     let host_defined = $cx.module_host_defined(module).map(|d| d.is_some());
                     let requests = $cx.requested_modules(module);
                     let status = $cx.module_status(module);
+                    let terminated = $cx.module_terminated(module);
+                    let error = $cx.module_evaluation_error(module).map(|e| e.is_some());
                     if is_foreign(origin, me) {
                         foreign_answer("cx.module_host_defined", &host_defined);
                         foreign_answer("cx.requested_modules", &requests);
                         foreign_answer("cx.module_status", &status);
+                        foreign_answer("cx.module_terminated", &terminated);
+                        foreign_answer("cx.module_evaluation_error", &error);
                     }
                     line.push_str(&format!(
-                        " {} {} {}",
+                        " {} {} {} {} {}",
                         shape(&host_defined),
                         shape(&requests),
-                        shape(&status)
+                        shape(&status),
+                        shape(&terminated),
+                        shape(&error)
                     ));
                 }
                 let count = pool!($cx).modules.len();
@@ -2471,24 +2477,30 @@ fn op_module(world: &mut World, a: usize) -> String {
             let Some((origin, module)) = world.take_module() else {
                 return "module reads(no module)".to_string();
             };
-            let (host_defined, requests, status) = world.on(a, |agent| {
+            let (host_defined, requests, status, terminated, error) = world.on(a, |agent| {
                 (
                     agent.module_host_defined(&module).map(|d| d.is_some()),
                     agent.requested_modules(&module),
                     agent.module_status(&module),
+                    agent.module_terminated(&module),
+                    agent.module_evaluation_error(&module).map(|e| e.is_some()),
                 )
             });
             if is_foreign(origin, a) {
                 foreign_answer("module_host_defined", &host_defined);
                 foreign_answer("requested_modules", &requests);
                 foreign_answer("module_status", &status);
+                foreign_answer("module_terminated", &terminated);
+                foreign_answer("module_evaluation_error", &error);
             }
             world.pool.modules.push((origin, module));
             format!(
-                "module reads -> {} {} {}",
+                "module reads -> {} {} {} {} {}",
                 shape(&host_defined),
                 shape(&requests),
-                shape(&status)
+                shape(&status),
+                shape(&terminated),
+                shape(&error)
             )
         }
     }

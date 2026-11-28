@@ -672,9 +672,7 @@ fn module_checkpoint(agent: &mut Agent<RunnerHost>, steps: &mut u64) -> Option<E
     match checkpoint {
         Ok(Evaluated::Normal(_)) => None,
         Ok(Evaluated::Throw(_)) => Some(End::failed("checkpoint: threw")),
-        Ok(Evaluated::Terminated(termination)) => {
-            Some(End::terminated(termination, "checkpoint"))
-        }
+        Ok(Evaluated::Terminated(termination)) => Some(End::terminated(termination, "checkpoint")),
         Err(error) => Some(End::failed(format!("checkpoint: host error {error:?}"))),
     }
 }

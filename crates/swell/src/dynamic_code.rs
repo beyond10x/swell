@@ -856,6 +856,11 @@ impl<H: Host> Agent<H> {
                 };
                 if !with {
                     match self.bound(env, name)? {
+                        // No code reaches `SlotKind::Import` here: this check of
+                        // `#sec-evaldeclarationinstantiation` (step 3) runs for an eval that is
+                        // not strict, and module code, the only code with an import binding, is
+                        // strict, so its eval's `var` goes to the eval's own environment. The
+                        // arm is there because the match needs every kind.
                         Some(
                             Bound::Slot(_, SlotKind::Let | SlotKind::Const | SlotKind::Import)
                             | Bound::Added(_),

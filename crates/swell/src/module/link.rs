@@ -1,7 +1,8 @@
 //! The link and evaluation state of a module record (`#sec-cyclic-module-records`, Table 44;
 //! `docs/design/engine.md`, decision 4, "Module records", item 2): the module environment,
-//! [[DFSIndex]], [[DFSAncestorIndex]], [[CycleRoot]], [[EvaluationError]],
-//! [[TopLevelCapability]] and the flag `module_terminated` (decision 3, "Modules", item 6).
+//! [[DFSIndex]] ([[DFSAncestorIndex]] is the walk's, "The walks"), [[CycleRoot]],
+//! [[EvaluationError]], [[TopLevelCapability]] and the flag `module_terminated` (decision 3,
+//! "Modules", item 6).
 //! Created empty by `story:module-records-loading-and-module-runs`; filled by
 //! `story:module-linking-and-evaluation`, with Link (`#sec-moduledeclarationlinking`),
 //! InnerModuleLinking (`#sec-InnerModuleLinking`), ResolveExport (`#sec-resolveexport`),
@@ -13,7 +14,10 @@
 //! "Modules", item 1), a `ChargedVec` the call holds, each entry charged before it is pushed:
 //! InnerModuleLinking's entry is a module with the index of its next request and the module
 //! its last request visited, whose [[DFSAncestorIndex]] the module takes once that visit
-//! returned; ResolveExport's is the search of a module's star exports for a name, with the
+//! returned. [[DFSAncestorIndex]] is read only during the walk, so the walk keeps it, in a list
+//! of its own by [[DFSIndex]] (one `u32` per module visited, charged before it is pushed), and
+//! the record keeps only [[DFSIndex]], by which a visit finds the entry of a module it reaches
+//! through a request; InnerModuleEvaluation does the same (`evaluate.rs`). ResolveExport's is the search of a module's star exports for a name, with the
 //! resolution found so far, and the resolveSet beside the stack; GetExportedNames keeps the
 //! modules left to visit, with the modules visited marked by the number of the walk.
 //!
@@ -62,10 +66,10 @@ use crate::value::{ObjectRef, Value};
 pub(crate) struct LinkState {
     /// [[Environment]]: made at the module's first visit by InnerModuleLinking.
     pub(crate) environment: Option<Handle>,
-    /// [[DFSIndex]].
+    /// [[DFSIndex]] in the last walk of InnerModuleLinking or InnerModuleEvaluation that
+    /// visited the module; its [[DFSAncestorIndex]] is kept by that walk, in a list by
+    /// [[DFSIndex]] (the module documentation, "The walks"), and read only during it.
     pub(crate) dfs_index: u32,
-    /// [[DFSAncestorIndex]].
-    pub(crate) dfs_ancestor_index: u32,
     /// [[CycleRoot]]: set when the module's strongly connected component is evaluated.
     pub(crate) cycle_root: Option<Handle>,
     /// [[EvaluationError]]: the thrown value of the evaluation of the module's component.
@@ -148,7 +152,10 @@ impl ExportName {
     fn text(&self) -> String {
         match self {
             ExportName::Static(text) => String::from(*text),
-            ExportName::Code(..) => self.units().map(String::from_utf16_lossy).unwrap_or_default(),
+            ExportName::Code(..) => self
+                .units()
+                .map(String::from_utf16_lossy)
+                .unwrap_or_default(),
         }
     }
 }
@@ -190,10 +197,13 @@ struct LinkVisit {
     pending: Option<Handle>,
 }
 
-/// Whether `link` may be called on a module of `status`: Link asserts one of `unlinked`,
-/// `linked`, `evaluating-async` and `evaluated`; any other answers `Err(ModuleStatus)` (HOST-42).
-pub(crate) fn linkable(status: ModuleStatus) -> Result<(), HostError> {
+/// Whether `link` may be called on a module of `status`, whose `module_terminated` is
+/// `terminated`: Link asserts one of `unlinked`, `linked`, `evaluating-async` and `evaluated`;
+/// a module a terminated evaluation left answers `Err(ModuleTerminated)` (HOST-74), any other
+/// `Err(ModuleStatus)` (HOST-42).
+pub(crate) fn linkable(status: ModuleStatus, terminated: bool) -> Result<(), HostError> {
     match status {
+        ModuleStatus::Evaluating if terminated => Err(HostError::ModuleTerminated),
         ModuleStatus::New | ModuleStatus::Linking | ModuleStatus::Evaluating => {
             Err(HostError::ModuleStatus { found: status })
         }
@@ -310,15 +320,15 @@ impl<H: Host> Agent<H> {
         stack: &mut ChargedVec<Handle>,
         changed: &mut ChargedVec<Handle>,
     ) -> Completion<()> {
-        let mut index = 0u32;
-        self.link_visit(module, &mut index, work, stack, changed)?;
+        let mut ancestors: ChargedVec<u32> = ChargedVec::new();
+        self.link_visit(module, &mut ancestors, work, stack, changed)?;
         loop {
             let Some(top) = work.last_mut() else {
                 return Ok(());
             };
             let (module, next, pending) = (top.module, top.next, top.pending.take());
             if let Some(required) = pending {
-                self.link_returned(module, required)?;
+                self.link_returned(module, required, &mut ancestors)?;
             }
             match self.request_at(module, next)? {
                 Some(required) => {
@@ -327,14 +337,65 @@ impl<H: Host> Agent<H> {
                         top.next = next.saturating_add(1);
                         top.pending = Some(required);
                     }
-                    self.link_visit(required, &mut index, work, stack, changed)?;
+                    self.link_visit(required, &mut ancestors, work, stack, changed)?;
                 }
                 None => {
                     self.initialize_environment(module)?;
-                    self.link_component(module, stack)?;
+                    self.link_component(module, stack, &ancestors)?;
                     work.pop();
                 }
             }
+        }
+    }
+
+    /// The [[DFSIndex]] of `module` and its [[DFSAncestorIndex]], which the walk keeps in
+    /// `ancestors` by [[DFSIndex]] (the module documentation, "The walks").
+    pub(crate) fn dfs_indices(
+        &mut self,
+        module: Handle,
+        ancestors: &ChargedVec<u32>,
+    ) -> Completion<(u32, u32)> {
+        let index = match self.heap.modules.get(module) {
+            Ok(record) => record.link.dfs_index,
+            Err(_) => return Err(self.fault()),
+        };
+        match ancestors.get(usize::try_from(index).unwrap_or(usize::MAX)) {
+            Some(&ancestor) => Ok((index, ancestor)),
+            None => Err(self.fault()),
+        }
+    }
+
+    /// Give `module` the next [[DFSIndex]] of the walk, with the same [[DFSAncestorIndex]]
+    /// (InnerModuleLinking steps 6 and 7, InnerModuleEvaluation steps 6 and 7); the room of
+    /// `ancestors` was reserved by the caller.
+    pub(crate) fn new_dfs_index(
+        &mut self,
+        module: Handle,
+        ancestors: &mut ChargedVec<u32>,
+    ) -> Completion<()> {
+        let at = u32::try_from(ancestors.len()).unwrap_or(u32::MAX);
+        match self.heap.modules.get_mut(module) {
+            Ok(record) => record.link.dfs_index = at,
+            Err(_) => return Err(self.fault()),
+        }
+        ancestors.push(at).map_err(|_| self.fault())
+    }
+
+    /// `module.[[DFSAncestorIndex]]` set to min(itself, `ancestor`) (InnerModuleLinking step
+    /// 9.d.ii, InnerModuleEvaluation step 11.d.ii).
+    pub(crate) fn lower_ancestor(
+        &mut self,
+        module: Handle,
+        ancestor: u32,
+        ancestors: &mut ChargedVec<u32>,
+    ) -> Completion<()> {
+        let (index, _) = self.dfs_indices(module, ancestors)?;
+        match ancestors.get_mut(usize::try_from(index).unwrap_or(usize::MAX)) {
+            Some(own) => {
+                *own = (*own).min(ancestor);
+                Ok(())
+            }
+            None => Err(self.fault()),
         }
     }
 
@@ -345,7 +406,7 @@ impl<H: Host> Agent<H> {
     fn link_visit(
         &mut self,
         module: Handle,
-        index: &mut u32,
+        ancestors: &mut ChargedVec<u32>,
         work: &mut ChargedVec<LinkVisit>,
         stack: &mut ChargedVec<Handle>,
         changed: &mut ChargedVec<Handle>,
@@ -363,57 +424,58 @@ impl<H: Host> Agent<H> {
         self.reserve_vec(work, 1)?;
         self.reserve_vec(stack, 1)?;
         self.reserve_vec(changed, 1)?;
+        self.reserve_vec(ancestors, 1)?;
         let environment = self.new_module_environment(module)?;
-        let at = *index;
-        *index = at.saturating_add(1);
         match self.heap.modules.get_mut(module) {
             Ok(record) => {
                 record.status = ModuleStatus::Linking;
-                record.link.dfs_index = at;
-                record.link.dfs_ancestor_index = at;
                 record.link.environment = Some(environment);
             }
             Err(_) => return Err(self.fault()),
         }
-        let pushed = changed.push(module).and_then(|()| stack.push(module)).and_then(|()| {
-            work.push(LinkVisit {
-                module,
-                next: 0,
-                pending: None,
-            })
-        });
+        self.new_dfs_index(module, ancestors)?;
+        let pushed = changed
+            .push(module)
+            .and_then(|()| stack.push(module))
+            .and_then(|()| {
+                work.push(LinkVisit {
+                    module,
+                    next: 0,
+                    pending: None,
+                })
+            });
         pushed.map_err(|_| self.fault())
     }
 
     /// Steps 9.c and 9.d of InnerModuleLinking: after the visit of `required` returned, a
     /// `linking` module of the stack lowers the [[DFSAncestorIndex]] of `module`.
-    fn link_returned(&mut self, module: Handle, required: Handle) -> Completion<()> {
-        let required = match self.heap.modules.get(required) {
-            Ok(record) if record.synthetic.is_none() => {
-                (record.status == ModuleStatus::Linking).then_some(record.link.dfs_ancestor_index)
-            }
-            Ok(_) => None,
+    fn link_returned(
+        &mut self,
+        module: Handle,
+        required: Handle,
+        ancestors: &mut ChargedVec<u32>,
+    ) -> Completion<()> {
+        let linking = match self.heap.modules.get(required) {
+            Ok(record) => record.synthetic.is_none() && record.status == ModuleStatus::Linking,
             Err(_) => return Err(self.fault()),
         };
-        if let Some(ancestor) = required {
-            match self.heap.modules.get_mut(module) {
-                Ok(record) => {
-                    record.link.dfs_ancestor_index = record.link.dfs_ancestor_index.min(ancestor);
-                }
-                Err(_) => return Err(self.fault()),
-            }
+        if linking {
+            let (_, ancestor) = self.dfs_indices(required, ancestors)?;
+            self.lower_ancestor(module, ancestor, ancestors)?;
         }
         Ok(())
     }
 
     /// Steps 13 and 14 of InnerModuleLinking: when `module` is the root of its strongly
     /// connected component, the modules of the stack down to it become `linked`.
-    fn link_component(&mut self, module: Handle, stack: &mut ChargedVec<Handle>) -> Completion<()> {
-        let root = match self.heap.modules.get(module) {
-            Ok(record) => record.link.dfs_ancestor_index == record.link.dfs_index,
-            Err(_) => return Err(self.fault()),
-        };
-        if !root {
+    fn link_component(
+        &mut self,
+        module: Handle,
+        stack: &mut ChargedVec<Handle>,
+        ancestors: &ChargedVec<u32>,
+    ) -> Completion<()> {
+        let (index, ancestor) = self.dfs_indices(module, ancestors)?;
+        if ancestor != index {
             return Ok(());
         }
         while let Some(required) = stack.pop() {
@@ -514,7 +576,10 @@ impl<H: Host> Agent<H> {
             };
             let name = ExportName::Code(Rc::clone(&compiled), index);
             let target = match self.resolve_export(imported, name.clone())? {
-                Resolution::Binding { module: bound, slot } => {
+                Resolution::Binding {
+                    module: bound,
+                    slot,
+                } => {
                     let environment = match self.heap.modules.get(bound) {
                         Ok(record) => record.link.environment,
                         Err(_) => None,
@@ -531,8 +596,7 @@ impl<H: Host> Agent<H> {
                     } else {
                         "an ambiguous export"
                     };
-                    let message =
-                        format!("the requested module has {what} named {}", name.text());
+                    let message = format!("the requested module has {what} named {}", name.text());
                     return Err(self.link_error(module, &message));
                 }
             };
@@ -722,8 +786,16 @@ impl<H: Host> Agent<H> {
     /// GetExportedNames() of `module` (`#sec-getexportednames`; of the synthetic kind
     /// `SyntheticState::exported_names`): the names of its local and indirect exports, and those
     /// of each module its star exports reach, once each, but `default`, each name once. The
-    /// draft's exportStarSet is the mark of the walk on each record; one step per module
-    /// visited, and a step per name compared past [`SMALL`] for each name kept.
+    /// draft's exportStarSet is the mark of the walk on each record; one step per entry taken
+    /// from the list of modules left (a module a star export reaches, visited before or not),
+    /// and a step per name compared past [`SMALL`] for each name kept.
+    ///
+    /// The order. The draft recurses depth first, through a module's star exports in source
+    /// order; this walk takes the list of modules left last in, first out, so it reaches the
+    /// star exports of a module from the last to the first, and the names come in another
+    /// order than the draft's. Only the set is the draft's: `story:module-namespace-objects`
+    /// sorts the names (sortedExports of `#sec-modulenamespacecreate`), and
+    /// nothing else may read the order of this list.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "story:module-namespace-objects calls it")
@@ -762,7 +834,10 @@ impl<H: Host> Agent<H> {
                 continue;
             }
             record.link.visited_by = walk;
-            if let Some(synthetic) = record.synthetic.as_ref().map(SyntheticState::exported_names)
+            if let Some(synthetic) = record
+                .synthetic
+                .as_ref()
+                .map(SyntheticState::exported_names)
             {
                 for &text in synthetic {
                     keep(self, &mut names, ExportName::Static(text), first)?;
@@ -774,9 +849,17 @@ impl<H: Host> Agent<H> {
                 return Err(self.fault());
             };
             let local = part.local_exports.iter().map(|export| export.export_name);
-            let indirect = part.indirect_exports.iter().map(|export| export.export_name);
+            let indirect = part
+                .indirect_exports
+                .iter()
+                .map(|export| export.export_name);
             for index in local.chain(indirect) {
-                keep(self, &mut names, ExportName::Code(Rc::clone(&compiled), index), first)?;
+                keep(
+                    self,
+                    &mut names,
+                    ExportName::Code(Rc::clone(&compiled), index),
+                    first,
+                )?;
             }
             for &request in &part.star_exports {
                 let imported = self.imported_module(module, request)?;
@@ -834,5 +917,42 @@ mod tests {
             .collect();
         texts.sort();
         assert_eq!(texts, ["default", "x", "y", "z"]);
+    }
+
+    /// GetExportedNames spends one step per entry it takes from its list (the function's
+    /// comment): a cycle of two star exports takes three (the first module, the second, the
+    /// first again, already visited), with no scan past `SMALL`. With one step less than that
+    /// the walk ends in `StepBudget`; with that count it answers the names.
+    #[test]
+    fn exported_names_spend_a_step_per_entry_and_end_in_step_budget() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let first = parse(
+            &mut agent,
+            &realm,
+            "export let x = 1; export * from './b.js';",
+        );
+        let second = parse(
+            &mut agent,
+            &realm,
+            "export let y = 1; export * from './a.js';",
+        );
+        agent.heap.modules.get_mut(first).unwrap().loaded = alloc::vec![Some(second)];
+        agent.heap.modules.get_mut(second).unwrap().loaded = alloc::vec![Some(first)];
+        let before = agent.steps;
+        assert!(agent.exported_names(first).is_ok());
+        let count = agent.steps - before;
+        assert_eq!(count, 3);
+        agent.steps = 0;
+        agent.limits.steps_per_entry = count - 1;
+        assert!(matches!(
+            agent.exported_names(first),
+            Err(crate::host::outcome::Abrupt::Terminated(
+                crate::host::outcome::Termination::StepBudget
+            ))
+        ));
+        agent.steps = 0;
+        agent.limits.steps_per_entry = count;
+        assert_eq!(agent.exported_names(first).ok().unwrap().len(), 2);
     }
 }

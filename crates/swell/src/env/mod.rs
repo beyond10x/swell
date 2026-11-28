@@ -178,16 +178,22 @@ impl SlotNames {
                     named(name.name())
                 })?;
                 // An import slot of the module environment is marked `const` in the names; the
-                // code's module part says it is an import (`ModuleCode::slots`).
-                let import = t.is_none()
-                    && code.module.as_ref().is_some_and(|module| {
-                        module.scope == index
-                            && module.slots.get(position) == Some(&ModuleSlot::Import)
-                    });
-                let kind = if import {
-                    SlotKind::Import
-                } else if name.is_constant() {
-                    SlotKind::Const
+                // code's module part says it is an import (`ModuleCode::slots`). The test runs
+                // in the arm of a constant name only, so a lookup of any other name does the
+                // work it did before imports.
+                let import = || {
+                    t.is_none()
+                        && code.module.as_ref().is_some_and(|module| {
+                            module.scope == index
+                                && module.slots.get(position) == Some(&ModuleSlot::Import)
+                        })
+                };
+                let kind = if name.is_constant() {
+                    if import() {
+                        SlotKind::Import
+                    } else {
+                        SlotKind::Const
+                    }
                 } else if name.is_lexical() {
                     SlotKind::Let
                 } else {

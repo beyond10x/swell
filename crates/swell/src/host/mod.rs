@@ -769,6 +769,25 @@ macro_rules! scoped_methods {
                 Ok(self.agent.module_record(module.handle)?.status)
             }
 
+            /// Whether a terminated evaluation left `module` `Evaluating`, as
+            /// [`Agent::module_terminated`] reads it (HOST-74).
+            pub fn module_terminated(&self, module: ModuleRef) -> Result<bool, HostError> {
+                self.agent.alive()?;
+                Ok(self.agent.module_record(module.handle)?.link.module_terminated)
+            }
+
+            /// [[EvaluationError]] of `module`'s evaluation as a new root, as
+            /// [`Agent::module_evaluation_error`] reads it: a read, the root its one
+            /// allocation.
+            pub fn module_evaluation_error(
+                &mut self,
+                module: ModuleRef,
+            ) -> Result<Option<Root>, HostError> {
+                self.agent.alive()?;
+                let error = self.agent.module_evaluation_error_value(module.handle)?;
+                Ok(error.map(|error| self.agent.heap.roots.add(error)))
+            }
+
             /// A new error object of `kind` of `realm` whose "message" is `message`, as
             /// `new kind(message)` in that realm makes one (20.5).
             pub fn new_error(
@@ -1209,15 +1228,23 @@ impl<H: Host> Cx<'_, H> {
 
     /// Link() (`#sec-moduledeclarationlinking`) of `module` and its graph, as
     /// [`Agent::link`] answers it, inside the running entry, on its steps: the `SyntaxError`
-    /// it throws is handed out. It runs no code and calls no hook. `HookCx` has no `link`.
+    /// it throws is handed out, and a graph a terminated evaluation left answers
+    /// `Err(ModuleTerminated)` (HOST-74). It runs no code and calls no hook. `HookCx` has no
+    /// `link`.
     pub fn link(&mut self, module: ModuleRef) -> Result<Completion<()>, HostError> {
         let agent = &mut *self.agent;
         agent.alive()?;
-        let status = agent.module_record(module.handle)?.status;
-        crate::module::link::linkable(status)?;
-        let completion = agent
+        let record = agent.module_record(module.handle)?;
+        crate::module::link::linkable(record.status, record.link.module_terminated)?;
+        match agent
             .begin()
-            .and_then(|()| agent.link_module(module.handle));
+            .and_then(|()| agent.reaches_terminated(module.handle))
+        {
+            Ok(true) => return Err(HostError::ModuleTerminated),
+            Ok(false) => {}
+            Err(abrupt) => return Ok(Err(abrupt)),
+        }
+        let completion = agent.link_module(module.handle);
         Ok(hand_out_throw(agent, completion))
     }
 

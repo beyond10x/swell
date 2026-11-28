@@ -971,13 +971,51 @@ impl<H: Host> Agent<H> {
         Ok(self.module_record(handle)?.status)
     }
 
+    /// Whether an evaluation that ended in `Terminated` left `module` `Evaluating` (HOST-74,
+    /// decision 10): such a module, and every module whose graph reaches it, answers
+    /// `Err(ModuleTerminated)` to `link` and `evaluate_module`. A read.
+    pub fn module_terminated(&self, module: &Module) -> Result<bool, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        Ok(self.module_record(handle)?.link.module_terminated)
+    }
+
+    /// [[EvaluationError]] of `module`'s evaluation (`#sec-moduleevaluation`, step 9; the value
+    /// of its cycle root once its component is done) as a new root: the value a body threw,
+    /// with which the promise of `evaluate_module` was rejected; `None` while there is none.
+    /// A read: no code, no hook, no step; its one allocation is the root, an entry of the root
+    /// table, as `promise_state`'s is.
+    pub fn module_evaluation_error(&mut self, module: &Module) -> Result<Option<Root>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        let error = self.module_evaluation_error_value(handle)?;
+        Ok(error.map(|error| self.heap.roots.add(error)))
+    }
+
+    /// The value [`Agent::module_evaluation_error`] roots: the module's own [[EvaluationError]]
+    /// (a module of the stack a throw ended is given it, step 9), else its cycle root's.
+    pub(crate) fn module_evaluation_error_value(
+        &self,
+        handle: Handle,
+    ) -> Result<Option<Value>, HostError> {
+        let record = self.module_record(handle)?;
+        if let Some(error) = record.link.evaluation_error {
+            return Ok(Some(error));
+        }
+        match record.link.cycle_root {
+            Some(root) if root != handle => Ok(self.module_record(root)?.link.evaluation_error),
+            _ => Ok(None),
+        }
+    }
+
     /// Link() (`#sec-moduledeclarationlinking`, `docs/design/host-interface.md` section 9) of
     /// `module` and its graph, as an outermost entry whose current realm is the module's
     /// [[Realm]] (`module/link.rs`): `Normal(())`, every module of the graph `Linked`; `Throw` of
     /// a `SyntaxError` for an import or an indirect export that resolves to nothing or to more
     /// than one binding, the module then `Unlinked` (HOST-40). A module whose status is `New`
     /// answers `Err(ModuleStatus { found: New })` and is left as it is (HOST-42), as do
-    /// `Linking` and `Evaluating`, which the draft's Link excludes. It runs no code and calls
+    /// `Linking` and `Evaluating`, which the draft's Link excludes; a graph a terminated
+    /// evaluation left answers `Err(ModuleTerminated)` (HOST-74). It runs no code and calls
     /// no hook; the walk spends a step per module visited and per request read, and one that
     /// ends in `Terminated` leaves every module it changed `Unlinked` (HOST-75). A safe point.
     pub fn link(&mut self, module: &Module) -> Result<Outcome<()>, HostError> {
@@ -985,8 +1023,13 @@ impl<H: Host> Agent<H> {
         let handle = self.heap.roots.get_module(&module.0)?;
         let record = self.module_record(handle)?;
         let realm = record.realm.ok_or(HostError::StaleHandle)?;
-        crate::module::link::linkable(record.status)?;
+        crate::module::link::linkable(record.status, record.link.module_terminated)?;
+        let mut terminated = false;
         let outcome = self.outermost_entry(realm, |agent| {
+            if agent.reaches_terminated(handle)? {
+                terminated = true;
+                return Ok(Value::Undefined);
+            }
             let linked = agent.link_module(handle);
             #[cfg(feature = "fault-injection")]
             let linked = if agent.injected(FaultPoint::Link) {
@@ -996,6 +1039,9 @@ impl<H: Host> Agent<H> {
             };
             linked.map(|()| Value::Undefined)
         });
+        if terminated {
+            return Err(HostError::ModuleTerminated);
+        }
         Ok(match outcome {
             Outcome::Normal(_) => Outcome::Normal(()),
             Outcome::Throw(thrown) => Outcome::Throw(thrown),

@@ -63,14 +63,8 @@ use namespace::NamespaceState;
 /// `Function` constructor is of the script kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScriptOrModule {
-    Script {
-        index: u32,
-        generation: u32,
-    },
-    Module {
-        index: u32,
-        generation: u32,
-    },
+    Script { index: u32, generation: u32 },
+    Module { index: u32, generation: u32 },
 }
 
 impl ScriptOrModule {
@@ -461,7 +455,7 @@ mod tests {
 
     /// `engine.md`, decision 3, "Modules", item 3: the sizes of the types whose
     /// ScriptOrModule component changed (as on the base), of the component, of the record, of
-    /// a handle and of the answer of a finish.
+    /// a handle, of the answer of a finish and of the link state the record holds.
     #[test]
     fn the_types_that_hold_a_script_or_module_keep_their_sizes() {
         use core::mem::size_of;
@@ -479,10 +473,13 @@ mod tests {
             size_of::<Option<Handle>>(),
             size_of::<crate::host::FinishError>(),
             size_of::<Result<crate::host::outcome::Outcome<()>, crate::host::FinishError>>(),
+            size_of::<crate::module::link::LinkState>(),
         ];
         assert_eq!(
             sizes,
-            [224, 96, 32, 168, 208, 160, 12, 12, 200, 12, 16, 168, 168]
+            [
+                224, 96, 32, 168, 208, 160, 12, 12, 192, 12, 16, 168, 168, 80
+            ]
         );
     }
 }

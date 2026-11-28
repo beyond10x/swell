@@ -143,6 +143,11 @@ impl SlotValue {
         match self {
             SlotValue::Value(value) => mark.value(value),
             SlotValue::PrivateName(name) => mark.push(Item::PrivateName(name.handle)),
+            // The module record that owns the target environment reaches it too (the
+            // importer's environment marks its module, whose [[LoadedModules]] mark the
+            // target module, whose `LinkState::environment` marks the environment), but a slot
+            // that holds a handle marks it: no handle is held unmarked on the strength of
+            // another path, which a later change could cut.
             SlotValue::Import(target) => {
                 let key = mark.key();
                 mark.push(Item::Environment(target.environment(key)));

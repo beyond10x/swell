@@ -6,8 +6,17 @@
 //!
 //! The walk. InnerModuleEvaluation recurses in the draft; here it is a loop over a work stack of
 //! the call, a `ChargedVec` whose entry is a module with the index of its next request and the
-//! module its last request visited, as InnerModuleLinking's (`link.rs`). One step per module
-//! visited and one per request read, each before the visit or the read.
+//! module its last request visited, as InnerModuleLinking's (`link.rs`); [[DFSAncestorIndex]]
+//! is kept by the walk, in a list by [[DFSIndex]], as there.
+//!
+//! Steps (decision 3, "Modules", item 2). InnerModuleEvaluation spends one step per module it
+//! visits, whatever its status, and one per request it reads, each before the visit or the
+//! read; ExecuteModule then spends the steps of the body, the first of them its frame's
+//! ([`Agent::run_module_frame`], as a script's frame), so an empty body spends 3 (the frame's,
+//! and one for each of its code's two instructions, `Undefined` and `Return`). A module a chain
+//! adds thus costs 5 steps when its body is empty. Making and
+//! settling the promise spend none; the walk of [`Agent::reaches_terminated`] runs only once
+//! an evaluation of the agent has terminated, and spends one step per module and per request.
 //!
 //! The asynchronous part is left at its synchronous values for `story:top-level-await`:
 //! [[HasTLA]] is read from the code's `async_slot` where step 12 reads it
@@ -31,19 +40,21 @@
 //! answers it (step 5).
 //!
 //! Termination (decision 10, HOST-74). An evaluation a budget, an interrupt or a fault ends
-//! leaves each module of the stack `evaluating` with `module_terminated` set, and the promise
-//! pending; `Agent::evaluation_terminated` is then set, after which an evaluation first walks
-//! its graph for a marked module ([`Agent::reaches_terminated`]) and answers
-//! `Err(ModuleTerminated)` before any code runs.
+//! leaves each module of the stack `evaluating` with `module_terminated` set; the promise this
+//! call made is dropped from [[TopLevelCapability]] (it was never handed out), so each module
+//! reads `linked` with no promise kept, `evaluating` and marked, or `evaluated` with its
+//! promise settled, and no promise stays pending. `Agent::evaluation_terminated` is then set,
+//! after which an evaluation or a link first walks its graph for a marked module
+//! ([`Agent::reaches_terminated`]) and answers `Err(ModuleTerminated)` before any code runs.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use crate::heap::accounting::ChargedVec;
 use crate::heap::arena::Handle;
+use crate::host::Host;
 use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion, HostError, ModuleStatus, Termination};
-use crate::host::Host;
 use crate::interp::frame::{Constructed, Frame, SlotValue, frame_bytes};
 use crate::module::ScriptOrModule;
 use crate::module::json::SyntheticState;
@@ -79,8 +90,9 @@ pub(crate) fn evaluable(status: ModuleStatus, terminated: bool) -> Result<(), Ho
 impl<H: Host> Agent<H> {
     /// Whether the graph of `module` reaches a module a terminated evaluation left (HOST-74),
     /// read only once an evaluation has terminated in this agent: a walk through the modules
-    /// that are `linked` or `evaluating` (a module a terminated evaluation marked is reached
-    /// through no other), one step per module visited and per request read.
+    /// that are `unlinked`, `linked` or `evaluating` (a module a terminated evaluation marked
+    /// is reached through no other: an `evaluated` module's graph was done before it), one
+    /// step per module visited and per request read.
     pub(crate) fn reaches_terminated(&mut self, module: Handle) -> Completion<bool> {
         if !self.evaluation_terminated {
             return Ok(false);
@@ -100,7 +112,10 @@ impl<H: Host> Agent<H> {
             if record.link.module_terminated {
                 return Ok(true);
             }
-            if !matches!(record.status, ModuleStatus::Linked | ModuleStatus::Evaluating) {
+            if !matches!(
+                record.status,
+                ModuleStatus::Unlinked | ModuleStatus::Linked | ModuleStatus::Evaluating
+            ) {
                 continue;
             }
             let mut next = 0u32;
@@ -152,10 +167,10 @@ impl<H: Host> Agent<H> {
         }
         let mut stack: ChargedVec<Handle> = ChargedVec::new();
         // Step 8.
-        match self.inner_evaluation(module, &mut stack) {
+        let settled = match self.inner_evaluation(module, &mut stack) {
             // Step 10: Call(promiseCapability.[[Resolve]], undefined, « undefined ») is
             // FulfillPromise, as in `loading.rs`.
-            Ok(()) => self.fulfill_promise(promise, Value::Undefined)?,
+            Ok(()) => self.fulfill_promise(promise, Value::Undefined),
             // Step 9: each module of the stack is `evaluated` with the error, and the promise
             // is rejected with it.
             Err(Abrupt::Throw(error)) => {
@@ -165,19 +180,35 @@ impl<H: Host> Agent<H> {
                         record.link.evaluation_error = Some(error);
                     }
                 }
-                self.reject_promise(promise, error)?;
+                self.reject_promise(promise, error)
             }
-            Err(abrupt @ Abrupt::Terminated(_)) => {
+            Err(Abrupt::Terminated(termination)) => {
                 for &required in stack.iter() {
                     if let Ok(record) = self.heap.modules.get_mut(required) {
                         record.link.module_terminated = true;
                     }
                 }
                 self.evaluation_terminated = true;
-                return Err(abrupt);
+                Err(Abrupt::Terminated(termination))
             }
+        };
+        if let Err(abrupt) = settled {
+            self.drop_capability(module);
+            return Err(abrupt);
         }
         Ok(Value::Object(promise))
+    }
+
+    /// A way out of Evaluate that is not the draft's (a termination, a fault, a settlement
+    /// that did not complete): the [[TopLevelCapability]] made by this call is dropped, never
+    /// handed out, so no promise the engine keeps stays pending. Each module is then `Linked`
+    /// (nothing visited), `Evaluating` with `module_terminated` (HOST-74) or `Evaluated` (a
+    /// component done before the termination, which a later call answers with a promise of
+    /// its own, settled at once).
+    fn drop_capability(&mut self, module: Handle) {
+        if let Ok(record) = self.heap.modules.get_mut(module) {
+            record.link.top_level_capability = None;
+        }
     }
 
     /// InnerModuleEvaluation (`#sec-innermoduleevaluation`) from `module`, as a loop over a
@@ -188,15 +219,15 @@ impl<H: Host> Agent<H> {
         stack: &mut ChargedVec<Handle>,
     ) -> Completion<()> {
         let mut work: ChargedVec<EvaluationVisit> = ChargedVec::new();
-        let mut index = 0u32;
-        self.evaluation_visit(module, &mut index, &mut work, stack)?;
+        let mut ancestors: ChargedVec<u32> = ChargedVec::new();
+        self.evaluation_visit(module, &mut ancestors, &mut work, stack)?;
         loop {
             let Some(top) = work.last_mut() else {
                 return Ok(());
             };
             let (module, next, pending) = (top.module, top.next, top.pending.take());
             if let Some(required) = pending {
-                self.evaluation_returned(module, required)?;
+                self.evaluation_returned(module, required, &mut ancestors)?;
             }
             match self.request_at(module, next)? {
                 Some(required) => {
@@ -205,10 +236,10 @@ impl<H: Host> Agent<H> {
                         top.next = next.saturating_add(1);
                         top.pending = Some(required);
                     }
-                    self.evaluation_visit(required, &mut index, &mut work, stack)?;
+                    self.evaluation_visit(required, &mut ancestors, &mut work, stack)?;
                 }
                 None => {
-                    self.evaluation_done(module, stack)?;
+                    self.evaluation_done(module, stack, &ancestors)?;
                     work.pop();
                 }
             }
@@ -222,7 +253,7 @@ impl<H: Host> Agent<H> {
     fn evaluation_visit(
         &mut self,
         module: Handle,
-        index: &mut u32,
+        ancestors: &mut ChargedVec<u32>,
         work: &mut ChargedVec<EvaluationVisit>,
         stack: &mut ChargedVec<Handle>,
     ) -> Completion<()> {
@@ -248,16 +279,12 @@ impl<H: Host> Agent<H> {
         }
         self.reserve_vec(work, 1)?;
         self.reserve_vec(stack, 1)?;
-        let at = *index;
-        *index = at.saturating_add(1);
+        self.reserve_vec(ancestors, 1)?;
         match self.heap.modules.get_mut(module) {
-            Ok(record) => {
-                record.status = ModuleStatus::Evaluating;
-                record.link.dfs_index = at;
-                record.link.dfs_ancestor_index = at;
-            }
+            Ok(record) => record.status = ModuleStatus::Evaluating,
             Err(_) => return Err(self.fault()),
         }
+        self.new_dfs_index(module, ancestors)?;
         let pushed = stack.push(module).and_then(|()| {
             work.push(EvaluationVisit {
                 module,
@@ -272,12 +299,16 @@ impl<H: Host> Agent<H> {
     /// `evaluating` module lowers the [[DFSAncestorIndex]] of `module`; any other answers for
     /// its cycle root, whose [[EvaluationError]] is thrown. [[AsyncEvaluationOrder]] is unset
     /// (the module documentation), so step 11.d.v does nothing.
-    fn evaluation_returned(&mut self, module: Handle, required: Handle) -> Completion<()> {
-        let (synthetic, status, ancestor, root) = match self.heap.modules.get(required) {
+    fn evaluation_returned(
+        &mut self,
+        module: Handle,
+        required: Handle,
+        ancestors: &mut ChargedVec<u32>,
+    ) -> Completion<()> {
+        let (synthetic, status, root) = match self.heap.modules.get(required) {
             Ok(record) => (
                 record.synthetic.is_some(),
                 record.status,
-                record.link.dfs_ancestor_index,
                 record.link.cycle_root,
             ),
             Err(_) => return Err(self.fault()),
@@ -286,13 +317,8 @@ impl<H: Host> Agent<H> {
             return Ok(());
         }
         if status == ModuleStatus::Evaluating {
-            return match self.heap.modules.get_mut(module) {
-                Ok(record) => {
-                    record.link.dfs_ancestor_index = record.link.dfs_ancestor_index.min(ancestor);
-                    Ok(())
-                }
-                Err(_) => Err(self.fault()),
-            };
+            let (_, ancestor) = self.dfs_indices(required, ancestors)?;
+            return self.lower_ancestor(module, ancestor, ancestors);
         }
         let error = root
             .and_then(|root| self.heap.modules.get(root).ok())
@@ -308,7 +334,12 @@ impl<H: Host> Agent<H> {
     /// [[HasTLA]] is read from the code (the module documentation), the body runs
     /// (ExecuteModule), and when the module is the root of its strongly connected component
     /// the modules of the stack down to it become `evaluated` with it as their [[CycleRoot]].
-    fn evaluation_done(&mut self, module: Handle, stack: &mut ChargedVec<Handle>) -> Completion<()> {
+    fn evaluation_done(
+        &mut self,
+        module: Handle,
+        stack: &mut ChargedVec<Handle>,
+        ancestors: &ChargedVec<u32>,
+    ) -> Completion<()> {
         let compiled = self.compiled_module(module)?;
         let has_tla = module_part(&compiled).is_some_and(|part| part.async_slot.is_some());
         if has_tla {
@@ -316,11 +347,8 @@ impl<H: Host> Agent<H> {
             return Err(self.fault());
         }
         self.execute_module(module, compiled)?;
-        let root = match self.heap.modules.get(module) {
-            Ok(record) => record.link.dfs_ancestor_index == record.link.dfs_index,
-            Err(_) => return Err(self.fault()),
-        };
-        if !root {
+        let (index, ancestor) = self.dfs_indices(module, ancestors)?;
+        if ancestor != index {
             return Ok(());
         }
         while let Some(required) = stack.pop() {
