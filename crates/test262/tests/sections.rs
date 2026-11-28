@@ -121,7 +121,7 @@ fn sections_file_reads_sections_paths_and_omissions() -> TestResult {
     assert_eq!(
         printed.section_lines(),
         [
-            "test262-section sec-object-objects incomplete 3 0 0",
+            "test262-section sec-object-objects incomplete 3 1 0",
             "test262-section sec-number-objects incomplete 3 0 0",
             "test262-section sec-atomics-object incomplete 3 0 1",
             "test262-section sec-fixture-language complete 4 4 0",
@@ -154,10 +154,10 @@ fn a_section_is_incomplete_while_a_case_of_its_paths_does_not_pass() -> TestResu
         printed.stdout,
         printed.stderr
     );
-    // built-ins/Object has one excluded case and two run cases, which fail: none is a pass.
-    assert!(printed.has("test262 built-ins/Object 3 1 0 2 0 2 0"));
+    // built-ins/Object has one excluded case and two run cases; one of them fails.
+    assert!(printed.has("test262 built-ins/Object 3 1 0 2 1 1 0"));
     assert!(
-        printed.has("test262-section sec-object-objects incomplete 3 0 0"),
+        printed.has("test262-section sec-object-objects incomplete 3 1 0"),
         "{}",
         printed.stdout
     );
@@ -217,7 +217,7 @@ fn a_section_path_that_matches_no_case_fails_the_run() -> TestResult {
         "{}",
         printed.stdout
     );
-    assert!(printed.has("test262-section sec-object-objects incomplete 3 0 0"));
+    assert!(printed.has("test262-section sec-object-objects incomplete 3 1 0"));
     let matched = count_with_sections("sections.txt")?;
     assert_eq!(
         matched.code,
