@@ -80,7 +80,6 @@ const INVALID_TARGET: &str = "invalid assignment target";
 const INVALID_PATTERN_TARGET: &str = "invalid destructuring assignment target";
 const META_OUTSIDE_MODULE: &str = "import.meta outside a module";
 const HELD_CALL: &str = "dynamic import is not supported before slice 11";
-const HELD_META: &str = "import.meta is not supported before slice 11";
 const NESTING_100: &str = "nesting deeper than parser_nesting (100)";
 
 /// A source with an `import(...)` and an early error or a grammar error beside it answers that
@@ -390,17 +389,17 @@ fn import_call_and_import_meta_grammar_in_both_goals() {
         (
             "new import.meta();",
             (META_OUTSIDE_MODULE, 1, 5),
-            (HELD_META, 1, 5),
+            ("parsed", 0, 0),
         ),
         (
             "import\n.\nmeta;",
             (META_OUTSIDE_MODULE, 1, 1),
-            (HELD_META, 1, 1),
+            ("parsed", 0, 0),
         ),
         (
             "import /* c */ . /* c */ meta.x`t`;",
             (META_OUTSIDE_MODULE, 1, 1),
-            (HELD_META, 1, 1),
+            ("parsed", 0, 0),
         ),
         (
             "impor\\u{74}(a);",
@@ -480,7 +479,7 @@ fn early_errors_inside_either_argument_are_reported() {
 fn the_first_hold_of_a_module_is_answered() {
     let cases: &[(&str, Answer)] = &[
         ("import(\"a\"); import.meta;", (HELD_CALL, 1, 1)),
-        ("import.meta; import(\"a\");", (HELD_META, 1, 1)),
+        ("import.meta; import(\"a\");", (HELD_CALL, 1, 14)),
         (
             "await import(\"a\");",
             ("top-level await is not supported before slice 11", 1, 1),
@@ -492,10 +491,10 @@ fn the_first_hold_of_a_module_is_answered() {
         ),
         (
             "export * as ns from \"m\"; export default import.meta;",
-            (HELD_META, 1, 41),
+            ("parsed", 0, 0),
         ),
         ("function never() { import(\"a\"); }", (HELD_CALL, 1, 20)),
-        ("function never() { import.meta; }", (HELD_META, 1, 20)),
+        ("function never() { import.meta; }", ("parsed", 0, 0)),
         (
             "import(\"a\"); import.meta.x = 1; break;",
             ("break outside of a loop or switch", 1, 33),

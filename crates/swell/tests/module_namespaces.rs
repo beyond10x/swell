@@ -1195,7 +1195,8 @@ fn a_link_the_step_budget_ends_leaves_every_module_unlinked() {
 /// The syntax around namespaces. A lone surrogate as an export name, `import * as
 /// await`, `import * as eval`, a namespace import and a `let` of one name, `export * as` and a
 /// local export of one name, `export * as default` beside `export default` are early errors;
-/// `export * as "a b"` and `export * as default` parse; the other holds still refuse.
+/// `export * as "a b"` and `export * as default` parse; the holds that stand still refuse, and
+/// `import.meta` parses beside a namespace import.
 #[test]
 fn the_syntax_around_namespaces_still_answers() {
     let (mut agent, realm) = agent_with(limits(), &[]);
@@ -1242,15 +1243,12 @@ fn the_syntax_around_namespaces_still_answers() {
         ],
         "{answers:?}"
     );
-    for (answer, construct) in answers[8..].iter().zip([
-        "top-level await",
-        "import.meta",
-        "dynamic import",
-        "import.meta",
+    for (answer, expected) in answers[8..].iter().zip([
+        "top-level await is not supported before slice 11",
+        "parsed",
+        "dynamic import is not supported before slice 11",
+        "parsed",
     ]) {
-        assert!(
-            answer.contains(&format!("{construct} is not supported before slice 11")),
-            "{answers:?}"
-        );
+        assert!(answer.contains(expected), "{answers:?}");
     }
 }

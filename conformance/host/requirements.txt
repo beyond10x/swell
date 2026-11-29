@@ -65,7 +65,7 @@ HOST-64 pending slice 11
 HOST-65 pending slice 11
 HOST-66 pending slice 11
 HOST-67 test swell::modules::host_67_a_dropped_request_leaves_the_promise_pending_and_is_collected
-HOST-68 pending slice 11
+HOST-68 test swell::import_meta::host_68_the_first_import_meta_calls_both_hooks_once
 HOST-69 test swell::termination::host_69_finally_does_not_run_after_step_budget
 HOST-70 test swell::termination::host_70_agent_stays_alive_after_each_budget
 HOST-71 test swell::faults::host_71_injected_fault_at_each_call_faults_the_agent
@@ -155,7 +155,7 @@ HOST-154 pending slice 14
 HOST-155 test swell::builtins_global_this::host_155_global_this_is_the_setup_this_object
 HOST-156 test swell::lexical_declarations::host_156_evaluating_a_let_script_twice_throws_a_syntax_error
 HOST-157 test swell::faults::host_157_injected_fault_in_parse_module_or_link_faults_the_agent
-HOST-158 pending slice 11
+HOST-158 test swell::hooks::host_158_import_meta_hooks_left_as_provided_give_the_defaults
 HOST-159 pending slice 11
 HOST-160 test swell::misuse::host_160_a_handle_returned_by_the_host_faults_the_agent
 HOST-161 test swell::lib::realm::tests::host_161_the_entry_names_the_current_realm
@@ -221,4 +221,4 @@ HOST-220 test swell::values::host_220_to_utf16_len_counts_code_units
 HOST-221 test swell::interrupt::host_221_an_interrupt_set_in_a_host_function_reached_from_rust_ends_the_run
 HOST-222 test swell::host_overrides::host_222_an_override_result_with_a_stale_handle_faults_the_agent
 HOST-223 test swell::private_element_hook::host_223_a_stale_handle_in_the_throw_faults_the_agent
-HOST-224 pending slice 11
+HOST-224 test swell::import_meta::host_224_a_stale_or_foreign_handle_from_import_meta_properties_faults_the_agent

@@ -63,10 +63,12 @@ pub(crate) struct Parsed {
 /// grammar error and no early error its one error is the refusal `<construct> is not supported
 /// before slice <n>` of the first one it holds ([`Parser::held`]). Slice 11 holds from
 /// `story:module-syntax-and-early-errors` on (`docs/plan/waves.md`, "Slice 11") an
-/// AwaitExpression or a `for await` at the top level of a module ([`Parser::await_at_top_level`]), which `story:top-level-await` lifts; and
-/// two from `story:import-call-and-import-meta-syntax` on, both at the `import` of a primary
-/// expression (`parser/expression.rs`): an ImportCall, which `story:dynamic-import` lifts, and
-/// `import.meta`, which `story:import-meta` lifts. A story that holds a construct adds its line
+/// AwaitExpression or a `for await` at the top level of a module
+/// ([`Parser::await_at_top_level`]), which `story:top-level-await` lifts; and one from
+/// `story:import-call-and-import-meta-syntax` on, at the `import` of a primary expression
+/// (`parser/expression.rs`): an ImportCall, which `story:dynamic-import` lifts (`import.meta`,
+/// held beside it, was lifted by `story:import-meta`, and the namespace import by
+/// `story:module-namespace-objects`). A story that holds a construct adds its line
 /// here and the call that holds it, and the story
 /// that lifts it deletes both. The test of the sources under `tests/sources/held/` reads this
 /// list to know which construct of a source is still held.
@@ -75,7 +77,6 @@ pub(crate) struct Parsed {
 pub const HOLDS: &[(&str, u32)] = &[
     ("top-level await", 11),
     ("dynamic import", 11),
-    ("import.meta", 11),
 ];
 
 pub(crate) struct Parser<'a, 'm> {

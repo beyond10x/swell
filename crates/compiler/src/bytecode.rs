@@ -976,6 +976,12 @@ pub enum Instruction {
     /// of the value: step 8.a.vi); the resumption puts the received value and its tag above the
     /// record.
     AsyncDelegateYield(u32),
+    /// `[] -> [m]`: ImportMeta (`#sec-meta-properties-runtime-semantics-evaluation`): the
+    /// [[ImportMeta]] object of the running frame's module (GetActiveScriptOrModule), made at
+    /// the first evaluation in that module through HostGetImportMetaProperties and
+    /// HostFinalizeImportMeta and kept with the module. Module code only: the grammar admits
+    /// `import.meta` nowhere else.
+    ImportMeta,
 }
 
 impl Instruction {
@@ -1149,6 +1155,7 @@ impl Instruction {
             | Instruction::AsyncGeneratorReturn(_)
             | Instruction::AsyncGeneratorReject(_)
             | Instruction::AsyncDelegateYield(_) => None,
+            Instruction::ImportMeta => None,
             Instruction::Argument(_)
             | Instruction::RestArguments(_)
             | Instruction::PushVarEnv(_) => None,

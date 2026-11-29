@@ -2069,3 +2069,39 @@ fn the_loops_over_top_level_declarations_poll() {
     ])
     .unwrap();
 }
+
+/// `Instruction::ImportMeta` (`story:import-meta`) has no operand and no target, the
+/// instruction stays 12 bytes, and every place of module code that holds `import.meta` (the top
+/// level, an arrow, a default parameter, a class field initializer, a static block, a generator
+/// and an async function) compiles to exactly one `ImportMeta`; eval code refuses it at the
+/// parse, so it never reaches the compiler.
+#[test]
+fn import_meta_is_one_operandless_instruction_at_every_site() {
+    assert_eq!(std::mem::size_of::<Instruction>(), 12);
+    assert_eq!(Instruction::ImportMeta.target(), None);
+    let code = compile_module_text(
+        "import.meta;
+         var a = () => import.meta;
+         function d(p = import.meta) { return p; }
+         class C { f = import.meta; static { import.meta; } }
+         function* g() { yield import.meta; }
+         async function h() { await 0; return import.meta; }",
+    )
+    .unwrap();
+    let count: usize = bodies(&code)
+        .iter()
+        .map(|(_, list)| {
+            list.iter()
+                .filter(|i| matches!(i, Instruction::ImportMeta))
+                .count()
+        })
+        .sum();
+    assert_eq!(count, 7);
+    let refused = parse_eval(
+        &units("import.meta"),
+        false,
+        ParseOptions { max_nesting: LIMIT },
+    );
+    let errors = refused.err().unwrap();
+    assert_eq!(errors[0].message, "import.meta outside a module");
+}
