@@ -146,6 +146,9 @@ pub(crate) enum BuiltinId {
     /// (`#sec-ContinueDynamicImport`), with the slots [`Slots::DynamicImport`] that hold the
     /// module and the promise of the `import()` (`module/dynamic.rs`, `story:dynamic-import`).
     DynamicImport(crate::module::dynamic::DynamicImportStep),
+    /// `%BigInt%` and the functions of `%BigInt.prototype%`
+    /// (`story:bigint-constructor-and-prototype`).
+    BigInt(crate::builtins::bigint::BigIntBuiltin),
 }
 
 /// A part of [`Agent::run_builtin`], which picks it for a [`BuiltinId`] of its groups.
@@ -830,7 +833,8 @@ impl<H: Host> Agent<H> {
     /// (measured on x86_64 with rustc 1.99.1). The groups are in the parts in the order of
     /// [`BuiltinId`]; a new group goes into the last part while it holds fewer than nine, else
     /// into a new part with an arm of its own here: nine arms keep a part and this frame within
-    /// the 1,360 bytes every route passed before.
+    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e two
+    /// (`DynamicImport` and `BigInt`).
     fn run_builtin(
         &mut self,
         id: BuiltinId,
@@ -876,7 +880,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
             | BuiltinId::AsyncModule(_) => Self::run_builtin_part_d,
-            BuiltinId::DynamicImport(_) => Self::run_builtin_part_e,
+            BuiltinId::DynamicImport(_) | BuiltinId::BigInt(_) => Self::run_builtin_part_e,
         };
         part(self, id, function, this, args, new_target)
     }
@@ -936,7 +940,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
             | BuiltinId::AsyncModule(_)
-            | BuiltinId::DynamicImport(_) => Err(self.fault()),
+            | BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_) => Err(self.fault()),
         }
     }
 
@@ -990,7 +995,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
             | BuiltinId::AsyncModule(_)
-            | BuiltinId::DynamicImport(_) => Err(self.fault()),
+            | BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_) => Err(self.fault()),
         }
     }
 
@@ -1054,7 +1060,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
             | BuiltinId::AsyncModule(_)
-            | BuiltinId::DynamicImport(_) => Err(self.fault()),
+            | BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_) => Err(self.fault()),
         }
     }
 
@@ -1116,7 +1123,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Await(_)
             | BuiltinId::AsyncFunction
             | BuiltinId::AsyncIteration(_)
-            | BuiltinId::DynamicImport(_) => Err(self.fault()),
+            | BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_) => Err(self.fault()),
         }
     }
 
@@ -1127,12 +1135,13 @@ impl<H: Host> Agent<H> {
         &mut self,
         id: BuiltinId,
         function: ObjectRef,
-        _this: Value,
+        this: Value,
         args: &[Value],
-        _new_target: Option<ObjectRef>,
+        new_target: Option<ObjectRef>,
     ) -> Completion<Value> {
         match id {
             BuiltinId::DynamicImport(step) => self.dynamic_import_function(step, function, args),
+            BuiltinId::BigInt(id) => self.run_bigint_builtin(id, this, args, new_target),
             BuiltinId::FunctionPrototype
             | BuiltinId::ThrowTypeError
             | BuiltinId::ErrorConstructor(_)
