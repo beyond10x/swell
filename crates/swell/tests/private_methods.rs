@@ -472,12 +472,12 @@ fn instances() -> u64 {
     }
 }
 
-/// The room above a fresh agent and realm that the memory budget of
+/// The room above a fresh agent and realm with its script parsed that the memory budget of
 /// [`instances_are_charged_to_the_memory_budget`] leaves: 256 KiB, a few thousand instances, and
-/// 20 KiB with a collection at every safe point (for the time: 32 KiB took 0.8 s a round there;
-/// 16 KiB, `classes::ROOM`, does not hold the parse of the script).
+/// 14 KiB with a collection at every safe point (for the time: 32 KiB took 0.8 s a round there;
+/// 12 KiB does not hold what the parse holds for a while above what it keeps).
 const ROOM: u64 = if cfg!(feature = "collect-every-safe-point") {
-    20 * 1024
+    14 * 1024
 } else {
     256 * 1024
 };
@@ -539,22 +539,22 @@ fn instances_are_charged_to_the_memory_budget() {
         with_private >= with_plain + 16 * count,
         "{with_private} with private methods, {with_plain} without"
     );
-    // The memory budget: [`ROOM`] above what a fresh agent and realm hold.
+    // The memory budget: [`ROOM`] above what a fresh agent and realm hold with the script
+    // parsed. The parse grows arenas by steps that fit no size of the realm, so a budget read
+    // before it met the parse at 200 host functions of `task test-realm-sizes`.
+    let source = "(function () { class P { #m() {} get #a() { return 1; } }\n\
+                  var keep = []; for (;;) keep.push(new P(), new P(), new P(), new P()); })();";
     let fresh = {
         let mut agent = support::host::agent().unwrap();
-        let _realm = support::host::realm(&mut agent);
+        let realm = support::host::realm(&mut agent);
+        let _kept = parse(&mut agent, &realm, source);
         agent.heap_bytes().unwrap()
     };
     let mut small = limits();
     small.memory_bytes = fresh + ROOM;
     let mut agent = agent_with(small).unwrap();
     let small_realm = support::host::realm(&mut agent);
-    let kept = parse(
-        &mut agent,
-        &small_realm,
-        "(function () { class P { #m() {} get #a() { return 1; } }\n\
-           var keep = []; for (;;) keep.push(new P(), new P(), new P(), new P()); })();",
-    );
+    let kept = parse(&mut agent, &small_realm, source);
     let mut readings = Vec::new();
     for _ in 0..3 {
         let outcome = agent.evaluate_script(&kept).unwrap();
@@ -1077,8 +1077,17 @@ var ca = new A(), cb = new B(), ce = new E(), cf = new F();\n\
     ]
     .map(|source| parse(&mut agent, &r, source));
     let [run, started, answer, clear, push, pop] = &scripts;
+    // A Number answer is written by Rust, not by ToString of the engine: the String that
+    // `describe` makes for it takes room under the budget the sweep fits, and ended a run of the
+    // sweep in the budget at 128 and 136 host functions of `task test-realm-sizes`.
     let go = |agent: &mut Agent<TestHost>, script: &swell::Script| {
         let outcome = agent.evaluate_script(script).unwrap();
+        if let HostOutcome::Normal(root) = &outcome {
+            let value = agent.with_cx(&r, |cx| cx.get(root).unwrap()).unwrap();
+            if let Value::Number(number) = value {
+                return Outcome::Normal(number.to_string());
+            }
+        }
         describe(agent, &r, outcome)
     };
     let set = |_: &mut Agent<TestHost>, units: u64| PAD_UNITS.store(units, Ordering::Relaxed);

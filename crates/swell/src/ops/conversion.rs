@@ -315,8 +315,9 @@ impl<H: Host> Agent<H> {
 
     /// ToObject (`#sec-toobject`), with the prototypes of the current realm. A Symbol makes a
     /// Symbol object whose [[SymbolData]] is the Symbol (`#sec-properties-of-symbol-instances`,
-    /// `story:symbol-constructor-and-well-known-symbols`). No BigInt exists before slice 12, so
-    /// one here is a broken invariant.
+    /// `story:symbol-constructor-and-well-known-symbols`), and a BigInt a BigInt object whose
+    /// [[BigIntData]] is the BigInt (`#sec-properties-of-bigint-instances`,
+    /// `story:bigint-constructor-and-prototype`).
     pub(crate) fn to_object(&mut self, value: Value) -> Completion<ObjectRef> {
         match value {
             Value::Undefined | Value::Null => Err(self.throw_error(
@@ -340,7 +341,12 @@ impl<H: Host> Agent<H> {
                 let prototype = self.current_intrinsic(Intrinsic::SymbolPrototype)?;
                 self.ordinary_object_create(Some(prototype), OrdinaryData::Symbol(symbol))
             }
-            Value::BigInt(_) => Err(self.fault()),
+            // "If arg is a BigInt, return a new BigInt object whose [[BigIntData]] internal slot is
+            // set to arg."
+            Value::BigInt(bigint) => {
+                let prototype = self.current_intrinsic(Intrinsic::BigIntPrototype)?;
+                self.ordinary_object_create(Some(prototype), OrdinaryData::BigInt(bigint))
+            }
             Value::Object(object) => Ok(object),
         }
     }
