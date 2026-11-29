@@ -2,10 +2,13 @@
 format: aep.planning-md/3
 id: story:one-test262-checkout-for-every-tree
 kind: story
-status: draft
+status: active
 title: One test262 checkout for every tree of a machine
 summary: Every worktree holds its own 266 MB checkout of test262 at the pinned commit; the trees read one shared read-only checkout by path instead. Backlog, after wave big-4.
-revision: 1
+revision: 3
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T23:50:07Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T23:50:08Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
 ---
 ## Context
 
