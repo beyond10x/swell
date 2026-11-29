@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The part slow-test262 keeps a fifth of its bound free on the forge's slower runner
 summary: The forge read slow-test262 at 581.6 s of 600 on an AMD EPYC 7763; two runs of one code there differed by about 10 s. Slice 5 is 72.8 % of the run's time, most of it the property-escape cases. Backlog, from the forge's reading on the fourth pull request of wave big-2.
-revision: 3
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:02:37Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T10:02:37Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -58,3 +58,35 @@ the share of each, and the story's bound is set from it.
 
 - A larger or a paid runner, and splitting the lane into several forge jobs: the operator's.
 - The lane's builds.
+
+## As delivered
+
+Delivered on `impl/slowroom` at `6d7f4d03` (two parts and three corrections), after two
+adversary passes (`review-result:adversary-slowroom-pass-1`,
+`review-result:adversary-slowroom-pass-2`) and the coordinator's read
+(`review-result:slowroom-coordinator-read`). Where the code differs from the text above,
+the code holds:
+
+- Six cuts, none of which changes a step count, a heap reading or an answer: the plain
+  loop of the interpreter (`interp/plain.rs`), entered only at a plain instruction that
+  another follows; the store of an element into the room of an Array's dense storage in
+  that loop; one copy for a string concatenation; a fused greedy loop of `swell-regexp`
+  over one class, its two backtrack entries of a character held in the room of one and
+  charged as two.
+- Measured on the build node: the whole count with 4 workers, base and head at the same
+  time, 1,479.2 CPU seconds against 963.8 (0.652); the lane `slow` 381.3 s of 900 with
+  `slow-test262` 209.4 of 600. The run lines of test262 are the base's byte for byte.
+- The text above puts the lane's builds out of scope; none was cut. The part no longer
+  builds anything it did not build before.
+- Added beyond the text: the local catch of the forge's failure. `slow-test262` reads its
+  count against `swell-test262 yardstick`, fixed work that runs beside it and calls
+  nothing of the engine, and `slow-yardstick-check` fails over 1,839.5 runs of it (the
+  code the forge read at 624.0 s reads 1,913.1 to 2,310.4, the head 1,217.4 to 1,454.3).
+  The ratio moves about 20 % with the load of a shared machine and errs to red.
+- The lib tests that compare the plain loop on and off are compiled only without
+  `collect-every-safe-point`: the loop runs nothing there.
+- After the read the coordinator found that the bound of `slow-yardstick-check` would have
+  decided on the forge's CPU models, where nobody has read the ratio. A third correction
+  (`6d7f4d03`) lets it decide only on the CPU model it was read on (`SLOW_YARDSTICK_MODEL`);
+  on another model the check prints the ratio and passes, and the part's seconds decide.
+- The acceptance's reading on the forge follows the push of the wave branch.

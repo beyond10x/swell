@@ -50,6 +50,9 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 
+use swell_num::bigint::{
+    BigInt, Cost, Counter, from_radix_digits_cost, scan_literal, scanned_value,
+};
 use swell_syntax::ast::{Ast, ExportImportName, ExprId, ImportName, Span, StmtId};
 use swell_syntax::ledger::{Ledger, Meter, Stop, Unlimited, map_entry_bytes};
 use swell_syntax::{Module, Script};
@@ -108,6 +111,9 @@ impl fmt::Display for CompileError {
             }
             CompileError::Stopped(Stop::Interrupted) => {
                 write!(f, "the compile step was interrupted")
+            }
+            CompileError::Stopped(Stop::StepBudget) => {
+                write!(f, "the compile step ran out of steps")
             }
         }
     }
@@ -333,6 +339,7 @@ fn compile_charged(
         scopes,
         strings: constants.strings,
         numbers: constants.numbers,
+        bigints: constants.bigints,
         functions,
         var_names,
         function_declarations,
@@ -394,6 +401,7 @@ fn compile_module_charged(module: &Module, m: &Meter<'_>) -> Result<Code, Compil
         scopes,
         strings: constants.strings,
         numbers: constants.numbers,
+        bigints: constants.bigints,
         functions,
         var_names: Vec::new(),
         function_declarations: Vec::new(),
@@ -554,6 +562,9 @@ pub(crate) struct Constants {
     string_index: BTreeMap<Vec<u16>, u32>,
     numbers: Vec<f64>,
     number_index: BTreeMap<u64, u32>,
+    /// Keyed by the limbs alone: a literal's value is never negative.
+    bigints: Vec<Vec<u64>>,
+    bigint_index: BTreeMap<Vec<u64>, u32>,
     /// The site table of the code ([`bytecode::Code::template_sites`]), shared by its templates.
     template_sites: Vec<bytecode::TemplateSite>,
 }
@@ -592,6 +603,22 @@ impl Constants {
         m.charge(map_entry_bytes::<u64, u32>())?;
         m.push(&mut self.numbers, value)?;
         self.number_index.insert(value.to_bits(), k);
+        Ok(k)
+    }
+
+    /// The index of the BigInt constant of the limbs `limbs`; a new one is copied twice (the
+    /// pool and the map's key), each copy, the map's entry and the pool's growth charged to `m`
+    /// first.
+    pub(crate) fn bigint(&mut self, limbs: &[u64], m: &Meter<'_>) -> Result<u32, CompileError> {
+        if let Some(k) = self.bigint_index.get(limbs) {
+            return Ok(*k);
+        }
+        let k = u32::try_from(self.bigints.len()).map_err(|_| CompileError::TooMany("bigints"))?;
+        m.charge(map_entry_bytes::<Vec<u64>, u32>())?;
+        let key = m.copy(limbs)?;
+        let value = m.copy(limbs)?;
+        m.push(&mut self.bigints, value)?;
+        self.bigint_index.insert(key, k);
         Ok(k)
     }
 
@@ -908,6 +935,39 @@ pub(crate) fn malformed(what: &str) -> CompileError {
     CompileError::Tree(what.to_string())
 }
 
+/// The bytes of the scratch and the result of a `swell-num` operation of `cost`, 8 a limb.
+pub(crate) fn cost_bytes(cost: Cost) -> usize {
+    let limbs = cost.scratch_limbs.saturating_add(cost.result_limbs);
+    usize::try_from(limbs.saturating_mul(8)).unwrap_or(usize::MAX)
+}
+
+/// `f` of the value of the BigInt literal whose text (separators kept, the suffix left off) is
+/// `text` (`#sec-static-semantics-bigintvalue`), read by `swell-num`. The conversion is charged
+/// to `m` before it runs, from its cost (`from_radix_digits_cost`): its limb operations as
+/// steps of the running entry ([`Meter::steps`]; none outside an entry with a step budget),
+/// then its scratch and result as bytes, credited when the value is dropped, after `f`, which
+/// charges what it keeps. The conversion polls no interrupt: it is short by its charge, as a
+/// BigInt operation at run time is.
+pub(crate) fn with_bigint_literal<R>(
+    text: &str,
+    m: &Meter<'_>,
+    f: impl FnOnce(&BigInt) -> Result<R, CompileError>,
+) -> Result<R, CompileError> {
+    let bytes = text.as_bytes();
+    let scanned =
+        scan_literal(bytes).ok_or_else(|| malformed("a BigInt literal swell-num does not read"))?;
+    let cost = from_radix_digits_cost(scanned.digits, scanned.radix);
+    m.steps(cost.limb_ops)?;
+    let held = cost_bytes(cost);
+    m.charge(held)?;
+    let answer = match scanned_value(scanned, bytes, &mut Counter::new()) {
+        Ok(value) => f(&value),
+        Err(_) => Err(CompileError::Stopped(Stop::OverBudget)),
+    };
+    m.credit(held);
+    answer
+}
+
 impl<'a, 'm> Compiler<'a, 'm> {
     pub(crate) fn new(
         ast: &'a Ast,
@@ -983,6 +1043,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// The Number constant `value`.
     pub(crate) fn number(&mut self, value: f64) -> Result<u32, CompileError> {
         self.constants.number(value, self.m)
+    }
+
+    /// The BigInt constant of the BigInt literal whose text is `text`.
+    pub(crate) fn bigint(&mut self, text: &str) -> Result<u32, CompileError> {
+        let constants = &mut self.constants;
+        let m = self.m;
+        with_bigint_literal(text, m, |value| constants.bigint(value.limbs(), m))
     }
 
     pub(crate) fn binding(&self, site: Site) -> Result<Binding, CompileError> {
@@ -1716,6 +1783,12 @@ mod tests {
                 .map(|s| bytes::<u16>(s.capacity()))
                 .sum::<usize>()
             + bytes::<f64>(code.numbers.capacity())
+            + bytes::<Vec<u64>>(code.bigints.capacity())
+            + code
+                .bigints
+                .iter()
+                .map(|b| bytes::<u64>(b.capacity()))
+                .sum::<usize>()
             + bytes::<FunctionTemplate>(code.functions.capacity())
             + code.functions.iter().map(template_walk).sum::<usize>()
             + bytes::<u32>(code.var_names.capacity())
@@ -1868,6 +1941,7 @@ mod tests {
             }
             with (o) { k; }
             a?.b?.(c);
+            var big = [18446744073709551616n, 1n, 0n, 1n, 18446744073709551616n], n = { 0x10n: 1 };
             "#,
         );
         let mut ledger = Counting::default();
@@ -1879,6 +1953,9 @@ mod tests {
             code.charged
         );
         assert!(walk > 0);
+        // Each BigInt literal's value once, as limbs, least significant first.
+        let pool: [&[u64]; 3] = [&[0, 1], &[1], &[]];
+        assert_eq!(code.bigints, pool);
         assert_eq!(ledger.held(), walk, "held against the walk");
         assert_eq!(code.charged, walk, "the code's own record");
         let mut ledger = Counting {
@@ -2079,5 +2156,258 @@ mod tests {
             );
             assert_eq!(ledger.held(), 0, "charge {n}: {ledger:?}");
         }
+    }
+
+    /// One value written in five forms is one entry of the pool (keyed by the
+    /// value, not by the text).
+    #[test]
+    fn one_value_in_five_radixes_is_one_pool_entry() {
+        let script =
+            parsed("var v = [0x10n, 16n, 0o20n, 0b1_0000n, 1_6n, 0X10n, 0B10000n, 0O20n];");
+        let mut ledger = Counting::default();
+        let code = compile_script_with(&script, &mut ledger).unwrap();
+        let pool: [&[u64]; 1] = [&[16]];
+        assert_eq!(code.bigints, pool);
+    }
+
+    /// A literal of 3,000 limbs, in hexadecimal and again in binary: one entry,
+    /// the charge equals the walk; under a limit of half the literal's limbs the compile stops
+    /// with nothing held.
+    #[test]
+    fn a_long_literal_is_charged_as_the_walk_counts() {
+        let hex = "f".repeat(3_000 * 16);
+        let bin = "1".repeat(3_000 * 64);
+        let script = parsed(&format!("var a = 0x{hex}n, b = 0b{bin}n;"));
+        let mut ledger = Counting::default();
+        let code = compile_script_with(&script, &mut ledger).unwrap();
+        assert_eq!(code.bigints.len(), 1);
+        assert_eq!(code.bigints[0].len(), 3_000);
+        let walk = code_walk(&code);
+        println!("held {} walk {walk} high {}", ledger.held(), ledger.high);
+        assert_eq!(ledger.held(), walk);
+        assert_eq!(code.charged, walk);
+        let mut ledger = Counting {
+            limit: Some(3_000 * 8 / 2),
+            ..Counting::default()
+        };
+        let stopped = compile_script_with(&script, &mut ledger);
+        assert_eq!(stopped.err(), Some(CompileError::Stopped(Stop::OverBudget)));
+        assert_eq!(ledger.held(), 0, "{ledger:?}");
+    }
+
+    /// The conversion of a decimal literal of 50,000 digits holds its scratch and
+    /// result (`from_radix_digits_cost`) while the pool copies the value twice: the high-water
+    /// mark is at least the scratch plus the two copies.
+    #[test]
+    fn the_conversion_scratch_of_a_literal_is_charged() {
+        let digits: String = "1234567890".repeat(5_000);
+        let script = parsed(&format!("var a = {digits}n;"));
+        let mut ledger = Counting::default();
+        let code = compile_script_with(&script, &mut ledger).unwrap();
+        let limbs = code.bigints[0].len();
+        let scratch = super::cost_bytes(swell_num::bigint::from_radix_digits_cost(50_000, 10));
+        println!(
+            "high {} held {} scratch {scratch} limbs {limbs}",
+            ledger.high,
+            ledger.held()
+        );
+        assert!(
+            ledger.high >= scratch + 2 * 8 * limbs,
+            "high {} below scratch {scratch} and two copies of {limbs} limbs",
+            ledger.high
+        );
+    }
+
+    /// A property named twice by a BigInt literal of 2,000 limbs: the second
+    /// conversion to decimal (`to_radix_cost`) is held while the pool already holds the text,
+    /// so the high-water mark is above that of the same object named twice by the decimal text
+    /// as a String by the literal's own conversion and at least half the decimal one.
+    #[test]
+    fn the_decimal_text_of_a_bigint_property_name_is_charged() {
+        let hex = "f".repeat(2_000 * 16);
+        let script = parsed(&format!("var o = {{ 0x{hex}n: 1, 0x{hex}n: 2 }};"));
+        let mut ledger = Counting::default();
+        assert!(compile_script_with(&script, &mut ledger).is_ok());
+        let held = super::cost_bytes(swell_num::bigint::to_radix_cost(2_000, 10));
+        println!(
+            "high {} held {} to_radix {held}",
+            ledger.high,
+            ledger.held()
+        );
+        let value = swell_num::bigint::BigInt::from_limbs(&[u64::MAX; 2_000], false).unwrap();
+        let text = value
+            .to_radix(10, &mut swell_num::bigint::Counter::new())
+            .unwrap();
+        let text = core::str::from_utf8(&text).unwrap();
+        let named = parsed(&format!("var o = {{ \"{text}\": 1, \"{text}\": 2 }};"));
+        let mut by_text = Counting::default();
+        assert!(compile_script_with(&named, &mut by_text).is_ok());
+        println!(
+            "high {} by the BigInt, {} by its text",
+            ledger.high, by_text.high
+        );
+        // The second conversion holds the literal's own conversion (`from_radix_digits_cost`)
+        // and the decimal conversion at once, above the pool's two copies of the text.
+        let read = super::cost_bytes(swell_num::bigint::from_radix_digits_cost(32_000, 16));
+        assert!(
+            ledger.high >= by_text.high + read + held / 2,
+            "high {} by the BigInt, {} by its text, conversions {read} and {held}",
+            ledger.high,
+            by_text.high
+        );
+    }
+
+    /// 10,000 distinct BigInt literals: while the compile step runs the pool's map
+    /// holds an entry per value, charged the per-entry constant, with its key's limbs, beside
+    /// the code the walk counts.
+    #[test]
+    fn the_bigint_pool_map_entries_are_charged() {
+        let mut text = String::new();
+        for i in 0..10_000u64 {
+            text.push_str(&format!("{}n;\n", i + 1));
+        }
+        let script = parsed(&text);
+        let mut ledger = Counting::default();
+        let code = compile_script_with(&script, &mut ledger).unwrap();
+        assert_eq!(code.bigints.len(), 10_000);
+        let walk = code_walk(&code);
+        let floor = walk + 10_000 * (map_entry_bytes::<Vec<u64>, u32>() + 8);
+        println!("high-water {} walk {walk} floor {floor}", ledger.high);
+        assert!(
+            ledger.high >= floor,
+            "high-water {} below {floor}",
+            ledger.high
+        );
+    }
+
+    /// A script with BigInt literals as values, property names and a computed key:
+    /// a refusal at any charge stops the step with everything credited.
+    #[test]
+    fn a_refused_charge_around_bigint_literals_credits_everything() {
+        let script = parsed(
+            "var a = 0x1_0000_0000_0000_0000n, b = 18446744073709551616n, \
+             o = { 340282366920938463463374607431768211456n: 1, [2n]: 3, get 0b11n() { return 4n; } }; \
+             class C { static 0o7n() { return -5n; } }",
+        );
+        let mut ledger = Counting::default();
+        assert!(compile_script_with(&script, &mut ledger).is_ok());
+        let charges = ledger.charges;
+        println!("{charges} charges");
+        for n in 1..=charges {
+            let mut ledger = Counting {
+                refuse_at: Some(n),
+                ..Counting::default()
+            };
+            let answer = compile_script_with(&script, &mut ledger);
+            assert_eq!(
+                answer.err(),
+                Some(CompileError::Stopped(Stop::OverBudget)),
+                "charge {n}"
+            );
+            assert_eq!(ledger.held(), 0, "charge {n}: {ledger:?}");
+        }
+    }
+
+    /// A ledger that counts steps (or refuses every charge of steps) and the
+    /// bytes held, with their high-water mark.
+    #[derive(Debug, Default)]
+    struct StepCounting {
+        steps: u64,
+        refuse: bool,
+        held: usize,
+        high: usize,
+    }
+
+    impl Ledger for StepCounting {
+        fn charge(&mut self, bytes: usize) -> Result<(), Stop> {
+            self.held += bytes;
+            self.high = self.high.max(self.held);
+            Ok(())
+        }
+
+        fn credit(&mut self, bytes: usize) {
+            self.held = self.held.saturating_sub(bytes);
+        }
+
+        fn poll(&mut self) -> Result<(), Stop> {
+            Ok(())
+        }
+
+        fn steps(&mut self, steps: u64) -> Result<(), Stop> {
+            if self.refuse {
+                return Err(Stop::StepBudget);
+            }
+            self.steps += steps;
+            Ok(())
+        }
+    }
+
+    /// The steps the compile of `source` charges through a [`StepCounting`] ledger.
+    fn steps_of(source: &str) -> u64 {
+        let script = parsed(source);
+        let mut ledger = StepCounting::default();
+        assert!(compile_script_with(&script, &mut ledger).is_ok());
+        ledger.steps
+    }
+
+    /// The steps of the conversion of a hexadecimal literal of 200 limbs and of its decimal
+    /// text.
+    fn name_steps() -> (u64, u64) {
+        let read = swell_num::bigint::from_radix_digits_cost(3_200, 16).limb_ops;
+        let text = swell_num::bigint::to_radix_cost(200, 10).limb_ops;
+        println!("conversion {read} steps, decimal text {text} steps");
+        assert!(text > 0);
+        (read, text)
+    }
+
+    /// The steps of a BigInt property name of 200 limbs are the literal's conversion and the
+    /// decimal text's, each once; a literal as a value is charged its conversion alone.
+    #[test]
+    fn a_bigint_property_name_charges_its_steps_once() {
+        let hex = "f".repeat(200 * 16);
+        let (read, text) = name_steps();
+        assert_eq!(steps_of(&format!("var a = 0x{hex}n;")), read);
+        assert_eq!(
+            steps_of(&format!("var o = {{ 0x{hex}n: 1 }};")),
+            read + text
+        );
+    }
+
+    /// The twin of [`a_bigint_property_name_charges_its_steps_once`] for a method: its name is
+    /// converted twice today, once to name the function and once for the key, and each
+    /// conversion is charged, so a later change that converts it once is seen here.
+    #[test]
+    fn a_method_named_by_a_bigint_literal_is_charged_its_steps_twice() {
+        let hex = "f".repeat(200 * 16);
+        let (read, text) = name_steps();
+        assert_eq!(
+            steps_of(&format!("var o = {{ 0x{hex}n() {{}} }};")),
+            2 * (read + text)
+        );
+    }
+
+    /// A refused charge of steps comes before the conversion's bytes are charged
+    /// (nothing of `from_radix_digits_cost` is held) and the step stops with nothing held.
+    #[test]
+    fn a_refused_step_charge_comes_before_the_conversion() {
+        let digits: String = "1234567890".repeat(5_000);
+        let script = parsed(&format!("var a = {digits}n;"));
+        let mut ledger = StepCounting {
+            refuse: true,
+            ..StepCounting::default()
+        };
+        let answer = compile_script_with(&script, &mut ledger);
+        let scratch = super::cost_bytes(swell_num::bigint::from_radix_digits_cost(50_000, 10));
+        println!(
+            "high {} held {} scratch {scratch}",
+            ledger.high, ledger.held
+        );
+        assert_eq!(answer.err(), Some(CompileError::Stopped(Stop::StepBudget)));
+        assert!(
+            ledger.high < scratch,
+            "high {} scratch {scratch}",
+            ledger.high
+        );
+        assert_eq!(ledger.held, 0);
     }
 }

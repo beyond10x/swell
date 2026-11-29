@@ -161,7 +161,7 @@ impl<H: Host> Agent<H> {
             Value::Number(number) => !(number == 0.0 || number.is_nan()),
             Value::String(string) => self.string_length(string)? != 0,
             Value::Symbol(_) | Value::Object(_) => true,
-            Value::BigInt(_) => return Err(self.fault()),
+            Value::BigInt(bigint) => self.bigint_shape(bigint)?.1 != 0,
         })
     }
 
@@ -206,7 +206,7 @@ impl<H: Host> Agent<H> {
         Ok(swell_num::literal::string_to_number_trimmed(trimmed))
     }
 
-    /// ToNumeric (`#sec-tonumeric`). No BigInt exists before slice 12.
+    /// ToNumeric (`#sec-tonumeric`).
     pub(crate) fn to_numeric(&mut self, value: Value) -> Completion<Value> {
         let primitive = self.to_primitive(value, Some(PreferredType::Number))?;
         if let Value::BigInt(_) = primitive {
@@ -305,7 +305,7 @@ impl<H: Host> Agent<H> {
                 ErrorKind::TypeError,
                 "Cannot convert a Symbol value to a string",
             )),
-            Value::BigInt(_) => Err(self.fault()),
+            Value::BigInt(bigint) => self.bigint_to_string(bigint),
             Value::Object(_) => {
                 let primitive = self.to_primitive(value, Some(PreferredType::String))?;
                 self.to_string(primitive)
@@ -315,8 +315,9 @@ impl<H: Host> Agent<H> {
 
     /// ToObject (`#sec-toobject`), with the prototypes of the current realm. A Symbol makes a
     /// Symbol object whose [[SymbolData]] is the Symbol (`#sec-properties-of-symbol-instances`,
-    /// `story:symbol-constructor-and-well-known-symbols`). No BigInt exists before slice 12, so
-    /// one here is a broken invariant.
+    /// `story:symbol-constructor-and-well-known-symbols`), and a BigInt a BigInt object whose
+    /// [[BigIntData]] is the BigInt (`#sec-properties-of-bigint-instances`,
+    /// `story:bigint-constructor-and-prototype`).
     pub(crate) fn to_object(&mut self, value: Value) -> Completion<ObjectRef> {
         match value {
             Value::Undefined | Value::Null => Err(self.throw_error(
@@ -340,7 +341,12 @@ impl<H: Host> Agent<H> {
                 let prototype = self.current_intrinsic(Intrinsic::SymbolPrototype)?;
                 self.ordinary_object_create(Some(prototype), OrdinaryData::Symbol(symbol))
             }
-            Value::BigInt(_) => Err(self.fault()),
+            // "If arg is a BigInt, return a new BigInt object whose [[BigIntData]] internal slot is
+            // set to arg."
+            Value::BigInt(bigint) => {
+                let prototype = self.current_intrinsic(Intrinsic::BigIntPrototype)?;
+                self.ordinary_object_create(Some(prototype), OrdinaryData::BigInt(bigint))
+            }
             Value::Object(object) => Ok(object),
         }
     }

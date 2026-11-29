@@ -17,9 +17,8 @@
 //!
 //! Private names (`#sec-names-and-keywords`) are read as one token, `#` and an identifier name.
 //!
-//! Refused here, each with the slice that brings it: BigInt literals (12) and the HTML-like
-//! comments of Annex B (`#sec-html-like-comments`, 18), in the Script goal only: the Module goal
-//! has none, and lexes `<!--` and `-->` as the punctuators they are (`Lexer::module`).
+//! Refused here, with the slice that brings them: the HTML-like comments of Annex B
+//! (`#sec-html-like-comments`, 18), in the Script goal only: the Module goal has none, and lexes `<!--` and `-->` as the punctuators they are (`Lexer::module`).
 //!
 //! The lexer runs once over the source and every loop advances by at least one code unit, so its
 //! work is linear in the length of the source; a part lexed again at the parser's request (a
@@ -570,11 +569,14 @@ impl<'a, 'm> Lexer<'a, 'm> {
             integer = !self.decimal_tail()?;
             NumberForm::Decimal
         };
-        if self.cur() == Some(ascii(b'n'))
+        // `BigIntLiteralSuffix`: after an integer that is neither legacy octal nor non-octal
+        // decimal; after any other literal, `n` is an identifier start.
+        let bigint = self.cur() == Some(ascii(b'n'))
             && integer
-            && !matches!(form, NumberForm::LegacyOctal | NumberForm::NonOctalDecimal)
-        {
-            return Err(self.refused("BigInt literal", 12));
+            && !matches!(form, NumberForm::LegacyOctal | NumberForm::NonOctalDecimal);
+        let end = self.pos;
+        if bigint {
+            self.pos += 1;
         }
         if self
             .cur()
@@ -583,7 +585,7 @@ impl<'a, 'm> Lexer<'a, 'm> {
         {
             return Err(self.error("identifier start immediately after a numeric literal"));
         }
-        let digits = self.src.get(start..self.pos).unwrap_or(&[]);
+        let digits = self.src.get(start..end).unwrap_or(&[]);
         // Every code unit of a numeric literal is ASCII: one byte each.
         let mut text = Lexer::charged(self.m.string_with_capacity(digits.len()))?;
         text.extend(
@@ -591,7 +593,7 @@ impl<'a, 'm> Lexer<'a, 'm> {
                 .iter()
                 .map(|&u| char::from(u8::try_from(u).unwrap_or(b'?'))),
         );
-        Ok(TokenKind::Number(NumberLiteral { text, form }))
+        Ok(TokenKind::Number(NumberLiteral { text, form, bigint }))
     }
 
     /// The fraction and exponent of a decimal literal after its integer digits; whether there was

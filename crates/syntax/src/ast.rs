@@ -58,8 +58,13 @@ pub enum NumberForm {
 /// (`#sec-numericvalue`), with `swell-num`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NumberLiteral {
+    /// The source text, separators included; the suffix `n` of a BigInt literal is left off.
     pub text: String,
     pub form: NumberForm,
+    /// A BigInt literal (`NumericLiteral :: DecimalBigIntegerLiteral` and
+    /// `NonDecimalIntegerLiteral BigIntLiteralSuffix`): an integer of the Decimal, Binary, Octal
+    /// or Hex form followed by `n`.
+    pub bigint: bool,
 }
 
 /// A string literal: its `SV` (`#sec-string-literals-static-semantics-sv`) as UTF-16 code units,

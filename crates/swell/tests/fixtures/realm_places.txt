@@ -28,6 +28,7 @@ global.AggregateError
 global.Date
 global.WeakMap
 global.WeakSet
+global.BigInt
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
@@ -144,6 +145,8 @@ global.Reflect.ownKeys
 global.Reflect.preventExtensions
 global.Reflect.set
 global.Reflect.setPrototypeOf
+global.BigInt.asIntN
+global.BigInt.asUintN
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
@@ -346,4 +349,7 @@ global.WeakMap.prototype.set
 global.WeakSet.prototype.add
 global.WeakSet.prototype.delete
 global.WeakSet.prototype.has
+global.BigInt.prototype.toLocaleString
+global.BigInt.prototype.toString
+global.BigInt.prototype.valueOf
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]

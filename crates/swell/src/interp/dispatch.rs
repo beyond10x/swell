@@ -429,6 +429,7 @@ impl<H: Host> Agent<H> {
             I::True => self.replace(0, Value::Boolean(true)),
             I::False => self.replace(0, Value::Boolean(false)),
             I::Number(index) => self.number_constant(index),
+            I::BigInt(index) => self.bigint_instruction(index),
             I::String(index) => self.string_constant(index),
             I::This => self.this_value(),
             I::NewTarget => self.new_target_value(),
@@ -695,6 +696,18 @@ impl<H: Host> Agent<H> {
             Some(number) => self.replace(0, Value::Number(number)),
             None => Err(self.fault()),
         }
+    }
+
+    /// `BigInt(k)`: a new BigInt record of the limbs of the constant, by
+    /// [`Agent::bigint_constant`].
+    fn bigint_instruction(&mut self, index: u32) -> Completion<Flow> {
+        let position = usize::try_from(index).unwrap_or(usize::MAX);
+        let compiled = alloc::rc::Rc::clone(&self.top_frame()?.compiled);
+        let Some(limbs) = compiled.code.bigints.get(position) else {
+            return Err(self.fault());
+        };
+        let bigint = self.bigint_constant(limbs)?;
+        self.replace(0, Value::BigInt(bigint))
     }
 
     /// `String(k)`.
@@ -1108,18 +1121,28 @@ impl<H: Host> Agent<H> {
         self.replace(1, Value::Number(number))
     }
 
-    /// `Negate`.
+    /// `Negate`: the unary `-` operator (`#sec-unary-minus-operator-runtime-semantics-evaluation`),
+    /// Number::unaryMinus or BigInt::unaryMinus of the ToNumeric of the value.
     fn negate(&mut self) -> Completion<Flow> {
         let value = self.peek_value(0)?;
-        let number = self.numeric_number(value)?;
-        self.replace(1, Value::Number(number_unary_minus(number)))
+        let negated = match self.to_numeric(value)? {
+            Value::Number(number) => Value::Number(number_unary_minus(number)),
+            Value::BigInt(bigint) => Value::BigInt(self.bigint_negate(bigint)?),
+            _ => return Err(self.fault()),
+        };
+        self.replace(1, negated)
     }
 
-    /// `BitNot`.
+    /// `BitNot`: the `~` operator (`#sec-bitwise-not-operator-runtime-semantics-evaluation`),
+    /// Number::bitwiseNOT or BigInt::bitwiseNOT of the ToNumeric of the value.
     fn bit_not(&mut self) -> Completion<Flow> {
         let value = self.peek_value(0)?;
-        let number = self.numeric_number(value)?;
-        self.replace(1, Value::Number(number_bitwise_not(number)))
+        let result = match self.to_numeric(value)? {
+            Value::Number(number) => Value::Number(number_bitwise_not(number)),
+            Value::BigInt(bigint) => Value::BigInt(self.bigint_not(bigint)?),
+            _ => return Err(self.fault()),
+        };
+        self.replace(1, result)
     }
 
     /// `Not`.
@@ -1136,15 +1159,17 @@ impl<H: Host> Agent<H> {
         self.replace(1, numeric)
     }
 
-    /// `Increment` (`up` true) and `Decrement`.
+    /// `Increment` (`up` true) and `Decrement` of the value ToNumeric made before: Number::add
+    /// of 1 or BigInt::add of 1n (`#sec-postfix-increment-operator` and beside it).
     fn increment(&mut self, up: bool) -> Completion<Flow> {
         let value = self.peek_value(0)?;
-        let Value::Number(number) = value else {
-            // ToNumeric ran before: no BigInt exists before slice 12.
-            return Err(self.fault());
+        let changed = match value {
+            Value::Number(number) => Value::Number(if up { number + 1.0 } else { number - 1.0 }),
+            Value::BigInt(bigint) => Value::BigInt(self.bigint_increment(bigint, up)?),
+            // ToNumeric ran before.
+            _ => return Err(self.fault()),
         };
-        let changed = if up { number + 1.0 } else { number - 1.0 };
-        self.replace(1, Value::Number(changed))
+        self.replace(1, changed)
     }
 
     /// `InstanceOf`.
@@ -1583,14 +1608,6 @@ impl<H: Host> Agent<H> {
             return Err(self.throw_error(ErrorKind::TypeError, "Cannot delete the property"));
         }
         Ok(deleted)
-    }
-
-    /// The Number of ToNumeric of `value`: no BigInt exists before slice 12.
-    fn numeric_number(&mut self, value: Value) -> Completion<f64> {
-        match self.to_numeric(value)? {
-            Value::Number(number) => Ok(number),
-            _ => Err(self.fault()),
-        }
     }
 
     /// `[a, b] -> [r]`: ApplyStringOrNumericBinaryOperator.

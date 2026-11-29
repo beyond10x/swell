@@ -14,7 +14,7 @@
 //! # Operands
 //!
 //! Every operand is a `u32`: an index into the constants of the [`Code`] (`strings`, `numbers`,
-//! `functions`), a slot, an environment hop count, a count of values or an instruction index.
+//! `bigints`, `functions`), a slot, an environment hop count, a count of values or an instruction index.
 //! [`crate::CompileError`] is the answer when a template would need more than `u32::MAX`
 //! instructions, constants or slots.
 //!
@@ -70,6 +70,9 @@ pub enum Instruction {
     False,
     /// `[] -> [n]`: the Number constant `numbers[k]`.
     Number(u32),
+    /// `[] -> [n]`: the BigInt constant `bigints[k]`, a new BigInt record of its limbs (the
+    /// BigIntValue of a literal, `#sec-static-semantics-bigintvalue`).
+    BigInt(u32),
     /// `[] -> [s]`: the String constant `strings[k]`.
     String(u32),
     /// `[] -> [this]`: ResolveThisBinding (`#sec-resolvethisbinding`); a function's `this` is
@@ -1016,6 +1019,7 @@ impl Instruction {
             | Instruction::True
             | Instruction::False
             | Instruction::Number(_)
+            | Instruction::BigInt(_)
             | Instruction::String(_)
             | Instruction::This
             | Instruction::NewTarget
@@ -1458,6 +1462,9 @@ pub struct Code {
     pub strings: Vec<Vec<u16>>,
     /// Number constants, each bit pattern once.
     pub numbers: Vec<f64>,
+    /// BigInt constants, the value of each BigInt literal as its limbs, least significant first
+    /// with no high zero limb (0n has none), each value once. A literal is never negative.
+    pub bigints: Vec<Vec<u64>>,
     /// Every function of the script, numbered as the parser numbers them (in source order).
     pub functions: Vec<FunctionTemplate>,
     /// The `declaredVarNames` of GlobalDeclarationInstantiation, step 9: the names the script's
@@ -1677,6 +1684,9 @@ impl Code {
             .fold(buffer(&self.functions), |sum, f| {
                 sum.saturating_add(f.capacity_bytes())
             });
+        let bigints = self.bigints.iter().fold(buffer(&self.bigints), |sum, b| {
+            sum.saturating_add(buffer(b))
+        });
         [
             buffer(&self.instructions),
             buffer(&self.positions),
@@ -1684,6 +1694,7 @@ impl Code {
             scopes_bytes(&self.scopes),
             strings,
             buffer(&self.numbers),
+            bigints,
             functions,
             buffer(&self.var_names),
             buffer(&self.function_declarations),

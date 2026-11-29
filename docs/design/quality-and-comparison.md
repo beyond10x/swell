@@ -203,6 +203,7 @@ file is a declaration that no step reads:
 | no unsafe | `forbid-unsafe-check` |
 | no third-party crates | `lock-check` |
 | test steps 120 s, test 60 s | `gate-time`, nextest `slow-timeout` |
+| lane `slow` 900 s, a part 600 s, `slow-test262` 1839.5 runs of `swell-test262 yardstick` on the CPU model the bound was read on | `slow-time-sum`, `slow-yardstick-check` |
 | K2 to K6 measurements, K5 size, editions and features, fuzz | nothing; waits for the measurements of section 4 and for ratchet |
 
 Gaps held in ratchet, filed by its maintainers with swell as first consumer:

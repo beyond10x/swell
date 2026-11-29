@@ -1819,3 +1819,155 @@ fn the_iteration_intrinsics_are_the_originals() {
         .unwrap();
     assert_eq!(agent.state(), AgentState::Alive);
 }
+
+/// Host data that holds two BigInts, of which its trace lists the first, and a root the host
+/// function `take` reads and drops.
+struct BigIntKeeper {
+    listed: Value,
+    unlisted: Value,
+    held: Option<Root>,
+}
+
+impl HostData for BigIntKeeper {
+    fn trace(&self, tracer: &mut Tracer<'_>) {
+        tracer.value(self.listed);
+    }
+}
+
+/// The host function `keep`: a host object whose `BigIntKeeper` holds the two arguments, which
+/// the host keeps as its first kept object.
+fn keep_bigints(cx: &mut Cx<'_, TestHost>, call: HostCall<'_>) -> Completion<Value> {
+    let listed = call.args.first().copied().unwrap_or(Value::Undefined);
+    let unlisted = call.args.get(1).copied().unwrap_or(Value::Undefined);
+    let data = BigIntKeeper {
+        listed,
+        unlisted,
+        held: None,
+    };
+    let holder = cx
+        .new_host_object(spec(OTHER, Some(Box::new(data))))
+        .unwrap()?;
+    cx.host_mut().kept = vec![Some(holder)];
+    Ok(Value::Object(holder))
+}
+
+/// The holder `keep` made.
+fn bigint_holder(cx: &Cx<'_, TestHost>) -> ObjectRef {
+    cx.host().kept.first().copied().flatten().unwrap()
+}
+
+/// The host function `get`: the listed BigInt of the holder.
+fn kept_bigint(cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Completion<Value> {
+    let holder = bigint_holder(cx);
+    Ok(cx
+        .host_data::<BigIntKeeper>(holder, OTHER)
+        .unwrap()
+        .unwrap()
+        .listed)
+}
+
+/// The host function `take`: read the BigInt of the root the holder keeps with `cx.get`, drop
+/// that root, call its argument (a function whose allocation starts a collection) through
+/// `cx.call`, and return the BigInt. A step that does not answer as the test needs makes it
+/// return `undefined` or `null`, which the test refuses.
+fn take_bigint(cx: &mut Cx<'_, TestHost>, call: HostCall<'_>) -> Completion<Value> {
+    let holder = bigint_holder(cx);
+    let Ok(Some(data)) = cx.host_data_mut::<BigIntKeeper>(holder, OTHER) else {
+        return Ok(Value::Undefined);
+    };
+    let Some(held) = data.held.take() else {
+        return Ok(Value::Undefined);
+    };
+    let Ok(value @ Value::BigInt(_)) = cx.get(&held) else {
+        return Ok(Value::Undefined);
+    };
+    drop(held);
+    let churn = call.args.first().copied().unwrap_or(Value::Undefined);
+    match cx.call(churn, Value::Undefined, &[]) {
+        Ok(Ok(Value::Number(_))) => Ok(value),
+        _ => Ok(Value::Null),
+    }
+}
+
+/// HOST-219: a BigInt kept only in a host object's data and listed by its `trace` with
+/// `Tracer::value` survives `collect`, and a second host function returns it equal to the
+/// literal; one kept the same way but not listed is freed (`root` of it answers
+/// `Err(StaleHandle)`, as HOST-218 shows for a String). And, as HOST-170 shows for an object, a
+/// host function that reads a BigInt with `cx.get` from the only root that holds it, drops the
+/// root, calls a function whose allocation starts a collection, and returns the BigInt,
+/// answers it: the value read is handed out to the running scope.
+#[test]
+fn host_219_a_bigint_kept_in_host_data_survives_collect() {
+    let mut limits = support::host::limits();
+    limits.steps_per_entry = 1 << 26;
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    define_function(&mut agent, &realm, "keep", 2, keep_bigints, false);
+    define_function(&mut agent, &realm, "get", 0, kept_bigint, false);
+    define_function(&mut agent, &realm, "take", 1, take_bigint, false);
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "var holder = keep(123456789012345678901234567890n, -987654321098765432109876543210n); \
+             typeof holder"
+        ),
+        Shown::Normal("\"object\"".to_string())
+    );
+
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+
+    agent
+        .with_cx(&realm, |cx| {
+            let holder = bigint_holder(cx);
+            let data = cx
+                .host_data::<BigIntKeeper>(holder, OTHER)
+                .unwrap()
+                .unwrap();
+            let (listed, unlisted) = (data.listed, data.unlisted);
+            assert!(matches!(listed, Value::BigInt(_)), "{listed:?}");
+            assert!(matches!(unlisted, Value::BigInt(_)), "{unlisted:?}");
+            assert!(cx.root(listed).is_ok());
+            assert_eq!(cx.root(unlisted).err(), Some(HostError::StaleHandle));
+        })
+        .unwrap();
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "get() === 123456789012345678901234567890n"
+        ),
+        Shown::Normal("true".to_string())
+    );
+
+    let n = (2 * agent.heap_bytes().unwrap()).max(1 << 20);
+    let churn = format!("function churn() {{ return \"x\".repeat({n}).length; }} 1");
+    assert_eq!(
+        eval_text(&mut agent, &realm, &churn),
+        Shown::Normal("1".to_string())
+    );
+    let Outcome::Normal(root) =
+        support::script::eval(&mut agent, &realm, "123456789012345678901234567890n")
+    else {
+        panic!("the literal did not answer Normal");
+    };
+    agent
+        .with_cx(&realm, |cx| {
+            let holder = bigint_holder(cx);
+            cx.host_data_mut::<BigIntKeeper>(holder, OTHER)
+                .unwrap()
+                .unwrap()
+                .held = Some(root);
+        })
+        .unwrap();
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "take(churn) === 123456789012345678901234567890n"
+        ),
+        Shown::Normal("true".to_string()),
+        "n = {n}"
+    );
+    assert_eq!(agent.state(), AgentState::Alive);
+}

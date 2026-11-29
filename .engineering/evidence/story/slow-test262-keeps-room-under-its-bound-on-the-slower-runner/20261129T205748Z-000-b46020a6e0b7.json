@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-29T20:57:48Z",
+  "actor": "human:operator",
+  "artifact": "story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner",
+  "kind": "story",
+  "revision": 5,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:slowroom-coordinator-finding-after-the-read",
+    "review": "review-result:slowroom-coordinator-finding-after-the-read",
+    "outcome": "fixed"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-29T21:13:41Z",
+  "actor": "human:operator",
+  "artifact": "story:bigint-comparison-and-loose-equality",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:adversary-bigcompare-pass-1",
+    "review": "review-result:adversary-bigcompare-pass-1",
+    "outcome": "fixed"
+  }
+}

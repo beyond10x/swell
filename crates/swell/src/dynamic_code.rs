@@ -397,7 +397,7 @@ impl<H: Host> Agent<H> {
             &script,
             context.in_derived_constructor,
             &positions,
-            &mut self.ledger(),
+            &mut self.entry_ledger(),
         );
         drop(positions);
         drop(names);
@@ -1002,7 +1002,7 @@ impl<H: Host> Agent<H> {
         // kept with the code: the function's [[SourceText]] (step 28) is all of it.
         let (script, copy) =
             self.parse_dynamic_function_code(realm, kind, source_string, &param_strings)?;
-        let compiled = swell_compiler::compile_script_with(&script, &mut self.ledger());
+        let compiled = swell_compiler::compile_script_with(&script, &mut self.entry_ledger());
         self.drop_tree(script);
         let (mut code, copy) = match self.compiled_with_source(realm, compiled, copy)? {
             Ok(made) => made,

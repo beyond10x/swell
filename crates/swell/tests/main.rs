@@ -11,6 +11,12 @@ mod async_generator_methods;
 mod async_generators;
 #[cfg(any(not(test_modules), test_modules = "async_methods"))]
 mod async_methods;
+#[cfg(any(not(test_modules), test_modules = "bigint_arithmetic"))]
+mod bigint_arithmetic;
+#[cfg(any(not(test_modules), test_modules = "bigint_comparison"))]
+mod bigint_comparison;
+#[cfg(any(not(test_modules), test_modules = "bigint_values"))]
+mod bigint_values;
 #[cfg(any(not(test_modules), test_modules = "block_functions"))]
 mod block_functions;
 #[cfg(any(not(test_modules), test_modules = "budgets"))]
@@ -27,6 +33,10 @@ mod builtins_array_iteration;
 mod builtins_array_mutation;
 #[cfg(any(not(test_modules), test_modules = "builtins_array_search"))]
 mod builtins_array_search;
+#[cfg(any(not(test_modules), test_modules = "builtins_bigint"))]
+mod builtins_bigint;
+#[cfg(any(not(test_modules), test_modules = "builtins_bigint_json_and_number"))]
+mod builtins_bigint_json_and_number;
 #[cfg(any(not(test_modules), test_modules = "builtins_boolean"))]
 mod builtins_boolean;
 #[cfg(any(not(test_modules), test_modules = "builtins_error_is_error"))]

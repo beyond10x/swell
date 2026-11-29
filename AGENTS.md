@@ -719,6 +719,20 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
   a gate count and its full count under `SWELL_FULL_COUNTS=1`.
 - `test-collect` runs every test of `crates/swell` with the feature
   `collect-every-safe-point`: a value held across a safe point without a root fails there.
+- A lib test that compares the plain loop on and off (`interp/plain.rs`) is compiled only
+  without the feature `collect-every-safe-point`: with a collection at every safe point the
+  plain loop runs nothing, and
+  `with_a_collection_at_every_safe_point_the_plain_loop_runs_nothing` reads that as counts
+  of 0.
+- A host function cannot leave the interrupt set for a later instruction:
+  `run_host_function` reads it after every host function, whoever called it
+  (`object/builtin_function.rs`), and `Call` and `New` after every builtin
+  (`check_interrupt_after` in `interp/dispatch.rs`). A host hook can: `Date.now` run as a
+  getter is a builtin called from Rust, no check follows it, and its clock hook may set the
+  interrupt (`tests/interrupt.rs`,
+  `an_interrupt_a_getter_left_set_ends_the_run_at_the_next_store_with_a_walk`). Otherwise a
+  test of an instruction that reads the interrupt needs a second thread, which only the
+  integration tests may start.
 - A gate task lives in an include file under `taskfiles/` that the root `Taskfile.yml`
   includes; the coordinator adds its `- task:` line to `check`. A planted-defect test is a
   script `tests/gate/<name>.sh` that prints `<name>: ok` and exits 0 when the defect is
@@ -764,14 +778,15 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
 
 ## The gate's numbers
 
-`slot --timeout 30m task check-runner` on 2026-11-29, on `wave/big-3` at `d00c5c89`, the
-head with slice 11 delivered (the commit after it changes this section only), on the pool's
-build node, load 11 on 32 cores. Every check passed and the run exited 0: the test steps
-took 46.8 s of their 120 (350.3 CPU seconds, of them `test` 127.7 and `test-collect` 135.4;
-32 cores have no entry in the table of CPU seconds, so the `gate-cpu` line prints no
-bound). The step `test` runs in two runs since
-`story:gate-test-steps-hold-the-budget-on-the-slower-runner`, 2,591 tests at opt-level 1
-and 499 at opt-level 0, and the build of the run at opt-level 1 is outside the clock of the
+`slot --timeout 30m task check-runner` on 2026-11-29, on `wave/big-3` at `0542aa9c`, the
+head with the cuts of the test262 count merged (the commits after it change the check of
+the lane's yardstick with its planted script, the pages, the store and this section only),
+on the pool's build node, load 31 on 32 cores. Every check passed and the run exited 0: the
+test steps took 115.7 s of their 120 (345.3 CPU seconds, of them `test` 107.8 and
+`test-collect` 121.0; 32 cores have no entry in the table of CPU seconds, so the `gate-cpu`
+line prints no bound). The step `test` runs in two runs since
+`story:gate-test-steps-hold-the-budget-on-the-slower-runner`, 2,620 tests at opt-level 1
+and 503 at opt-level 0, and the build of the run at opt-level 1 is outside the clock of the
 test steps (the line `build-tests opt-level 1`). On the forge's runner of
 4 cores (`gate-runner: 4 cores, AMD EPYC 7763 64-Core Processor`) the first attempt of
 `check` on `5ab9f8e5`, before item 5 of that story, took 117.6 s of the 120 (407.6 CPU
@@ -786,7 +801,23 @@ AMD EPYC 7763 on `a748cd54`, its longest part `slow-test262` 581.6 s of 600 (run
 46123152025, attempt 1), and `check` 89.4 s of 120 on an AMD EPYC 9V74 (run 46123152125).
 The lane is 18.1 s under its bound on that model: a change that adds seconds to the lane (a
 test at full count, a case of test262, a build) is read against that margin before it
-merges. On `wave/big-2` at `4b1ec2a4`, the head with the seventh unit of the lane merged,
+merges. On `286cc708`, the first head of the first pull request of wave big-3, the lane read
+955.5 s of 900 on an AMD EPYC 7763, `slow-test262` 624.0 s of 600 (run 46247667714), and
+`check` 97.6 s of 120 on an AMD EPYC 9V74 (run 46247667719). With
+`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`, on `fed97efe`, `slot
+--timeout 30m task slow` on the build node read `slow-time slow-test262 209.4`, `slow-time
+slow-tests 92.1`, `slow-time test-realm-sizes 54.8`, `slow-time stack-profiles 25.0`,
+`slow-time lane 381.3 of 900, longest part slow-test262 209.4 of 600` and `slow-yardstick
+slow-test262 1217.7 of 1839.5` (811.0 cpu s over 0.6660 per run, 45 runs); the whole count
+of test262 with 4 workers, base and head at the same time, spent 1,479.2 CPU seconds
+against 963.8. On `6d7f4d03`, with the yardstick's bound deciding on its own CPU model
+only, the lane read 417.4 s of 900 there, `slow-test262` 236.3 of 600 and `slow-yardstick
+slow-test262 1212.1 of 1839.5`. On `3f944fcc`, the head after `0542aa9c` with those
+commits, the same gate took 237.8 s of the 120 at load 73 on 32 cores with every check
+passed (417.1 CPU seconds): a red time line under load, which goes to the forge. On
+`wave/big-3` at `d00c5c89`, the head with slice 11 delivered, the node took 46.8 s at load
+11 (350.3 CPU seconds, of them `test` 127.7). On `wave/big-2` at `4b1ec2a4`, the head with
+the seventh unit of the lane merged,
 the node took 38.3 s at load 13 (283.6 CPU seconds, of them `test` 106.7). On
 `wave/big-2` at `5aaeb6e8`, the head with slice 8 delivered, the node took 46.9 s at load
 22 (360.5 CPU seconds, of them `test` 164.8). On
@@ -803,17 +834,17 @@ that wave, the node took 56.4 s at load 26 (431.5 CPU seconds). On `wave/big-1` 
 94.3 s at load 34 (312.1 CPU seconds) and the forge's runner of 4 cores 127.9 s (448.5 CPU
 seconds). The planted scripts' single `ok` lines, the ten slowest tests of each step and the
 slice lines after slice 11 are left out (`conformance/test262/expected.txt` has every slice
-line). The fault step's line counts the 2,065 tests its filter leaves out as ignored:
+line). The fault step's line counts the 2,066 tests its filter leaves out as ignored:
 
 ```
 runner-env-check: check-runner sets CI=true GITHUB_ACTIONS=true CARGO_TERM_COLOR=always CARGO_INCREMENTAL=0: CI and GITHUB_ACTIONS as the runner sets them, and the 2 variable(s) .github/workflows/check.yml sets for task check
-python-check: no Python file among 3447 file(s)
-kill-check: no kill with two dashes after its signal operand in 159 file(s)
+python-check: no Python file among 3461 file(s)
+kill-check: no kill with two dashes after its signal operand in 161 file(s)
 forbid-unsafe-check: 10 crate root(s), each with #![forbid(unsafe_code)]
-libm-check: no forbidden call under 249 file(s)
-nostd-build: Finished `dev` profile [unoptimized] target(s) in 0.02s
+libm-check: no forbidden call under 251 file(s)
+nostd-build: Finished `dev` profile [unoptimized] target(s) in 7.91s
 nostd-build: 6 libraries for x86_64-unknown-none: swell swell_compiler swell_num swell_regexp swell_syntax swell_unicode
-nostd-symbols: 6 libraries, 62 object(s), 12153 undefined symbol(s): 11983 Rust's own, 62 memory functions, 108 compiler runtime routines; none from a C library or the system
+nostd-symbols: 6 libraries, 62 object(s), 12235 undefined symbol(s): 12062 Rust's own, 62 memory functions, 111 compiler runtime routines; none from a C library or the system
 Cargo.lock: 9 package(s), none from outside this repository
 toolchain-check: rustc 1.99.1, the channel rust-toolchain.toml pins; 6 workflow file(s), none names a compiler; .github/workflows/check.yml installs the 2 component(s) and 1 target(s) rust-toolchain.toml names
 release-targets-check: 7 target(s) in .github/workflows/release-build.yml, the release's targets; musl and Windows built with +crt-static and their linking checked; docs/releasing.md and website/docs/embedding.md name each archive and no other, and docs/releasing.md counts 7 archives and 8 assets
@@ -832,29 +863,29 @@ site-data-check: website/data/status.json equals its regeneration from conforman
 site-data-check: website/data/engines.json equals its regeneration from bench/engines.jsonl, bench/published/*.tsv (held by its SHA256SUMS), bench/results/*.json, conformance/test262/expected.txt, conformance/test262/PIN, Cargo.toml, conformance/host/requirements.txt, crates/swell/src/host/limits.rs, crates/swell/src/host/interrupt.rs and the status file
 test-main: 9 crate(s) with tests, each with one integration-test binary and its tests/main.rs as generated
 test-binaries-check: 19 test executables, 9 integration-test binaries in 9 packages, none with a .debug_ section
-build-tests: Finished `test` profile [unoptimized] target(s) in 0.01s
-build-tests opt-level 1: Finished `collect` profile [optimized] target(s) in 0.01s
-build-collect: Finished `collect` profile [optimized] target(s) in 0.01s
+build-tests: Finished `test` profile [unoptimized] target(s) in 0.02s
+build-tests opt-level 1: Finished `collect` profile [optimized] target(s) in 2m 06s
+build-collect: Finished `collect` profile [optimized] target(s) in 2m 00s
 build-collect: 10 test executables in target/collect/deps, none with a .debug_ section
-build-faults: Finished `test` profile [unoptimized] target(s) in 0.01s
-build-conform-engine: Finished `test` profile [unoptimized] target(s) in 0.04s
-build-conform-engine: Finished `dev` profile [unoptimized] target(s) in 0.04s
-build-test262-runner: Finished `release` profile [optimized] target(s) in 0.00s
+build-faults: Finished `test` profile [unoptimized] target(s) in 23.76s
+build-conform-engine: Finished `test` profile [unoptimized] target(s) in 11.08s
+build-conform-engine: Finished `dev` profile [unoptimized] target(s) in 0.05s
+build-test262-runner: Finished `release` profile [optimized] target(s) in 0.01s
 gate-runner: 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 64772604 kB, sh is bash
-test: swell::main 1954 at opt-level 1, 111 at opt-level 0
-test: 2591 tests at opt-level 1, 499 at opt-level 0
-19 test binaries: 3090 passed, 0 failed, 3 ignored
-gate-time test 9.3
+test: swell::main 1955 at opt-level 1, 111 at opt-level 0
+test: 2620 tests at opt-level 1, 503 at opt-level 0
+19 test binaries: 3123 passed, 0 failed, 3 ignored
+gate-time test 31.7
 test-doc: 8 test suites: 23 passed, 0 failed, 0 ignored
 test-doc collect-every-safe-point: 2 test suites: 23 passed, 0 failed, 0 ignored
-gate-time test-doc 5.0
-test-collect: 2 test binaries: 2340 passed, 0 failed, 3 ignored
-gate-time test-collect 5.7
-test-faults: 1 test binaries: 3 passed, 0 failed, 2065 ignored
-gate-time test-faults 0.2
+gate-time test-doc 9.9
+test-collect: 2 test binaries: 2346 passed, 0 failed, 3 ignored
+gate-time test-collect 36.1
+test-faults: 1 test binaries: 3 passed, 0 failed, 2066 ignored
+gate-time test-faults 0.5
 conform-engine: 3 test binaries: 39 passed, 0 failed, 0 ignored
   60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported
-gate-time conform-engine 1.7
+gate-time conform-engine 2.6
 test262-refused 2132
 test262 total 53801 8982 7 44812 38370 6440 2
 test262: 221 directory lines sum to the total
@@ -871,15 +902,15 @@ test262-slice 10 3759 7258 0 0 3759 3759 0 0
 test262-slice 11 1294 1846 0 0 1294 1294 0 0
 test262: 22 slice lines equal the design
 test262-errors 0
-test262: 287 lines of conformance/test262/expected.txt; sources digest 427ab58caa490747e3bfcf8f4c414c1bfa997a6aca32a122dcb3f018563ecb62 equals conformance/test262/expected.digest
-gate-time test262-check 0.1
+test262: 287 lines of conformance/test262/expected.txt; sources digest 3ce485d21b79a3c94f2b47643f5832384ffe3aa45e0440faf4176a4a8862c5bc equals conformance/test262/expected.digest
+gate-time test262-check 0.2
 test262-moves: 2031 case(s) moved, 3:78 4:337 5:278 6:694 7:60 8:378 9:29 10:83 11:4 12:64 13:22 18:4; slices 1 to 19: 44931 85794
-gate-time test262-moves-check 1.7
-gate-selftest: 119 passed, 0 failed
-gate-time gate-selftest 23.1
-gate-time test-steps 46.8 of 120, cpu 350.3, load 10.67 on 32 cores
-gate-time yardstick 3.4 s: conform-engine 1.7 and test262-moves-check 1.7
-gate-cpu test-steps 350.3, no bound for 32 cores: test 127.7, test-doc 5.9, test-collect 135.4, test-faults 0.2, conform-engine 4.0, test262-check 0.1, test262-moves-check 1.6, gate-selftest 75.5
+gate-time test262-moves-check 2.0
+gate-selftest: 120 passed, 0 failed
+gate-time gate-selftest 32.7
+gate-time test-steps 115.7 of 120, cpu 345.3, load 30.64 on 32 cores
+gate-time yardstick 4.6 s: conform-engine 2.6 and test262-moves-check 2.0
+gate-cpu test-steps 345.3, no bound for 32 cores: test 107.8, test-doc 9.5, test-collect 121.0, test-faults 0.3, conform-engine 5.5, test262-check 0.1, test262-moves-check 1.9, gate-selftest 99.1
 gate-time: no file of 380 under target/*/deps changed while the test steps ran
 ```
 
@@ -1158,7 +1189,43 @@ session coordinates; this section is its procedure, taken from how surf is run
   `tests/gate/slow-time-refuses-the-lane-over-its-bound.sh`,
   `tests/gate/slow-time-refuses-a-lane-whose-untimed-part-ran-over-its-bound.sh` and
   `tests/gate/slow-time-refuses-a-clock-of-another-run.sh` hold the refusals. A bound is not
-  raised to make a run pass; a part over it gets a story. `test-realm-sizes` runs the tests
+  raised to make a run pass; a part over it gets a story.
+  `slow-test262` also reads its count against a yardstick that ran beside it and that the
+  engine has no part in
+  (`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`): `task test262` with
+  `TEST262_YARDSTICK=1` (which `slow-test262` sets) builds the release runner and runs the
+  count through `taskfiles/slow-yardstick.sh`, which runs `swell-test262 yardstick` of the
+  same binary in a loop beside it (one run, then 4 s of sleep, one core at most). The
+  yardstick is a fixed computation of the runner's crate (`crates/test262/src/yardstick.rs`:
+  integer mixing over a table of 1 MiB, 500 rounds, about half a CPU second on the build
+  node) that calls nothing of `swell` or of any engine crate, so a slower engine moves the
+  count and not the unit. `slow-yardstick-check` (`taskfiles/gate-time.yml`) prints
+  `slow-yardstick slow-test262 <ratio> of <bound>: ...`, the count's CPU seconds over the CPU
+  seconds of one run of the yardstick, and fails over `SLOW_YARDSTICK_BOUND` (1839.5) and
+  when a run of the yardstick exited non-zero (`slow-yardstick: a run of the yardstick
+  exited <n>`). The bound is the ratio that `286cc708` with only the subcommand added read on
+  the build node at a low load, 1913.1, scaled by 600 / 624.0: the forge read that code's
+  `slow-test262` at 624.0 s of 600 (run 46247667714) while the lane on the build node read
+  far under its bound. The bound decides only on the CPU model it was read on
+  (`SLOW_YARDSTICK_MODEL`, the build node's Intel Xeon Platinum 8375C): a ratio of the
+  engine's work to integer mixing does not carry over to another model. On any other model,
+  or with no model read, the check prints the ratio and `the bound <bound> was read on
+  <model>; this machine is <model>; no bound decides` and passes; there the part's seconds
+  decide (`slow-time-sum`), and the forge's log carries the ratio of each of its models. The
+  planted script gives the model through `YARDSTICK_CPUINFO` (default `/proc/cpuinfo`).
+  The ratio moves with the load: 1913.1 and 2310.4 on `286cc708`
+  (20.8 %), 1217.4 and 1454.3 on the head of the story's unit (19.5 %), both codes on their
+  sides of the bound at both loads; with a spin of 48 rounds per dispatched instruction
+  planted, that head read 1449.5, 19.1 % over its low reading. Under load the line errs to
+  red, never to green: at the high load the base's reading meets the bound for code the
+  forge would read at 496.8 s, so a red line is read again at a lower load before it is
+  taken for the code. A machine that cannot make the reading (no `/proc`, no `CLK_TCK`, no
+  run of the yardstick ended), and a count from parts or with `TEST262_RUN` other than
+  `all`, prints `not read (<reason>)` and passes.
+  `tests/gate/slow-yardstick-refuses-a-test262-run-over-its-bound.sh` holds the refusals. A
+  change of the yardstick's computation moves the unit: the bound is then read again on
+  `286cc708`'s code with the new runner picked onto it (a managed worktree of that commit,
+  the count and the yardstick beside it in one pool job). `test-realm-sizes` runs the tests
   that read the realm's room (`taskfiles/realm-room-tests.awk`) in the default mode and the
   collect mode at every size (`REALM_COLLECT=all`; the collect mode found seven of the eight
   size-red tests of `story:tests-hold-at-any-size-of-the-realm` alone, each at one size):
