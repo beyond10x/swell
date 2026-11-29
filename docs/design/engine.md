@@ -898,6 +898,29 @@ the chain during the loop (`Object.setPrototypeOf`, a `setPrototypeOf` trap) cha
 the objects the loop reads nor their order. A cycle of `getPrototypeOf` answers ends in the
 walk, at the step budget or at the memory budget, whichever comes first.
 
+**The plain loop.** Added on 2026-11-29 for
+`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`. What a host sees:
+nothing; steps, heap readings and answers are those of the dispatch. Before the dispatch reads
+an instruction of a kind the plain loop runs (`interp/plain.rs`) and another such instruction
+follows it, the loop hands the frame to the plain loop, which runs, in one borrow of the
+frame, the instructions that touch only its operand stack, its local slots and its index
+(Number constants, local reads and writes, Pop, Dup, ToNumeric, Increment, Decrement,
+comparisons and strict equality of two Numbers, jumps on a Boolean, Jump, LoopJump), and the
+store of an element into the room of an Array's dense storage, into a hole or at the end. It
+charges the same step per instruction and the same steps of the prototype walk, and hands
+every other instruction, operand or state back to the dispatch unrun: growth of the storage,
+a step budget the walk would pass and a set interrupt go to the dispatch as before. It runs
+right after the safe point of the dispatch, which released the dropped roots and made the
+collection that was due; its own instructions allocate nothing, so their safe points would do
+nothing, and with a collection at every safe point it runs nothing. That safe point stays
+before the stretch, not behind it: a stretch can drop the last reference to an object (a
+local written over, an element stored over in place), so a collection made after it would
+free what the dispatch's collection at that boundary keeps
+(`a_collection_due_before_a_stretch_that_drops_an_object`). With a full kept stack the
+relational comparisons and `PutIndex` go to the dispatch, because IsLessThan and the
+dispatch's store keep a value there and grow a full kept stack (`is_less_than` of
+`ops/testing.rs`).
+
 **Depth bounds,** each a limit the host sets, each ending in an outcome:
 
 - The parser (nested expressions, statements, functions): a nesting counter in the recursive
@@ -3369,7 +3392,12 @@ the match with `last_entry_steps()` equal to `steps_per_entry`. The backtrack st
 captures and the counters grow by capacity, each growth charged before it is made, so the
 backtrack stack is charged before it grows, and every byte is credited on every way out of the
 match: a match, no match and a stop. The match array, its `groups` and its `indices` are
-charged as any Array and object when RegExpBuiltinExec builds them from the positions.
+charged as any Array and object when RegExpBuiltinExec builds them from the positions. A
+greedy loop with no upper bound over one class (`\p{L}+`) runs in one call of the matcher,
+with the steps, entries and charges of the instructions it stands for; it pushes, per
+character, its way out and its counter's old value as one entry of the backtrack stack,
+counted and charged as the two entries it stands for, so the stack holds at most what is
+charged (added on 2026-11-29).
 
 **Where a RegExp object keeps its program.** Added on 2026-11-23 for slice 5. What a script
 sees, the standard's (`sec-properties-of-regexp-instances`): [[OriginalSource]] and

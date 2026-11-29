@@ -664,6 +664,33 @@ Every number below comes from the gate, `task check`, on the released commit.
 
 ### Changed
 
+- The test262 count spends about a third fewer CPU seconds
+  (story slow-test262-keeps-room-under-its-bound-on-the-slower-runner): the whole count with
+  4 workers, base and head at the same time on the build node, 1,479.2 CPU seconds against
+  963.8; slice 05, the property-escape cases, 1,077.3 s of summed run time against 522.8. No
+  step count, heap reading or answer changes, and the run lines of test262 are the same byte
+  for byte. The cuts:
+  - The interpreter runs the instructions of the running frame that touch only its operand
+    stack, its local slots and its index (Number constants, local reads and writes, Pop, Dup,
+    ToNumeric, Increment, Decrement, comparisons and strict equality of two Numbers, jumps
+    on a Boolean, Jump, LoopJump) in one borrow of the frame (`interp/plain.rs`). It enters
+    this plain loop only at such an instruction that another follows; every other
+    instruction goes to the dispatch as before.
+  - The plain loop stores an element at an array index of an Array in place, into a hole or
+    at the end within the room of its dense storage (`codePoints[length++] = codePoint`),
+    with the steps of the prototype walk charged as before. Growth of the storage, a full
+    kept stack, a step budget the walk would pass and a set interrupt go to the dispatch.
+  - A string concatenation copies both strings once into the new record
+    (`Heap::new_string_concat`) and charges the same bytes.
+  - `swell-regexp` runs a greedy loop with no upper bound over one class (`\p{L}+`) in one
+    call and stores the two backtrack entries of a character in the room of one, counted
+    and charged as two: its backtrack list holds half the bytes.
+- The lane `slow` reads its test262 run against a fixed computation of the runner that calls
+  nothing of the engine (`swell-test262 yardstick`), run beside it, and fails when the run
+  takes more than 1839.5 runs of its CPU seconds, or when a run of it fails
+  (`slow-yardstick-check`): the code the forge read at 624.0 s of its 600 reads 1913.1 to
+  2310.4 on the build node, the head with the cuts 1217.4 to 1454.3. On that head the lane
+  read 381.3 s of 900 on the build node, `slow-test262` 209.4 of 600.
 - The gate's step `test` runs each test once in two runs
   (story gate-test-steps-hold-the-budget-on-the-slower-runner): the tests of swell's
   integration-test binary (`swell::main`) that `taskfiles/realm-room-tests.awk -v rule=stack`

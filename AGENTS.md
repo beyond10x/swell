@@ -719,6 +719,20 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
   a gate count and its full count under `SWELL_FULL_COUNTS=1`.
 - `test-collect` runs every test of `crates/swell` with the feature
   `collect-every-safe-point`: a value held across a safe point without a root fails there.
+- A lib test that compares the plain loop on and off (`interp/plain.rs`) is compiled only
+  without the feature `collect-every-safe-point`: with a collection at every safe point the
+  plain loop runs nothing, and
+  `with_a_collection_at_every_safe_point_the_plain_loop_runs_nothing` reads that as counts
+  of 0.
+- A host function cannot leave the interrupt set for a later instruction:
+  `run_host_function` reads it after every host function, whoever called it
+  (`object/builtin_function.rs`), and `Call` and `New` after every builtin
+  (`check_interrupt_after` in `interp/dispatch.rs`). A host hook can: `Date.now` run as a
+  getter is a builtin called from Rust, no check follows it, and its clock hook may set the
+  interrupt (`tests/interrupt.rs`,
+  `an_interrupt_a_getter_left_set_ends_the_run_at_the_next_store_with_a_walk`). Otherwise a
+  test of an instruction that reads the interrupt needs a second thread, which only the
+  integration tests may start.
 - A gate task lives in an include file under `taskfiles/` that the root `Taskfile.yml`
   includes; the coordinator adds its `- task:` line to `check`. A planted-defect test is a
   script `tests/gate/<name>.sh` that prints `<name>: ok` and exits 0 when the defect is
@@ -786,7 +800,15 @@ AMD EPYC 7763 on `a748cd54`, its longest part `slow-test262` 581.6 s of 600 (run
 46123152025, attempt 1), and `check` 89.4 s of 120 on an AMD EPYC 9V74 (run 46123152125).
 The lane is 18.1 s under its bound on that model: a change that adds seconds to the lane (a
 test at full count, a case of test262, a build) is read against that margin before it
-merges. On `wave/big-2` at `4b1ec2a4`, the head with the seventh unit of the lane merged,
+merges. On `286cc708`, the first head of the first pull request of wave big-3, the lane read
+955.5 s of 900 on an AMD EPYC 7763, `slow-test262` 624.0 s of 600 (run 46247667714). With
+`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`, on `fed97efe`, `slot
+--timeout 30m task slow` on the build node read `slow-time slow-test262 209.4`, `slow-time
+slow-tests 92.1`, `slow-time test-realm-sizes 54.8`, `slow-time stack-profiles 25.0`,
+`slow-time lane 381.3 of 900, longest part slow-test262 209.4 of 600` and `slow-yardstick
+slow-test262 1217.7 of 1839.5` (811.0 cpu s over 0.6660 per run, 45 runs); the whole count
+of test262 with 4 workers, base and head at the same time, spent 1,479.2 CPU seconds
+against 963.8. On `wave/big-2` at `4b1ec2a4`, the head with the seventh unit of the lane merged,
 the node took 38.3 s at load 13 (283.6 CPU seconds, of them `test` 106.7). On
 `wave/big-2` at `5aaeb6e8`, the head with slice 8 delivered, the node took 46.9 s at load
 22 (360.5 CPU seconds, of them `test` 164.8). On
@@ -1158,7 +1180,36 @@ session coordinates; this section is its procedure, taken from how surf is run
   `tests/gate/slow-time-refuses-the-lane-over-its-bound.sh`,
   `tests/gate/slow-time-refuses-a-lane-whose-untimed-part-ran-over-its-bound.sh` and
   `tests/gate/slow-time-refuses-a-clock-of-another-run.sh` hold the refusals. A bound is not
-  raised to make a run pass; a part over it gets a story. `test-realm-sizes` runs the tests
+  raised to make a run pass; a part over it gets a story.
+  `slow-test262` also reads its count against a yardstick that ran beside it and that the
+  engine has no part in
+  (`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`): `task test262` with
+  `TEST262_YARDSTICK=1` (which `slow-test262` sets) builds the release runner and runs the
+  count through `taskfiles/slow-yardstick.sh`, which runs `swell-test262 yardstick` of the
+  same binary in a loop beside it (one run, then 4 s of sleep, one core at most). The
+  yardstick is a fixed computation of the runner's crate (`crates/test262/src/yardstick.rs`:
+  integer mixing over a table of 1 MiB, 500 rounds, about half a CPU second on the build
+  node) that calls nothing of `swell` or of any engine crate, so a slower engine moves the
+  count and not the unit. `slow-yardstick-check` (`taskfiles/gate-time.yml`) prints
+  `slow-yardstick slow-test262 <ratio> of <bound>: ...`, the count's CPU seconds over the CPU
+  seconds of one run of the yardstick, and fails over `SLOW_YARDSTICK_BOUND` (1839.5) and
+  when a run of the yardstick exited non-zero (`slow-yardstick: a run of the yardstick
+  exited <n>`). The bound is the ratio that `286cc708` with only the subcommand added read on
+  the build node at a low load, 1913.1, scaled by 600 / 624.0: the forge read that code's
+  `slow-test262` at 624.0 s of 600 (run 46247667714) while the lane on the build node read
+  far under its bound. The ratio moves with the load: 1913.1 and 2310.4 on `286cc708`
+  (20.8 %), 1217.4 and 1454.3 on the head of the story's unit (19.5 %), both codes on their
+  sides of the bound at both loads; with a spin of 48 rounds per dispatched instruction
+  planted, that head read 1449.5, 19.1 % over its low reading. Under load the line errs to
+  red, never to green: at the high load the base's reading meets the bound for code the
+  forge would read at 496.8 s, so a red line is read again at a lower load before it is
+  taken for the code. A machine that cannot make the reading (no `/proc`, no `CLK_TCK`, no
+  run of the yardstick ended), and a count from parts or with `TEST262_RUN` other than
+  `all`, prints `not read (<reason>)` and passes.
+  `tests/gate/slow-yardstick-refuses-a-test262-run-over-its-bound.sh` holds the refusals. A
+  change of the yardstick's computation moves the unit: the bound is then read again on
+  `286cc708`'s code with the new runner picked onto it (a managed worktree of that commit,
+  the count and the yardstick beside it in one pool job). `test-realm-sizes` runs the tests
   that read the realm's room (`taskfiles/realm-room-tests.awk`) in the default mode and the
   collect mode at every size (`REALM_COLLECT=all`; the collect mode found seven of the eight
   size-red tests of `story:tests-hold-at-any-size-of-the-realm` alone, each at one size):
