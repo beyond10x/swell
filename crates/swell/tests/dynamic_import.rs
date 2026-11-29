@@ -1959,3 +1959,376 @@ fn a_module_that_holds_a_function_of_its_importer_is_freed_with_it() {
     assert_eq!(mapped(&mut agent).modules.len(), 22);
     assert_eq!(bytes[21], bytes[1], "{bytes:?}");
 }
+
+/// The referrers the hook was handed, with their specifiers, sorted by specifier.
+fn sorted_referrers(agent: &mut Agent<Scripted>) -> Vec<(String, Referrer)> {
+    let mut read: Vec<(String, Referrer)> = seen(agent)
+        .into_iter()
+        .map(|seen| (seen.specifier, seen.referrer))
+        .collect();
+    read.sort_by(|a, b| a.0.cmp(&b.0));
+    read
+}
+
+/// HostEnqueuePromiseJob keeps GetActiveScriptOrModule at the enqueue for jobs queued by a
+/// module, by eval code of a script and of a module (whose ScriptOrModule is the code's that
+/// ran `eval`), by an async function resumed after `await` (the function's script, not the one
+/// that called `then`), by the thenable job of `Promise.resolve` and by `finally`.
+#[test]
+fn jobs_of_modules_eval_code_async_functions_thenables_and_finally() {
+    let (mut agent, realm) = agent();
+    let late = run_ref(
+        &mut agent,
+        &realm,
+        "globalThis.late = async () => { await 0; return \"import('./async.js')\"; }; 0",
+    );
+    let queuing = run_ref(
+        &mut agent,
+        &realm,
+        "late().then(eval);\
+         Promise.resolve({ then: eval.bind(null, \"import('./thenable.js')\") });\
+         Promise.resolve().finally(eval.bind(null, \"import('./finally.js')\"));\
+         eval(\"Promise.resolve(\\\"import('./evalq.js')\\\").then(eval)\"); 0",
+    );
+    let body = module(
+        &mut agent,
+        &realm,
+        "Promise.resolve(\"import('./modq.js')\").then(eval);\
+         eval(\"Promise.resolve(\\\"import('./modeval.js')\\\").then(eval)\");",
+    );
+    run_module(&mut agent, &realm, &body);
+    let body_ref = agent
+        .with_cx(&realm, |cx| cx.module_ref(&body))
+        .unwrap()
+        .unwrap();
+    checkpoint(&mut agent);
+    let mut expected: Vec<(String, Referrer)> = [
+        ("./async.js", Referrer::Script(late)),
+        ("./thenable.js", Referrer::Script(queuing)),
+        ("./finally.js", Referrer::Script(queuing)),
+        ("./evalq.js", Referrer::Script(queuing)),
+        ("./modq.js", Referrer::Module(body_ref)),
+        ("./modeval.js", Referrer::Module(body_ref)),
+    ]
+    .map(|(name, referrer)| (name.to_string(), referrer))
+    .to_vec();
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(sorted_referrers(&mut agent), expected);
+}
+
+/// A promise job a host microtask queues through `then` with no frame has no ScriptOrModule:
+/// its `eval` imports with the realm as referrer, whether the microtask runs in a checkpoint
+/// of its own or in one a script asks for (`drain()`), whose frames are not read.
+#[test]
+fn a_job_queued_by_a_host_microtask_has_no_script() {
+    let (mut agent, realm) = agent();
+    define(&mut agent, &realm, "drain", drain);
+    for name in ["./hm.js", "./under.js"] {
+        let then = run(&mut agent, &realm, "Promise.prototype.then");
+        let text = format!("Promise.resolve(\"import('{name}')\")");
+        let settled = run(&mut agent, &realm, &text);
+        let eval = run(&mut agent, &realm, "eval");
+        agent
+            .queue_microtask(
+                &realm,
+                Box::new(move |cx: &mut Cx<'_, Scripted>| {
+                    let then = cx.get(&then).unwrap();
+                    let settled = cx.get(&settled).unwrap();
+                    let eval = cx.get(&eval).unwrap();
+                    cx.call(then, settled, &[eval]).unwrap().unwrap();
+                }),
+            )
+            .unwrap();
+        if name == "./hm.js" {
+            checkpoint(&mut agent);
+        } else {
+            run(&mut agent, &realm, "drain(); 0");
+        }
+    }
+    let realm_ref = Referrer::Realm(importer(&mut agent).realm.unwrap());
+    assert_eq!(
+        sorted_referrers(&mut agent),
+        [
+            ("./hm.js".to_string(), realm_ref),
+            ("./under.js".to_string(), realm_ref)
+        ]
+    );
+}
+
+/// A script with no function, held by nothing but the job it queued, outlives a collection
+/// made while the job is queued: the job imports with that script as referrer and the import
+/// finishes.
+#[test]
+fn a_script_held_only_by_its_queued_job_outlives_a_collection() {
+    let (mut agent, realm) = agent();
+    let queued = run_ref(
+        &mut agent,
+        &realm,
+        "Promise.resolve(\"import('./q.js')\").then(eval); 0",
+    );
+    let collected = agent.collect().unwrap();
+    assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+    checkpoint(&mut agent);
+    assert_eq!(
+        sorted_referrers(&mut agent),
+        [("./q.js".to_string(), Referrer::Script(queued))]
+    );
+    let [request] = <[LoadRequest; 1]>::try_from(loads(&mut agent))
+        .ok()
+        .unwrap();
+    let kept = module(&mut agent, &realm, "export var x = 1;");
+    finish(&mut agent, request, &kept);
+    checkpoint(&mut agent);
+    assert_eq!(agent.state(), AgentState::Alive);
+}
+
+/// `exhaust()`: spend more steps than any entry has.
+fn exhaust(cx: &mut Cx<'_, Scripted>, _call: HostCall<'_>) -> Completion<Value> {
+    cx.charge_steps(1 << 40)?;
+    Ok(Value::Undefined)
+}
+
+/// A checkpoint the step budget ends leaves the jobs behind the one it ended queued with their
+/// ScriptOrModule; a script run after it imports with itself as referrer (no job is left
+/// running), and the next checkpoint runs the job left with the script that queued it.
+#[test]
+fn a_checkpoint_ended_by_the_step_budget_keeps_the_component_of_the_jobs_left() {
+    let (mut agent, realm) = agent();
+    define(&mut agent, &realm, "exhaust", exhaust);
+    let queued = run_ref(
+        &mut agent,
+        &realm,
+        "Promise.resolve().then(exhaust); Promise.resolve(\"import('./left.js')\").then(eval); 0",
+    );
+    let report = agent.perform_microtask_checkpoint().unwrap();
+    assert!(
+        matches!(report, Outcome::Terminated(Termination::StepBudget)),
+        "{report:?}"
+    );
+    assert!(seen(&mut agent).is_empty());
+    let top = run_ref(&mut agent, &realm, "import('./top.js'); 0");
+    checkpoint(&mut agent);
+    let read: Vec<(String, Referrer)> = seen(&mut agent)
+        .into_iter()
+        .map(|seen| (seen.specifier, seen.referrer))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("./top.js".to_string(), Referrer::Script(top)),
+            ("./left.js".to_string(), Referrer::Script(queued))
+        ]
+    );
+}
+
+/// `finishKept()`: finish every request the host keeps, from a host function's `Cx`.
+fn finish_kept(cx: &mut Cx<'_, Scripted>, _call: HostCall<'_>) -> Completion<Value> {
+    let requests = std::mem::take(&mut cx.host_mut().state_mut::<Importer>().loads);
+    let realm = cx.host().state::<Importer>().realm.unwrap();
+    for request in requests {
+        let source = Source::Utf8("export var x = 'u';");
+        let Parsed::Parsed(module) = cx.parse_module(realm, source, None).unwrap() else {
+            panic!("the module did not parse");
+        };
+        let finished = cx.finish_loading_imported_module(request, Ok(module));
+        assert!(matches!(finished, Ok(Ok(()))), "{finished:?}");
+    }
+    Ok(Value::Undefined)
+}
+
+/// A script and a module held by nothing but the pending request of their `import()`, with a
+/// collection before the finish: finished inside a later hook call, the two fulfil; a script
+/// likewise finished from a host function's `Cx` fulfils too.
+#[test]
+fn a_referrer_collected_while_pending_is_finished_from_a_hook_and_a_cx() {
+    let (mut agent, realm) = agent();
+    define(&mut agent, &realm, "finishKept", finish_kept);
+    {
+        let state = importer(&mut agent);
+        state.inside = true;
+        state.keep = vec!["./s.js", "./t.js", "./u.js"];
+        state.sources = vec![
+            ("./s.js", "export var x = 's';"),
+            ("./t.js", "export var x = 't';"),
+            ("./later.js", "export var y = 0;"),
+        ];
+        state.drain_on = Some("./later.js");
+    }
+    run(&mut agent, &realm, "globalThis.p = import('./s.js'); 0");
+    let body = module(&mut agent, &realm, "globalThis.q = import('./t.js');");
+    run_module(&mut agent, &realm, &body);
+    drop(body);
+    let collected = agent.collect().unwrap();
+    assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+    run(&mut agent, &realm, "import('./later.js'); 0");
+    run(&mut agent, &realm, "globalThis.r = import('./u.js'); 0");
+    let collected = agent.collect().unwrap();
+    assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+    run(&mut agent, &realm, "finishKept(); 0");
+    checkpoint(&mut agent);
+    run(
+        &mut agent,
+        &realm,
+        "globalThis.got = [];\
+         Promise.all([p, q, r]).then(all => { for (const ns of all) got.push(ns.x); }); 0",
+    );
+    checkpoint(&mut agent);
+    assert_eq!(text(&mut agent, &realm, "got.join()"), "s,t,u");
+    assert!(loads(&mut agent).is_empty());
+    assert_eq!(agent.state(), AgentState::Alive);
+}
+
+/// While its script or module lives, an entry keeps its module across a collection: a second
+/// `import()` from a function of the script, and of the module, answers the same module,
+/// evaluated once.
+#[test]
+fn an_entry_is_kept_while_its_script_or_module_lives() {
+    let (mut agent, realm) = mapped_agent(
+        limits(),
+        &[
+            (
+                "./m.js",
+                "globalThis.cm = (globalThis.cm || 0) + 1; export var c = cm;",
+            ),
+            (
+                "./mm.js",
+                "globalThis.cmm = (globalThis.cmm || 0) + 1; export var c = cmm;",
+            ),
+        ],
+    );
+    run(
+        &mut agent,
+        &realm,
+        "function again() { return import('./m.js'); }\
+         again().then(ns => { globalThis.first = ns; }); 0",
+    );
+    let body = module(
+        &mut agent,
+        &realm,
+        "globalThis.againM = () => import('./mm.js');\
+         againM().then(ns => { globalThis.firstM = ns; });",
+    );
+    run_module(&mut agent, &realm, &body);
+    drop(body);
+    checkpoint(&mut agent);
+    run(
+        &mut agent,
+        &realm,
+        "globalThis.c1 = [first.c, firstM.c]; first = 0; firstM = 0; 0",
+    );
+    let collected = agent.collect().unwrap();
+    assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+    run(
+        &mut agent,
+        &realm,
+        "again().then(ns => { globalThis.c2 = ns.c; });\
+         againM().then(ns => { globalThis.c3 = ns.c; }); 0",
+    );
+    checkpoint(&mut agent);
+    assert_eq!(
+        text(&mut agent, &realm, "'' + [c1, c2, c3, cm, cmm]"),
+        "1,1,1,1,1,1"
+    );
+    assert_eq!(mapped(&mut agent).modules.len(), 2);
+}
+
+/// Cycles through [[LoadedModules]] are freed once nothing else holds them: a module that
+/// imports itself, and two scripts each holding the module that holds a function of the
+/// other. Eight rounds parse three fresh modules each and end on the bytes of the second.
+#[test]
+fn cycles_through_loaded_modules_are_freed() {
+    let (mut agent, realm) = mapped_agent(
+        limits(),
+        &[
+            ("./self.js", "export var me = import('./self.js');"),
+            ("./ma.js", "var held; export function keep(f) { held = f; }"),
+            ("./mb.js", "var held; export function keep(f) { held = f; }"),
+        ],
+    );
+    let mut bytes = Vec::new();
+    for _ in 0..8 {
+        run(
+            &mut agent,
+            &realm,
+            "import('./ma.js').then(ns => { globalThis.na = ns; globalThis.fa = () => 0; }); 0",
+        );
+        run(
+            &mut agent,
+            &realm,
+            "import('./mb.js').then(ns => { globalThis.nb = ns; globalThis.fb = () => 0; }); 0",
+        );
+        run(
+            &mut agent,
+            &realm,
+            "import('./self.js').then(ns => ns.me.then(again => { globalThis.same = again === ns; }));\
+             0",
+        );
+        checkpoint(&mut agent);
+        run(
+            &mut agent,
+            &realm,
+            "nb.keep(fa); na.keep(fb); na = 0; nb = 0; fa = 0; fb = 0; 0",
+        );
+        let collected = agent.collect().unwrap();
+        assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+        bytes.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(text(&mut agent, &realm, "'' + same"), "true");
+    assert_eq!(mapped(&mut agent).modules.len(), 24);
+    assert_eq!(bytes[7], bytes[1], "{bytes:?}");
+}
+
+/// The search for an entry reads the referrer's own list: a script's `import()` spends the same
+/// steps whether or not another script made forty entries before it.
+#[test]
+fn the_search_of_a_script_reads_its_own_list_only() {
+    let steps_after = |entries: bool| {
+        let (mut agent, realm) = agent();
+        importer(&mut agent).drop_all = true;
+        if entries {
+            run(
+                &mut agent,
+                &realm,
+                "for (let i = 0; i < 40; i++) import('./' + i + '.js'); 0",
+            );
+        }
+        run(&mut agent, &realm, "import('./z.js'); 0");
+        agent.last_entry_steps().unwrap()
+    };
+    assert_eq!(steps_after(true), steps_after(false));
+}
+
+/// A realm's [[LoadedModules]] goes with the realm: twelve realms each made, used for an
+/// `import()` with no script and dropped end on the bytes of the second.
+#[test]
+fn a_realm_dropped_gives_back_its_entries() {
+    let (mut agent, realm) = agent();
+    importer(&mut agent).drop_all = true;
+    let mut bytes = Vec::new();
+    for _ in 0..12 {
+        let other = match support::host::create_realm(&mut agent, None, None).unwrap() {
+            Outcome::Normal(other) => other,
+            outcome => panic!("create_realm answered {outcome:?}"),
+        };
+        let eval = run(&mut agent, &other, "eval");
+        agent
+            .with_cx(&other, |cx| {
+                let eval = cx.get(&eval).unwrap();
+                let text = Value::String(cx.new_string("import('./r.js')").unwrap());
+                cx.call(eval, Value::Undefined, &[text]).unwrap().unwrap();
+            })
+            .unwrap();
+        drop((eval, other));
+        let collected = agent.collect().unwrap();
+        assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+        bytes.push(agent.heap_bytes().unwrap());
+    }
+    let read = seen(&mut agent);
+    assert_eq!(read.len(), 12);
+    assert!(
+        read.iter()
+            .all(|seen| matches!(seen.referrer, Referrer::Realm(_)))
+    );
+    assert_eq!(bytes[11], bytes[1], "{bytes:?}");
+    drop(realm);
+}

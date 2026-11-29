@@ -504,11 +504,15 @@ mod sizes {
     /// `story:import-meta` gave `ImportMetaState` its object, each an `Option<ObjectRef>` of 16
     /// bytes (the object is the whole of `ImportMetaState`), `story:top-level-await` gave it
     /// the 56 bytes of `AsyncState`, and `story:json-modules` gave `synthetic` its value, 16
-    /// bytes.
+    /// bytes. `story:dynamic-import` gave it `dynamic_loaded`, 8 bytes, and took 8 from
+    /// `loaded`, a boxed slice in place of a `Vec`, so it stays at 296; it gave `ScriptRecord`
+    /// its [[LoadedModules]], one pointer of 8 bytes, so a script record is 80 bytes (72
+    /// before) and holds nothing more until its first `import()`.
     #[test]
     fn module_record_and_link_state_keep_the_reported_sizes() {
         use core::mem::size_of;
         assert_eq!(size_of::<super::ModuleRecord>(), 296);
+        assert_eq!(size_of::<crate::script::ScriptRecord>(), 80);
         assert_eq!(size_of::<super::import_meta::ImportMetaState>(), 16);
         assert_eq!(size_of::<crate::module::link::LinkState>(), 80);
         assert_eq!(size_of::<Option<crate::heap::arena::Handle>>(), 16);

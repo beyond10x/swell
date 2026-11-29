@@ -31,7 +31,9 @@
 //! [[LoadedModules]] of its referrer: of the realm (`RealmRecord::loaded`), of a script
 //! (`ScriptRecord::loaded`) or of a module past its static requests
 //! (`ModuleRecord::dynamic_loaded`). A script or module record holds a [`LoadedList`] in a box
-//! made at its first such request, so a record that makes none grows by one pointer; the list
+//! made at its first such request: a script record holds one pointer for it, 8 bytes (80 in
+//! all, 72 before), and nothing more until its first `import()`; a module record keeps its 296
+//! bytes, its static list a boxed slice since this story (`module/mod.rs`, `sizes`). The list
 //! is traced with its record, which keeps the modules of its entries alive, and freed with it,
 //! its bytes given back, so a module reached only through the record's list goes when the
 //! record goes, a module that reaches its own referrer again with it. EvaluateImportCall finds

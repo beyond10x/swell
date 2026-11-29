@@ -101,7 +101,10 @@ pub(crate) struct RunnerHost {
     pub(crate) module_case: Option<ModuleCase>,
     /// The modules the loader parsed during the run, one per resolved path and kind (`true`
     /// for a JSON module): handles the [[LoadedModules]] of their referrers keep alive, read
-    /// again only while the agent still has their module.
+    /// again only while the agent still has their module. A module's referrers hold it only
+    /// as long as they live (a script's list goes with the script), so a handle can outlive
+    /// its module; a handle carries its slot's generation, so `module_status` answers an error
+    /// for it, and the loader drops it and parses the file anew.
     pub(crate) loaded: Vec<(String, bool, ModuleRef)>,
     /// What the run's clock answers at its next read, in nanoseconds since the epoch
     /// (`host_system_utc_epoch_nanoseconds`).
