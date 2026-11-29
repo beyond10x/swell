@@ -114,10 +114,12 @@ impl Host for ShellHost {
 /// directory of the referring module's file, parsed once a run; or a `TypeError` that names the
 /// specifier as written, for a specifier that is not well-formed Unicode, another specifier, a
 /// path that is not a regular file, a file that cannot be read and one that is not UTF-8. A
-/// file that does not parse answers its first `SyntaxError`. The bytes of a file are charged
-/// to the memory budget before it is read: a file longer than the budget has left ends the run
-/// in `Terminated(MemoryBudget)` unread. `None` when the engine answered neither (the run
-/// ended).
+/// file that does not parse answers its first `SyntaxError`, and one that holds more than its
+/// length says the `TypeError` of that. The length of a file is charged to the memory budget
+/// before it is read: a file longer than the budget has left ends the run in
+/// `Terminated(MemoryBudget)` unread. The charge is dropped after the parse and credited at the
+/// agent's next charge of host bytes or next sweep. `None` when the engine answered neither
+/// (the run ended).
 fn load(cx: &mut HookCx<'_, ShellHost>, request: &LoadRequest) -> Option<Result<ModuleRef, Value>> {
     // A lone surrogate names no file a path can spell; a lossy conversion would name another.
     let Ok(specifier) = String::from_utf16(request.specifier()) else {
@@ -168,6 +170,9 @@ fn load(cx: &mut HookCx<'_, ShellHost>, request: &LoadRequest) -> Option<Result<
         .parse_module(realm, Source::Utf8(&text), Some(defined))
         .ok()?;
     drop(text);
+    // A dropped charge is not credited here: its bytes go back to the budget at the agent's
+    // next charge of host bytes or after its next sweep (`crates/swell/src/host/host_bytes.rs`),
+    // so they count through the parse and until then.
     drop(charge);
     match parsed {
         Parsed::Parsed(module) => {
@@ -179,15 +184,20 @@ fn load(cx: &mut HookCx<'_, ShellHost>, request: &LoadRequest) -> Option<Result<
     }
 }
 
-/// The text of the regular file `path`, at most its first `length` bytes, the length charged
-/// for it: a file that grew after its length was read is cut there, and one that shrank gives
-/// what it still holds. An error is its reason, for the loader's `TypeError`.
+/// The text of the regular file `path`, whose length, the bytes charged for it, is `length`.
+/// It reads at most one byte more: a file that holds more than its length says (one under
+/// `/proc`, whose length is 0, or one that grew after its length was read) is refused, and
+/// nothing of what was read is parsed; a file that shrank gives what it still holds. An error
+/// is its reason, for the loader's `TypeError`.
 fn read_text(path: &Path, length: u64) -> Result<String, String> {
     let file = fs::File::open(path).map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
-    file.take(length)
+    file.take(length.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > length {
+        return Err("the file is longer than its length says".to_string());
+    }
     String::from_utf8(bytes).map_err(|_| "the file is not UTF-8".to_string())
 }
 

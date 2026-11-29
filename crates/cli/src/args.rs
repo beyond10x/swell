@@ -28,7 +28,8 @@ usage: swell [flags] <file.js>
        swell [flags] -e <source>
        swell [flags] --module <file.mjs>
 
-Runs one script in a new agent and realm, then its promise jobs. With --module it runs the
+Runs one script in a new agent and realm, then its promise jobs; a promise job that throws
+ends no run and changes no exit status. With --module it runs the
 file as a module, with the files beside it that its static imports name (./ and ../
 specifiers); an import() and an import with an attribute are not loaded. print(...) writes its
 arguments, each converted to a string, joined by a space and ended by a newline, to standard
@@ -51,12 +52,14 @@ flags (a number is decimal, or max for the largest value of its type; 0 is a lim
 exit status:
   0   the script and its jobs ended normally
   1   an uncaught throw (its message on standard error), or a file an import names that
-      cannot be loaded or does not parse
+      cannot be loaded or does not parse, unless a budget ends its load
   2   a syntax error of the script or module the command line names
   3   the step budget
-  4   the memory budget
-  5   a depth limit: frame_depth, reentry_depth or parser_nesting, also the nesting of an
-      imported file or of eval code
+  4   the memory budget, also a file an import names that is longer than what the budget
+      has left, which is not read
+  5   a depth limit: an uncaught RangeError or SyntaxError that ends the run and whose
+      message is that of a limit (frame_depth or reentry_depth exceeded, the parse error of
+      parser_nesting, also of an imported file or of eval code)
   6   interrupted (--timeout)
   64  a usage error, or a file the command line names that cannot be read or is not UTF-8
   70  an engine fault
