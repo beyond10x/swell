@@ -1140,8 +1140,9 @@ const COMPARISON: &str = "bigint-comparison-and-loose-equality";
 /// `Terminated(EngineFault)` today; every other source ends in anything else, never a fault
 /// and never a Rust panic. So the test fails for a story that leaves one of its arms, and for
 /// a fault this story brings. A second table holds the answers of loose equality and of the
-/// relational operators that `story:bigint-comparison-and-loose-equality` changes: today they
-/// do not fault. The outcome of each source is printed.
+/// relational operators that `story:bigint-comparison-and-loose-equality` gives, the
+/// specification's (`#sec-islooselyequal`, `#sec-islessthan`). The outcome of each source is
+/// printed.
 #[test]
 fn no_script_with_a_bigint_reaches_an_engine_fault() {
     let sources: &[(&str, Option<&str>)] = &[
@@ -1261,16 +1262,16 @@ fn no_script_with_a_bigint_reaches_an_engine_fault() {
         .count();
     println!("{faults} sources end in Terminated(EngineFault) until their story lands");
     for (source, expected) in [
-        ("1n == 1", normal("false")),
-        ("1n == '1'", normal("false")),
-        ("1n == true", normal("false")),
-        ("1n < 2n", throw("TypeError")),
-        ("1n <= 2", throw("TypeError")),
+        ("1n == 1", normal("true")),
+        ("1n == '1'", normal("true")),
+        ("1n == true", normal("true")),
+        ("1n < 2n", normal("true")),
+        ("1n <= 2", normal("true")),
     ] {
         assert_eq!(
             run(limits(), source),
             expected,
-            "{source}: the answer of today, which {COMPARISON} changes"
+            "{source}: the specification's answer, which {COMPARISON} gives"
         );
     }
 }

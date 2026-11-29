@@ -1,20 +1,31 @@
 //! Testing and comparison operations (ECMA-262 7.2, `#sec-testing-and-comparison-operations`):
 //! IsCallable, IsConstructor, IsArray, SameValue, SameValueZero, IsLooselyEqual,
 //! IsStrictlyEqual and IsLessThan. SameValueNonNumber compares two BigInts by value
-//! (`story:bigint-values-and-literals`); the steps of IsLooselyEqual and IsLessThan for a BigInt
-//! are not reached here. Written by `story:object-model-and-realms`.
+//! (`story:bigint-values-and-literals`); the steps of IsLooselyEqual and IsLessThan for a BigInt,
+//! against a String through StringToBigInt, against a Number exactly and against a BigInt, are
+//! `story:bigint-comparison-and-loose-equality`'s. Written by `story:object-model-and-realms`.
 //!
 //! Two Strings are compared in place, with no copy. Equality charges a step per code unit past
 //! [`FREE_CODE_UNITS`], IsLessThan a step per code unit of the shorter String, each before a
-//! unit is read (`docs/design/engine.md`, "The step budget").
+//! unit is read (`docs/design/engine.md`, "The step budget"). An order of two BigInts, or of a
+//! BigInt and a Number, charges a step per limb read past the first, before the limbs are read.
+//! StringToBigInt charges a step per code unit before it reads them, limits its value by
+//! `bigint_bits` and charges its conversion before it computes it, and holds the value as a
+//! temporary of `swell-num`, not a record of the heap, until its comparison returns.
 
 use core::cmp::Ordering;
 
+use swell_num::bigint::{
+    BigInt, Counter, cmp_f64_cost, from_radix_digits_bits, from_radix_digits_cost, scan_string,
+    scanned_value,
+};
+
+use crate::heap::accounting::Charge;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
-use crate::host::{Host, PreferredType};
+use crate::host::{Host, PreferredType, Termination};
 use crate::object::KindTag;
-use crate::value::{StringRef, Value};
+use crate::value::{BigIntRef, StringRef, Value};
 
 /// The code units of a String that a comparison of two Strings, or the String made a property
 /// key, reads without a step of its own; past them, a step per code unit
@@ -169,6 +180,23 @@ impl<H: Host> Agent<H> {
                 }
                 (Value::Boolean(_), _) => x = Value::Number(self.to_number(x)?),
                 (_, Value::Boolean(_)) => y = Value::Number(self.to_number(y)?),
+                // 7 and 8. A BigInt and a String: StringToBigInt of the String; undefined is not
+                // equal, otherwise the two BigInts are compared by value (IsStrictlyEqual).
+                (Value::BigInt(bigint), Value::String(string))
+                | (Value::String(string), Value::BigInt(bigint)) => {
+                    let Some((value, charge)) = self.string_to_bigint(string)? else {
+                        return Ok(false);
+                    };
+                    let equal = self.bigint_order_with(bigint, &value)? == Ordering::Equal;
+                    drop(charge);
+                    return Ok(equal);
+                }
+                // 13. A BigInt and a Number: equal when the Number is finite and ℝ of the two is
+                // one value; `cmp_f64` answers `None` for NaN and an order for ±∞.
+                (Value::BigInt(bigint), Value::Number(number))
+                | (Value::Number(number), Value::BigInt(bigint)) => {
+                    return Ok(self.bigint_number_order(bigint, number)? == Some(Ordering::Equal));
+                }
                 (
                     Value::String(_) | Value::Number(_) | Value::BigInt(_) | Value::Symbol(_),
                     Value::Object(_),
@@ -226,22 +254,140 @@ impl<H: Host> Agent<H> {
             };
             return less.map(Some).ok_or_else(|| self.fault());
         }
-        let nx = self.to_number(px)?;
-        let ny = self.to_number(py)?;
-        if nx.is_nan() || ny.is_nan() {
-            return Ok(None);
+        // 4 and 5. A BigInt and a String: StringToBigInt of the String; undefined answers
+        // undefined.
+        match (px, py) {
+            (Value::BigInt(px), Value::String(py)) => {
+                let Some((ny, charge)) = self.string_to_bigint(py)? else {
+                    return Ok(None);
+                };
+                let less = self.bigint_order_with(px, &ny)? == Ordering::Less;
+                drop(charge);
+                return Ok(Some(less));
+            }
+            (Value::String(px), Value::BigInt(py)) => {
+                let Some((nx, charge)) = self.string_to_bigint(px)? else {
+                    return Ok(None);
+                };
+                let less = self.bigint_order_with(py, &nx)? == Ordering::Greater;
+                drop(charge);
+                return Ok(Some(less));
+            }
+            _ => {}
         }
-        Ok(Some(nx < ny))
+        // 7 to 14. ToNumeric of each, px first: primitives, so no call into script.
+        let nx = self.to_numeric(px)?;
+        let ny = self.to_numeric(py)?;
+        match (nx, ny) {
+            (Value::Number(nx), Value::Number(ny)) => {
+                if nx.is_nan() || ny.is_nan() {
+                    return Ok(None);
+                }
+                Ok(Some(nx < ny))
+            }
+            (Value::BigInt(nx), Value::BigInt(ny)) => {
+                Ok(Some(self.bigint_order(nx, ny)? == Ordering::Less))
+            }
+            // A BigInt and a Number: NaN answers undefined, -∞ is below and +∞ above every
+            // BigInt, and otherwise ℝ of the two are compared (`cmp_f64`).
+            (Value::BigInt(nx), Value::Number(ny)) => Ok(self
+                .bigint_number_order(nx, ny)?
+                .map(|order| order == Ordering::Less)),
+            (Value::Number(nx), Value::BigInt(ny)) => Ok(self
+                .bigint_number_order(ny, nx)?
+                .map(|order| order == Ordering::Greater)),
+            _ => Err(self.fault()),
+        }
+    }
+
+    /// StringToBigInt (`#sec-stringtobigint`) of `string`, for IsLooselyEqual and IsLessThan:
+    /// `None` for undefined, otherwise the value as a temporary of `swell-num`, not a record of
+    /// the heap, with the charge of that temporary, which the caller holds until its comparison
+    /// returns. A step per code unit is charged before the units are read; a String that is no
+    /// `StringIntegerLiteral` answers `None` whatever its length, so the form is read before the
+    /// limit; then the lower bound of the value's bit length, from its digits after their
+    /// leading zeros, is checked against `bigint_bits` (a RangeError, which the clause does not
+    /// word: the limit of `docs/design/host-interface.md`, decision 3, governs); then the steps,
+    /// the scratch and the result of `from_radix_digits_cost` are charged, before the value is
+    /// computed.
+    fn string_to_bigint(&mut self, string: StringRef) -> Completion<Option<(BigInt, Charge)>> {
+        let units = self.charged_units(string)?;
+        let Some(scanned) = scan_string(&units) else {
+            return Ok(None);
+        };
+        let (lower, _) = from_radix_digits_bits(scanned.digits, scanned.radix);
+        self.bigint_check_bits(lower)?;
+        let charge = self.bigint_charge(from_radix_digits_cost(scanned.digits, scanned.radix))?;
+        match scanned_value(scanned, &units[..], &mut Counter::new()) {
+            Ok(value) => Ok(Some((value, charge))),
+            Err(_) => Err(self.terminate(Termination::MemoryBudget)),
+        }
+    }
+
+    /// The steps of an order of two BigInts of the signs and limb counts `x` and `y`, before
+    /// their limbs are read: a step per limb past the first when the two have one sign and one
+    /// length; none otherwise, since the signs or the lengths tell the order.
+    fn charge_bigint_order(&mut self, x: (bool, u64), y: (bool, u64)) -> Completion<()> {
+        if x == y {
+            self.charge_steps(x.1.saturating_sub(1))?;
+        }
+        Ok(())
+    }
+
+    /// The order of the values of two BigInt records (BigInt::lessThan,
+    /// `#sec-numeric-types-bigint-lessThan`): one record answers without a step; otherwise the
+    /// steps of [`Agent::charge_bigint_order`] before the limbs are read.
+    fn bigint_order(&mut self, x: BigIntRef, y: BigIntRef) -> Completion<Ordering> {
+        if x == y {
+            return Ok(Ordering::Equal);
+        }
+        let (x_negative, _, x_limbs) = self.bigint_shape(x)?;
+        let (y_negative, _, y_limbs) = self.bigint_shape(y)?;
+        self.charge_bigint_order((x_negative, x_limbs), (y_negative, y_limbs))?;
+        let order = match (self.heap.bigint(x), self.heap.bigint(y)) {
+            (Ok(x), Ok(y)) => Some(x.cmp(y)),
+            _ => None,
+        };
+        order.ok_or_else(|| self.fault())
+    }
+
+    /// The order of the value of the record `x` and the temporary `y`, the value of
+    /// StringToBigInt: the steps of [`Agent::charge_bigint_order`] before the limbs are read.
+    fn bigint_order_with(&mut self, x: BigIntRef, y: &BigInt) -> Completion<Ordering> {
+        let (x_negative, _, x_limbs) = self.bigint_shape(x)?;
+        let y_limbs = u64::try_from(y.limbs().len()).unwrap_or(u64::MAX);
+        self.charge_bigint_order((x_negative, x_limbs), (y.is_negative(), y_limbs))?;
+        match self.heap.bigint(x) {
+            Ok(x) => Ok(x.cmp(y)),
+            Err(_) => Err(self.fault()),
+        }
+    }
+
+    /// The order of the value of the record `x` and the Number `y`, exactly (`cmp_f64`): `None`
+    /// for NaN. For a finite Number a step per limb `cmp_f64_cost` reads past the first is
+    /// charged before the limbs are read (at most 15: a value of more than 16 limbs is above
+    /// every finite Number by its length); NaN and ±∞ read none.
+    fn bigint_number_order(&mut self, x: BigIntRef, y: f64) -> Completion<Option<Ordering>> {
+        if y.is_finite() {
+            let (_, _, limbs) = self.bigint_shape(x)?;
+            self.charge_steps(cmp_f64_cost(limbs).limb_ops.saturating_sub(1))?;
+        }
+        match self.heap.bigint(x) {
+            Ok(x) => Ok(x.cmp_f64(y, &mut Counter::new())),
+            Err(_) => Err(self.fault()),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::host::hooks::test_host::{agent_with_realm, enter};
+    use crate::host::hooks::test_host::{agent_with_realm, agent_with_realm_and, enter, limits};
+    use crate::host::limits::Limits;
     use crate::host::outcome::{Abrupt, Termination};
     use crate::object::string::copies;
     use crate::value::Value;
     use alloc::vec;
+    use swell_num::bigint::{BigInt, from_radix_digits_cost};
 
     /// SameValue, SameValueZero and IsStrictlyEqual differ on NaN and the signed zeros
     /// (`#sec-samevalue`, `#sec-samevaluezero`, `#sec-isstrictlyequal`); two Strings of the
@@ -290,6 +436,61 @@ mod tests {
         copies::reset();
         assert_eq!(agent.is_less_than(a, s, true), Ok(Some(true)));
         assert_eq!(copies::longest(), 0);
+    }
+
+    /// StringToBigInt (`#sec-stringtobigint`) in IsLessThan and IsLooselyEqual holds the
+    /// temporary of its value, charged by `from_radix_digits_cost` (its scratch and result, 8
+    /// bytes a limb), while the comparison runs, and gives it back when the comparison
+    /// returns: a String of 10,000 significant digits compared with `1n` holds that charge's
+    /// bytes more than a String of as many code units with one significant digit, by `<` and by
+    /// `==`, and after either the bytes charged are those before.
+    #[test]
+    fn the_temporary_of_string_to_bigint_is_held_while_it_compares() {
+        const DIGITS: usize = 10_000;
+        let (mut agent, realm) = agent_with_realm_and(Limits {
+            bigint_bits: 1 << 20,
+            ..limits()
+        });
+        enter(&mut agent, &realm);
+        let digits = Value::String(agent.new_string_value(&vec![0x31; DIGITS]).unwrap());
+        let mut units = vec![0x30; DIGITS];
+        units[DIGITS - 1] = 0x31;
+        let zeros = Value::String(agent.new_string_value(&units).unwrap());
+        let one = Value::BigInt(
+            agent
+                .new_bigint(BigInt::from_u64(1).unwrap(), false)
+                .unwrap(),
+        );
+        agent.keep(digits);
+        agent.keep(zeros);
+        agent.keep(one);
+        // The most bytes charged while one comparison runs, above the bytes charged before it;
+        // after it the bytes charged are those before.
+        let mut held = |less: bool, string: Value, answer: bool| -> u64 {
+            let before = agent.heap.accounting.used();
+            agent.heap.accounting.reset_high_water();
+            let answered = if less {
+                agent.is_less_than(string, one, true)
+            } else {
+                agent.is_loosely_equal(one, string).map(Some)
+            };
+            assert_eq!(answered, Ok(Some(answer)));
+            assert_eq!(agent.heap.accounting.used(), before);
+            agent.heap.accounting.high_water() - before
+        };
+        let bytes = |n: u64| {
+            let cost = from_radix_digits_cost(n, 10);
+            (cost.scratch_limbs + cost.result_limbs) * 8
+        };
+        let temporary = bytes(DIGITS as u64) - bytes(1);
+        assert_eq!(
+            held(true, digits, false) - held(true, zeros, false),
+            temporary
+        );
+        assert_eq!(
+            held(false, digits, false) - held(false, zeros, true),
+            temporary
+        );
     }
 
     /// StringToNumber (`#sec-stringtonumber`) charges a step per code unit before it copies
