@@ -25,8 +25,9 @@ use crate::heap::accounting::Charge;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
 use crate::host::{Host, PreferredType, Termination};
-use crate::object::KindTag;
-use crate::value::{BigIntRef, StringRef, Value};
+use crate::object::builtin_function::{Behaviour, BuiltinFunction};
+use crate::object::{KindTag, ObjectKind};
+use crate::value::{BigIntRef, ObjectRef, StringRef, Value};
 
 /// The code units of a String that a comparison of two Strings, or the String made a property
 /// key, reads without a step of its own; past them, a step per code unit
@@ -170,6 +171,15 @@ impl<H: Host> Agent<H> {
                 return self.is_strictly_equal(x, y);
             }
             match (x, y) {
+                // B.3.6.3 (`#sec-IsHTMLDDA-internal-slot`), in both orders: an Object with
+                // [[IsHTMLDDA]] and null or undefined are equal. Any other pair with an Object
+                // goes on as before.
+                (Value::Object(object), Value::Undefined | Value::Null)
+                | (Value::Undefined | Value::Null, Value::Object(object))
+                    if self.is_html_dda(object)? =>
+                {
+                    return Ok(true);
+                }
                 (Value::Undefined | Value::Null, Value::Undefined | Value::Null) => {
                     return Ok(true);
                 }
@@ -219,6 +229,23 @@ impl<H: Host> Agent<H> {
                 _ => return Ok(false),
             }
         }
+    }
+
+    /// Whether `object` has an [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`,
+    /// B.3.6): the flag of a host object's record, or of the record in the behaviour of a host
+    /// function. Read by `typeof`, ToBoolean and IsLooselyEqual, nowhere else.
+    pub(crate) fn is_html_dda(&mut self, object: ObjectRef) -> Completion<bool> {
+        Ok(match &self.engine_object(object)?.kind {
+            ObjectKind::Host(host) => host.is_html_dda,
+            ObjectKind::BuiltinFunction(BuiltinFunction {
+                behaviour:
+                    Behaviour::Host {
+                        data: Some(host), ..
+                    },
+                ..
+            }) => host.is_html_dda,
+            _ => false,
+        })
     }
 
     /// IsLessThan (`#sec-islessthan`): `None` for undefined (a NaN operand).

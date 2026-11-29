@@ -9,8 +9,12 @@
 //! one (`object/host_overrides.rs`), and the facts its answers fixed are kept in a box of the
 //! object, which its kind site traces.
 //!
-//! Kind site of the collector: [`HostObject::trace`]. `is_html_dda` (slice 18) is added to
-//! [`HostObjectSpec`] by the slice of its requirement. Written by
+//! A [`HostObject`] has the flag `is_html_dda`, the [[IsHTMLDDA]] slot (`#sec-IsHTMLDDA-internal-slot`,
+//! B.3.6): the record of a host function carries it too, and `Cx::new_html_dda_function` sets
+//! it. [`HostObjectSpec`] has no field for it, so a host object made by `new_host_object` never
+//! has the slot.
+//!
+//! Kind site of the collector: [`HostObject::trace`]. Written by
 //! `story:heap-values-and-host-surface`.
 
 use alloc::boxed::Box;
@@ -189,6 +193,10 @@ pub(crate) struct HostObject {
     pub(crate) data: Option<Box<dyn HostData>>,
     /// The kind of its [[ErrorData]] slot, when it has one.
     pub(crate) error_kind: Option<ErrorKind>,
+    /// Whether it has an [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`). Only a
+    /// host function made by `Cx::new_html_dda_function` has it: `HostObjectSpec` has no field
+    /// for it. Read through `Agent::is_html_dda`.
+    pub(crate) is_html_dda: bool,
 }
 
 impl HostObject {
@@ -254,6 +262,7 @@ impl HostObject {
             brand: Brand(0),
             data: None,
             error_kind: None,
+            is_html_dda: false,
         }
     }
 }

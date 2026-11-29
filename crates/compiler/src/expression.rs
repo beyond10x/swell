@@ -78,21 +78,34 @@ impl Target {
     }
 }
 
-/// The jump to `decided`, taken when the value on top (a copy of the left value, which the jump
-/// consumes) decides a logical operator `op` on its own.
-fn logical_test(
-    op: LogicalOp,
-    decided: u32,
-    span: Span,
-    t: &mut Tasks<'_, '_>,
-) -> Result<(), CompileError> {
-    match op {
-        LogicalOp::And => t.push(Task::Emit(Instruction::JumpIfFalse(decided), span)),
-        LogicalOp::Or => t.push(Task::Emit(Instruction::JumpIfTrue(decided), span)),
-        LogicalOp::Coalesce => {
-            t.push(Task::Emit(Instruction::Null, span))?;
-            t.push(Task::Emit(Instruction::Eq, span))?;
-            t.push(Task::Emit(Instruction::JumpIfFalse(decided), span))
+impl Compiler<'_, '_> {
+    /// The jump to `decided`, taken when the value on top (a copy of the left value, which the
+    /// jump consumes) decides a logical operator `op` on its own. For `??` the value is tested
+    /// by two strict comparisons, with `undefined` and with `null`, not by `== null`: an Object
+    /// with [[IsHTMLDDA]] is loosely equal to `null` and is neither
+    /// (`#sec-IsHTMLDDA-internal-slot`; `#sec-binary-logical-operators-runtime-semantics-evaluation`).
+    fn logical_test(
+        &mut self,
+        op: LogicalOp,
+        decided: u32,
+        span: Span,
+        t: &mut Tasks<'_, '_>,
+    ) -> Result<(), CompileError> {
+        match op {
+            LogicalOp::And => t.push(Task::Emit(Instruction::JumpIfFalse(decided), span)),
+            LogicalOp::Or => t.push(Task::Emit(Instruction::JumpIfTrue(decided), span)),
+            LogicalOp::Coalesce => {
+                let nullish = self.label();
+                t.push(Task::Emit(Instruction::Undefined, span))?;
+                t.push(Task::Emit(Instruction::StrictEq, span))?;
+                t.push(Task::Emit(Instruction::JumpIfTrue(nullish), span))?;
+                t.push(Task::Emit(Instruction::Dup, span))?;
+                t.push(Task::Emit(Instruction::Null, span))?;
+                t.push(Task::Emit(Instruction::StrictEq, span))?;
+                t.push(Task::Emit(Instruction::JumpIfTrue(nullish), span))?;
+                t.push(Task::Goto(decided, span))?;
+                t.push(Task::Bind(nullish))
+            }
         }
     }
 }
@@ -559,7 +572,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 let end = self.label();
                 t.push(Task::Expr(*left))?;
                 t.push(emit(Instruction::Dup))?;
-                logical_test(*op, end, span, &mut t)?;
+                self.logical_test(*op, end, span, &mut t)?;
                 t.push(emit(Instruction::Pop))?;
                 t.push(Task::Expr(*right))?;
                 t.push(Task::Bind(end))?;
@@ -615,7 +628,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                         t.append(self.reference(&target, true, span)?)?;
                         t.append(self.get_keeping(&target, span)?)?;
                         t.push(emit(Instruction::Dup))?;
-                        logical_test(*op, keep, span, &mut t)?;
+                        self.logical_test(*op, keep, span, &mut t)?;
                         t.push(emit(Instruction::Pop))?;
                         t.push(Task::Expr(*value))?;
                         t.push(emit(self.put(&target)?))?;

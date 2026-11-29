@@ -27,29 +27,39 @@ script locals 0
   0024 4:1 Dup2
   0025 4:1 GetIndex
   0026 4:1 Dup
-  0027 4:1 Null
-  0028 4:1 Eq
-  0029 4:1 JumpIfFalse 0034
-  0030 4:1 Pop
-  0031 4:10 Number 3
-  0032 4:1 PutIndex
-  0033 4:1 Jump 0035
-  0034 4:1 Nip 2
-  0035 4:1 StoreCompletion
-  0036 5:1 ResolveGlobal "f"
-  0037 5:1 GetGlobalRef "f"
-  0038 5:1 Dup
-  0039 5:1 Null
-  0040 5:1 Eq
-  0041 5:1 JumpIfFalse 0046
-  0042 5:1 Pop
-  0043 5:7 Closure 0
-  0044 5:1 PutGlobalRef "f"
-  0045 5:1 Jump 0047
-  0046 5:1 Nip 1
-  0047 5:1 StoreCompletion
-  0048 0:0 LoadCompletion
-  0049 0:0 Return
+  0027 4:1 Undefined
+  0028 4:1 StrictEq
+  0029 4:1 JumpIfTrue 0035
+  0030 4:1 Dup
+  0031 4:1 Null
+  0032 4:1 StrictEq
+  0033 4:1 JumpIfTrue 0035
+  0034 4:1 Jump 0039
+  0035 4:1 Pop
+  0036 4:10 Number 3
+  0037 4:1 PutIndex
+  0038 4:1 Jump 0040
+  0039 4:1 Nip 2
+  0040 4:1 StoreCompletion
+  0041 5:1 ResolveGlobal "f"
+  0042 5:1 GetGlobalRef "f"
+  0043 5:1 Dup
+  0044 5:1 Undefined
+  0045 5:1 StrictEq
+  0046 5:1 JumpIfTrue 0052
+  0047 5:1 Dup
+  0048 5:1 Null
+  0049 5:1 StrictEq
+  0050 5:1 JumpIfTrue 0052
+  0051 5:1 Jump 0056
+  0052 5:1 Pop
+  0053 5:7 Closure 0
+  0054 5:1 PutGlobalRef "f"
+  0055 5:1 Jump 0057
+  0056 5:1 Nip 1
+  0057 5:1 StoreCompletion
+  0058 0:0 LoadCompletion
+  0059 0:0 Return
 
 function 0 expression "f" length 0 locals 0
   0000 5:7 Undefined

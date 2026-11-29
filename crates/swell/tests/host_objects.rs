@@ -1971,3 +1971,153 @@ fn host_219_a_bigint_kept_in_host_data_survives_collect() {
     );
     assert_eq!(agent.state(), AgentState::Alive);
 }
+
+/// The steps of a host function made with the [[IsHTMLDDA]] slot, as `$262.IsHTMLDDA` of the
+/// runner answers: `null` for every call.
+fn answers_null(_cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Completion<Value> {
+    Ok(Value::Null)
+}
+
+/// Define the global `name` as a host function made by `new_html_dda_function`, holding `data`.
+fn define_html_dda(
+    agent: &mut Agent<TestHost>,
+    realm: &Realm,
+    name: &str,
+    length: u32,
+    data: Option<Box<dyn HostData>>,
+) {
+    let global_root = support::host::global(agent, realm);
+    agent
+        .with_cx(realm, |cx| {
+            let realm_ref = cx.realm_ref(realm).unwrap();
+            let function = cx
+                .new_html_dda_function(realm_ref, name, length, answers_null, data)
+                .unwrap()
+                .unwrap();
+            let global = support::host::object(cx, &global_root);
+            bind(cx, global, name, Value::Object(function));
+        })
+        .unwrap();
+}
+
+/// Each script in `scripts` answers `true` in `realm`.
+fn all_true(agent: &mut Agent<TestHost>, realm: &Realm, scripts: &[&str]) {
+    for script in scripts {
+        assert_eq!(
+            eval_text(agent, realm, script),
+            Shown::Normal("true".to_string()),
+            "{script}"
+        );
+    }
+}
+
+/// HOST-115: a host function made with the [[IsHTMLDDA]] slot (`#sec-IsHTMLDDA-internal-slot`)
+/// is `"undefined"` to `typeof`, `false` to ToBoolean (`!`, `?:`, `&&`, `||`, `Boolean`) and
+/// equal to `null` and `undefined` by `==` in both orders (B.3.6.1 to B.3.6.3), and an object
+/// to everything else: `===`, `Object.is`, `??`, `?.`, a default parameter and `==` between two
+/// such objects see it. A host function made without the slot is a function to all of them.
+#[test]
+fn host_115_a_host_function_with_is_html_dda_is_undefined_to_typeof_false_to_not_and_equal_to_null()
+{
+    let mut agent = support::host::agent().unwrap();
+    let realm = support::host::realm(&mut agent);
+    define_html_dda(&mut agent, &realm, "dda", 1, None);
+    define_function(&mut agent, &realm, "plain", 1, answers_null, false);
+    all_true(
+        &mut agent,
+        &realm,
+        &[
+            "typeof dda === 'undefined'",
+            "!dda === true",
+            "(dda ? 1 : 2) === 2",
+            "(dda && 1) === dda",
+            "(dda || 1) === 1",
+            "Boolean(dda) === false",
+            "dda == null",
+            "null == dda",
+            "dda == undefined",
+            "undefined == dda",
+            "!(dda != null)",
+            "dda == dda",
+            "dda !== undefined",
+            "dda !== null",
+            "!(dda === undefined)",
+            "!Object.is(dda, undefined)",
+            "(dda ?? 1) === dda",
+            "dda?.name === 'dda'",
+            "((x = 1) => x)(dda) === dda",
+            "(function ({ a = 1 }) { return a; })({ a: dda }) === dda",
+            "typeof plain === 'function'",
+            "!!plain",
+            "plain != null",
+            "(plain ?? 1) === plain",
+        ],
+    );
+}
+
+/// HOST-320: a host function made by `new_html_dda_function`, with data or without, is
+/// callable (its steps run with the arguments), has its `name` and `length`, `Function.prototype`
+/// for its prototype and the builtin tag "Function", and `bind` makes a function of it.
+#[test]
+fn host_320_a_host_function_made_as_html_dda_is_callable_and_undefined_to_typeof() {
+    let mut agent = support::host::agent().unwrap();
+    let realm = support::host::realm(&mut agent);
+    define_html_dda(&mut agent, &realm, "dda", 2, None);
+    define_html_dda(&mut agent, &realm, "withData", 0, Some(Box::new(Text)));
+    all_true(
+        &mut agent,
+        &realm,
+        &[
+            "dda() === null",
+            "dda('') === null",
+            "dda(1, 2, 3) === null",
+            "dda.name === 'dda' && dda.length === 2",
+            "Object.getPrototypeOf(dda) === Function.prototype",
+            "Object.prototype.toString.call(dda) === '[object Function]'",
+            "Function.prototype.call.call(dda, undefined) === null",
+            "typeof dda.bind(null) === 'function'",
+            "typeof withData === 'undefined'",
+            "withData() === null",
+            "withData == null",
+        ],
+    );
+}
+
+/// A host function made with the slot is charged like the same function without it, since the
+/// record sits inline in the function's behaviour, and a collection frees it and credits all
+/// of it: `live_bytes()` rises by the same amount for the two, without data and with it, and
+/// reads its value from before them once the host dropped them and `collect` ran twice.
+#[test]
+fn a_host_function_with_the_slot_is_charged_like_one_without_and_collected() {
+    let mut agent = support::host::agent().unwrap();
+    let realm = support::host::realm(&mut agent);
+    collect(&mut agent);
+    let before = agent.live_bytes().unwrap();
+    let mut rises = Vec::new();
+    let mut roots = Vec::new();
+    for (slot, with_data) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (rise, root) = live_rise(&mut agent, &realm, |cx| {
+            let data: Option<Box<dyn HostData>> = with_data.then(|| Box::new(Text) as _);
+            let realm_ref = cx.realm_ref(&realm).unwrap();
+            let made = if slot {
+                cx.new_html_dda_function(realm_ref, "function", 0, answers_null, data)
+            } else {
+                cx.new_host_function(realm_ref, "function", 0, answers_null, false, data)
+            };
+            cx.root(Value::Object(made.unwrap().unwrap())).unwrap()
+        });
+        rises.push(rise);
+        roots.push(root);
+    }
+    assert!(rises[0] > 0, "{rises:?}");
+    assert_eq!(rises[0], rises[1], "without data: {rises:?}");
+    assert_eq!(rises[2], rises[3], "with data: {rises:?}");
+    drop(roots);
+    collect(&mut agent);
+    collect(&mut agent);
+    assert_eq!(
+        agent.live_bytes().unwrap(),
+        before,
+        "live_bytes() once the host dropped them and collect ran twice"
+    );
+}

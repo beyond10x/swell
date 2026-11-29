@@ -1427,13 +1427,18 @@ impl<'a, 'm> Compiler<'a, 'm> {
         self.exit_jump_to(kind, target, span)
     }
 
-    /// A `?.` of the innermost chain: the value on top is `undefined` or `null` exactly when it
-    /// is loosely equal to `null` (`#sec-islooselyequal`), and then the chain short-circuits.
+    /// A `?.` of the innermost chain: when the value on top is `undefined` or `null`, tested by
+    /// two strict comparisons and not by `== null` (an Object with [[IsHTMLDDA]] is loosely equal
+    /// to `null` and is neither, `#sec-IsHTMLDDA-internal-slot`), the chain short-circuits.
     fn chain_check(&mut self, depth: u32, span: Span) -> Result<(), CompileError> {
         let stub = self.label();
         self.emit(Instruction::Dup, span)?;
+        self.emit(Instruction::Undefined, span)?;
+        self.emit(Instruction::StrictEq, span)?;
+        self.emit(Instruction::JumpIfTrue(stub), span)?;
+        self.emit(Instruction::Dup, span)?;
         self.emit(Instruction::Null, span)?;
-        self.emit(Instruction::Eq, span)?;
+        self.emit(Instruction::StrictEq, span)?;
         self.emit(Instruction::JumpIfTrue(stub), span)?;
         let m = self.m;
         let chain = self
