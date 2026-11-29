@@ -382,9 +382,9 @@ impl<H: Host> Agent<H> {
     }
 
     /// SerializeJSONProperty (`#sec-serializejsonproperty`), steps 1 to 11: the value of `key`
-    /// of `holder` after toJSON, the replacer and the unwrapping of a Boolean, Number or String
-    /// object; an object that is not callable is opened by the caller (step 12). Each value is
-    /// held across the code that follows by the activation it is passed to.
+    /// of `holder` after toJSON, the replacer and the unwrapping of a Boolean, Number, String or
+    /// BigInt object; an object that is not callable is opened by the caller (step 12). Each
+    /// value is held across the code that follows by the activation it is passed to.
     fn json_serialize_property(
         &mut self,
         state: &State<'_>,
@@ -394,8 +394,10 @@ impl<H: Host> Agent<H> {
         // 1. Let value be ? Get(holder, key).
         let property_key = self.json_key(key)?;
         let mut value = self.get(holder, property_key)?;
-        // 2. If value is an Object (no BigInt exists before slice 12), then
-        if let Value::Object(_) = value {
+        // 2. If value is an Object or value is a BigInt, then (GetV of a BigInt looks up on the
+        // wrapper ToObject makes, which is not kept, with the BigInt as the receiver; Call
+        // passes the BigInt as this)
+        if let Value::Object(_) | Value::BigInt(_) = value {
             // 2.a. Let toJSON be ? GetV(value, "toJSON").
             let to_json_key = self.name_key("toJSON")?;
             let to_json = self.get_v(value, to_json_key)?;
@@ -413,13 +415,17 @@ impl<H: Host> Agent<H> {
         }
         // 4. If value is an Object: an object with [[IsRawJSON]] gives its "rawJSON" (4.a); a
         // Number object gives ? ToNumber(value), a String object ? ToString(value), a Boolean
-        // object its [[BooleanData]]; no [[BigIntData]] before slice 12.
+        // object its [[BooleanData]]. A BigInt object (of any realm) gives its [[BigIntData]],
+        // a BigInt, which no step but 10 takes: the TypeError of step 10 is thrown here. The
+        // variant carries no BigInt, so the frame, which every toJSON re-entry pays, holds no
+        // more than before.
         if let Value::Object(object) = value {
             enum Wrapped {
                 Raw,
                 Number,
                 String,
                 Boolean(bool),
+                BigInt,
             }
             let wrapped = match &self.engine_object(object)?.kind {
                 ObjectKind::String(_) => Some(Wrapped::String),
@@ -427,6 +433,7 @@ impl<H: Host> Agent<H> {
                     OrdinaryData::RawJson => Some(Wrapped::Raw),
                     OrdinaryData::Number(_) => Some(Wrapped::Number),
                     OrdinaryData::Boolean(boolean) => Some(Wrapped::Boolean(boolean)),
+                    OrdinaryData::BigInt(_) => Some(Wrapped::BigInt),
                     _ => None,
                 },
                 _ => None,
@@ -436,6 +443,7 @@ impl<H: Host> Agent<H> {
                 Some(Wrapped::Number) => Value::Number(self.to_number(value)?),
                 Some(Wrapped::String) => Value::String(self.to_string(value)?),
                 Some(Wrapped::Boolean(boolean)) => Value::Boolean(boolean),
+                Some(Wrapped::BigInt) => return self.json_bigint_error(),
                 None => value,
             };
         }
@@ -451,14 +459,24 @@ impl<H: Host> Agent<H> {
                 Serialized::Text(units_of(&swell_num::to_string::number_to_string(number)))
             }
             Value::Number(_) => Serialized::Text(units_of("null")),
-            // 10. If value is a BigInt, throw a TypeError exception: none exists before slice
-            // 12, so one here is a broken invariant.
-            Value::BigInt(_) => return Err(self.fault()),
+            // 10. If value is a BigInt, throw a TypeError exception.
+            Value::BigInt(_) => return self.json_bigint_error(),
             // 11. If value is an Object and IsCallable(value) is false: an object or array.
             Value::Object(object) if !self.is_callable(value)? => Serialized::Open(object),
             // 12. Return undefined.
             Value::Undefined | Value::Symbol(_) | Value::Object(_) => Serialized::Undefined,
         })
+    }
+
+    /// Step 10 of SerializeJSONProperty: the TypeError of a BigInt, out of line and answered as
+    /// the completion of `json_serialize_property` itself, so that its frame, which every
+    /// `toJSON` re-entry pays, holds nothing of it.
+    #[inline(never)]
+    fn json_bigint_error(&mut self) -> Completion<Serialized> {
+        Err(self.throw_error(
+            ErrorKind::TypeError,
+            "Do not know how to serialize a BigInt",
+        ))
     }
 
     /// Step 4.a of SerializeJSONProperty: the text of an object with [[IsRawJSON]], ! Get(value,

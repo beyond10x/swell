@@ -36,9 +36,10 @@ use crate::object::builtin_function::BuiltinId;
 use crate::object::ordinary::OrdinaryData;
 use crate::object::property::Property;
 use crate::realm::intrinsics::{Intrinsic, Making};
-use crate::value::{ObjectRef, Value};
+use crate::value::{BigIntRef, ObjectRef, Value};
 use alloc::format;
 use alloc::string::String;
+use swell_num::bigint::{Counter, to_f64_cost};
 use swell_num::fmath;
 
 /// The builtins of this module, by their steps.
@@ -281,9 +282,9 @@ impl<H: Host> Agent<H> {
             Some(&value) => match self.to_numeric(value)? {
                 // c. Else, let n be primitive.
                 Value::Number(number) => number,
-                // b. If primitive is a BigInt, let n be 𝔽(ℝ(primitive)). No BigInt value
-                // exists before slice 12, so this branch cannot be reached: reaching it is an
-                // engine fault.
+                // b. If primitive is a BigInt, let n be 𝔽(ℝ(primitive)).
+                Value::BigInt(bigint) => self.bigint_to_number(bigint)?,
+                // ToNumeric answers a Number or a BigInt.
                 _ => return Err(self.fault()),
             },
             // 2. Else, let n be +0𝔽.
@@ -302,6 +303,23 @@ impl<H: Host> Agent<H> {
             OrdinaryData::Number(number),
         )?;
         Ok(Value::Object(object))
+    }
+
+    /// 𝔽(ℝ(x)) of the BigInt `x`, step 1.b of `Number ( value )`: the Number nearest to its
+    /// value, ties to even, ±∞ from ±(2^1024 − 2^970) on (`swell_num::bigint::BigInt::to_f64`).
+    /// A step per limb it reads (`to_f64_cost`) is charged before it reads them, as every BigInt
+    /// operation of the engine is charged before it computes; over the step budget the run ends
+    /// before the Number is made. Nothing is allocated.
+    #[inline(never)]
+    fn bigint_to_number(&mut self, x: BigIntRef) -> Completion<f64> {
+        let (_, _, limbs) = self.bigint_shape(x)?;
+        let charge = self.bigint_charge(to_f64_cost(limbs))?;
+        let number = match self.heap.bigint(x) {
+            Ok(value) => value.to_f64(&mut Counter::new()),
+            Err(_) => return Err(self.fault()),
+        };
+        drop(charge);
+        Ok(number)
     }
 
     /// ThisNumberValue ( arg ) (`#sec-thisnumbervalue`), for the method `method`.

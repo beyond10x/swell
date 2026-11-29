@@ -35,6 +35,8 @@ mod builtins_array_mutation;
 mod builtins_array_search;
 #[cfg(any(not(test_modules), test_modules = "builtins_bigint"))]
 mod builtins_bigint;
+#[cfg(any(not(test_modules), test_modules = "builtins_bigint_json_and_number"))]
+mod builtins_bigint_json_and_number;
 #[cfg(any(not(test_modules), test_modules = "builtins_boolean"))]
 mod builtins_boolean;
 #[cfg(any(not(test_modules), test_modules = "builtins_error_is_error"))]
