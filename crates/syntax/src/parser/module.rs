@@ -923,8 +923,9 @@ mod tests {
 
     /// The module `text` as the parse answers it once its holds are lifted: the stories that
     /// lift them delete the hold calls only, so the tree and the flag are the parser's, and the
-    /// entry analyses it as a module with nothing held. A form whose hold is lifted already
-    /// (top-level `await`, `story:top-level-await`) holds nothing here.
+    /// entry analyses it as a module with nothing held. A namespace form (`* as`) is still held,
+    /// with its message; a form whose hold is lifted already (top-level `await`,
+    /// `story:top-level-await`) holds nothing.
     fn lifted(text: &str) -> crate::Module {
         let source: Vec<u16> = text.encode_utf16().collect();
         let mut ledger = Unlimited;
@@ -932,6 +933,16 @@ mod tests {
         let Ok(mut parsed) = super::super::parse_module(&source, 100, &meter) else {
             panic!("{text:?} did not parse");
         };
+        let held = parsed.held.as_ref().map(|error| error.message.as_str());
+        if text.contains("* as ") {
+            let message = std::format!(
+                "{} is not supported before slice 11",
+                super::NAMESPACE_IMPORT
+            );
+            assert_eq!(held, Some(message.as_str()), "{text:?}");
+        } else {
+            assert_eq!(held, None, "{text:?}");
+        }
         parsed.held = None;
         match crate::analyse_parsed_module(parsed, 100, &meter) {
             Ok(module) => module,

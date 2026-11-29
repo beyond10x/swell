@@ -1294,7 +1294,11 @@ impl<H: Host> Cx<'_, H> {
 
     /// HTML's microtask checkpoint through `cx` (decision 11): while a checkpoint runs it answers
     /// both counts 0 at once and runs nothing (HOST-81, "If the event loop's performing a
-    /// microtask checkpoint is true, then return", `html:perform-a-microtask-checkpoint`).
+    /// microtask checkpoint is true, then return", `html:perform-a-microtask-checkpoint`), and
+    /// so it does while an `evaluate_module` runs (HOST-225): a settling job of a module with
+    /// top-level `await` would meet modules that are still `evaluating`, which
+    /// AsyncModuleExecutionFulfilled asserts it never does; the jobs stay queued for the
+    /// checkpoint the host makes after the evaluation returned.
     /// Otherwise it runs the loop of `Agent::perform_microtask_checkpoint`: from `with_cx` as an
     /// outermost entry of its own, from a host function inside the running entry, on its steps
     /// (HOST-193), each entry's scope inside the host function's, which keeps what it was handed
@@ -1304,7 +1308,7 @@ impl<H: Host> Cx<'_, H> {
     pub fn perform_microtask_checkpoint(&mut self) -> Completion<CheckpointReport> {
         let agent = &mut *self.agent;
         agent.running()?;
-        if agent.checkpointing {
+        if agent.checkpointing || agent.evaluating {
             return Ok(CheckpointReport::default());
         }
         agent.begin()?;

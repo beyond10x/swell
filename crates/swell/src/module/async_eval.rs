@@ -33,9 +33,10 @@
 //! body run from them calls answers `Err(EvaluationInProgress)` to `cx.evaluate_module`, so no
 //! evaluation adds a parent to a module of a list being run). The draft asserts that a module
 //! they reach is `evaluating-async` or `evaluated`; a module a terminated evaluation marked
-//! stays `evaluating` (decision 10), as does a module of an evaluation still on its stack, which
-//! only a host that runs a checkpoint from a host function inside a body can meet: such a
-//! module is neither settled nor gathered, and keeps its state.
+//! stays `evaluating` (decision 10): such a module is neither settled nor gathered, and keeps
+//! its state. No job of them runs while an evaluation is on its stack: a checkpoint a host
+//! function makes during `evaluate_module` takes no job (HOST-225,
+//! `Cx::perform_microtask_checkpoint`).
 //!
 //! Steps (decision 3, "Modules", item 2). GatherAvailableAncestors spends one step for each
 //! module of a list of [[AsyncParentModules]] it visits, charged before; the sort of its list
@@ -48,7 +49,14 @@
 //! Termination (decision 10). A job these steps run in that a budget, an interrupt or a fault
 //! ends leaves every module as far as it got: a module whose body a termination cut stays
 //! `evaluating-async`, its promise and the promise of every module that waits for it pending,
-//! and no later checkpoint changes them. No module is marked: the walk for a marked module
+//! and no later checkpoint changes them. So do the modules a job of AsyncModuleExecutionFulfilled
+//! had gathered and sorted and not yet run when a termination cut it, whichever graph each
+//! belongs to: the rest of the list is the job's own and goes with it, as the requests of a
+//! drain of an async generator a termination cut do. A resumption of a body that a depth bound
+//! refuses ends the job with the `RangeError` of the bound, which `host_clean_up_after_job`
+//! gets, and is not made again, as for an `async` function (`engine.md`, decision 3, "`async`
+//! functions on suspended frames", item 4): the module stays `evaluating-async` and its promise
+//! pending. No module is marked: the walk for a marked module
 //! (`evaluate.rs`, "Which call runs") rests on no marked module lying below an
 //! `evaluating-async` or an `evaluated` one, and a module becomes `evaluating-async` only when
 //! its strongly connected component is done, after every module below it ended its

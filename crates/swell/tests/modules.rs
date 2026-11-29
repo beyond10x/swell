@@ -99,7 +99,7 @@ fn module_for(cx: &mut HookCx<'_, Scripted>, specifier: &str) -> Option<ModuleRe
     }
 }
 
-fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
+pub(crate) fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
     let specifier = String::from_utf16(request.specifier()).unwrap();
     let state = cx.host_mut().state_mut::<Loader>();
     state.calls.push(specifier.clone());
@@ -137,7 +137,7 @@ pub(crate) fn agent_with(limits: Limits) -> (Agent<Scripted>, Realm) {
 }
 
 /// An agent of the host of these tests with the hooks `hooks` and `limits`, and a realm.
-fn agent_with_hooks(hooks: Hooks, limits: Limits) -> (Agent<Scripted>, Realm) {
+pub(crate) fn agent_with_hooks(hooks: Hooks, limits: Limits) -> (Agent<Scripted>, Realm) {
     let mut agent = Agent::new(Scripted::new(Loader::default(), hooks), limits, seeds()).unwrap();
     let realm = match support::host::create_realm(&mut agent, None, None).unwrap() {
         Outcome::Normal(realm) => realm,
