@@ -223,3 +223,6 @@ HOST-222 test swell::host_overrides::host_222_an_override_result_with_a_stale_ha
 HOST-223 test swell::private_element_hook::host_223_a_stale_handle_in_the_throw_faults_the_agent
 HOST-224 test swell::import_meta::host_224_a_stale_or_foreign_handle_from_import_meta_properties_faults_the_agent
 HOST-225 test swell::top_level_await::host_225_a_checkpoint_inside_evaluate_module_takes_no_job
+HOST-226 test swell::tail_calls::host_226_a_tail_recursion_past_frame_depth_ends_normally
+HOST-227 test swell::tail_calls::host_227_a_tail_recursion_that_never_ends_ends_in_the_step_budget
+HOST-228 test swell::tail_calls::host_228_an_interrupt_ends_a_loop_of_tail_calls

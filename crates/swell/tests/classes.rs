@@ -581,7 +581,7 @@ fn a_method_recursion_stops_at_frame_depth() {
         limits.reentry_depth = 8;
         limits.steps_per_entry = 5_000;
     }
-    let source = "class A { m(n) { return this.m(n + 1); } static s(n) { return A.s(n + 1); }\n\
+    let source = "class A { m(n) { return 1 + this.m(n + 1); } static s(n) { return 1 + A.s(n + 1); }\n\
                    get g() { return this.g; } }\n\
          class B { constructor() { new B(); } }\n\
          function range(f) { try { f(); } catch (e) { return e instanceof RangeError; } return false; }\n\

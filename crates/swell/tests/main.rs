@@ -250,6 +250,8 @@ mod super_property;
 mod support;
 #[cfg(any(not(test_modules), test_modules = "tagged_templates"))]
 mod tagged_templates;
+#[cfg(any(not(test_modules), test_modules = "tail_calls"))]
+mod tail_calls;
 #[cfg(any(not(test_modules), test_modules = "template_literals"))]
 mod template_literals;
 #[cfg(any(not(test_modules), test_modules = "termination"))]
