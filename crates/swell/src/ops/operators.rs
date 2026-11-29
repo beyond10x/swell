@@ -464,4 +464,275 @@ mod tests {
         );
         assert_eq!(agent.heap.strings.slot_count(), strings_before);
     }
+
+    // The concatenation against the path before it.
+
+    use alloc::format;
+
+    /// A String record of `units` in the form asked (Latin-1, or 16-bit units whatever they
+    /// are), held by a root for the rest of the test.
+    fn string_record(
+        agent: &mut Agent<NoHooks>,
+        units: &[u16],
+        latin1: bool,
+    ) -> crate::value::StringRef {
+        use crate::heap::string::HeapString;
+        let (record, bytes) = if latin1 {
+            let bytes: alloc::vec::Vec<u8> =
+                units.iter().map(|&u| u8::try_from(u).unwrap()).collect();
+            (
+                HeapString::Latin1(bytes.into_boxed_slice()),
+                units.len() as u64,
+            )
+        } else {
+            (HeapString::Utf16(units.into()), 2 * units.len() as u64)
+        };
+        let string = agent.heap.new_string_record(record, bytes).unwrap();
+        held(agent, Value::String(string));
+        string
+    }
+
+    /// What a concatenation of `left` and `right` did: its outcome, the steps, the heap's
+    /// reading after it and its high water during it against the reading before, the strings
+    /// made, the form of the new record, and whether it is the String of the same units made
+    /// another way under `===` and as a property key (its atom).
+    fn concat_reading(
+        agent: &mut Agent<NoHooks>,
+        left: crate::value::StringRef,
+        right: crate::value::StringRef,
+    ) -> String {
+        use crate::heap::string::HeapString;
+        let mut units = agent.string_units_for_tests(left).unwrap();
+        units.extend(agent.string_units_for_tests(right).unwrap());
+        agent.steps = 0;
+        agent.termination = None;
+        let before = agent.heap.bytes();
+        let made_before = agent.heap.strings.slot_count();
+        agent.heap.accounting.reset_high_water();
+        let result = agent.concatenate(left, right);
+        let high = agent.heap.accounting.high_water() - before;
+        let after = agent.heap.bytes() as i64 - before as i64;
+        let made = agent.heap.strings.slot_count() - made_before;
+        let steps = agent.steps;
+        let outcome = match result {
+            Ok(string) => {
+                held(agent, Value::String(string));
+                let form = match agent.heap.strings.get(string.handle) {
+                    Ok(HeapString::Latin1(_)) => "latin1",
+                    Ok(HeapString::Utf16(_)) => "utf16",
+                    Err(_) => "stale",
+                };
+                agent.heap.accounting.set_limit(1 << 24);
+                agent.termination = None;
+                let reference = agent.new_string_value(&units).unwrap();
+                held(agent, Value::String(reference));
+                let equal = agent
+                    .is_strictly_equal(Value::String(string), Value::String(reference))
+                    .unwrap();
+                let atom = agent.heap.intern_string(string).unwrap().unwrap();
+                let reference_atom = agent.heap.intern_string(reference).unwrap().unwrap();
+                let same_units = agent.string_units_for_tests(string).unwrap() == units;
+                format!(
+                    "ok {form}, equal {equal}, same atom {}, same units {same_units}",
+                    atom.handle == reference_atom.handle
+                )
+            }
+            Err(Abrupt::Throw(_)) => String::from("throw"),
+            Err(other) => format!("{other:?}"),
+        };
+        format!("{outcome}, steps {steps}, heap {after:+}, high +{high}, strings made {made}")
+    }
+
+    /// Prints the readings of a concatenation for pairs of every kind of String, then at every
+    /// byte of the memory budget from the reading before to one that lets it through (equal
+    /// readings of neighbouring budgets on one line), each refusal followed by a concatenation
+    /// on the same agent; for the comparison with the path before it, planted back as a mutant.
+    /// It asserts what both paths hold: a refusal makes no String and leaves the reading as it
+    /// was, the agent concatenates after it, and an answer is the String of both sides' units.
+    #[test]
+    fn concatenation_readings_print() {
+        let mut limits = limits();
+        limits.string_length = 40;
+        let (mut agent, realm) = agent_with_realm_and(limits);
+        enter(&mut agent, &realm);
+        let latin =
+            |n: usize| -> alloc::vec::Vec<u16> { (0..n).map(|i| 0x61 + (i % 26) as u16).collect() };
+        let wide = |n: usize| -> alloc::vec::Vec<u16> {
+            (0..n).map(|i| 0x3B1 + (i % 20) as u16).collect()
+        };
+        let low16 =
+            |n: usize| -> alloc::vec::Vec<u16> { (0..n).map(|i| 0xE0 + (i % 31) as u16).collect() };
+        let mut pairs: alloc::vec::Vec<(
+            String,
+            alloc::vec::Vec<u16>,
+            bool,
+            alloc::vec::Vec<u16>,
+            bool,
+        )> = alloc::vec![
+            ("empty+empty".into(), latin(0), true, latin(0), true),
+            ("empty+latin1".into(), latin(0), true, latin(3), true),
+            ("latin1+empty".into(), latin(3), true, latin(0), true),
+            ("empty16+wide".into(), latin(0), false, wide(3), false),
+            ("latin1+latin1".into(), latin(4), true, latin(5), true),
+            ("latin1+wide".into(), latin(4), true, wide(5), false),
+            ("wide+latin1".into(), wide(4), false, latin(5), true),
+            ("low16+latin1".into(), low16(4), false, latin(5), true),
+            ("latin1+low16".into(), latin(4), true, low16(5), false),
+            ("low16+low16".into(), low16(4), false, low16(5), false),
+            ("low16+wide".into(), low16(4), false, wide(5), false),
+            ("wide+wide".into(), wide(4), false, wide(5), false),
+            (
+                "lead|trail".into(),
+                alloc::vec![0x61, 0xD83D],
+                false,
+                alloc::vec![0xDE00, 0x62],
+                false
+            ),
+            (
+                "trail|lead".into(),
+                alloc::vec![0xDE00],
+                false,
+                alloc::vec![0xD83D],
+                false
+            ),
+            (
+                "lone|latin1".into(),
+                alloc::vec![0xD800],
+                false,
+                latin(2),
+                true
+            ),
+            ("length 39".into(), latin(20), true, latin(19), true),
+            ("length 40".into(), latin(20), true, latin(20), true),
+            ("length 41".into(), latin(20), true, latin(21), true),
+            ("length 41 wide".into(), wide(20), false, latin(21), true),
+        ];
+        for total in [1usize, 15, 16, 17, 40] {
+            let half = total / 2;
+            pairs.push((
+                format!("{total} latin1"),
+                latin(half),
+                true,
+                latin(total - half),
+                true,
+            ));
+            pairs.push((
+                format!("{total} wide"),
+                wide(half),
+                false,
+                wide(total - half),
+                false,
+            ));
+            pairs.push((
+                format!("{total} low16+latin1"),
+                low16(half),
+                false,
+                latin(total - half),
+                true,
+            ));
+        }
+        for (case, left, left_latin1, right, right_latin1) in &pairs {
+            let left = string_record(&mut agent, left, *left_latin1);
+            let right = string_record(&mut agent, right, *right_latin1);
+            let reading = concat_reading(&mut agent, left, right);
+            std::println!("adv-concat {case}: {reading}");
+            if reading.starts_with("ok") {
+                assert!(
+                    reading.contains("equal true, same atom true, same units true"),
+                    "{case}: {reading}"
+                );
+            }
+        }
+        agent.limits.string_length = 1 << 20;
+        let budgets: [(&str, alloc::vec::Vec<u16>, bool, alloc::vec::Vec<u16>, bool); 6] = [
+            ("latin1 8+9", latin(8), true, latin(9), true),
+            ("wide 8+9", wide(8), false, wide(9), false),
+            ("low16 8+latin1 9", low16(8), false, latin(9), true),
+            ("latin1 3+4", latin(3), true, latin(4), true),
+            ("latin1 500+500", latin(500), true, latin(500), true),
+            ("latin1 500+wide 500", latin(500), true, wide(500), false),
+        ];
+        for (case, left, left_latin1, right, right_latin1) in &budgets {
+            let left = string_record(&mut agent, left, *left_latin1);
+            let right = string_record(&mut agent, right, *right_latin1);
+            let mut run: Option<(u64, String)> = None;
+            let mut room = 0u64;
+            loop {
+                agent.heap.accounting.set_limit(1 << 24);
+                let before = agent.heap.bytes();
+                let slots = agent.heap.strings.slot_count();
+                agent.heap.accounting.set_limit(before + room);
+                let reading = concat_reading(&mut agent, left, right);
+                agent.heap.accounting.set_limit(1 << 24);
+                agent.termination = None;
+                let passed = reading.starts_with("ok");
+                if !passed {
+                    assert_eq!(agent.heap.bytes(), before, "{case} +{room}: {reading}");
+                    assert_eq!(agent.heap.strings.slot_count(), slots, "{case} +{room}");
+                    let x = string(&mut agent, "x");
+                    let y = string(&mut agent, "y");
+                    let joined = agent
+                        .apply_string_or_numeric_binary_operator(x, BinaryOperator::Add, y)
+                        .unwrap();
+                    assert_eq!(text(&mut agent, joined), "xy", "{case} +{room}");
+                }
+                match &run {
+                    Some((_, last)) if *last == reading => {}
+                    Some((from, last)) => {
+                        std::println!("adv-concat-budget {case} +{from}..+{}: {last}", room - 1);
+                        run = Some((room, reading));
+                    }
+                    None => run = Some((room, reading)),
+                }
+                if passed {
+                    break;
+                }
+                room += 1;
+                assert!(room < 1 << 14, "{case}: no budget lets it through");
+            }
+            if let Some((from, last)) = run {
+                std::println!("adv-concat-budget {case} +{from}..: {last}");
+            }
+        }
+    }
+
+    /// `Agent::hold_as_reserved` charges what `Agent::reserve_vec` charges for the same count
+    /// in an empty list, while held and after: for 0, 1, 15, 16, 17 and 1,000 with room, a
+    /// count whose doubled size the budget refuses and whose own size it takes, and one it
+    /// refuses both.
+    #[test]
+    fn hold_as_reserved_charges_what_reserve_vec_charges() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let mut cases: alloc::vec::Vec<(usize, u64)> = alloc::vec::Vec::new();
+        for count in [0usize, 1, 15, 16, 17, 1000] {
+            cases.push((count, 1 << 20));
+        }
+        // 5 units: doubled to 16 (32 bytes) refused, its own 10 bytes taken; then neither.
+        cases.extend([(5, 31), (5, 10), (5, 9), (5, 0), (1000, 1999), (1000, 2000)]);
+        for (count, room) in cases {
+            let reading = |agent: &mut Agent<NoHooks>, hold: bool| {
+                agent.termination = None;
+                agent.heap.accounting.set_limit(1 << 24);
+                let before = agent.heap.bytes();
+                agent.heap.accounting.set_limit(before + room);
+                let (answer, held_bytes) = if hold {
+                    let held = agent.hold_as_reserved::<u16>(count);
+                    let bytes = agent.heap.bytes() - before;
+                    (format!("{:?}", held.as_ref().map(|_| ())), bytes)
+                } else {
+                    let mut list = crate::heap::accounting::ChargedVec::<u16>::new();
+                    let reserved = agent.reserve_vec(&mut list, count);
+                    let bytes = agent.heap.bytes() - before;
+                    (format!("{reserved:?}"), bytes)
+                };
+                let left = agent.heap.bytes() - before;
+                agent.heap.accounting.set_limit(1 << 24);
+                (answer, held_bytes, left)
+            };
+            let held = reading(&mut agent, true);
+            let reserved = reading(&mut agent, false);
+            assert_eq!(held, reserved, "{count} units with {room} bytes of room");
+        }
+    }
 }

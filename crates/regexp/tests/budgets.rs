@@ -758,3 +758,190 @@ fn a_fused_loop_over_one_class_asks_the_budget_what_its_instructions_ask() {
         }
     }
 }
+
+// The fused loop against the instructions, one step granted at a time.
+
+/// A budget that writes down each call in order, grants one step at a time and refuses the
+/// grant after `left` of them, and refuses a charge that would hold more than `room` bytes.
+#[derive(Debug, Default)]
+struct GrantCalls {
+    calls: Vec<String>,
+    left: u64,
+    room: usize,
+    held: usize,
+}
+
+impl Budget for GrantCalls {
+    fn charge(&mut self, bytes: usize) -> Result<(), Stop> {
+        if self.held.saturating_add(bytes) > self.room {
+            self.calls.push(format!("charge {bytes} refused"));
+            return Err(Stop::MemoryBudget);
+        }
+        self.held += bytes;
+        self.calls.push(format!("charge {bytes}"));
+        Ok(())
+    }
+
+    fn credit(&mut self, bytes: usize) {
+        self.held = self.held.saturating_sub(bytes);
+        self.calls.push(format!("credit {bytes}"));
+    }
+
+    fn grant(&mut self, asked: u32) -> Result<u32, Stop> {
+        if self.left == 0 {
+            self.calls.push(format!("grant {asked} refused"));
+            return Err(Stop::StepBudget);
+        }
+        self.left -= 1;
+        self.calls.push(format!("grant {asked}"));
+        Ok(1)
+    }
+
+    fn refund(&mut self, steps: u32) {
+        self.calls.push(format!("refund {steps}"));
+    }
+
+    fn poll(&mut self) -> Result<(), Stop> {
+        self.calls.push("poll".to_string());
+        Ok(())
+    }
+}
+
+/// The search of `program` in `subject` from `start` with `steps` steps and `room` bytes, the
+/// fused loop on or off: its answer with its captures, every call of the budget, and what the
+/// budget holds at the end; and the characters the fused loop matched.
+#[cfg(test)]
+fn search_one_step_at_a_time(
+    program: &Program,
+    subject: &[u16],
+    start: usize,
+    steps: u64,
+    room: usize,
+    fuse: bool,
+) -> (String, u64) {
+    let mut budget = GrantCalls {
+        calls: Vec::new(),
+        left: steps,
+        room,
+        held: 0,
+    };
+    let (found, fused) = search_fused(program, Subject::Utf16(subject), start, &mut budget, fuse);
+    let found = match found {
+        Ok(Some(found)) => format!(
+            "at {} {:?}",
+            found.index,
+            found.captures.iter().collect::<Vec<_>>()
+        ),
+        other => format!("{:?}", other.map(|_| ())),
+    };
+    (
+        format!("{found}; held {}; {}", budget.held, budget.calls.join(", ")),
+        fused,
+    )
+}
+
+/// The rows: a pattern, its flags, a subject, the index the search starts at, and whether the
+/// fused loop must be taken (`Some(true)`), must not be (`Some(false)`), or may be (`None`).
+/// U+E000 and U+E001 in a subject stand for the lone surrogates 0xD800 and 0xDC00.
+#[cfg(test)]
+const FUSED_ROWS: [(&str, &str, &str, usize, Option<bool>); 34] = [
+    ("\\p{L}+", "u", "12ab\u{3a9}c3", 0, Some(true)),
+    ("\\p{L}*", "u", "ab3", 0, Some(true)),
+    ("\\p{L}{2,}", "u", "a1bcd", 0, Some(true)),
+    ("\\p{L}{0,}x", "u", "abx", 0, Some(true)),
+    ("[^0-9]+", "", "12ab3", 0, Some(true)),
+    ("[^0-9]+", "u", "1\u{1F600}a2", 0, Some(true)),
+    (".+", "", "ab\ncd", 0, None),
+    (".+", "s", "ab\ncd", 0, None),
+    ("\\w+", "", "  ab_9 ", 0, None),
+    ("[a-z]+", "i", "1AbC2", 0, None),
+    ("[a-z]+", "iu", "1A\u{17f}K2", 0, None),
+    ("[a-z]+", "v", "1abc2", 0, None),
+    ("\\p{L}+", "v", "1ab2", 0, None),
+    ("[a-z]+", "s", "1ab\n2", 0, Some(true)),
+    ("(?<=\\p{L}+)9", "u", "ab9", 0, Some(true)),
+    ("(?<=[a-z]+)9", "", "1ab9", 0, Some(true)),
+    ("(?:\\p{L}+)*x", "u", "ab1x", 0, Some(true)),
+    ("(\\d+)+x", "", "1111y", 0, None),
+    ("\\d+\\d", "", "a1234", 0, None),
+    ("\\w+$", "", "ab cd", 0, None),
+    ("(a)[a-z]+\\1", "", "abca", 0, Some(true)),
+    ("[a-z]+", "", "123ab", 0, Some(true)),
+    ("[a-z]*$", "", "ab", 0, Some(true)),
+    ("\\p{L}+", "u", "a\u{e000}bc", 0, Some(true)),
+    ("[^a]+", "u", "a\u{e000}\u{e001}b", 0, Some(true)),
+    ("[^a]+", "u", "\u{1F600}\u{1F600}a", 1, Some(true)),
+    ("[^a]+", "", "\u{1F600}\u{1F600}a", 1, Some(true)),
+    ("\\P{L}+", "u", "a\u{1F600}1", 0, Some(true)),
+    ("[\\q{}a]+", "v", "aab", 0, None),
+    ("\\p{L}+?9", "u", "ab9", 0, Some(false)),
+    ("\\p{L}{2,5}", "u", "abcdef", 0, Some(false)),
+    ("[a-z]*?b", "", "aab", 0, Some(false)),
+    ("(?:[a-z])+1", "", "ab1", 0, Some(true)),
+    ("([a-z])+1", "", "ab1", 0, Some(false)),
+];
+
+/// Every row through `search_fused` with the fused loop on and off: the answer with its
+/// captures, every call of the budget in order and what it holds at the end are the same run
+/// to the end, stopped by a refused grant at every step, and refused a charge at every
+/// budget of bytes from none to the whole run's charges (one byte short of each sum of its
+/// charges and at it); after each stopped search, a second search with the same compiled
+/// pattern answers as the whole run.
+#[test]
+fn fused_loops_ask_what_their_instructions_ask_at_every_grant_and_byte() {
+    for (pattern, flags, subject, start, taken) in FUSED_ROWS {
+        let program = program(pattern, flags);
+        let subject: Vec<u16> = units(subject)
+            .into_iter()
+            .map(|unit| match unit {
+                0xE000 => 0xD800,
+                0xE001 => 0xDC00,
+                unit => unit,
+            })
+            .collect();
+        let (whole, fused) =
+            search_one_step_at_a_time(&program, &subject, start, u64::MAX, usize::MAX, true);
+        let (unfused, none) =
+            search_one_step_at_a_time(&program, &subject, start, u64::MAX, usize::MAX, false);
+        let case = format!("/{pattern}/{flags} on {subject:x?} from {start}");
+        assert_eq!(whole, unfused, "{case}");
+        assert_eq!(none, 0, "{case}");
+        if let Some(taken) = taken {
+            assert_eq!(fused > 0, taken, "{case}: {fused} fused");
+        }
+        let grants = whole.matches("grant").count() as u64;
+        let mut sums = vec![0usize];
+        for call in whole.split(", ") {
+            if let Some(bytes) = call.strip_prefix("charge ") {
+                let bytes: usize = bytes.parse().unwrap();
+                let last = *sums.last().unwrap();
+                sums.push(last + bytes);
+            }
+        }
+        for steps in 0..=grants {
+            let (on, _) =
+                search_one_step_at_a_time(&program, &subject, start, steps, usize::MAX, true);
+            let (off, _) =
+                search_one_step_at_a_time(&program, &subject, start, steps, usize::MAX, false);
+            assert_eq!(on, off, "{case} with {steps} steps");
+        }
+        for sum in sums {
+            for room in [sum.saturating_sub(1), sum] {
+                let (on, _) =
+                    search_one_step_at_a_time(&program, &subject, start, u64::MAX, room, true);
+                let (off, _) =
+                    search_one_step_at_a_time(&program, &subject, start, u64::MAX, room, false);
+                assert_eq!(on, off, "{case} with {room} bytes");
+                let (again, _) = search_one_step_at_a_time(
+                    &program,
+                    &subject,
+                    start,
+                    u64::MAX,
+                    usize::MAX,
+                    true,
+                );
+                assert_eq!(again, whole, "{case}: the search after {room} bytes");
+            }
+        }
+    }
+}
