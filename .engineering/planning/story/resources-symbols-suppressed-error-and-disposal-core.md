@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:resources-symbols-suppressed-error-and-disposal-core
 kind: story
-status: draft
+status: active
 title: Resource symbols, SuppressedError and the disposal core
 summary: Symbol.dispose and Symbol.asyncDispose, SuppressedError, the disposal core in ops/disposal.rs, the stack object kind and the iterator dispose methods; 43 cases; order 1.
 relations:
@@ -38,7 +38,10 @@ scope:
   path: crates/swell/src/realm/mod.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_resources_core.rs
-revision: 17
+revision: 19
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:56Z", actor: "human:operator", revision: 18, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:57Z", actor: "human:operator", revision: 19, executor: "agent:coordinator"}
 ---
 ## Context
 

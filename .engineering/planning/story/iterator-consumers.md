@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:iterator-consumers
 kind: story
-status: draft
+status: active
 title: Iterator.prototype reduce, toArray, forEach, some, every, find and includes
 summary: The seven consuming methods in consumers.rs; 224 cases; order 2.
 relations:
@@ -13,7 +13,10 @@ scope:
   path: crates/swell/src/builtins/iterator/consumers.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_iterator_consumers.rs
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:55Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:55Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 ---
 ## Context
 

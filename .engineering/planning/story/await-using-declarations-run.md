@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:await-using-declarations-run
 kind: story
-status: draft
+status: active
 title: 'await using declarations run: asynchronous scope disposal and the lifted hold'
 summary: Compiles and runs await using with the awaited disposal loop and the module case; 74 cases; order 3.
 relations:
@@ -34,7 +34,10 @@ scope:
   path: crates/syntax/src/parser/statement.rs
 - confidence: cited
   path: crates/syntax/tests/sources/
-revision: 14
+revision: 16
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:53Z", actor: "human:operator", revision: 15, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:53Z", actor: "human:operator", revision: 16, executor: "agent:coordinator"}
 ---
 ## Context
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:disposable-stack
 kind: story
-status: draft
+status: active
 title: DisposableStack constructor and prototype
 summary: DisposableStack with use, adopt, defer, move, dispose and the accessors, with HOST-281; 88 cases; order 2.
 relations:
@@ -21,7 +21,10 @@ scope:
   path: crates/swell/src/realm/intrinsics.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_disposable_stack.rs
-revision: 9
+revision: 11
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:53Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:54Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 ---
 ## Context
 

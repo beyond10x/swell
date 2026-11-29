@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:iterator-constructor-helper-objects-and-from
 kind: story
-status: draft
+status: active
 title: 'Iterator constructor, the helper object and Iterator.from: the seam the helper stories fill'
 summary: The Iterator constructor and prototype accessors, the generic Iterator Helper object, Iterator.from with its wrapper, and three empty method files; 40 cases; order 1.
 relations:
@@ -26,7 +26,10 @@ scope:
   path: crates/swell/src/realm/intrinsics.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_iterator_ground.rs
-revision: 11
+revision: 13
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:55Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:55Z", actor: "human:operator", revision: 13, executor: "agent:coordinator"}
 ---
 ## Context
 

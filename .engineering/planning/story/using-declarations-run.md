@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:using-declarations-run
 kind: story
-status: draft
+status: active
 title: 'using declarations run: scope disposal and the lifted hold'
 summary: Compiles and runs using, the resource list entry, three instructions and the termination rule HOST-283; 55 cases; order 2.
 relations:
@@ -40,7 +40,10 @@ scope:
   path: crates/syntax/src/parser/statement.rs
 - confidence: cited
   path: crates/syntax/tests/sources/
-revision: 17
+revision: 19
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:57Z", actor: "human:operator", revision: 18, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:58Z", actor: "human:operator", revision: 19, executor: "agent:coordinator"}
 ---
 ## Context
 

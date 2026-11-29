@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:async-disposable-stack
 kind: story
-status: draft
+status: active
 title: AsyncDisposableStack constructor and prototype
 summary: AsyncDisposableStack and disposeAsync as a built-in async function, with HOST-282; 99 cases; order 2.
 relations:
@@ -23,7 +23,10 @@ scope:
   path: crates/swell/src/realm/intrinsics.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_async_disposable_stack.rs
-revision: 10
+revision: 12
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:52Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:53Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
 ---
 ## Context
 

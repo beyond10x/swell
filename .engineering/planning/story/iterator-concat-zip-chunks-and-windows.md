@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:iterator-concat-zip-chunks-and-windows
 kind: story
-status: draft
+status: active
 title: Iterator.concat, zip, zipKeyed, chunks and windows
 summary: The five helpers that are not a one-iterator map, in statics.rs; 203 cases; order 2.
 relations:
@@ -13,7 +13,10 @@ scope:
   path: crates/swell/src/builtins/iterator/statics.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_iterator_statics.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:54Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:54Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

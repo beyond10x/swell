@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:using-declarations-syntax-and-early-errors
 kind: story
-status: draft
+status: active
 title: 'using and await using: grammar, early errors and the hold'
 summary: The parser half of using and await using with every early error, held until the run stories; 61 cases and the 122 held cases; order 1.
 relations:
@@ -24,7 +24,10 @@ scope:
   path: crates/syntax/src/scope.rs
 - confidence: cited
   path: crates/syntax/tests/sources/held/
-revision: 10
+revision: 12
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:58Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:58Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
 ---
 ## Context
 

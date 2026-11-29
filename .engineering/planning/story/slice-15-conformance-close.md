@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slice-15-conformance-close
 kind: story
-status: draft
+status: active
 title: 'Every run of slice 15 passes: moves by rule lines, later cases come in'
 summary: Settles close-later.tsv, moves, incoming cases, section 12 and expected.txt for slice 15; order 4.
 relations:
@@ -29,7 +29,10 @@ scope:
   path: conformance/test262/moves.tsv
 - confidence: cited
   path: conformance/test262/sections.txt
-revision: 7
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:34:57Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:34:57Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 ---
 ## Context
 
