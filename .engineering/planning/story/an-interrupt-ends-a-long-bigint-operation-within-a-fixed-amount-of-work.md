@@ -5,7 +5,7 @@ kind: story
 status: draft
 title: An interrupt ends a long BigInt operation within a fixed amount of work
 summary: One BigInt operation reads the interrupt once, before it computes; a division at bigint_bits 2^20 ran 1,982 ms in a debug build. Backlog, found by the adversary of the BigInt arithmetic unit of wave big-3.
-revision: 1
+revision: 2
 ---
 ## Context
 
@@ -28,8 +28,13 @@ slice 12) on 2026-11-29, in its first pass, on the unit's branch at `777b3993`.
   `bigint_bits` higher has only `memory_bytes` and the step budget to bound one
   operation, and the step budget is spent before the operation runs, not during it.
 - The same holds for the conversions of the other units of slice 12 that charge once and
-  then compute: StringToBigInt, `BigInt.prototype.toString` in a radix other than 10,
-  `BigInt.asIntN` and `BigInt.asUintN`.
+  then compute: StringToBigInt, `BigInt.prototype.toString` in every radix,
+  `BigInt.asIntN` and `BigInt.asUintN`. Measured by the adversary of
+  `story:bigint-constructor-and-prototype` on the build node, on that unit's branch at
+  `0e42719d`: `toString` of a value of 8,192 limbs charged 69.8 million steps and ran
+  0.763 s in radix 10, and 70.9 million steps and 0.564 s in radix 2; from 4,096 to
+  8,192 limbs the time and the steps grow fourfold (`to_radix` of
+  `crates/num/src/bigint/radix.rs` is quadratic in every radix).
 
 This draft is filed in the backlog. No wave takes it before the planned waves are
 delivered.
