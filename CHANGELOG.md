@@ -515,6 +515,25 @@ Every number below comes from the gate, `task check`, on the released commit.
   their promises pending, and no later checkpoint runs them; a resumption refused at the
   re-entry bound ends its job with a `RangeError` that `host_clean_up_after_job` gets. A
   module record grows to 280 bytes. The story's list has 240 cases.
+- JSON modules (`#sec-parse-json-module`, `story:json-modules`): `parse_json_module` makes
+  a JSON module of a text, a module record of the synthetic kind, `New`, with no request
+  and no [[HostDefined]], whose one export `default` is the value ParseJSON makes of the
+  text, as `JSON.parse` without a reviver makes it, with its charges (a step per code unit
+  and per value, every value and open entry to the memory budget; for a UTF-8 text the
+  copy is charged before the steps). No script code runs. A text that is not JSON throws a
+  `SyntaxError` of the realm given, at the code unit where `JSON.parse` throws, with the
+  message `JSON module: the text is not JSON at code unit N`. A request asks for a JSON
+  module by the import attribute `type: "json"`, which reaches the load hook of a host
+  whose `SUPPORTED_IMPORT_ATTRIBUTES` names `type`; one specifier with and without the
+  attribute is two requests and two modules. Linking makes the module's environment once
+  and the module `Linked`; evaluation sets `default` and makes it `Evaluated`; a named
+  import of a JSON module is a `SyntaxError` of `link`. A `link` that ends in `Terminated`
+  sets a JSON module it made `Linked` back to `Unlinked` with the rest of the graph, and
+  the module keeps its environment; after a `link` that throws it stays `Linked`. The
+  test262 runner finishes a request with `type: "json"` with `parse_json_module` of the
+  file, one with another `type` with a thrown `TypeError`, and one without it with the file
+  parsed as source text, one module per path and kind. A module record grows to 296 bytes.
+  The story's list has 10 cases.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
@@ -964,6 +983,28 @@ Every number below comes from the gate, `task check`, on the released commit.
   `EvaluatingAsync` after `evaluate_module` and `Evaluated` after the checkpoint that
   settles it
   (`swell::top_level_await::host_99_a_module_with_top_level_await_reads_evaluating_async_then_evaluated`).
+- `Agent::parse_json_module` (new, `docs/design/host-interface.md` section 9), `pub fn
+  parse_json_module(&mut self, realm: &Realm, source: Source<'_>) ->
+  Result<Outcome<Module>, HostError>`: an outermost entry whose current realm is `realm`; a
+  safe point.
+- `Cx::parse_json_module` (new), `pub fn parse_json_module(&mut self, realm: RealmRef,
+  source: Source<'_>) -> Result<Completion<ModuleRef>, HostError>`: inside the running
+  entry, on its steps (an outermost `Cx` call starts its step count, as other `Cx` calls
+  that spend steps do); `realm` is the current realm while the text is parsed, also from a
+  host function of another realm.
+- `HookCx::parse_json_module` (new), with the signature of `Cx::parse_json_module`: the
+  same inside the entry that runs the hook, on its steps, without starting a count; the
+  load hook makes with it the module it finishes a `type: "json"` request with.
+- `HOST-64` (slice 11) has a test: a request with `type: "json"` finished with a module of
+  `parse_module` answers `FinishError { error: NotJsonModule, request }` through `Agent`,
+  `Cx` and inside the hook, nothing changed; with a module of `parse_json_module` it
+  answers `Normal(())`. The check comes after the handles and the sticky termination,
+  before the check of `HOST-63`
+  (`swell::json_modules::host_64_a_json_request_takes_only_a_json_module`).
+- `HOST-75` (slice 11) holds for a JSON module: a `link` that ends in `Terminated` sets a
+  JSON module the call made `Linked` back to `Unlinked`, and one that another graph
+  linked before the call stays `Linked`
+  (`swell::json_modules::host_75_a_terminated_link_leaves_a_json_module_unlinked`).
 - `Overrides`: the override table of a host object, generic over the host type
   (`Overrides<H>`), with one optional function per internal method:
   `Overrides::get_prototype_of`, `Overrides::set_prototype_of`,

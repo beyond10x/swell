@@ -2544,7 +2544,10 @@ charged to the memory budget when they are made.
    (`ecma262:sec-smr-Link`) makes a new one at every Link: an importer linked earlier reads
    the binding through the environment it resolved, and the binding holds the one value. A
    Link that a termination ends sets a JSON module it had made `linked` back to `unlinked`
-   with the rest (HOST-75) and keeps that environment.
+   with the rest (HOST-75) and keeps that environment. A Link that throws leaves a JSON
+   module it had made `linked` as it is: the module is a component of its own, and Link's
+   step 4 puts back only the modules of the stack, so a second Link throws the same error
+   and leaves the same statuses.
 3. The module environment. The top level of a module is a named declarative environment with its
    slots in a fixed order: the imports first, then the `var` names in the order of their first
    declaration, then the lexically declared names in source order, which is the order in
