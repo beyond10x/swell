@@ -470,6 +470,22 @@ Every number below comes from the gate, `task check`, on the released commit.
   a rejected promise, and a fulfilled promise fails it; a case with the flag `async` is
   judged as a script's asynchronous case is. The 121 cases of the story's list pass: module
   code without a top-level `await`, a namespace, `import.meta`, `import()` or a JSON module.
+- Module namespace objects (`#sec-module-namespace-exotic-objects`,
+  `story:module-namespace-objects`): `import * as ns from`, `import a, * as ns from` and
+  `export * as ns from` parse and run, and the parser no longer holds `namespace import`.
+  GetModuleNamespace makes one object per module, kept in the module record's
+  [[Namespace]]; the record keeps the object alive and the object its module. [[Exports]]
+  is sorted by code units, and each export's resolution is kept with its name, so a read
+  looks the name up by binary search and reads the binding from the module's environment
+  at each access; a binding that is not initialised throws a `ReferenceError`. The object
+  has a null prototype, is not extensible, and has one own Symbol property,
+  `%Symbol.toStringTag%` with the value `"Module"`; its own keys are the exports in that
+  order, an index-like name not moved to the front, then the symbol. [[Set]],
+  [[DefineOwnProperty]] that would change an export, and [[Delete]] of an export answer
+  false. The list and the object's box are charged to the memory budget, the sort spends n
+  steps a pass, [[OwnPropertyKeys]] one step for each export and a lookup one for each
+  probe. A module record grows from 192 to 208 bytes. The 71 cases of the story's list
+  pass.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
