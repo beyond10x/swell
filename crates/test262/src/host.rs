@@ -103,9 +103,6 @@ pub(crate) struct RunnerHost {
     /// resolved path and kind (`true` for a JSON module): scoped handles, valid until that call
     /// ends, which `run.rs` empties.
     pub(crate) loaded: Vec<(String, bool, ModuleRef)>,
-    /// The cause the loader recorded for a load it does not make; since `story:json-modules`
-    /// the loader makes every load it is asked for and records none.
-    pub(crate) load_cause: Option<String>,
 }
 
 /// The [[HostDefined]] of every module of a module run: the path of its file, relative to the

@@ -22,10 +22,11 @@
 //! sets the binding to the value (SetSyntheticModuleExport) and makes a `Linked` module
 //! `Evaluated`. The environment is made once and not again at a later Link, as the draft's
 //! Link would: an importer linked before reads the binding through the environment it
-//! resolved, and the binding holds the one value. Link of a JSON module is not undone: a link
-//! of a graph that ends in `Terminated` after it reached a JSON module leaves that module
-//! `Linked` with its environment (`link.rs` undoes the modules it made `Linking`; this one never
-//! is), and a later link passes it.
+//! resolved, and the binding holds the one value (`docs/design/engine.md`, decision 3,
+//! "Modules", item 2). A link of a graph that ends in `Terminated` after it made a JSON module
+//! `Linked` sets it back to `Unlinked` with the rest of the graph (HOST-75; `link.rs` puts it on
+//! the list it undoes) and keeps its environment, which the next link finds; a JSON module that
+//! was `Linked` before that link is not touched.
 
 use alloc::vec::Vec;
 

@@ -39,7 +39,8 @@
 //! Termination (decision 10, HOST-75). A throw puts every module of the stack back to
 //! `Unlinked`, as Link's step 4 does; modules whose component was linked stay `Linked`. A
 //! termination puts back to `Unlinked` every module this call set to `Linking`, the linked ones
-//! too, so the graph is as it was before the call.
+//! too, and every JSON module this call made `Linked` (`json.rs`; it keeps its environment), so
+//! the graph is as it was before the call.
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -420,7 +421,15 @@ impl<H: Host> Agent<H> {
             return Err(self.fault());
         };
         if record.synthetic.is_some() {
-            return SyntheticState::link(self, module);
+            // A JSON module this call makes `linked` goes on `changed`, its room charged first,
+            // so that a termination sets it back with the rest (HOST-75); one linked before
+            // the call is not this call's.
+            if record.status != ModuleStatus::Unlinked {
+                return SyntheticState::link(self, module);
+            }
+            self.reserve_vec(changed, 1)?;
+            SyntheticState::link(self, module)?;
+            return changed.push(module).map_err(|_| self.fault());
         }
         if record.status != ModuleStatus::Unlinked {
             return Ok(());

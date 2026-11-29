@@ -23,7 +23,9 @@
 //! story's list with one expected value changed, beside two unchanged under `control/`.
 //! `tests/fixtures/modules-json/` holds two JSON module cases: one that reads the value of its
 //! fixture, and a `resolution` negative that differs from it in the file, whose text is not
-//! JSON.
+//! JSON. `tests/fixtures/modules-json-kinds/` holds thirteen more: one file loaded by path and
+//! kind, a refused `type`, a named import, a `.json` file read as source text, and three value
+//! cases with a planted twin each.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -1072,7 +1074,7 @@ fn a_json_module_loads_its_value() -> TestResult {
         [("module".to_string(), "Passed".to_string(), String::new())]
     );
     let invalid = runs("json-invalid.js");
-    let detail = "loading rejected: SyntaxError: JSON.parse: the text is not JSON at code unit 2";
+    let detail = "loading rejected: SyntaxError: JSON module: the text is not JSON at code unit 2";
     assert!(
         matches!(
             invalid.as_slice(),
@@ -1164,5 +1166,71 @@ fn a_planted_wrong_value_fails_a_case_of_the_list() -> TestResult {
             "{name}: {runs:?}"
         );
     }
+    Ok(())
+}
+
+/// `story:json-modules`: the cases of the fixture tree `modules-json-kinds`. The loader keeps
+/// one module per path and kind: a file imported as a JSON module and as source text in one case
+/// is two modules, in either order (`both.js`, `both-reversed.js`); a `type` other than `"json"`
+/// is refused with a `TypeError` (`css.js`); a JSON file outside the case's directory is refused
+/// as a source file is (`outside.js`); the case file imported as JSON is not JSON (`self.js`); a
+/// named import of a JSON module fails to link on the named export (`named.js`, the reason of
+/// `json-named-bindings.js`); a `.json` file without the attribute is parsed as source text
+/// (`plain-json.js`). Three of the story's value cases pass unchanged and fail with one expected
+/// value changed (`value-*.js`, `value-*-planted.js`).
+#[test]
+fn json_modules_load_by_path_and_kind() -> TestResult {
+    let (_, lines) = counted_runs("modules-json-kinds", "modules-json-kinds", &[])?;
+    let outside = "loading rejected: Error: ../outside_FIXTURE.json: names no file within the \
+                   case's directory";
+    let expected: [(&str, &str, &str); 13] = [
+        ("both.js", "Passed", ""),
+        ("both-reversed.js", "Passed", ""),
+        ("css.js", "Passed", "loading rejected: TypeError: "),
+        ("outside.js", "Failed", outside),
+        (
+            "self.js",
+            "Passed",
+            "loading rejected: SyntaxError: JSON module: ",
+        ),
+        (
+            "named.js",
+            "Passed",
+            "link: SyntaxError: the requested module has no export named name",
+        ),
+        ("plain-json.js", "Passed", "loading rejected: SyntaxError: "),
+        ("value-number.js", "Passed", ""),
+        ("value-string.js", "Passed", ""),
+        ("value-array.js", "Passed", ""),
+        ("value-number-planted.js", "Failed", ""),
+        ("value-string-planted.js", "Failed", ""),
+        ("value-array-planted.js", "Failed", ""),
+    ];
+    let mut wrong = Vec::new();
+    for (name, outcome, detail) in expected {
+        let runs: Vec<(String, String, String)> =
+            runs_of(&lines, &format!("test/language/import/{name}"))
+                .iter()
+                .map(|l| {
+                    (
+                        field(l, 4).to_string(),
+                        field(l, 5).to_string(),
+                        field(l, 6).to_string(),
+                    )
+                })
+                .collect();
+        let right = matches!(
+            runs.as_slice(),
+            [(mode, got, text)] if mode == "module" && got == outcome && text.starts_with(detail)
+        );
+        if !right {
+            wrong.push(format!("{name}: {runs:?}"));
+        }
+        if name == "plain-json.js" && runs.iter().any(|(_, _, text)| text.contains("JSON module")) {
+            wrong.push(format!("{name} was parsed as JSON: {runs:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(lines.len(), 13, "{lines:?}");
     Ok(())
 }

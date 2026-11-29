@@ -40,7 +40,6 @@ use crate::ops::objects::IntegrityLevel;
 use crate::realm::intrinsics::Intrinsic;
 use crate::value::{ObjectRef, StringRef, Value};
 use alloc::format;
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 /// The values made between two charges of the step budget.
@@ -81,7 +80,13 @@ struct Parser<'t> {
     records: Option<ChargedVec<Record>>,
     /// The bytes charged for the open entries and the records, credited when they go.
     charged: u64,
+    /// What the message of its `SyntaxError` starts with: the function or the kind of text
+    /// that asked for the parse.
+    caller: &'static str,
 }
+
+/// The caller of a parse of `JSON.parse` and `JSON.rawJSON`.
+const JSON_PARSE: &str = "JSON.parse";
 
 impl Parser<'_> {
     /// The code unit at the position.
@@ -225,6 +230,7 @@ impl<H: Host> Agent<H> {
             stack: Vec::new(),
             records: callable.then(ChargedVec::new),
             charged: 0,
+            caller: JSON_PARSE,
         };
         let parsed = self.json_parse_text(&mut parser);
         // The parse has ended (a parse that succeeds leaves its stack of open values empty): the
@@ -272,8 +278,9 @@ impl<H: Host> Agent<H> {
     /// (`#sec-parse-json-module`, `module/json.rs`): the value `JSON.parse` without a reviver
     /// makes of them, charged as it charges them (a step per code unit before the parse, a step
     /// per value, each open entry and each value to the memory budget), and its `SyntaxError`,
-    /// of the current realm, for a text that is not JSON. The parse runs in a room of the kept
-    /// stack, ended here on every way out, as in `json_parse`.
+    /// of the current realm, for a text that is not JSON, whose message starts with
+    /// `JSON module` where `JSON.parse`'s starts with `JSON.parse`. The parse runs in a room of
+    /// the kept stack, ended here on every way out, as in `json_parse`.
     pub(crate) fn json_parse_module_text(&mut self, units: &[u16]) -> Completion<Value> {
         let mark = self.kept.len();
         let room = self.kept_room();
@@ -284,6 +291,7 @@ impl<H: Host> Agent<H> {
             stack: Vec::new(),
             records: None,
             charged: 0,
+            caller: "JSON module",
         };
         let parsed = self
             .charge_steps(u64::try_from(units.len()).unwrap_or(u64::MAX))
@@ -329,10 +337,10 @@ impl<H: Host> Agent<H> {
     fn json_syntax_error(&mut self, parser: &Parser<'_>) -> crate::host::Abrupt {
         let message = match parser.peek() {
             Some(_) => format!(
-                "JSON.parse: the text is not JSON at code unit {}",
-                parser.position
+                "{}: the text is not JSON at code unit {}",
+                parser.caller, parser.position
             ),
-            None => "JSON.parse: the text ends before its JSON value".to_string(),
+            None => format!("{}: the text ends before its JSON value", parser.caller),
         };
         self.throw_error(ErrorKind::SyntaxError, &message)
     }
@@ -1100,6 +1108,7 @@ impl<H: Host> Agent<H> {
             stack: Vec::new(),
             records: None,
             charged: 0,
+            caller: JSON_PARSE,
         };
         let parsed = self.json_parse_text(&mut parser);
         *charged = charged.saturating_add(parser.charged);
