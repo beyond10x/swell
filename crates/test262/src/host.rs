@@ -97,11 +97,11 @@ pub(crate) struct RunnerHost {
     /// The generic and timeout jobs the engine handed over: kept, never performed. They come
     /// with `Atomics.waitAsync` (slice 14).
     jobs: Vec<Job>,
-    /// The case of a module run, for the loader.
+    /// The case of the run, for the loader.
     pub(crate) module_case: Option<ModuleCase>,
-    /// The modules the loader parsed during the run's `load_requested_modules`, one per
-    /// resolved path and kind (`true` for a JSON module): scoped handles, valid until that call
-    /// ends, which `run.rs` empties.
+    /// The modules the loader parsed during the run, one per resolved path and kind (`true`
+    /// for a JSON module): handles the [[LoadedModules]] of their referrers keep alive, read
+    /// again only while the agent still has their module.
     pub(crate) loaded: Vec<(String, bool, ModuleRef)>,
 }
 
@@ -113,11 +113,13 @@ impl HostData for ModulePath {
     fn trace(&self, _tracer: &mut Tracer<'_>) {}
 }
 
-/// The case of a module run: the checkout, the case's path in it, and its module.
+/// The case of a run: the checkout, the case's path in it, which a request of the case's
+/// script, of the code it evaluates and of the realm resolves against, and, for a module run,
+/// its module.
 pub(crate) struct ModuleCase {
     pub(crate) checkout: PathBuf,
     pub(crate) path: String,
-    pub(crate) module: Rc<Module>,
+    pub(crate) module: Option<Rc<Module>>,
 }
 
 /// The path of the module whose [[HostDefined]] is `host_defined`, when it is a [`ModulePath`].
@@ -185,32 +187,43 @@ fn load(
             return throw(cx, ErrorKind::TypeError, &message);
         }
     };
-    let referrer = match request.referrer() {
-        Referrer::Module(module) => module_path(cx.module_host_defined(module).ok().flatten()),
-        Referrer::Script(_) | Referrer::Realm(_) => None,
-    };
     let Some(case) = cx.host().module_case.as_ref() else {
-        return throw(cx, ErrorKind::Error, "a load outside a module run");
+        return throw(cx, ErrorKind::Error, "a load outside a run");
     };
     let (checkout, case_path, case_module) = (
         case.checkout.clone(),
         case.path.clone(),
-        Rc::clone(&case.module),
+        case.module.as_ref().map(Rc::clone),
     );
+    // The script of the case, the code it evaluates and the realm resolve against the case's
+    // path (`story:dynamic-import`).
+    let referrer = match request.referrer() {
+        Referrer::Module(module) => module_path(cx.module_host_defined(module).ok().flatten()),
+        Referrer::Script(_) | Referrer::Realm(_) => Some(case_path.clone()),
+    };
     let Some(path) = referrer.and_then(|r| resolve(&r, &specifier, directory(&case_path))) else {
         let message = format!("{specifier}: names no file within the case's directory");
         return throw(cx, ErrorKind::Error, &message);
     };
-    if path == case_path && !json {
+    if path == case_path
+        && !json
+        && let Some(case_module) = case_module
+    {
         return cx.module_ref(&case_module).ok().map(Ok);
     }
     let found = cx
         .host()
         .loaded
         .iter()
-        .find(|(p, j, _)| *p == path && *j == json);
-    if let Some((_, _, module)) = found {
-        return Some(Ok(*module));
+        .find(|(p, j, _)| *p == path && *j == json)
+        .map(|(_, _, module)| *module);
+    if let Some(module) = found {
+        if cx.module_status(module).is_ok() {
+            return Some(Ok(module));
+        }
+        cx.host_mut()
+            .loaded
+            .retain(|(p, j, _)| !(*p == path && *j == json));
     }
     let text = match fs::read_to_string(checkout.join(&path)) {
         Ok(text) => text,

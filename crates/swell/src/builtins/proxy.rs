@@ -134,7 +134,8 @@ impl<H: Host> Agent<H> {
             | Slots::Executor { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::AsyncModule { .. } => return Err(self.fault()),
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => return Err(self.fault()),
         };
         // c. If p is null, return undefined.
         if let Some(proxy) = revoked {

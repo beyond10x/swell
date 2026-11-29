@@ -274,7 +274,8 @@ impl<H: Host> Agent<H> {
             | Slots::Executor { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => return Err(self.fault()),
+            | Slots::Revocable { .. }
+            | Slots::DynamicImport { .. } => return Err(self.fault()),
         };
         let before = core::mem::replace(&mut self.evaluating, true);
         let settled = match kind {

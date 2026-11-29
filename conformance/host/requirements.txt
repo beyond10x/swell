@@ -52,7 +52,7 @@ HOST-51 test swell::lib::realm::tests::host_51_default_global_is_ordinary_with_o
 HOST-52 test swell::realms::host_52_dropped_realm_returns_heap_bytes
 HOST-53 test swell::limits_scripts::host_53_parse_defines_no_global_binding
 HOST-54 test swell::scripts::host_54_var_script_evaluates_twice
-HOST-55 pending slice 11
+HOST-55 test swell::dynamic_import::host_55_host_defined_is_the_same_rc_and_the_referrer_is_that_script_or_module
 HOST-56 test swell::modules::host_56_one_hook_call_per_request_in_order
 HOST-57 test swell::modules::host_57_the_request_carries_specifier_attributes_referrer_and_host_defined
 HOST-58 test swell::modules::host_58_an_unsupported_attribute_rejects_with_a_syntax_error_and_calls_no_hook
@@ -62,8 +62,8 @@ HOST-61 test swell::modules::host_61_a_thrown_finish_rejects_and_later_finishes_
 HOST-62 test swell::doc::compile_fail::host_62_a_load_request_cannot_be_finished_twice
 HOST-63 test swell::modules::host_63_a_second_module_for_one_request_answers_module_mismatch
 HOST-64 test swell::json_modules::host_64_a_json_request_takes_only_a_json_module
-HOST-65 pending slice 11
-HOST-66 pending slice 11
+HOST-65 test swell::dynamic_import::host_65_import_in_a_script_has_a_script_referrer_and_no_host_defined
+HOST-66 test swell::dynamic_import::host_66_import_from_a_host_function_without_a_script_has_a_realm_referrer
 HOST-67 test swell::modules::host_67_a_dropped_request_leaves_the_promise_pending_and_is_collected
 HOST-68 test swell::import_meta::host_68_the_first_import_meta_calls_both_hooks_once
 HOST-69 test swell::termination::host_69_finally_does_not_run_after_step_budget

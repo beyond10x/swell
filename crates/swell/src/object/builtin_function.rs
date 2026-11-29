@@ -142,6 +142,10 @@ pub(crate) enum BuiltinId {
     /// [`Slots::AsyncModule`] that hold the module (`module/async_eval.rs`,
     /// `story:top-level-await`).
     AsyncModule(crate::object::promise::ReactionType),
+    /// linkAndEvaluateClosure, fulfilledClosure and rejectedClosure of ContinueDynamicImport
+    /// (`#sec-ContinueDynamicImport`), with the slots [`Slots::DynamicImport`] that hold the
+    /// module and the promise of the `import()` (`module/dynamic.rs`, `story:dynamic-import`).
+    DynamicImport(crate::module::dynamic::DynamicImportStep),
 }
 
 /// A part of [`Agent::run_builtin`], which picks it for a [`BuiltinId`] of its groups.
@@ -287,6 +291,10 @@ pub(crate) enum Slots {
     /// onFulfilled or onRejected of ExecuteAsyncModule (`#sec-execute-async-module`): the
     /// module whose body's promise they react to (`module/async_eval.rs`).
     AsyncModule { module: Handle },
+    /// A closure of ContinueDynamicImport (`#sec-ContinueDynamicImport`): the module loaded
+    /// for the `import()` and the promise of its PromiseCapability Record, whose resolving
+    /// functions only the engine reaches (`module/dynamic.rs`).
+    DynamicImport { module: Handle, promise: ObjectRef },
 }
 
 impl Slots {
@@ -306,6 +314,10 @@ impl Slots {
                 }
             }
             Slots::AsyncModule { module } => mark.push(Item::Module(*module)),
+            Slots::DynamicImport { module, promise } => {
+                mark.push(Item::Module(*module));
+                mark.object(*promise);
+            }
         }
     }
 
@@ -319,7 +331,8 @@ impl Slots {
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
             | Slots::Revocable { .. }
-            | Slots::AsyncModule { .. } => 0,
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => 0,
         };
         u64::try_from(size_of::<Slots>().saturating_add(shared)).unwrap_or(u64::MAX)
     }
@@ -863,6 +876,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
             | BuiltinId::AsyncModule(_) => Self::run_builtin_part_d,
+            BuiltinId::DynamicImport(_) => Self::run_builtin_part_e,
         };
         part(self, id, function, this, args, new_target)
     }
@@ -921,7 +935,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
-            | BuiltinId::AsyncModule(_) => Err(self.fault()),
+            | BuiltinId::AsyncModule(_)
+            | BuiltinId::DynamicImport(_) => Err(self.fault()),
         }
     }
 
@@ -974,7 +989,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
-            | BuiltinId::AsyncModule(_) => Err(self.fault()),
+            | BuiltinId::AsyncModule(_)
+            | BuiltinId::DynamicImport(_) => Err(self.fault()),
         }
     }
 
@@ -1037,7 +1053,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
-            | BuiltinId::AsyncModule(_) => Err(self.fault()),
+            | BuiltinId::AsyncModule(_)
+            | BuiltinId::DynamicImport(_) => Err(self.fault()),
         }
     }
 
@@ -1098,7 +1115,60 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Promise(_)
             | BuiltinId::Await(_)
             | BuiltinId::AsyncFunction
-            | BuiltinId::AsyncIteration(_) => Err(self.fault()),
+            | BuiltinId::AsyncIteration(_)
+            | BuiltinId::DynamicImport(_) => Err(self.fault()),
+        }
+    }
+
+    /// A part of [`Agent::run_builtin`]: the steps of the builtins of its groups, an engine fault
+    /// for an `id` of another part.
+    #[inline(never)]
+    fn run_builtin_part_e(
+        &mut self,
+        id: BuiltinId,
+        function: ObjectRef,
+        _this: Value,
+        args: &[Value],
+        _new_target: Option<ObjectRef>,
+    ) -> Completion<Value> {
+        match id {
+            BuiltinId::DynamicImport(step) => self.dynamic_import_function(step, function, args),
+            BuiltinId::FunctionPrototype
+            | BuiltinId::ThrowTypeError
+            | BuiltinId::ErrorConstructor(_)
+            | BuiltinId::ErrorPrototypeToString
+            | BuiltinId::ErrorIsError
+            | BuiltinId::Object(_)
+            | BuiltinId::Function(_)
+            | BuiltinId::Array(_)
+            | BuiltinId::String(_)
+            | BuiltinId::Math(_)
+            | BuiltinId::Date(_)
+            | BuiltinId::Json(_)
+            | BuiltinId::Map(_)
+            | BuiltinId::Set(_)
+            | BuiltinId::Number(_)
+            | BuiltinId::Boolean(_)
+            | BuiltinId::Global(_)
+            | BuiltinId::Symbol(_)
+            | BuiltinId::Iterator(_)
+            | BuiltinId::RegExp(_)
+            | BuiltinId::Proxy(_)
+            | BuiltinId::Generator(_)
+            | BuiltinId::GeneratorFunction
+            | BuiltinId::Promise(_)
+            | BuiltinId::Await(_)
+            | BuiltinId::AsyncFunction
+            | BuiltinId::AsyncIteration(_)
+            | BuiltinId::PromiseStatics(_)
+            | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::AsyncGenerator(_)
+            | BuiltinId::AsyncGeneratorFunction
+            | BuiltinId::AsyncBuiltinAwait(_)
+            | BuiltinId::Reflect(_)
+            | BuiltinId::WeakMap(_)
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::AsyncModule(_) => Err(self.fault()),
         }
     }
 

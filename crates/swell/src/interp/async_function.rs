@@ -247,7 +247,8 @@ impl<H: Host> Agent<H> {
             | Slots::Executor { .. }
             | Slots::AsyncFromSync(_)
             | Slots::Revocable { .. }
-            | Slots::AsyncModule { .. } => {
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => {
                 return Err(self.fault());
             }
         };

@@ -516,6 +516,13 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::AsyncGeneratorReject(n) => format!("AsyncGeneratorReject {n}"),
         I::AsyncDelegateStep(t) => format!("AsyncDelegateStep {t:04}"),
         I::AsyncDelegateYield(n) => format!("AsyncDelegateYield {n}"),
+        I::ImportCall { options } => {
+            if options {
+                "ImportCall options".to_string()
+            } else {
+                "ImportCall".to_string()
+            }
+        }
         other => format!("{other:?}"),
     }
 }

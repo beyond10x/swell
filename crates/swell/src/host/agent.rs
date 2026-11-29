@@ -959,7 +959,13 @@ impl<H: Host> Agent<H> {
                 .get(referrer.handle)
                 .ok()
                 .and_then(|record| record.realm),
-            Referrer::Script(_) | Referrer::Realm(_) => None,
+            Referrer::Script(referrer) => self
+                .heap
+                .scripts
+                .get(referrer.handle)
+                .ok()
+                .and_then(|record| record.realm),
+            Referrer::Realm(referrer) => Some(referrer.handle),
         };
         let Some(realm) = realm else {
             self.fault();

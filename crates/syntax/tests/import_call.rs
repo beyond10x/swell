@@ -4,10 +4,10 @@
 //! with their early errors: ImportMeta outside the Module goal
 //! (`#sec-left-hand-side-expressions-static-semantics-early-errors`), neither a valid
 //! assignment target (`#sec-static-semantics-assignmenttargettype`), `import` and `meta` written
-//! with an escape (`#sec-keywords-and-reserved-words`). Both constructs are held until the
-//! stories that run them; the holds are shown by the sources of `tests/sources/held/` alone, so
-//! every test here reads an error that stays an error once a hold is lifted, and lifting a hold
-//! changes no test of this module.
+//! with an escape (`#sec-keywords-and-reserved-words`). Both constructs were held until the
+//! stories that run them (`import.meta` until `story:import-meta`, the ImportCall until
+//! `story:dynamic-import`); where a test read the refusal of the ImportCall, the source parses
+//! now, and the test reads [`PARSED_AT`].
 
 use swell_syntax::{
     EvalContext, MessageKind, ParseOptions, SyntaxError, message_kind,
@@ -79,7 +79,9 @@ type Answer = (&'static str, u32, u32);
 const INVALID_TARGET: &str = "invalid assignment target";
 const INVALID_PATTERN_TARGET: &str = "invalid destructuring assignment target";
 const META_OUTSIDE_MODULE: &str = "import.meta outside a module";
-const HELD_CALL: &str = "dynamic import is not supported before slice 11";
+const PARSED: &str = "parsed";
+/// The answer of a source that parses, as [`first_answer`] writes it.
+const PARSED_AT: Answer = (PARSED, 0, 0);
 const NESTING_100: &str = "nesting deeper than parser_nesting (100)";
 
 /// A source with an `import(...)` and an early error or a grammar error beside it answers that
@@ -278,64 +280,43 @@ fn import_meta_in_eval_code_of_a_script_is_a_syntax_error() {
 }
 
 /// The grammar of ImportCall and ImportMeta against the draft's productions, in a Script and a
-/// module: what parses (held), at which position the hold stands, and the grammar errors; the
+/// module: what parses (held before `story:dynamic-import`) and the grammar errors; the
 /// arguments are `AssignmentExpression[+In]`, so `in` stands inside them in a `for` head.
 #[test]
 fn import_call_and_import_meta_grammar_in_both_goals() {
     // (source, script answer, module answer); each answer (message, line, column).
-    let held_call = |line, column| (HELD_CALL, line, column);
     let cases: &[(&str, Answer, Answer)] = &[
-        ("import(a,);", held_call(1, 1), held_call(1, 1)),
-        ("import(a, b,);", held_call(1, 1), held_call(1, 1)),
-        ("import(a,\n);", held_call(1, 1), held_call(1, 1)),
-        ("import(a = b);", held_call(1, 1), held_call(1, 1)),
-        ("for (import(a in b);;);", held_call(1, 6), held_call(1, 6)),
-        (
-            "for (x = import(a, b in c);;);",
-            held_call(1, 10),
-            held_call(1, 10),
-        ),
+        ("import(a,);", PARSED_AT, PARSED_AT),
+        ("import(a, b,);", PARSED_AT, PARSED_AT),
+        ("import(a,\n);", PARSED_AT, PARSED_AT),
+        ("import(a = b);", PARSED_AT, PARSED_AT),
+        ("for (import(a in b);;);", PARSED_AT, PARSED_AT),
+        ("for (x = import(a, b in c);;);", PARSED_AT, PARSED_AT),
         (
             "function* g() { import(yield a, yield b); }",
-            held_call(1, 17),
-            held_call(1, 17),
+            PARSED_AT,
+            PARSED_AT,
         ),
         (
             "import(yield);",
-            held_call(1, 1),
+            PARSED_AT,
             ("yield is a reserved word in strict mode code", 1, 8),
         ),
         (
             "async function f() { import(await x); }",
-            held_call(1, 22),
-            held_call(1, 22),
+            PARSED_AT,
+            PARSED_AT,
         ),
-        (
-            "import(await x);",
-            ("unexpected token x", 1, 14),
-            held_call(1, 1),
-        ),
-        ("import\n(a);", held_call(1, 1), held_call(1, 1)),
-        ("x\nimport(a);", held_call(2, 1), held_call(2, 1)),
-        ("import(a)(b)`t`[c]?.d;", held_call(1, 1), held_call(1, 1)),
-        ("new (import(a));", held_call(1, 6), held_call(1, 6)),
-        ("(a = import(b)) => 0;", held_call(1, 6), held_call(1, 6)),
-        (
-            "async (a = import(b)) => 0;",
-            held_call(1, 12),
-            held_call(1, 12),
-        ),
-        ("[a = import(b)] = c;", held_call(1, 6), held_call(1, 6)),
-        (
-            "class C extends import(a) {}",
-            held_call(1, 17),
-            held_call(1, 17),
-        ),
-        (
-            "import(a, import(b, import(c)));",
-            held_call(1, 1),
-            held_call(1, 1),
-        ),
+        ("import(await x);", ("unexpected token x", 1, 14), PARSED_AT),
+        ("import\n(a);", PARSED_AT, PARSED_AT),
+        ("x\nimport(a);", PARSED_AT, PARSED_AT),
+        ("import(a)(b)`t`[c]?.d;", PARSED_AT, PARSED_AT),
+        ("new (import(a));", PARSED_AT, PARSED_AT),
+        ("(a = import(b)) => 0;", PARSED_AT, PARSED_AT),
+        ("async (a = import(b)) => 0;", PARSED_AT, PARSED_AT),
+        ("[a = import(b)] = c;", PARSED_AT, PARSED_AT),
+        ("class C extends import(a) {}", PARSED_AT, PARSED_AT),
+        ("import(a, import(b, import(c)));", PARSED_AT, PARSED_AT),
         (
             "a?.import(b); x.import(a); ({ import(a) {} });",
             ("parsed", 0, 0),
@@ -473,24 +454,22 @@ fn early_errors_inside_either_argument_are_reported() {
     }
 }
 
-/// The holds: the first held construct in the source is answered, an error before or after it
-/// wins, and a hold inside a function never called still holds (the hold is of the parse).
+/// The sources that answered the hold of the ImportCall, the first held construct, parse since
+/// `story:dynamic-import`, also inside a function never called; an error before or after the
+/// call is answered.
 #[test]
 fn the_first_hold_of_a_module_is_answered() {
     let cases: &[(&str, Answer)] = &[
-        ("import(\"a\"); import.meta;", (HELD_CALL, 1, 1)),
-        ("import.meta; import(\"a\");", (HELD_CALL, 1, 14)),
-        ("await import(\"a\");", (HELD_CALL, 1, 7)),
-        ("import(await a);", (HELD_CALL, 1, 1)),
-        (
-            "import * as ns from \"m\"; import(\"a\");",
-            (HELD_CALL, 1, 26),
-        ),
+        ("import(\"a\"); import.meta;", PARSED_AT),
+        ("import.meta; import(\"a\");", PARSED_AT),
+        ("await import(\"a\");", PARSED_AT),
+        ("import(await a);", PARSED_AT),
+        ("import * as ns from \"m\"; import(\"a\");", PARSED_AT),
         (
             "export * as ns from \"m\"; export default import.meta;",
             ("parsed", 0, 0),
         ),
-        ("function never() { import(\"a\"); }", (HELD_CALL, 1, 20)),
+        ("function never() { import(\"a\"); }", PARSED_AT),
         ("function never() { import.meta; }", ("parsed", 0, 0)),
         (
             "import(\"a\"); import.meta.x = 1; break;",
@@ -508,7 +487,8 @@ fn the_first_hold_of_a_module_is_answered() {
 }
 
 /// Eval code: an error of PerformEval's flags (ContainsArguments with inClassFieldInitializer,
-/// AllPrivateIdentifiersValid) wins over the held `import()`, before it or after it.
+/// AllPrivateIdentifiersValid) is answered with an `import()` before it or after it, which
+/// parses alone (held before `story:dynamic-import`).
 #[test]
 fn eval_code_errors_win_over_the_held_import_call() {
     let field = EvalContext {
@@ -547,7 +527,7 @@ fn eval_code_errors_win_over_the_held_import_call() {
         ..EvalContext::from(false)
     };
     let answer = parse_eval(&units("import(\"a\"); a.#x;"), names, options());
-    assert_eq!(first_answer(answer), (HELD_CALL.to_string(), 1, 1));
+    assert_eq!(first_answer(answer), (PARSED.to_string(), 0, 0));
 }
 
 /// The nesting limit: each ImportCall takes its levels and gives them back, so many calls one
@@ -558,7 +538,7 @@ fn import_calls_give_back_their_nesting_levels() {
     let limited = |n| ParseOptions { max_nesting: n };
     let siblings = "import(a, b);\n".repeat(2_000);
     let answer = parse_script(&units(&siblings), limited(40));
-    assert_eq!(first_answer(answer), (HELD_CALL.to_string(), 1, 1));
+    assert_eq!(first_answer(answer), (PARSED.to_string(), 0, 0));
     for (open, close) in [("import(", ")"), ("import(0, ", ")")] {
         let deep = format!("{}0{}", open.repeat(5_000), close.repeat(5_000));
         let errors = parse_script(&units(&deep), limited(1_000))
@@ -571,11 +551,7 @@ fn import_calls_give_back_their_nesting_levels() {
         );
         let shallow = format!("{}0{}", open.repeat(50), close.repeat(50));
         let answer = parse_script(&units(&shallow), limited(1_000));
-        assert_eq!(
-            first_answer(answer),
-            (HELD_CALL.to_string(), 1, 1),
-            "{open}"
-        );
+        assert_eq!(first_answer(answer), (PARSED.to_string(), 0, 0), "{open}");
     }
 }
 
@@ -596,8 +572,8 @@ fn import_call_nesting_is_refused_at_its_depth() {
     let limited = ParseOptions { max_nesting: 100 };
     let nest = |open: &str, n: usize| format!("{}0{};", open.repeat(n), ")".repeat(n));
     for (open, admitted, deepest) in [
-        ("import(", HELD_CALL, 12),
-        ("import(0, ", HELD_CALL, 12),
+        ("import(", PARSED, 12),
+        ("import(0, ", PARSED, 12),
         ("f(", "parsed", 14),
     ] {
         let at = first_answer(parse_script(&units(&nest(open, deepest)), limited));
@@ -649,7 +625,7 @@ fn mixed_nest_is_refused_at_the_summed_depth() {
         if depth > 100 {
             assert_eq!(answer.0, NESTING_100, "{text} (depth {depth})");
         } else {
-            assert_eq!(answer.0, HELD_CALL, "{text} (depth {depth})");
+            assert_eq!(answer.0, PARSED, "{text} (depth {depth})");
         }
     }
 }

@@ -653,6 +653,7 @@ impl<H: Host> Agent<H> {
             I::AsyncDelegateYield(slot) => self.async_delegate_yield(slot),
             // ---- `import.meta` (`module/import_meta.rs`) ----
             I::ImportMeta => self.import_meta_instruction(),
+            I::ImportCall { options } => self.import_call_instruction(options),
         }
     }
 

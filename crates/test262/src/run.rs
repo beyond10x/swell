@@ -20,7 +20,9 @@
 //! is linked and evaluated, with a microtask checkpoint after the evaluation. A rejected load
 //! and an error of `link` are judged by a `resolution` negative, and the evaluation's promise as
 //! a script's completion is: rejected is a throw a `runtime` negative names, fulfilled passes a
-//! case without a `negative`, and an `async` case is judged by what `print` received.
+//! case without a `negative`, and an `async` case is judged by what `print` received. In every
+//! run, script or module, the loader resolves a request of an `import()` whose referrer is a
+//! script or the realm against the case's path (`story:dynamic-import`).
 //!
 //! A parse error is a `SyntaxError` whatever its cause, and the engine's parser gives it for three
 //! causes: an error ECMA-262 asks for, a construct of a later slice it refuses, and its nesting
@@ -242,10 +244,11 @@ impl<'p> Worker<'p> {
     }
 
     fn run(&mut self, case: &Case, run: Run) -> Ran {
-        let module = (run == Run::Module).then(|| ModuleRun {
+        let place = CaseRun {
             checkout: self.checkout.to_path_buf(),
             path: case.path.clone(),
-        });
+            module: run == Run::Module,
+        };
         let (harness, text) = match self.sources(case, run) {
             Ok(sources) => sources,
             Err(detail) => return Ran::ended(End::failed(detail), 0),
@@ -259,7 +262,7 @@ impl<'p> Worker<'p> {
             match attempt(
                 &harness,
                 &text,
-                (&negative, asynchronous, module.as_ref()),
+                (&negative, asynchronous, &place),
                 realms,
                 &self.limits,
             ) {
@@ -449,15 +452,16 @@ enum Attempt {
     MoreRealms,
 }
 
-/// The case of a module run: the checkout and the case's path in it.
-struct ModuleRun {
+/// The case of a run: the checkout, the case's path in it, and whether the run is a module run.
+struct CaseRun {
     checkout: PathBuf,
     path: String,
+    module: bool,
 }
 
-/// What a run is judged by: the case's `negative`, whether it has the flag `async`, and, for a
-/// module run, its case.
-type Judged<'a> = (&'a Negative<'a>, bool, Option<&'a ModuleRun>);
+/// What a run is judged by: the case's `negative`, whether it has the flag `async`, and its
+/// case.
+type Judged<'a> = (&'a Negative<'a>, bool, &'a CaseRun);
 
 /// `judged` is what the run is judged by ([`Judged`]).
 fn attempt(
@@ -532,10 +536,15 @@ fn run_scripts(
     agent: &mut Agent<RunnerHost>,
     realm: &Realm,
     (harness, text): (&[(String, Rc<str>)], &str),
-    (negative, asynchronous, module): Judged<'_>,
+    (negative, asynchronous, place): Judged<'_>,
     steps: &mut u64,
     before: &mut Option<u64>,
 ) -> End {
+    agent.host_mut().module_case = Some(ModuleCase {
+        checkout: place.checkout.clone(),
+        path: place.path.clone(),
+        module: None,
+    });
     let mut scripts = Vec::with_capacity(harness.len());
     for (name, source) in harness {
         match agent.parse_script(realm, Source::Utf8(source), None) {
@@ -548,13 +557,13 @@ fn run_scripts(
             Err(error) => return End::failed(format!("{name}: parse: host error {error:?}")),
         }
     }
-    if let Some(module) = module {
+    if place.module {
         return run_module(
             agent,
             realm,
             (&scripts, text),
             (negative, asynchronous),
-            module,
+            place,
             (steps, before),
         );
     }
@@ -693,7 +702,7 @@ fn run_module(
     realm: &Realm,
     (scripts, text): (&[(&String, Script)], &str),
     (negative, asynchronous): (&Negative<'_>, bool),
-    module: &ModuleRun,
+    module: &CaseRun,
     (steps, before): (&mut u64, &mut Option<u64>),
 ) -> End {
     let defined: HostDefined = Rc::new(ModulePath(module.path.clone()));
@@ -717,11 +726,10 @@ fn run_module(
     agent.host_mut().module_case = Some(ModuleCase {
         checkout: module.checkout.clone(),
         path: module.path.clone(),
-        module: Rc::clone(&case),
+        module: Some(Rc::clone(&case)),
     });
     let loaded = agent.load_requested_modules(&case, Some(defined));
     *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
-    agent.host_mut().loaded.clear();
     let promise = match loaded {
         Ok(Evaluated::Normal(promise)) => promise,
         Ok(Evaluated::Throw(_)) => return End::failed("loading: threw"),
