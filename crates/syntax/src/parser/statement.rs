@@ -19,7 +19,7 @@
 //! (`parser/class.rs`). An `import` or `export` declaration is a ModuleItem only
 //! (`parser/module.rs`): as a statement, in a Script or inside a module, it is a SyntaxError;
 //! `import.meta` and `import(` start an ExpressionStatement (`parser/expression.rs`, which holds
-//! both until their stories of slice 11). Refused are the Annex B forms
+//! `import(` until `story:dynamic-import`). Refused are the Annex B forms
 //! `if (x) function f() {}`, `L: function f() {}` and `for (var a = 0 in o)` (18); the `var`
 //! binding and the duplicate declarations Annex B gives
 //! a function declaration in a block of non-strict code (B.3.2) wait for slice 18 too, so that
