@@ -12,6 +12,7 @@ section sec-number-objects
 path sec-number-objects test/built-ins/Number/
 section sec-bigint-objects
 path sec-bigint-objects test/built-ins/BigInt/
+omit sec-bigint-objects bigint-bits-limit decision-3
 section sec-math-object
 path sec-math-object test/built-ins/Math/
 section sec-date-objects
@@ -93,6 +94,7 @@ omit sec-ecmascript-function-objects-call-thisargument-argumentslist frame-depth
 section sec-applystringornumericbinaryoperator
 path sec-applystringornumericbinaryoperator test/language/expressions/addition/
 omit sec-applystringornumericbinaryoperator string-length-limit decision-3
+omit sec-applystringornumericbinaryoperator bigint-bits-limit decision-3
 section sec-arguments-exotic-objects
 path sec-arguments-exotic-objects test/language/arguments-object/
 section sec-block-level-function-declarations-web-legacy-compatibility-semantics

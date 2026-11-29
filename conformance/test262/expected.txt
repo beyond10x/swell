@@ -231,14 +231,14 @@ test262-slice 08 9478 18803 0 0 9478 9478 0 0
 test262-slice 09 1858 3678 0 0 1858 1858 0 0
 test262-slice 10 3759 7258 0 0 3759 3759 0 0
 test262-slice 11 1294 1846 0 0 1294 1294 0 0
-test262-slice 12 381 760 0 0 381 381 0 0
+test262-slice 12 391 779 0 0 391 391 0 0
 test262-slice 13 3066 6088 0 0 3066 0 3066 0
 test262-slice 14 598 1192 112 7 479 0 479 0
-test262-slice 15 1094 2170 0 0 1094 87 1007 0
+test262-slice 15 1093 2168 0 0 1093 86 1007 0
 test262-slice 16 82 164 0 0 82 0 82 0
 test262-slice 17 35 35 0 0 35 1 34 0
 test262-slice 18 1138 1459 0 0 1138 172 966 0
-test262-slice 19 1072 1994 0 0 1072 617 453 2
+test262-slice 19 1063 1977 0 0 1063 608 453 2
 test262-slice 20 4617 9234 4617 0 0 0 0 0
 test262-slice 21 1662 3324 1662 0 0 0 0 0
 test262-slice x-stage3 2591 5008 2591 0 0 0 0 0
@@ -249,7 +249,7 @@ test262-section sec-boolean-objects complete 51 51 0
 test262-section sec-symbol-objects incomplete 98 94 0
 test262-section sec-error-objects incomplete 93 58 0
 test262-section sec-number-objects complete 340 340 0
-test262-section sec-bigint-objects complete 77 77 0
+test262-section sec-bigint-objects incomplete 77 77 1
 test262-section sec-math-object incomplete 327 322 0
 test262-section sec-date-objects incomplete 610 602 0
 test262-section sec-string-objects incomplete 1223 1222 2
@@ -282,6 +282,6 @@ test262-section sec-parse-script incomplete 42 42 1
 test262-section sec-performeval incomplete 347 347 1
 test262-section sec-createdynamicfunction incomplete 509 487 1
 test262-section sec-ecmascript-function-objects-call-thisargument-argumentslist incomplete 92 86 1
-test262-section sec-applystringornumericbinaryoperator incomplete 48 48 1
+test262-section sec-applystringornumericbinaryoperator incomplete 48 48 2
 test262-section sec-arguments-exotic-objects incomplete 263 261 0
 test262-section sec-block-level-function-declarations-web-legacy-compatibility-semantics incomplete 781 147 1

@@ -1,0 +1,10 @@
+test/built-ins/Iterator/prototype/Symbol.iterator/return-val.js	15	dir test/built-ins/Iterator/prototype/Symbol.iterator/return-val.js 12	BigInt literal is not supported before slice 12	BigInt literal
+test/staging/sm/BigInt/Number-conversion-rounding.js	19	dir test/staging/sm/BigInt/ 12	BigInt literal is not supported before slice 12	BigInt literal
+test/staging/sm/BigInt/decimal.js	19	dir test/staging/sm/BigInt/ 12	BigInt literal is not supported before slice 12	BigInt literal
+test/staging/sm/BigInt/large-bit-length.js	19	dir test/staging/sm/BigInt/ 12	BigInt literal is not supported before slice 12	BigInt literal
+test/staging/sm/BigInt/mod.js	19	dir test/staging/sm/BigInt/ 12	BigInt literal is not supported before slice 12	BigInt literal
+test/staging/sm/BigInt/property-name.js	19	dir test/staging/sm/BigInt/ 12	BigInt literal is not supported before slice 12	BigInt literal
+test/staging/sm/expressions/optional-chain-first-expression.js	19	dir test/staging/sm/expressions/optional-chain-first-expression.js 12	counted refusal: 8 refusal(s)	BigInt literal
+test/staging/sm/expressions/short-circuit-compound-assignment.js	19	dir test/staging/sm/expressions/short-circuit-compound-assignment.js 12	BigInt literal is not supported before slice 12	BigInt literal
+test/staging/sm/fields/numeric-fields.js	19	dir test/staging/sm/fields/numeric-fields.js 12	BigInt literal is not supported before slice 12	BigInt literal
+test/staging/sm/syntax/syntax-parsed-arrow-then-bigint.js	19	dir test/staging/sm/syntax/syntax-parsed-arrow-then-bigint.js 12	BigInt literal is not supported before slice 12	BigInt literal
