@@ -4887,8 +4887,11 @@ every run now, and stay in their slice with no line, each with a `feature` line 
 delivered after 11: `language/statements/for-of/head-await-using-bound-names-in-stmt`
 (`explicit-resource-management`, slice 15) and
 `language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined` (`BigInt`, slice
-12). Slice 19 passes 620 cases on the base of this close and 607 after it: the 13 that come in
-leave it.
+12). The first is a negative case (a `SyntaxError` at parse) that passes on another parse error
+than the one it is written for: its run ends with `parse: SyntaxError: unexpected token x
+(18:18)` in the head `for (await using x of [])`, since the parser reads no `using` declaration
+before slice 15, and not on the `var x` of the body that declares `x` again. Slice 19 passes 620
+cases on the base of this close and 607 after it: the 13 that come in leave it.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21

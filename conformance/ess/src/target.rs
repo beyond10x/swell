@@ -3299,6 +3299,80 @@ mod tests {
         assert!(matches!(awaited_load(&mut scenario, AGENT), Ok(None)));
     }
 
+    /// Two requests of `import()` made by scripts, one before and one after a module request:
+    /// the await answers the module's request only, a second await answers none, and both
+    /// `import()` requests stay recorded in the order of their hook calls.
+    #[test]
+    fn two_import_call_requests_stay_recorded_around_an_awaited_module_request() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        assert_eq!(run(&mut scenario, "import('./x.mjs');"), Ok("completed"));
+        let importer = module(&mut scenario, "import './a.mjs';");
+        let load = [("agent_id", AGENT), ("module_id", importer.as_str())];
+        assert_eq!(
+            issue(&target, &mut scenario, "LoadRequestedModules", &load).as_deref(),
+            Ok("loading")
+        );
+        assert_eq!(run(&mut scenario, "import('./y.mjs');"), Ok("completed"));
+        let x = (None, true, true, "./x.mjs".to_owned());
+        let a = (Some(importer.clone()), false, false, "./a.mjs".to_owned());
+        let y = (None, true, true, "./y.mjs".to_owned());
+        assert_eq!(recorded(&mut scenario), [x.clone(), a, y.clone()]);
+        let awaited = awaited_load(&mut scenario, AGENT);
+        let Ok(Some((answer, input))) = awaited else {
+            panic!(
+                "{:?}",
+                awaited.map(|step| step.map(|(answer, _)| line(&answer)))
+            );
+        };
+        assert_eq!(line(&answer), "requested ModuleLoadRequested");
+        assert_eq!(input.get("referrer"), Some(&values::text(&importer)));
+        assert_eq!(input.get("specifier"), Some(&values::text("./a.mjs")));
+        assert!(matches!(awaited_load(&mut scenario, AGENT), Ok(None)));
+        assert_eq!(recorded(&mut scenario), [x, y]);
+    }
+
+    /// A request of `import()` made by the body of a module the target parsed: its referrer is
+    /// that module, so the target records the `module_id` of the module whose body made the
+    /// `import()` as the request's referrer, and the await of a module load answers that
+    /// request as a `ModuleLoad` the model states, with that referrer, although its payload is
+    /// a promise capability and not the graph of a `LoadRequestedModules`. The model states the
+    /// referrer of an `import()` as a script or a realm only (`swell.host.ModuleLoad`), so this
+    /// holds what the target does, not what the model says.
+    #[test]
+    fn an_import_call_of_a_module_body_is_answered_with_the_module_as_referrer() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        let body = module(&mut scenario, "import('./b.mjs');");
+        let input = [("agent_id", AGENT), ("module_id", body.as_str())];
+        let mut command = |name: &str| issue(&target, &mut scenario, name, &input);
+        assert_eq!(
+            command("LoadRequestedModules").as_deref(),
+            Ok("loaded ModuleStatusChanged(Unlinked)")
+        );
+        assert_eq!(
+            command("LinkModule").as_deref(),
+            Ok("linked ModuleStatusChanged(Linked)")
+        );
+        assert_eq!(
+            command("EvaluateModule").as_deref(),
+            Ok("evaluated ModuleStatusChanged(Evaluated)")
+        );
+        let dynamic = (Some(body.clone()), false, true, "./b.mjs".to_owned());
+        assert_eq!(recorded(&mut scenario), [dynamic]);
+        let awaited = awaited_load(&mut scenario, AGENT);
+        let Ok(Some((answer, input))) = awaited else {
+            panic!(
+                "{:?}",
+                awaited.map(|step| step.map(|(answer, _)| line(&answer)))
+            );
+        };
+        assert_eq!(line(&answer), "requested ModuleLoadRequested");
+        assert_eq!(input.get("referrer"), Some(&values::text(&body)));
+        assert_eq!(input.get("specifier"), Some(&values::text("./b.mjs")));
+        assert!(recorded(&mut scenario).is_empty());
+    }
+
     /// The settle of modules whose job never comes, whose job throws, and whose job a budget
     /// ends; and a body that throws at once. None loops, none is an adapter failure.
     #[test]
