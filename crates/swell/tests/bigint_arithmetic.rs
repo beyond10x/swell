@@ -380,9 +380,12 @@ fn a_result_over_bigint_bits_by_its_exact_length() {
 /// `bigint_bits` 64, `3n ** 41n` has the lower bound 42 (`pow_bits`, below the result by the
 /// exponent's size in bits) and a result of 65 bits, so it is computed and its record is
 /// refused by its exact length, a RangeError, after its steps and its temporary were charged.
-/// The temporary is given back then: the loop of throws, run three times with a collection
-/// after each, leaves `heap_bytes()` where the second run left it (a temporary kept would stay
-/// charged, 16 bytes or more a throw). 2,000 throws, 20 with a collection at every safe point.
+/// The temporary is given back then, to the byte: the loop of throws, run three times with a
+/// collection after each, leaves `heap_bytes()` exactly where the second run left it, so a
+/// temporary of a few bytes kept by any throw of the third run fails it. The first run is not
+/// compared. 2,000 throws a run, 34 with a collection at every safe point: there the third run
+/// holds the hundredth throw of the test (throws 68 to 101), so a temporary kept by one throw
+/// in a hundred is in it.
 #[test]
 fn a_power_over_the_limit_by_its_exact_length_throws_and_gives_back_its_temporary() {
     use swell_num::bigint::{BigInt, pow_bits};
@@ -392,7 +395,7 @@ fn a_power_over_the_limit_by_its_exact_length_throws_and_gives_back_its_temporar
     );
     assert!(lower <= 64, "lower bound {lower}");
     let n = if cfg!(feature = "collect-every-safe-point") {
-        20
+        34
     } else {
         2_000
     };
@@ -411,7 +414,7 @@ fn a_power_over_the_limit_by_its_exact_length_throws_and_gives_back_its_temporar
         agent.collect().unwrap();
         readings.push(agent.heap_bytes().unwrap());
     }
-    assert!(readings[2] <= readings[1] + 1_024, "{readings:?}");
+    assert_eq!(readings[2], readings[1], "{readings:?}");
 }
 
 /// The epic's acceptance item 6: with `bigint_bits` 2^30, `steps_per_entry` 2^40 and
@@ -1506,9 +1509,9 @@ fn a_chain_and_a_flat_sum_of_operations_survive_a_collection() {
 }
 
 /// A loop of BigInt operations holds nothing after it: run three times, each followed by a
-/// collection, the third leaves `heap_bytes()` and `live_bytes()` where the second left them (a
-/// charge of a temporary that was not given back would stay in `heap_bytes()`, 16 bytes or more
-/// an operation). The first run is not compared: in the default mode the BigInt arena grows
+/// collection, the third leaves `heap_bytes()` and `live_bytes()` exactly where the second left
+/// them (a charge of a temporary that was not given back would stay in `heap_bytes()`, 16 bytes
+/// or more an operation). The first run is not compared: in the default mode the BigInt arena grows
 /// once more in the second run (by 4 MiB at 10,000 iterations; the reading is the same from
 /// the second run to the fifth), and an arena's capacity stays charged. 2,000
 /// iterations, 20 with a collection at every safe point: 10,000 and 100 read 2.2 and 4.6 CPU
@@ -1533,9 +1536,7 @@ fn a_loop_of_operations_leaves_no_charge() {
         agent.collect().unwrap();
         readings.push((agent.heap_bytes().unwrap(), agent.live_bytes().unwrap()));
     }
-    println!("readings after each loop and a collection: {readings:?}");
-    assert!(readings[2].0 <= readings[1].0 + 1_024, "{readings:?}");
-    assert!(readings[2].1 <= readings[1].1 + 1_024, "{readings:?}");
+    assert_eq!(readings[2], readings[1], "{readings:?}");
 }
 
 /// A Number through `~`, `++` and `--` answers as before the BigInt arms: NaN, −0, 2^31, 2^32,
@@ -1600,5 +1601,255 @@ fn the_shared_sources_of_this_story_answer_the_specification() {
     assert_eq!(
         run(limits(), &source),
         Outcome::Normal(format!("\"{}\"", expected.join(",")))
+    );
+}
+
+/// Postfix and prefix `++` and `--` of a BigInt on every kind of reference, where the BigInt arm
+/// of `increment` meets the compiler's code: a closure variable, a local, a property and an
+/// element with a getter and a setter that log, a `super` property and a private field. The
+/// postfix forms answer the old BigInt, each getter runs once and each setter gets the new
+/// BigInt.
+#[test]
+fn postfix_and_prefix_on_every_kind_of_reference() {
+    let source = r#"
+var log = [], r = [];
+function mk() { var v = 5n; return [function () { return v++; }, function () { return v--; }, function () { return v; }]; }
+var f = mk(); r.push([f[0](), f[0](), f[1](), f[2]()].join());
+var x = 5n; r.push([x++, x--, ++x, --x, x, typeof x++, x].join());
+var o = { v: 5n, get p() { log.push("g"); return this.v; }, set p(w) { log.push("s" + w); this.v = w; } };
+r.push([o.p++, o.p--, typeof o.p++, o.v].join());
+var e = { v: 5n };
+Object.defineProperty(e, "0", { get() { log.push("G"); return this.v; }, set(w) { log.push("S" + w); this.v = w; } });
+r.push([e[0]++, e[0]--, e.v].join());
+class P { constructor() { this.v = 5n; } get p() { log.push("h"); return this.v; } set p(w) { log.push("t" + w); this.v = w; } }
+class Q extends P { m() { return [super.p++, super.p--, typeof super.p--, this.v].join(); } }
+r.push(new Q().m());
+class K { #f = 5n; m() { return [this.#f++, this.#f--, ++this.#f, typeof this.#f--, this.#f].join(); } }
+r.push(new K().m());
+r.join(";") + "|" + log.join()
+"#;
+    assert_eq!(
+        run(limits(), source),
+        normal(
+            "\"5,6,7,6;5,6,6,5,5,bigint,6;5,6,bigint,6;5,6,5;5,6,bigint,4;5,6,6,bigint,5|\
+             g,s6,g,s5,g,s6,G,S6,G,S5,h,t6,h,t5,h,t4\""
+        )
+    );
+}
+
+/// The compound assignments `**= <<= >>= &= |= ^= %= >>>=` of a BigInt on every kind of
+/// reference (a local, a closure variable, a property and an element with a getter and a setter
+/// that log, a `super` property, a private field), with the right operand an object whose
+/// `valueOf` logs and throws: the getter runs, then the `valueOf`, its throw propagates and no
+/// setter runs. With a `valueOf` that answers 3n the operation's value is stored; `>>>=` throws
+/// its TypeError after the right operand's `valueOf` ran and stores nothing.
+#[test]
+fn compound_assignments_on_every_kind_of_reference() {
+    let operators: &[(&str, &str)] = if cfg!(feature = "collect-every-safe-point") {
+        &[("%", "2"), (">>>", "")]
+    } else {
+        &[
+            ("**", "125"),
+            ("<<", "40"),
+            (">>", "0"),
+            ("&", "1"),
+            ("|", "7"),
+            ("^", "6"),
+            ("%", "2"),
+            (">>>", ""),
+        ]
+    };
+    // (template, whether a getter and a setter log)
+    let kinds: &[(&str, bool)] = &[
+        (
+            "var x = 5n; try { x OP= RHS; } catch (e) { C(e); } return String(x);",
+            false,
+        ),
+        (
+            "var x = 5n; var g = function () { x OP= RHS; }; try { g(); } catch (e) { C(e); } \
+             return String(x);",
+            false,
+        ),
+        (
+            "var o = new P(); try { o.p OP= RHS; } catch (e) { C(e); } return String(o.v);",
+            true,
+        ),
+        (
+            "var o = { v: 5n }; Object.defineProperty(o, \"0\", { get() { log.push(\"g\"); \
+             return this.v; }, set(w) { log.push(\"s\"); this.v = w; } }); \
+             try { o[0] OP= RHS; } catch (e) { C(e); } return String(o.v);",
+            true,
+        ),
+        (
+            "class S extends P { m() { super.p OP= RHS; } } var o = new S(); \
+             try { o.m(); } catch (e) { C(e); } return String(o.v);",
+            true,
+        ),
+        (
+            "class K { #f = 5n; m() { this.#f OP= RHS; } f() { return this.#f; } } \
+             var k = new K(); try { k.m(); } catch (e) { C(e); } return String(k.f());",
+            false,
+        ),
+    ];
+    let mut source = String::from(
+        "var r = [], log = [];\n\
+         function T(f) { log = []; var back; try { back = f(); } catch (e) { back = \"out:\" + e; } \
+         r.push(back + \"|\" + log.join()); }\n\
+         function C(e) { log.push(\"c:\" + (typeof e === \"object\" ? e.name : e)); }\n\
+         function R() { return { valueOf() { log.push(\"v\"); throw \"boom\"; } }; }\n\
+         function Q() { return { valueOf() { log.push(\"v\"); return 3n; } }; }\n\
+         class P { constructor() { this.v = 5n; } get p() { log.push(\"g\"); return this.v; } \
+         set p(w) { log.push(\"s\"); this.v = w; } }\n",
+    );
+    let mut expected = Vec::new();
+    for &(operator, value) in operators {
+        for &(template, logs) in kinds {
+            for rhs in ["R()", "Q()"] {
+                let body = template.replace("OP", operator).replace("RHS", rhs);
+                source.push_str(&format!("T(function () {{ {body} }});\n"));
+                let get = if logs { "g," } else { "" };
+                expected.push(match (rhs, operator) {
+                    ("R()", _) => format!("5|{get}v,c:boom"),
+                    (_, ">>>") => format!("5|{get}v,c:TypeError"),
+                    _ if logs => format!("{value}|g,v,s"),
+                    _ => format!("{value}|v"),
+                });
+            }
+        }
+    }
+    source.push_str("r.join(\";\")");
+    let got = run(limits(), &source);
+    let want = Outcome::Normal(format!("\"{}\"", expected.join(";")));
+    if got != want {
+        let text = format!("{got:?}");
+        let lines: Vec<&str> = text.split(';').collect();
+        let wrong: Vec<String> = expected
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| lines.get(*i).is_none_or(|l| !l.contains(e.as_str())))
+            .map(|(i, e)| format!("{i}: want {e}, got {:?}", lines.get(i)))
+            .collect();
+        panic!("{}\n{text}", wrong.join("\n"));
+    }
+}
+
+/// The logical assignments with a BigInt: 0n is falsy and not nullish, 1n is truthy, and the
+/// right operand is stored only where the operator says.
+#[test]
+fn logical_assignments_with_a_bigint() {
+    strings(&[(
+        "[(function () { var a = 0n; a ||= 1n; return a; })(), \
+          (function () { var a = 1n; a ||= 2n; return a; })(), \
+          (function () { var a = 0n; a ??= 1n; return a; })(), \
+          (function () { var a = null; a ??= 1n; return a; })(), \
+          (function () { var a = 1n; a &&= 2n; return a; })(), \
+          (function () { var a = 0n; a &&= 2n; return a; })()].join()",
+        "1,1,0,1,2,0",
+    )]);
+}
+
+/// Shifts and powers by counts that do not fit 64 bits, and by a count of `bigint_bits` and one
+/// over (the test limits, 2^20): each answers the specification's value or the RangeError of
+/// the limit, and the entry's steps show no long work (fewer than 1,000 where the error is
+/// made and read, against the 16,385 of a shift to the limit).
+#[test]
+fn shifts_and_powers_by_counts_that_do_not_fit() {
+    let mut agent = agent_with(limits()).unwrap();
+    let realm = realm(&mut agent);
+    let catch = |form: &str| {
+        format!(
+            "try {{ {form}; \"none\"; }} catch (e) {{ e.message.indexOf(\"bigint_bits\") >= 0 ? \
+             \"limit\" : e.name }}"
+        )
+    };
+    let cases: Vec<(String, &str, u64)> = vec![
+        ("String(1n >> (2n ** 64n))".to_string(), "\"0\"", 200),
+        ("String(-1n >> (2n ** 64n))".to_string(), "\"-1\"", 200),
+        ("String(0n << (2n ** 64n))".to_string(), "\"0\"", 200),
+        ("String(1n << -(2n ** 64n))".to_string(), "\"0\"", 200),
+        ("String(-1n << -(2n ** 64n))".to_string(), "\"-1\"", 200),
+        ("String(0n ** 0n)".to_string(), "\"1\"", 200),
+        ("String(0n ** (2n ** 64n))".to_string(), "\"0\"", 200),
+        ("String(1n ** (2n ** 64n))".to_string(), "\"1\"", 200),
+        (
+            "String((-1n) ** (2n ** 64n + 1n))".to_string(),
+            "\"-1\"",
+            200,
+        ),
+        (catch("1n << (2n ** 64n)"), "\"limit\"", 1_000),
+        (catch("2n ** (2n ** 64n)"), "\"limit\"", 1_000),
+        (catch("1n << 1048576n"), "\"limit\"", 1_000),
+        (catch("1n << 1048577n"), "\"limit\"", 1_000),
+        (catch("(-1n) >> -1048576n"), "\"limit\"", 1_000),
+        ("typeof (1n << 1048575n)".to_string(), "\"bigint\"", 20_000),
+    ];
+    let mut bad = Vec::new();
+    for (source, expected, most) in &cases {
+        let (outcome, steps) = with_steps(&mut agent, &realm, source);
+        if outcome != Outcome::Normal(expected.to_string()) || steps >= *most {
+            bad.push(format!("{source}: {outcome:?}, {steps} steps"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The lower bounds of `*` and `<<` at a limit, and `>>>` before any limit: with `bigint_bits`
+/// 200,000 a product of two values of 127,997 bits (lower bound 255,993) throws before its
+/// charge; with 64 a left shift by a negative count is a right shift whose result fits, while
+/// the right shift by that count does not; `>>>` of a value over the limit, and at
+/// `bigint_bits` 0, is the TypeError, not the RangeError.
+#[test]
+fn lower_bounds_of_multiply_and_shift_and_unsigned_shift_first() {
+    let (mut agent, realm) = agent_with_operands(with_bits(200_000), LONG);
+    let (outcome, steps) = with_steps(
+        &mut agent,
+        &realm,
+        "try { a * b; \"none\" } catch (e) { e.name }",
+    );
+    assert_eq!(outcome, normal("\"RangeError\""));
+    assert!(steps < 100, "{steps} steps");
+    let cases: &[(u64, &str, Outcome)] = &[
+        (
+            64,
+            "String(18446744073709551615n << -1n)",
+            normal("\"9223372036854775807\""),
+        ),
+        (
+            64,
+            "String(18446744073709551616n << -1n)",
+            normal("\"9223372036854775808\""),
+        ),
+        (64, "18446744073709551615n >> -1n", throw("RangeError")),
+        (64, "18446744073709551616n >>> 0n", throw("TypeError")),
+        (0, "1n >>> 0n", throw("TypeError")),
+        (0, "0n >>> 0n", throw("TypeError")),
+    ];
+    let mut bad = Vec::new();
+    for (bits, source, expected) in cases {
+        let got = run(with_bits(*bits), source);
+        if &got != expected {
+            bad.push(format!("bits {bits}: {source}: {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// A zero divisor is found after the right operand is converted: its `valueOf` runs (after the
+/// left one's), then the RangeError, for `/`, `%`, `/=` and `%=`.
+#[test]
+fn division_by_zero_after_the_right_operand_is_converted() {
+    let source = r#"
+var log = [];
+function t(f) { try { f(); log.push("none"); } catch (e) { log.push(e.name); } }
+t(function () { return 1n / { valueOf() { log.push("v"); return 0n; } }; });
+t(function () { return 1n % { valueOf() { log.push("v"); return 0n; } }; });
+t(function () { var x = 1n; x /= { valueOf() { log.push("v"); return 0n; } }; });
+t(function () { var x = 1n; x %= { valueOf() { log.push("v"); return 0n; } }; });
+t(function () { return { valueOf() { log.push("l"); return 0n; } } / { valueOf() { log.push("v"); return 0n; } }; });
+log.join()
+"#;
+    assert_eq!(
+        run(limits(), source),
+        normal("\"v,RangeError,v,RangeError,v,RangeError,v,RangeError,l,v,RangeError\"")
     );
 }
