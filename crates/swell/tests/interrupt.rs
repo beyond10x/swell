@@ -14,8 +14,9 @@ use support::host::TestHost;
 use support::script::{
     Outcome as Shown, define_function, describe, eval, eval_text, messages, parse,
 };
+use support::scripted::{Hooks, Scripted};
 use swell::{
-    Abrupt, Agent, AgentState, Brand, Completion, Cx, HostCall, HostData, HostError,
+    Abrupt, Agent, AgentState, Brand, Completion, Cx, HookCx, HostCall, HostData, HostError,
     HostObjectSpec, InterruptHandle, ObjectRef, Outcome, Parsed, Prototype, Realm, RealmRef,
     Source, Termination, Tracer, Value,
 };
@@ -651,4 +652,85 @@ fn host_221_an_interrupt_set_in_a_host_function_reached_from_rust_ends_the_run()
         .map(|(got, _)| got)
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+thread_local! {
+    /// The handle `clock_interrupting` sets once.
+    static CLOCK_HANDLE: Cell<Option<InterruptHandle>> = const { Cell::new(None) };
+}
+
+/// A clock hook that sets its agent's interrupt flag (the handle in `CLOCK_HANDLE`, once) and
+/// answers the epoch.
+fn clock_interrupting(_cx: &mut HookCx<'_, Scripted>, _global: ObjectRef) -> i128 {
+    CLOCK_HANDLE.with(|slot| {
+        if let Some(handle) = slot.take() {
+            handle.interrupt();
+        }
+    });
+    0
+}
+
+/// The hooks of [`an_interrupt_a_getter_left_set_ends_the_run_at_the_next_store_with_a_walk`].
+const CLOCK_HOOKS: Hooks = Hooks {
+    host_system_utc_epoch_nanoseconds: clock_interrupting,
+    ..Hooks::PROVIDED
+};
+
+/// The completion value of `source` in `realm` as text, `Terminated(<reason>)` for a run that
+/// was ended.
+fn scripted_text(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) -> String {
+    let script = match agent
+        .parse_script(realm, Source::Utf8(source), None)
+        .unwrap()
+    {
+        Parsed::Parsed(script) => script,
+        other => panic!("{source:?} answered {other:?}"),
+    };
+    match agent.evaluate_script(&script).unwrap() {
+        Outcome::Normal(root) => agent
+            .with_cx(realm, |cx| match cx.get(&root).unwrap() {
+                Value::String(string) => cx.to_rust_string_lossy(string).unwrap(),
+                other => format!("{other:?}"),
+            })
+            .unwrap(),
+        Outcome::Terminated(termination) => format!("Terminated({termination:?})"),
+        other => panic!("{source:?} answered {other:?}"),
+    }
+}
+
+/// An interrupt set where no check reads it right after: the clock hook of `Date.now`, which
+/// a getter runs (a builtin called from Rust is followed by no check; a host function is,
+/// HOST-221). The run goes on to `a[i] = v`, a store at the end of an Array within the room of
+/// its storage whose walk over the prototype chain has steps, in a stretch of the plain loop
+/// (`interp/plain.rs`): the plain loop hands it to the dispatch, whose charge of the walk's
+/// steps reads the flag and ends the run before the store, as `Agent::charge_steps` does
+/// (story `slow-test262-keeps-room-under-its-bound-on-the-slower-runner`). A store made with
+/// the flag set would leave `a` one longer, and the run would end at the return after it.
+#[test]
+fn an_interrupt_a_getter_left_set_ends_the_run_at_the_next_store_with_a_walk() {
+    let mut agent = Agent::new(
+        Scripted::new((), CLOCK_HOOKS),
+        support::host::limits(),
+        support::host::seeds(),
+    )
+    .unwrap();
+    let realm = match support::host::create_realm(&mut agent, None, None).unwrap() {
+        Outcome::Normal(realm) => realm,
+        other => panic!("create_realm answered {other:?}"),
+    };
+    let setup = "var a = [1, 2, 3]; a.pop();\n\
+                 var o = {}; Object.defineProperty(o, 'p', { get: Date.now });\n\
+                 function f(a, o) { var i = 2; var v = o.p; a[i] = v; return 'stored'; }\n\
+                 String(f([1, 2], o) + ',' + a.length);";
+    assert_eq!(scripted_text(&mut agent, &realm, setup), "stored,2");
+    CLOCK_HANDLE.with(|slot| slot.set(Some(agent.interrupt_handle())));
+    assert_eq!(
+        scripted_text(&mut agent, &realm, "f(a, o);"),
+        "Terminated(Interrupted)"
+    );
+    assert!(!agent.interrupt_handle().is_set());
+    assert_eq!(
+        scripted_text(&mut agent, &realm, "String(a.length + ',' + a[2]);"),
+        "2,undefined"
+    );
 }
