@@ -12,6 +12,11 @@
 #   gone        no story; the case the close of slice 12 took out of slice 15 (its `return-val.js` of `Symbol.iterator` passes in every run and
 #               counts in slice 12 from that close on): it is the line of gone.tsv, which lists.sh counts as listed while a run still counts
 #               it in slice 15 and ignores otherwise. The 1,094 cases of the base run are 1,093 after the close, the 2,170 runs 2,168.
+#   joint       no story; the 11 cases that need the methods of two stories (the path list is the first field of close-later.tsv):
+#               built-ins/Iterator/concat/result-is-iterator-helper.js (concat and map) and the ten
+#               this-does-not-have-internal-*state-*.js cases of DisposableStack and AsyncDisposableStack (each constructs the other
+#               stack). They are close-later.tsv lines that the close checks once both stories have landed; they are
+#               on no story list, so the acceptance of a story never needs a method of another story.
 #   core        story:resources-symbols-suppressed-error-and-disposal-core
 #               built-ins/Symbol/dispose and asyncDispose, built-ins/SuppressedError,
 #               built-ins/Iterator/prototype/Symbol.dispose, built-ins/AsyncIteratorPrototype/Symbol.asyncDispose
@@ -54,6 +59,8 @@
 function keyof(p,   ph, line, neg, rest) {
   rest = p; sub(/^test\//, "", rest)
   if (rest ~ /^built-ins\/Iterator\/prototype\/Symbol\.iterator\/return-val\.js$/) return "gone"
+  if (rest ~ /^built-ins\/Iterator\/concat\/result-is-iterator-helper\.js$/) return "joint"
+  if (rest ~ /^built-ins\/(Async)?DisposableStack\/prototype\/[a-zA-Z]+\/this-does-not-have-internal-(async)?disposablestate-(throws|rejects)\.js$/) return "joint"
   if (rest ~ /^built-ins\/Symbol\/(dispose|asyncDispose)\//) return "core"
   if (rest ~ /^built-ins\/SuppressedError\//) return "core"
   if (rest ~ /^built-ins\/Iterator\/prototype\/Symbol\.dispose\//) return "core"
