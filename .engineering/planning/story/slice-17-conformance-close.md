@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slice-17-conformance-close
 kind: story
-status: draft
+status: active
 title: 'Every run of slice 17 passes: section 15.10 recorded, cases of later slices come in'
 summary: Checks the 35-case list, sections.txt entry for sec-tail-position-calls, section 12 and expected.txt; order 2.
 relations:
@@ -25,7 +25,10 @@ scope:
   path: docs/plan/slice-17/close-into-17.tsv
 - confidence: inferred
   path: docs/plan/slice-17/close-later.tsv
-revision: 10
+revision: 12
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:00:17Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:00:17Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
 ---
 ## Context
 

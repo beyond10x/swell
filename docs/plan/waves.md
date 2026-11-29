@@ -604,3 +604,22 @@ set there (`aep plan artifact validate`: `valid`):
 two stories of `swell-num` are built beside the first orders of slice 11; the engine stories
 of slice 12 start when `dynamic-import` has landed. The joined order is the table of
 [wave big-3](wave-big-3.md).
+
+## Slice 17, `tail-calls`
+
+`epic:slice-17-tail-calls`, decomposed into two stories (two reads by the plan critics; the seven questions of the decomposition are decided on option A). The case list and the guard list are in `docs/plan/slice-17/`; `sh docs/plan/slice-17/lists.sh <runs>` proves that the list partitions the slice (`slice 35 lists 35 incoming 0` over the full run of `ce8b09cb`), and `sh docs/plan/slice-17/guard.sh <runs>` writes the guard list of the 3,924 cases outside the slice, under 35 directories (calls, tagged templates, `return`, `try`, the loops, generators and async functions, `super` and `new`, direct eval, arrow functions, `Function.prototype.call` and `apply`, `Reflect.apply`, Proxy `apply`, `using` and `await using`), that pass today and that a frame replacement can break. The part run of the story is the 3,959 cases of both lists (7,195 runs, 8.4 % of the 85,556 of the base run); runs outside it are guarded by the full run of the join.
+
+| order | stories | what it brings |
+|---|---|---|
+| 1 | `tail-calls-replace-the-frame` | the four `Tail*` instructions; the compiler's tail position from the syntax (`tail.rs`, with the named functions the compile of `using` calls); `replace_frame` in the interpreter (`interp/tail.rs`), with steps, `frame_depth`, `memory_bytes` and the interrupt honoured; HOST-226 to HOST-228; three tests of earlier slices kept to their subject; the 35 cases (34 failing today) and the guard list |
+| 2 | `slice-17-conformance-close` | the close of the slice: the section `sec-tail-position-calls` and its omission lines in `sections.txt`, section 12, `expected.txt` and `expected.digest`, the passing cases of later slices taken in |
+
+On `main` at `ce8b09cb`: 1 of the 35 cases passes (`test262-slice 17 35 35 0 0 35 1 34 0`), and no host requirement is pending for the slice (`grep -c 'pending slice 17$' conformance/host/requirements.txt` prints `0`); no refusal in `crates/syntax/src` or `crates/compiler/src` names slice 17, and no entry of "What later slices take over" names it.
+
+For the coordinator, at the join:
+- The close is delivered after the closes of the slices delivered before 17 (all write section 12 and the files of the gate line); the coordinator adds those edges when the plan branches meet.
+- `tail-calls-replace-the-frame` shares `bytecode.rs`, `disasm.rs`, `expression.rs`, `statement.rs`, `lib.rs`, `function.rs`, the interpreter's `dispatch.rs`, `mod.rs` and `spread.rs`, the requirements list and `crates/swell/tests/main.rs` with stories of other slices; each hunk has its place named in the story (after `CallEvalSpread`, after `I::CallEval`, after `chains`, after `Task::Strict`, after `push_frame`, after HOST-225), and the unit's text for `docs/design/` is in its `for-coordinator.md`.
+- Slice 15's story that compiles `using` calls `Compiler::tail_blocker_raise` and `Compiler::tail_blocker_lower` of `tail.rs` around the block; whichever of the two stories merges second writes the test `a_return_of_a_call_after_using_disposes_first` (`crates/swell/tests/tail_calls.rs`). If slice 15 is merged first the tail-call unit adds the two calls itself; if not, the coordinator adds the edge from slice 15's story to this one.
+- The goldens of `crates/compiler/tests/sources` that another unit adds are regenerated on the join by the rule "a `return` of a call in strict code is a `Tail*` instruction".
+- Three tests of earlier slices change (`classes::a_method_recursion_stops_at_frame_depth`, `private_methods::a_private_method_recursion_stops_at_frame_depth`, `class_fields::new_in_an_initializer_stops_at_frame_depth`): their recursion is made non-tail, so a story of another slice that edits the same three tests meets a textual conflict there.
+- A run outside the part that passed before and fails on the join goes back to `tail-calls-replace-the-frame`.
