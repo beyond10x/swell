@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T21:38:03Z",
+  "actor": "human:operator",
+  "artifact": "story:bigint-arithmetic-and-bitwise-operators",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the full run on wave/big-3 at aa906455, the head with the five units of slice 12 merged (the same code as ce8b09cb): test262 total 53801 8982 7 44812 38722 6088 2 and test262-slice 12 381 760 0 0 381 381 0 0; against the run before the five merges 701 runs of 352 cases pass anew and no run regressed; 46 cases pass anew on docs/plan/slice-12/story-arith.cases.txt",
+    "reference": "conformance/test262/expected.digest at ce8b09cb"
+  }
+}
