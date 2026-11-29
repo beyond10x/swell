@@ -19,6 +19,7 @@ relations:
 - depends_on: story:annexb-function-code-hoisting
 - depends_on: story:annexb-global-code-hoisting
 - depends_on: story:annexb-eval-code-hoisting
+- depends_on: story:slice-13-conformance-close
 scope:
 - confidence: cited
   path: conformance/test262/expected.digest
