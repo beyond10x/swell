@@ -168,7 +168,7 @@ test262 language/future-reserved-words 55 0 0 55 55 0 0
 test262 language/global-code 42 0 0 42 42 0 0
 test262 language/identifier-resolution 14 0 0 14 14 0 0
 test262 language/identifiers 268 0 0 268 268 0 0
-test262 language/import 129 113 0 16 6 10 0
+test262 language/import 129 113 0 16 15 1 0
 test262 language/keywords 25 0 0 25 25 0 0
 test262 language/line-terminators 41 0 0 41 41 0 0
 test262 language/literals 536 0 0 536 516 20 0
@@ -219,7 +219,7 @@ test262 staging/set-methods 3 0 0 3 3 0 0
 test262 staging/sm 1406 2 0 1404 989 413 2
 test262 staging/source-phase-imports 2 2 0 0 0 0 0
 test262 staging/top-level-await 1 0 0 1 0 1 0
-test262 total 53801 8982 7 44812 37875 6935 2
+test262 total 53801 8982 7 44812 37884 6926 2
 test262-slice 01 31 62 0 0 31 31 0 0
 test262-slice 02 4259 7543 0 0 4259 4259 0 0
 test262-slice 03 7011 13829 0 0 7011 7010 1 0
@@ -230,7 +230,7 @@ test262-slice 07 1472 2801 0 0 1472 1472 0 0
 test262-slice 08 9478 18803 0 0 9478 9478 0 0
 test262-slice 09 1858 3678 0 0 1858 1858 0 0
 test262-slice 10 3759 7258 0 0 3759 3759 0 0
-test262-slice 11 1281 1833 0 0 1281 789 492 0
+test262-slice 11 1281 1833 0 0 1281 798 483 0
 test262-slice 12 381 760 0 0 381 39 342 0
 test262-slice 13 3066 6088 0 0 3066 0 3066 0
 test262-slice 14 598 1192 112 7 479 0 479 0
