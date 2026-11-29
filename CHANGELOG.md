@@ -558,6 +558,35 @@ Every number below comes from the gate, `task check`, on the released commit.
   finished with a `TypeError` the host makes, a source that does not parse with its
   `SyntaxError`, and the graph's promise rejects. The host keeps the modules its hook
   parsed as handles and reads one before it answers with it (HOST-196).
+- `import()` (`#sec-import-call-runtime-semantics-evaluation`,
+  `#sec-ContinueDynamicImport`), a story of the eleventh slice (`story:dynamic-import`):
+  the parser no longer holds the ImportCall (`swell_syntax::HOLDS` is empty), the compiler
+  emits one instruction, `ImportCall`, and the interpreter runs EvaluateImportCall: a
+  pending promise of the intrinsic %Promise% made with no call, and the specifier's
+  `ToString` and every error of reading the options a rejection. An options value that is
+  not an object, a `with` value that is not an object and an attribute value that is not a
+  String reject with a `TypeError`, and so does an attribute key the host does not list in
+  `SUPPORTED_IMPORT_ATTRIBUTES`, with no hook call (the draft; a static request with such
+  a key is a `SyntaxError`, HOST-58). The load hook gets a request whose `is_dynamic()` is
+  true and whose `host_defined()` is `None`. Its referrer is the active script or module:
+  GetActiveScriptOrModule over the frames, where eval code and a `Function` body take the
+  script or module that was active when they were made, then the ScriptOrModule of the
+  running promise job, which is the one active when the job was queued; with none, the
+  current realm. The requests of an `import()` are kept in the [[LoadedModules]] of their
+  referrer: the realm's, the script's or the module's past its static requests, a list
+  that goes with its script or module and gives its bytes back. A second `import()` of one
+  request from one referrer gets the same module with no hook call, and a finish with
+  another module answers `ModuleMismatch` (HOST-63). A finish loads the module's graph,
+  links and evaluates it and settles the promise with the namespace through the steps of
+  a promise resolve function, so a namespace that exports `then` settles through it; a
+  load, link or evaluation error rejects it, and a request the host keeps leaves the
+  promise pending. A request with `type: "json"` takes only a JSON module, as a static
+  one (HOST-64). A script record is 80 bytes, 8 more than before, for the pointer of its
+  list. The test262 runner resolves a request of a script or of a realm against the
+  case's path, and its clock answers 0 at the first read of a run and 1 ms more at every
+  read after, so a case that waits for the clock ends and the lines the runner prints do
+  not depend on when it runs. Not held by a test: the sorting of several attributes of
+  one `import()`. The story's list has 485 cases.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
@@ -1046,6 +1075,19 @@ Every number below comes from the gate, `task check`, on the released commit.
   not reach the check of `HOST-64` or a load hook call with attributes. No public item is
   added or changed
   (`swell::determinism::host_159_a_corpus_of_modules_makes_the_same_calls_in_one_process_and_across_two`).
+- `HOST-55`, `HOST-65` and `HOST-66` (slice 11) have their tests: the value given to
+  `parse_script` and `parse_module` is the one `script_host_defined` and
+  `module_host_defined` return, the same `Rc`, and the referrer of an `import()` in that
+  script is that script and of one in that module the module, whose value the hook reads
+  as the same `Rc`
+  (`swell::dynamic_import::host_55_host_defined_is_the_same_rc_and_the_referrer_is_that_script_or_module`);
+  an `import()` in a script calls the load hook with that script as the referrer,
+  `is_dynamic()` true and `host_defined()` `None`
+  (`swell::dynamic_import::host_65_import_in_a_script_has_a_script_referrer_and_no_host_defined`);
+  an `import()` evaluated by a host function called with no script or module on the stack
+  calls it with the current realm
+  (`swell::dynamic_import::host_66_import_from_a_host_function_without_a_script_has_a_realm_referrer`).
+  No public item is added or changed.
 - `Overrides`: the override table of a host object, generic over the host type
   (`Overrides<H>`), with one optional function per internal method:
   `Overrides::get_prototype_of`, `Overrides::set_prototype_of`,

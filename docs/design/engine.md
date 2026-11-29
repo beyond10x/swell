@@ -2181,6 +2181,16 @@ leaves the graph as HOST-74, HOST-75 and HOST-76 say.
    graph reaches it, answers `Err(HostError::ModuleTerminated)` and runs no code (HOST-74). A
    module the walk had not reached stays `Linked` and keeps no promise, so no promise of the
    call stays pending; `link` of an importer loaded later links it.
+7. The active script or module of an `import()`. A promise job's entry of the queue keeps
+   GetActiveScriptOrModule of its enqueue, and while the job runs GetActiveScriptOrModule
+   answers it when no frame above those below the job has a script or module: for eval code or
+   a `Function` body the job calls with no frame of its own, for a host function the job calls,
+   and for a job queued while the job runs with no frame. A host microtask has none. The
+   running entry is a root of the agent. The [[LoadedModules]] of an `import()` is one list per
+   referrer, a box in the script record or the module record that is traced and freed with the
+   record (section 9 of `host-interface.md`); a script record is 80 bytes with its pointer and
+   a module record stays at 296. Rejected: one list of the realm for every script, whose dead
+   entries a later `import()` would read, a step each, for as long as the realm lives.
 
 ## 4. Values and the heap without unsafe code
 
@@ -3745,7 +3755,11 @@ first.
   is loaded as source text, whatever the file's name;
   `_FIXTURE` files are loaded only as dependencies. There is one module per resolved path
   and kind in a run, so a cycle loads each file once, and every load is finished inside the
-  hook.
+  hook. A request of an `import()` whose referrer is a script or a realm is resolved against
+  the case's path.
+- **The clock.** The runner's clock answers 0 at the first read of a run and 1 ms more at every
+  read after, one count for every realm of the run: a case that waits for the clock to move
+  ends, and the lines the runner prints stay independent of when it runs.
 - **Budgets.** Every run has a step budget and a memory budget, so a hanging case is a failed
   case, printed as `budget`. First values: 2^30 steps and 512 MiB, chosen, not derived; the runner
   prints the twenty most expensive cases by steps so the values can be set from data.

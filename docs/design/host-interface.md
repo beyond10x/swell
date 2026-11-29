@@ -969,6 +969,31 @@ finish made inside a hook, counted against `reentry_depth`, with the hand-over o
 bound; a host that finishes several requests in one hook call then gets other hook calls and
 another end of its graph at a small `reentry_depth` than at a large one.
 
+The referrer of an `import()` is GetActiveScriptOrModule, read in this order: the frames from
+the top down to those below the running entry of the microtask queue, each answering its script
+or module, where eval code and a `Function` body answer what was active when they were made
+and one made with nothing active is passed over; then the ScriptOrModule component of that
+running entry, for a promise job what GetActiveScriptOrModule answered when the job was queued
+and for a host microtask nothing; then, outside every entry or with nothing found, the current
+realm (HOST-65, HOST-66). A checkpoint a host function asks for inside a script's run does not
+read the frames of that script. The request of an `import()` roots its referrer until it is
+finished or dropped.
+
+An `import()` in a module whose request equals one of the module's static requests
+(ModuleRequestsEqual) uses that request's place in the module's [[LoadedModules]]. Every other
+request of an `import()` is an entry of the [[LoadedModules]] of its referrer: the realm's own
+list, which lives as long as the realm, or a list in a box of the script record or of the
+module record (past its static requests), made at its first such request and freed with the
+record, its bytes given back. A script record holds one pointer for that list, 8 bytes more per
+script, and nothing more until its first `import()`. The record's trace keeps the modules of
+its entries alive; a module that reaches its referrer again (it holds a function of the script
+that imported it) is freed with it once nothing else holds either. So the same specifier asked
+by two scripts is two requests and two hook calls, and a host that wants one module per
+specifier keeps its own map. An attribute key of an `import()` that the host does not list in
+`SUPPORTED_IMPORT_ATTRIBUTES` rejects the promise with a `TypeError` and makes no hook call
+(`ecma262:sec-evaluate-import-call`), where a static request rejects its graph with a
+`SyntaxError` (HOST-58).
+
 **HOST-56** (ecma262:sec-InnerModuleLoading) `load_requested_modules` calls `host_load_imported_module` once for each request of each `new` module of the graph that has no loaded module yet and whose attribute keys are all in `SUPPORTED_IMPORT_ATTRIBUTES`, in the order of [[RequestedModules]]. [slice 11]
 
 **HOST-57** (ecma262:sec-HostLoadImportedModule) The `LoadRequest` carries the specifier and attributes as written in the source, the referring module, and the `host_defined` value given to `load_requested_modules`. [slice 11]
