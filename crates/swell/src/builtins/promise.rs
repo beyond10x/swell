@@ -476,7 +476,8 @@ impl<H: Host> Agent<H> {
             Slots::Executor { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => Err(self.fault()),
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. } => Err(self.fault()),
         }
     }
 
@@ -580,7 +581,8 @@ impl<H: Host> Agent<H> {
             Slots::Resolving { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => {
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. } => {
                 return Err(self.fault());
             }
         };
@@ -605,7 +607,8 @@ impl<H: Host> Agent<H> {
             Slots::Resolving { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => {
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. } => {
                 return Err(self.fault());
             }
         }

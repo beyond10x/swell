@@ -723,6 +723,9 @@ pub(crate) struct ModuleLayout {
     pub local_exports: Vec<u32>,
     /// Each function InitializeEnvironment instantiates, in source order, with its slot.
     pub functions: Vec<(FunctionId, u32)>,
+    /// [[HasTLA]]: the local slot of the activation of the body of a module with top-level
+    /// `await`, the one after the slots of its code (`story:top-level-await`).
+    pub async_slot: Option<u32>,
 }
 
 impl HeapBytes for ModuleSlot {
@@ -951,7 +954,17 @@ fn resolve_module_with(
         }
     }
     m.check()?;
-    let resolution = resolve_with(r, &module.body, &[], false)?;
+    let mut resolution = resolve_with(r, &module.body, &[], false)?;
+    // [[HasTLA]]: the activation of the body takes the local slot after the code's own.
+    let async_slot = if module.top_level_await {
+        let slot = resolution.script_locals;
+        resolution.script_locals = slot
+            .checked_add(1)
+            .ok_or(CompileError::TooMany("local slots"))?;
+        Some(slot)
+    } else {
+        None
+    };
     // The slot of a name of the module environment: its place, which `allocate` numbered in
     // the order of the declarations.
     let top = r.scopes.first().ok_or_else(|| malformed("a scope"))?;
@@ -1006,6 +1019,7 @@ fn resolve_module_with(
             imports,
             local_exports,
             functions,
+            async_slot,
         },
     ))
 }

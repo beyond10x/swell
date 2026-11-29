@@ -367,7 +367,8 @@ fn templates(
 fn compile_module_charged(module: &Module, m: &Meter<'_>) -> Result<Code, CompileError> {
     let (resolution, layout) = resolve::resolve_module(module, m)?;
     let mut constants = Constants::default();
-    let body = statement::compile_module_body(module, &resolution, &mut constants, m)?;
+    let body =
+        statement::compile_module_body(module, &resolution, &mut constants, layout.async_slot, m)?;
     let functions = templates(&module.ast, &resolution, &mut constants, m)?;
     let mut scopes = body.scopes;
     let scope = u32::try_from(scopes.len()).map_err(|_| CompileError::TooMany("environments"))?;
@@ -378,6 +379,7 @@ fn compile_module_charged(module: &Module, m: &Meter<'_>) -> Result<Code, Compil
         imports,
         local_exports,
         functions: instantiated,
+        async_slot: _,
     } = layout;
     m.release(slots);
     m.release(imports);
@@ -540,7 +542,7 @@ fn module_code(
             indirect_exports,
             star_exports,
             function_declarations,
-            async_slot: None,
+            async_slot: layout.async_slot,
         },
     ))
 }

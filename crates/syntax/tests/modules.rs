@@ -1190,7 +1190,6 @@ fn import_and_export_where_no_module_item_stands() {
 #[test]
 fn holds_answer_after_every_error_and_in_source_order() {
     let ns = "namespace import is not supported before slice 11".to_string();
-    let tla = "top-level await is not supported before slice 11".to_string();
     for text in [
         "import * as ns from \"m\";\nx = ;",
         "import * as ns from \"m\";\nlet a; let a;",
@@ -1205,25 +1204,31 @@ fn holds_answer_after_every_error_and_in_source_order() {
         );
     }
     for (text, expected) in [
-        ("await 0;\nimport * as ns from \"m\";", &tla),
+        ("await 0;\nimport * as ns from \"m\";", &ns),
         ("import * as ns from \"m\";\nexport default await 0;", &ns),
         ("export * as ns from \"m\";", &ns),
         ("import a, * as b from \"m\";", &ns),
-        ("{ await 0; }", &tla),
-        ("if (x) await 0;", &tla),
-        ("class C { [await 0]() {} }", &tla),
-        ("class C extends (await 0) {}", &tla),
-        ("({ [await 0]: 1 });", &tla),
-        ("`${await 0}`;", &tla),
-        ("export default await 0;", &tla),
-        ("for await (x of y);", &tla),
-        ("export const a = await 0;", &tla),
     ] {
         assert_eq!(
             messages_of(text).unwrap(),
             vec![expected.clone()],
             "{text:?}"
         );
+    }
+    // Top-level `await` is no longer held (`story:top-level-await`): [[HasTLA]] is set.
+    for text in [
+        "{ await 0; }",
+        "if (x) await 0;",
+        "class C { [await 0]() {} }",
+        "class C extends (await 0) {}",
+        "({ [await 0]: 1 });",
+        "`${await 0}`;",
+        "export default await 0;",
+        "for await (x of y);",
+        "export const a = await 0;",
+    ] {
+        let m = parsed(text).unwrap();
+        assert!(m.top_level_await, "{text:?}");
     }
     for text in [
         "async () => await 0;",
@@ -1320,7 +1325,8 @@ const CHARGED_SOURCES: [&str; 6] = [
 #[test]
 fn module_charges_balance() {
     let options = ParseOptions { max_nesting: LIMIT };
-    for text in CHARGED_SOURCES {
+    // Top-level `await` parses since `story:top-level-await` and is charged as the others.
+    for text in CHARGED_SOURCES.iter().copied().chain(["await 0;"]) {
         let source = units(text);
         let mut ledger = HoldingLedger {
             held: 0,
@@ -1335,7 +1341,6 @@ fn module_charges_balance() {
         "import a from \"m\";\nlet a;",
         "export { a };",
         "import * as ns from \"m\";",
-        "await 0;",
         "import \"m\" with { a: \"1\", a: \"2\" };",
         "var a;\nexport { a, a };",
     ] {

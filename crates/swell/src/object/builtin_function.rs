@@ -137,6 +137,11 @@ pub(crate) enum BuiltinId {
     WeakMap(crate::builtins::weak_map::WeakMapBuiltin),
     /// `%WeakSet%` and the functions of `%WeakSet.prototype%` (`story:weak-map-and-weak-set`).
     WeakSet(crate::builtins::weak_set::WeakSetBuiltin),
+    /// onFulfilled and onRejected of ExecuteAsyncModule (`#sec-execute-async-module`, steps 3
+    /// to 7: `ReactionType::Fulfill` and `ReactionType::Reject`), with the slots
+    /// [`Slots::AsyncModule`] that hold the module (`module/async_eval.rs`,
+    /// `story:top-level-await`).
+    AsyncModule(crate::object::promise::ReactionType),
 }
 
 /// A part of [`Agent::run_builtin`], which picks it for a [`BuiltinId`] of its groups.
@@ -279,6 +284,9 @@ pub(crate) enum Slots {
     /// revokerClosure of `Proxy.revocable` (`#sec-proxy.revocable`, step 3): [[RevocableProxy]],
     /// the Proxy it revokes, `None` once it has run.
     Revocable { proxy: Option<ObjectRef> },
+    /// onFulfilled or onRejected of ExecuteAsyncModule (`#sec-execute-async-module`): the
+    /// module whose body's promise they react to (`module/async_eval.rs`).
+    AsyncModule { module: Handle },
 }
 
 impl Slots {
@@ -297,6 +305,7 @@ impl Slots {
                     mark.object(*proxy);
                 }
             }
+            Slots::AsyncModule { module } => mark.push(Item::Module(*module)),
         }
     }
 
@@ -309,7 +318,8 @@ impl Slots {
             Slots::Executor { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => 0,
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. } => 0,
         };
         u64::try_from(size_of::<Slots>().saturating_add(shared)).unwrap_or(u64::MAX)
     }
@@ -851,7 +861,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncBuiltinAwait(_)
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
-            | BuiltinId::WeakSet(_) => Self::run_builtin_part_d,
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::AsyncModule(_) => Self::run_builtin_part_d,
         };
         part(self, id, function, this, args, new_target)
     }
@@ -909,7 +920,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncBuiltinAwait(_)
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
-            | BuiltinId::WeakSet(_) => Err(self.fault()),
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::AsyncModule(_) => Err(self.fault()),
         }
     }
 
@@ -961,7 +973,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncBuiltinAwait(_)
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
-            | BuiltinId::WeakSet(_) => Err(self.fault()),
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::AsyncModule(_) => Err(self.fault()),
         }
     }
 
@@ -1023,7 +1036,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncBuiltinAwait(_)
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
-            | BuiltinId::WeakSet(_) => Err(self.fault()),
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::AsyncModule(_) => Err(self.fault()),
         }
     }
 
@@ -1057,6 +1071,7 @@ impl<H: Host> Agent<H> {
             BuiltinId::Reflect(id) => self.run_reflect_builtin(id, args),
             BuiltinId::WeakMap(id) => self.run_weak_map_builtin(id, this, args, new_target),
             BuiltinId::WeakSet(id) => self.run_weak_set_builtin(id, this, args, new_target),
+            BuiltinId::AsyncModule(kind) => self.async_module_function(kind, function, args),
             BuiltinId::FunctionPrototype
             | BuiltinId::ThrowTypeError
             | BuiltinId::ErrorConstructor(_)
@@ -1400,12 +1415,20 @@ mod tests {
         use crate::builtins::async_iteration::AsyncFromSyncSlots;
         let unwrap = Slots::AsyncFromSync(AsyncFromSyncSlots::Unwrap { done: false });
         let close = Slots::AsyncFromSync(AsyncFromSyncSlots::Close { iterator: object });
+        let module = Slots::AsyncModule {
+            module: crate::heap::arena::Handle {
+                key: 0,
+                index: 0,
+                generation: 0,
+            },
+        };
         let size = size_of::<Slots>();
         assert_eq!(resolving.bytes(), 44, "the slots are {size} bytes");
         assert_eq!(executor.bytes(), 32, "the slots are {size} bytes");
         assert_eq!(awaiting.bytes(), 32, "the slots are {size} bytes");
         assert_eq!(unwrap.bytes(), 32, "the slots are {size} bytes");
         assert_eq!(close.bytes(), 32, "the slots are {size} bytes");
+        assert_eq!(module.bytes(), 32, "the slots are {size} bytes");
     }
 
     /// The bytes an element function and a closure of `finally` are charged for their slots,

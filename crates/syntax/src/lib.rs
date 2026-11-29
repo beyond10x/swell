@@ -243,7 +243,7 @@ impl Module {
 /// errors of the module (those of every statement in strict mode code, and those of
 /// `#sec-module-semantics-static-semantics-early-errors`, `#sec-imports-static-semantics-early-errors`
 /// and `#sec-exports-static-semantics-early-errors`) are all reported in source order, and a
-/// construct the parse holds ([`HOLDS`]: a namespace import, top-level `await`) is refused at
+/// construct the parse holds ([`HOLDS`]: a namespace import) is refused at
 /// its first token once the module parsed with no early error. `import()` and `import.meta`
 /// are refused as in a script.
 pub fn parse_module(source: &[u16], options: ParseOptions) -> Result<Module, Vec<SyntaxError>> {
@@ -388,7 +388,7 @@ pub fn parse_eval<'a>(
 /// [`parse_eval`] charged to `ledger` (the module's documentation). The ContainsArguments error
 /// of [`EvalContext::in_class_field_initializer`] is answered before a refusal the parser held in
 /// the eval code, as the parser's rule on holds orders every error before a held refusal
-/// (the field `held` of the parser, set by the constructs of the four lines of `HOLDS`, of
+/// (the field `held` of the parser, set by the constructs of the lines of `HOLDS`, of
 /// which a Script, eval code and a `Function` body hold `dynamic import` only: `import.meta`
 /// there is the SyntaxError "import.meta outside a module" and is held in a module only), so
 /// such eval code counts no refusal.

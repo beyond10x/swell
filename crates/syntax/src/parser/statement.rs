@@ -767,7 +767,7 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// there reads as the head of an `async` arrow function whose `=>` is missing; after
     /// `for await (` only `let` is excluded (`for await ( [lookahead ≠ let]
     /// LeftHandSideExpression of ...`), so `async` before `of` is an identifier there. A
-    /// `for await` at the top level of a module is held ([`Parser::await_at_top_level`]).
+    /// `for await` at the top level of a module sets [[HasTLA]] ([`Parser::await_at_top_level`]).
     fn for_head(&mut self, id: StmtId) -> R<bool> {
         self.enter()?;
         self.advance()?;

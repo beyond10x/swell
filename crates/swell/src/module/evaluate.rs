@@ -20,12 +20,16 @@
 //! per module it takes from its list and one per request it reads, each before ("Which call
 //! runs"): for a chain of n `linked` modules, 2n - 1.
 //!
-//! The asynchronous part is left at its synchronous values for `story:top-level-await`:
-//! [[HasTLA]] is read from the code's `async_slot` where step 12 reads it
-//! ([`Agent::evaluation_done`]), and a module with it is a broken invariant until then (the
-//! parser holds top-level `await`); [[AsyncEvaluationOrder]] is unset for every module, so
-//! steps 11.d.v and 16.b.v (`AsyncState`, `async_eval.rs`) find nothing to do and a component
-//! becomes `evaluated` when its root is done.
+//! The asynchronous part (`story:top-level-await`, `async_eval.rs`): step 6 sets
+//! [[PendingAsyncDependencies]] to 0; step 11.d.vi makes a module wait for a required module
+//! (itself while `evaluating`, else its [[CycleRoot]]) whose [[AsyncEvaluationOrder]] is an
+//! integer ([`Agent::wait_for`]); step 12 reads [[HasTLA]] from the code's `async_slot`
+//! ([`Agent::evaluation_done`]) and gives a module that has it, or that waits, its
+//! [[AsyncEvaluationOrder]], running its body with ExecuteAsyncModule when it waits for
+//! nothing; step 16 makes each module of a component done `evaluating-async` when it has an
+//! [[AsyncEvaluationOrder]], else `evaluated`; and Evaluate, step 10, leaves the promise of an
+//! `evaluating-async` root pending for the job that settles the root (`async_eval.rs`, "The
+//! settling jobs").
 //!
 //! The body. ExecuteModule runs the module's code as the entry of a frame of its own: its
 //! LexicalEnvironment and VariableEnvironment the module environment, `this` undefined, no
@@ -61,9 +65,11 @@
 //! 3. the status ([`evaluable`]): `new`, `unlinked` and `linking` answer
 //!    `ModuleStatus { found }` (HOST-43: a module that is not linked answers its status,
 //!    whatever it imports); `evaluating` with `module_terminated` answers `ModuleTerminated`
-//!    with no walk, since the module itself is the marked one; `evaluated` (and
-//!    `evaluating-async`) goes on to step 5 of Evaluate with no walk, since every module below
-//!    an `evaluated` one ended its evaluation and none is marked.
+//!    with no walk, since the module itself is the marked one; `evaluated` and
+//!    `evaluating-async` go on to step 5 of Evaluate with no walk, since every module below
+//!    one ended its evaluation and none is marked (a component becomes either when it is done,
+//!    and a termination marks only the stack of the evaluation it ended, `async_eval.rs`,
+//!    "Termination").
 //!
 //! Then, inside the entry, only for a `linked` module and only once an evaluation of the agent
 //! has terminated (before that no module is marked, and the walk would find nothing): the walk
@@ -197,9 +203,14 @@ impl<H: Host> Agent<H> {
         let mut stack: ChargedVec<Handle> = ChargedVec::new();
         // Step 8.
         let settled = match self.inner_evaluation(module, &mut stack) {
-            // Step 10: Call(promiseCapability.[[Resolve]], undefined, « undefined ») is
-            // FulfillPromise, as in `loading.rs`.
-            Ok(()) => self.fulfill_promise(promise, Value::Undefined),
+            // Step 10: an `evaluated` module's Call(promiseCapability.[[Resolve]], undefined,
+            // « undefined ») is FulfillPromise, as in `loading.rs`; an `evaluating-async` one's
+            // promise is settled by the job that settles it (`async_eval.rs`).
+            Ok(()) => match self.heap.modules.get(module).map(|record| record.status) {
+                Ok(ModuleStatus::Evaluated) => self.fulfill_promise(promise, Value::Undefined),
+                Ok(ModuleStatus::EvaluatingAsync) => Ok(()),
+                _ => Err(self.fault()),
+            },
             // Step 9: each module of the stack is `evaluated` with the error, and the promise
             // is rejected with it.
             Err(Abrupt::Throw(error)) => {
@@ -310,7 +321,11 @@ impl<H: Host> Agent<H> {
         self.reserve_vec(stack, 1)?;
         self.reserve_vec(ancestors, 1)?;
         match self.heap.modules.get_mut(module) {
-            Ok(record) => record.status = ModuleStatus::Evaluating,
+            Ok(record) => {
+                record.status = ModuleStatus::Evaluating;
+                // Step 6.
+                record.async_eval.begin();
+            }
             Err(_) => return Err(self.fault()),
         }
         self.new_dfs_index(module, ancestors)?;
@@ -326,8 +341,8 @@ impl<H: Host> Agent<H> {
 
     /// Step 11.d of InnerModuleEvaluation, after the visit of `required` returned: an
     /// `evaluating` module lowers the [[DFSAncestorIndex]] of `module`; any other answers for
-    /// its cycle root, whose [[EvaluationError]] is thrown. [[AsyncEvaluationOrder]] is unset
-    /// (the module documentation), so step 11.d.v does nothing.
+    /// its cycle root, whose [[EvaluationError]] is thrown; then step 11.d.vi, `module` waiting
+    /// for the one of the two that has an [[AsyncEvaluationOrder]] ([`Agent::wait_for`]).
     fn evaluation_returned(
         &mut self,
         module: Handle,
@@ -347,22 +362,30 @@ impl<H: Host> Agent<H> {
         }
         if status == ModuleStatus::Evaluating {
             let (_, ancestor) = self.dfs_indices(required, ancestors)?;
-            return self.lower_ancestor(module, ancestor, ancestors);
+            self.lower_ancestor(module, ancestor, ancestors)?;
+            return self.wait_for(module, required);
         }
-        let error = root
-            .and_then(|root| self.heap.modules.get(root).ok())
-            .map(|record| record.link.evaluation_error);
+        let error = root.and_then(|root| {
+            self.heap
+                .modules
+                .get(root)
+                .ok()
+                .map(|record| (root, record.link.evaluation_error))
+        });
         match error {
-            Some(Some(error)) => Err(Abrupt::Throw(error)),
-            Some(None) => Ok(()),
+            Some((_, Some(error))) => Err(Abrupt::Throw(error)),
+            Some((root, None)) => self.wait_for(module, root),
             None => Err(self.fault()),
         }
     }
 
     /// Steps 12 to 17 of InnerModuleEvaluation for `module`, whose requests were all visited:
-    /// [[HasTLA]] is read from the code (the module documentation), the body runs
-    /// (ExecuteModule), and when the module is the root of its strongly connected component
-    /// the modules of the stack down to it become `evaluated` with it as their [[CycleRoot]].
+    /// a module with [[HasTLA]] (read from the code, the module documentation) or one that
+    /// waits gets its [[AsyncEvaluationOrder]] and, when it waits for nothing, runs its body
+    /// with ExecuteAsyncModule; any other runs it with ExecuteModule; and when the module is
+    /// the root of its strongly connected component the modules of the stack down to it
+    /// become `evaluating-async` (those with an [[AsyncEvaluationOrder]]) or `evaluated`, with
+    /// it as their [[CycleRoot]].
     fn evaluation_done(
         &mut self,
         module: Handle,
@@ -371,11 +394,20 @@ impl<H: Host> Agent<H> {
     ) -> Completion<()> {
         let compiled = self.compiled_module(module)?;
         let has_tla = module_part(&compiled).is_some_and(|part| part.async_slot.is_some());
-        if has_tla {
-            // `story:top-level-await`: the parser holds top-level `await` until then.
-            return Err(self.fault());
+        let waits = match self.heap.modules.get(module) {
+            Ok(record) => record.async_eval.waits(),
+            Err(_) => return Err(self.fault()),
+        };
+        if has_tla || waits {
+            // Step 12.
+            self.give_async_order(module)?;
+            if !waits {
+                self.execute_async_module(module)?;
+            }
+        } else {
+            // Step 13.
+            self.execute_module(module, compiled)?;
         }
-        self.execute_module(module, compiled)?;
         let (index, ancestor) = self.dfs_indices(module, ancestors)?;
         if ancestor != index {
             return Ok(());
@@ -383,7 +415,11 @@ impl<H: Host> Agent<H> {
         while let Some(required) = stack.pop() {
             match self.heap.modules.get_mut(required) {
                 Ok(record) => {
-                    record.status = ModuleStatus::Evaluated;
+                    record.status = if record.async_eval.is_ordered() {
+                        ModuleStatus::EvaluatingAsync
+                    } else {
+                        ModuleStatus::Evaluated
+                    };
                     record.link.cycle_root = Some(module);
                 }
                 Err(_) => return Err(self.fault()),
@@ -398,7 +434,11 @@ impl<H: Host> Agent<H> {
     /// ExecuteModule() (`#sec-source-text-module-record-execute-module`) of `module`, whose
     /// code is `compiled`: the body runs as the entry of a frame of its own (the module
     /// documentation, "The body"), through `enter_code` as a script's does.
-    fn execute_module(&mut self, module: Handle, compiled: Rc<Compiled>) -> Completion<()> {
+    pub(crate) fn execute_module(
+        &mut self,
+        module: Handle,
+        compiled: Rc<Compiled>,
+    ) -> Completion<()> {
         let (realm, env) = match self.heap.modules.get(module) {
             Ok(record) => (record.realm, record.link.environment),
             Err(_) => return Err(self.fault()),

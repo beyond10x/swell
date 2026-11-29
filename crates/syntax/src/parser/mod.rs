@@ -76,7 +76,6 @@ pub(crate) struct Parsed {
 #[rustfmt::skip]
 pub const HOLDS: &[(&str, u32)] = &[
     ("namespace import", 11),
-    ("top-level await", 11),
     ("dynamic import", 11),
     ("import.meta", 11),
 ];
@@ -165,7 +164,7 @@ pub(crate) struct Parser<'a, 'm> {
     module: bool,
     /// [[HasTLA]] of ParseModule (`#sec-parsemodule`: the body Contains `await`): set where the
     /// parser meets an AwaitExpression or a `for await` at the top level of a module
-    /// ([`Parser::await_at_top_level`]), the places of the hold `top-level await`.
+    /// ([`Parser::await_at_top_level`]).
     top_level_await: bool,
     /// Set by `parser/module.rs` before the declaration of `export default`, whose function or
     /// class may have no name (`[+Default]`, `#sec-exports`); the first
@@ -574,14 +573,12 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// At the `await` of an AwaitExpression, or the `await` of `for await`, that stands at the
     /// top level of a module (the Module goal's `[+Await]`, no function, field initializer or
     /// static block around it, which each push the [Await] around them on `outer_awaits`): sets
-    /// [[HasTLA]] ([`Parser::top_level_await`]) and holds `top-level await` until
-    /// `story:top-level-await` lifts it, which deletes the hold and keeps the flag.
+    /// [[HasTLA]] ([`Parser::top_level_await`]), which the compile step reads
+    /// (`story:top-level-await`).
     #[inline(never)]
     fn await_at_top_level(&mut self) {
         if self.module && self.outer_awaits.is_empty() {
             self.top_level_await = true;
-            let span = self.start();
-            self.hold("top-level await", 11, span);
         }
     }
 

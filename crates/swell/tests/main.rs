@@ -236,6 +236,8 @@ mod tagged_templates;
 mod template_literals;
 #[cfg(any(not(test_modules), test_modules = "termination"))]
 mod termination;
+#[cfg(any(not(test_modules), test_modules = "top_level_await"))]
+mod top_level_await;
 #[cfg(any(not(test_modules), test_modules = "tracing"))]
 mod tracing;
 #[cfg(any(not(test_modules), test_modules = "values"))]

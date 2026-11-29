@@ -481,10 +481,7 @@ fn the_first_hold_of_a_module_is_answered() {
     let cases: &[(&str, Answer)] = &[
         ("import(\"a\"); import.meta;", (HELD_CALL, 1, 1)),
         ("import.meta; import(\"a\");", (HELD_META, 1, 1)),
-        (
-            "await import(\"a\");",
-            ("top-level await is not supported before slice 11", 1, 1),
-        ),
+        ("await import(\"a\");", (HELD_CALL, 1, 7)),
         ("import(await a);", (HELD_CALL, 1, 1)),
         (
             "import * as ns from \"m\"; import(\"a\");",

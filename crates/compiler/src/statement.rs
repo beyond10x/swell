@@ -78,7 +78,7 @@ use swell_syntax::ast::{
 };
 use swell_syntax::ast::{ExportDeclaration, ModuleItem};
 
-use crate::bytecode::{HandlerKind, Instruction, SlotName, TAG_NORMAL};
+use crate::bytecode::{Handler, HandlerKind, Instruction, SlotName, TAG_NORMAL};
 use crate::expression::Target;
 use crate::resolve::{Binding, Resolution, ScopeKey, Site};
 use crate::{
@@ -87,23 +87,56 @@ use crate::{
 use swell_syntax::ledger::Meter;
 
 /// The code of the body of `module` (the module documentation, "Module items"): run in a frame
-/// with the module environment as LexicalEnvironment, `this` undefined.
+/// with the module environment as LexicalEnvironment, `this` undefined; with top-level `await`
+/// (`async_slot`) an `async` body whose activation is in that local slot.
 pub(crate) fn compile_module_body(
     module: &Module,
     resolution: &Resolution,
     constants: &mut Constants,
+    async_slot: Option<u32>,
     m: &Meter<'_>,
 ) -> Result<Body, CompileError> {
     let mut c = Compiler::new(&module.ast, resolution, constants, false, true, m);
     c.this_undefined = true;
+    let end = Span::default();
+    // [[HasTLA]] (`#sec-execute-async-module`; `story:top-level-await`): the body is compiled
+    // as an `async` function's: `AsyncStart` makes the capability, the end returns `undefined`
+    // through `AsyncReturn`, and a throw that leaves the body is a `Catch` region whose block
+    // is `AsyncReject`.
+    let start = match async_slot {
+        Some(slot) => {
+            c.asynchronous = Some(slot);
+            c.emit(Instruction::AsyncStart(slot), end)?;
+            let start = c.label();
+            c.bind(start)?;
+            Some((slot, start))
+        }
+        None => None,
+    };
     for item in &module.items {
         m.visit()?;
         let tasks = c.module_item(item)?;
         c.run_tasks(tasks)?;
     }
-    let end = Span::default();
     c.emit(Instruction::Undefined, end)?;
-    c.emit(Instruction::Return, end)?;
+    match start {
+        Some((slot, start)) => {
+            c.exit_return(end)?;
+            let rejected = c.label();
+            c.bind(rejected)?;
+            c.emit(Instruction::AsyncReject(slot), end)?;
+            c.handler(Handler {
+                kind: HandlerKind::Catch,
+                start,
+                end: rejected,
+                target: rejected,
+                items: 0,
+                envs: 0,
+                strict: c.strict,
+            })?;
+        }
+        None => c.emit(Instruction::Return, end)?,
+    }
     c.finish()
 }
 
