@@ -31,7 +31,7 @@ scope:
   path: docs/design/engine.md
 - confidence: inferred
   path: docs/plan/slice-12/close-into-12.tsv
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:10Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:11Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
@@ -74,3 +74,26 @@ Writes: `docs/design/engine.md` (section 12 as listed), `conformance/test262/sec
 ## Out of scope
 
 Any engine, compiler, parser or runner source file (a failing case of a part of slice 12 goes back to its owner); the typed arrays of BigInts (slice 13); the epic, `AGENTS.md`, `README.md`, `CHANGELOG.md` and `conformance/slices-delivered.txt` (the coordinator); `taskfiles/test262.yml` (the moves check as it stands); the design text outside section 12.
+
+## As delivered
+
+Delivered on 2026-11-29 by the unit `close12` (`impl/close12`, one commit `ffa8c44e` on the
+base `ce8b09cb`), read by one adversary pass and by the coordinator.
+
+- No case of slice 12 needs a later slice: all 381 pass in all 760 runs on the base;
+  `moves.tsv`, `later-parts.tsv` and `docs/plan/slice-12/close-later.tsv` gain no line.
+- 10 cases (19 runs) come into the slice, listed in `docs/plan/slice-12/close-into-12.tsv`:
+  1 from slice 15 (`built-ins/Iterator/prototype/Symbol.iterator/return-val.js`) and 9 from
+  slice 19 (the 5 of `staging/sm/BigInt/` by one directory line, and 4 by a line each). The
+  slice reads `test262-slice 12 391 779 0 0 391 391 0 0`.
+- Two candidates stay in their slice by a `feature` line of slice 15:
+  `staging/sm/Iterator/prototype/take-drop-throw-eagerly-on-non-integer.js` and
+  `language/statements/for-of/head-await-using-bound-names-in-stmt.js`.
+- `conformance/test262/sections.txt` gains two `omit` lines (`sec-bigint-objects` and
+  `sec-applystringornumericbinaryoperator`, reason `bigint-bits-limit`), so both sections
+  read `incomplete` with every case passing.
+- The five tokens of slice 12 in `later-parts.tsv` stay: they are the evidence of 56 of
+  the 64 cases earlier closes moved into the slice.
+- The slice lines of 15 and 19 change with the cases that leave them: `1093 2168 0 0 1093
+  86 1007 0` and `1063 1977 0 0 1063 608 453 2`. The total line does not change.
+- The story's own full run: one pool job, 357 s.
