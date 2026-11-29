@@ -239,6 +239,18 @@ fn an_endless_case_is_printed_as_budget() -> TestResult {
 }
 
 #[test]
+fn the_runner_limits_keep_a_string_error_before_the_memory_budget() {
+    // HOST-20's premise: with `memory_bytes` at least 8 x `string_length`, a String too long
+    // for the memory budget is refused with a RangeError before the memory budget ends the run.
+    let memory: u64 = run::LIMITS.memory_bytes;
+    let string: u64 = run::LIMITS.string_length;
+    assert!(
+        memory >= 8 * string,
+        "memory_bytes {memory} is under 8 x string_length {string}"
+    );
+}
+
+#[test]
 fn twenty_most_expensive_runs_are_printed() -> TestResult {
     let printed = counted()?;
     let lines = printed.errors("test262-steps");
