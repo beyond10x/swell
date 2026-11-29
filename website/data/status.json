@@ -389,11 +389,11 @@
   ],
   "host_requirements": {
     "total": 225,
-    "test": 208,
-    "pending": 17,
+    "test": 209,
+    "pending": 16,
     "omitted": 0,
     "pending_by_slice": [
-      {"slice": 12, "count": 3},
+      {"slice": 12, "count": 2},
       {"slice": 13, "count": 2},
       {"slice": 14, "count": 6},
       {"slice": 16, "count": 5},

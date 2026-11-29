@@ -389,6 +389,7 @@ fn copy_number(m: &Meter<'_>, n: &NumberLiteral) -> Result<NumberLiteral, Halt> 
     Ok(NumberLiteral {
         text: m.string(&n.text)?,
         form: n.form,
+        bigint: n.bigint,
     })
 }
 
@@ -590,7 +591,10 @@ impl<'a, 'm> Parser<'a, 'm> {
             TokenKind::Keyword(k) => format!("unexpected token {}", k.as_str()),
             TokenKind::PrivateName(n) => format!("unexpected private name {n}"),
             TokenKind::Punct(p) => format!("unexpected token {}", p.as_str()),
-            TokenKind::Number(n) => format!("unexpected number {}", n.text),
+            TokenKind::Number(n) => {
+                let suffix = if n.bigint { "n" } else { "" };
+                format!("unexpected number {}{suffix}", n.text)
+            }
             TokenKind::String(_) => "unexpected string literal".to_string(),
             TokenKind::RegExp(_) => "unexpected regular expression literal".to_string(),
             TokenKind::NoSubstitutionTemplate(_)

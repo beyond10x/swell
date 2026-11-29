@@ -241,10 +241,16 @@ pub(crate) struct SourceCopy {
 /// memory budget and a refusal is `Stop::OverBudget`; a credit gives bytes back; a poll reads the
 /// interrupt flag and clears it as [`Agent::check_interrupt`] does, `Stop::Interrupted` when it
 /// was set. Under test, the countdown of [`Accounting::set_poll_countdown`] sets the flag at the
-/// poll it names, before the poll reads it.
+/// poll it names, before the poll reads it. A charge of steps goes to the running entry's step
+/// budget when the step runs inside one ([`Agent::entry_ledger`]: `eval` and the `Function`
+/// constructors), the interrupt read first as [`Agent::charge_steps`] reads it, and a refusal
+/// is `Stop::StepBudget`; the ledger of a host's parse ([`Agent::ledger`]) charges none, as
+/// ParseScript and ParseModule spend no step.
 pub(crate) struct AgentLedger<'a> {
     accounting: &'a mut Accounting,
     interrupt: &'a InterruptHandle,
+    /// The steps the running entry spent and its budget, inside an entry.
+    steps: Option<(&'a mut u64, u64)>,
 }
 
 impl Ledger for AgentLedger<'_> {
@@ -267,6 +273,22 @@ impl Ledger for AgentLedger<'_> {
             self.interrupt.clear();
             return Err(Stop::Interrupted);
         }
+        Ok(())
+    }
+
+    fn steps(&mut self, steps: u64) -> Result<(), Stop> {
+        let Some((spent, budget)) = &mut self.steps else {
+            return Ok(());
+        };
+        if self.interrupt.is_set() {
+            self.interrupt.clear();
+            return Err(Stop::Interrupted);
+        }
+        let total = spent.saturating_add(steps);
+        if total > *budget {
+            return Err(Stop::StepBudget);
+        }
+        **spent = total;
         Ok(())
     }
 }
@@ -359,11 +381,25 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// The ledger of a parse or compile step of this agent.
+    /// The ledger of a parse or compile step of this agent outside an entry with a step budget
+    /// (ParseScript, ParseModule): it charges no step. Outside an entry the conversion of a
+    /// BigInt literal is bounded by the source's length, which the memory budget bounds, and
+    /// reads no interrupt.
     pub(crate) fn ledger(&mut self) -> AgentLedger<'_> {
         AgentLedger {
             accounting: &mut self.heap.accounting,
             interrupt: &self.interrupt,
+            steps: None,
+        }
+    }
+
+    /// The ledger of a compile step a running entry causes (`eval`, the `Function`
+    /// constructors): as [`Agent::ledger`], and its steps charged to the entry's step budget.
+    pub(crate) fn entry_ledger(&mut self) -> AgentLedger<'_> {
+        AgentLedger {
+            accounting: &mut self.heap.accounting,
+            interrupt: &self.interrupt,
+            steps: Some((&mut self.steps, self.limits.steps_per_entry)),
         }
     }
 
@@ -504,12 +540,13 @@ impl<H: Host> Agent<H> {
     }
 
     /// The end of a parse or compile step its ledger stopped: over the budget the run ends in
-    /// `Terminated(MemoryBudget)`, at an interrupt in `Terminated(Interrupted)` (the ledger
-    /// cleared the flag as it read it).
+    /// `Terminated(MemoryBudget)`, over the step budget in `Terminated(StepBudget)`, at an
+    /// interrupt in `Terminated(Interrupted)` (the ledger cleared the flag as it read it).
     pub(crate) fn stopped(&mut self, stop: Stop) -> Abrupt {
         match stop {
             Stop::OverBudget => self.terminate(Termination::MemoryBudget),
             Stop::Interrupted => self.terminate(Termination::Interrupted),
+            Stop::StepBudget => self.terminate(Termination::StepBudget),
         }
     }
 

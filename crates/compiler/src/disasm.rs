@@ -371,6 +371,26 @@ fn number(code: &Code, k: u32) -> String {
     }
 }
 
+/// The BigInt constant `k` in hexadecimal, as a literal: `0x0n`, `0x1fn`.
+fn bigint(code: &Code, k: u32) -> String {
+    let Some(limbs) = code.bigints.get(k as usize) else {
+        return format!("<no bigint {k}>");
+    };
+    let mut s = String::from("0x");
+    let mut high = limbs.iter().rev();
+    match high.next() {
+        Some(top) => {
+            let _ = write!(s, "{top:x}");
+        }
+        None => s.push('0'),
+    }
+    for limb in high {
+        let _ = write!(s, "{limb:016x}");
+    }
+    s.push('n');
+    s
+}
+
 /// One instruction with its operands.
 fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> String {
     use Instruction as I;
@@ -393,6 +413,7 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
     };
     match *instruction {
         I::Number(k) => format!("Number {}", number(code, k)),
+        I::BigInt(k) => format!("BigInt {}", bigint(code, k)),
         I::String(k) => format!("String {}", s(k)),
         I::Closure(f) => format!("Closure {f}"),
         I::ArrowClosure(f) => format!("ArrowClosure {f}"),

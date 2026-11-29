@@ -99,6 +99,7 @@ use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
+use swell_num::bigint::{Counter, to_radix_cost};
 use swell_num::literal::numeric_literal;
 use swell_num::to_string::number_to_string;
 use swell_syntax::Script;
@@ -113,9 +114,9 @@ use swell_syntax::{
     ast::{ExportDeclaration, ImportName, ModuleItem},
 };
 
-use crate::CompileError;
 use crate::bytecode::ModuleSlot;
 use crate::bytecode::{ArgumentsObject, Slot};
+use crate::{CompileError, cost_bytes, with_bigint_literal};
 
 /// A scope of `let` and `const` bindings, by the node that makes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -3093,6 +3094,25 @@ pub(crate) fn property_key(key: &PropertyKey, m: &Meter<'_>) -> Result<Vec<u16>,
     Ok(match key {
         PropertyKey::Identifier(s) => m.utf16(s)?,
         PropertyKey::String(s) => m.copy(&s.value)?,
+        // ToString of the BigInt (`#sec-static-semantics-propname`): its decimal text, the
+        // conversion's limb operations as steps, then its scratch and text, charged to `m`
+        // before it runs.
+        PropertyKey::Number(n) if n.bigint => with_bigint_literal(&n.text, m, |value| {
+            let limbs = u64::try_from(value.limbs().len()).unwrap_or(u64::MAX);
+            let cost = to_radix_cost(limbs, 10);
+            m.steps(cost.limb_ops)?;
+            let held = cost_bytes(cost);
+            m.charge(held)?;
+            let units = match value.to_radix(10, &mut Counter::new()) {
+                Ok(text) => m.with_capacity(text.len()).map(|mut units: Vec<u16>| {
+                    units.extend(text.iter().map(|&b| u16::from(b)));
+                    units
+                }),
+                Err(_) => Err(Stop::OverBudget),
+            };
+            m.credit(held);
+            Ok(units?)
+        })?,
         PropertyKey::Number(n) => {
             let value = numeric_literal(n.text.as_bytes())
                 .ok_or_else(|| malformed("a numeric literal swell-num does not read"))?

@@ -216,7 +216,7 @@ HOST-215 test swell::budgets::host_215_a_buffer_held_across_a_call_into_script_i
 HOST-216 test swell::interrupt::host_216_an_interrupt_set_before_a_host_function_throws_ends_the_run
 HOST-217 test swell::interrupt::host_217_a_host_function_answering_interrupted_ends_the_run
 HOST-218 test swell::host_objects::host_218_trace_keeps_a_listed_string_and_symbol
-HOST-219 pending slice 12
+HOST-219 test swell::host_objects::host_219_a_bigint_kept_in_host_data_survives_collect
 HOST-220 test swell::values::host_220_to_utf16_len_counts_code_units
 HOST-221 test swell::interrupt::host_221_an_interrupt_set_in_a_host_function_reached_from_rust_ends_the_run
 HOST-222 test swell::host_overrides::host_222_an_override_result_with_a_stale_handle_faults_the_agent

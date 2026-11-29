@@ -17,8 +17,8 @@
 //! - a trace function per kind of record, `fn trace(&self, mark: &mut Mark)`: strings
 //!   (`heap/string.rs`), symbols and Private Names (`heap/mod.rs`), objects (`object/mod.rs`, which calls the trace
 //!   of the object's kind in `object/*.rs` and `host/host_object.rs`), realm records (`realm/mod.rs`, with the global
-//!   environment of `env/global.rs`), environment records (`env/mod.rs`) and script records
-//!   (`script.rs`).
+//!   environment of `env/global.rs`), environment records (`env/mod.rs`), script records
+//!   (`script.rs`) and BigInt records (`heap/bigint.rs`, which own no handle).
 //!
 //! The workspace lives in the arenas and is charged with their capacity (`heap/arena.rs`): a
 //! mark word per slot, room on a worklist per slot and a head word per slot. A collection takes
@@ -65,8 +65,8 @@ pub(crate) enum Item {
     Script(Handle),
     /// A module record (`module/mod.rs`).
     Module(Handle),
-    /// A BigInt: no arena holds them before slice 12, so no live one exists.
-    NoArena,
+    /// A BigInt (`heap/bigint.rs`, `BigIntRecord`).
+    BigInt(Handle),
 }
 
 /// The mark phase's state: the workspace of each arena, taken out of the arenas for the
@@ -82,6 +82,7 @@ pub(crate) struct Mark {
     realms: Workspace,
     environments: Workspace,
     scripts: Workspace,
+    bigints: Workspace,
     modules: Workspace,
     /// A site reported a stale handle, or one of another agent.
     stale: bool,
@@ -112,6 +113,7 @@ impl Mark {
             realms: heap.realms.take_workspace(),
             environments: heap.environments.take_workspace(),
             scripts: heap.scripts.take_workspace(),
+            bigints: heap.bigints.take_workspace(),
             modules: heap.modules.take_workspace(),
             stale: false,
             tracing: 0,
@@ -134,11 +136,12 @@ impl Mark {
         heap.realms.give_back_workspace(self.realms);
         heap.environments.give_back_workspace(self.environments);
         heap.scripts.give_back_workspace(self.scripts);
+        heap.bigints.give_back_workspace(self.bigints);
         heap.modules.give_back_workspace(self.modules);
     }
 
     /// Report `item`: mark it, and put it on its arena's worklist the first time. A report for
-    /// a slot marked by another generation, of another agent or of no arena is a stale handle.
+    /// a slot marked by another generation or of another agent is a stale handle.
     pub(crate) fn push(&mut self, item: Item) {
         let (workspace, handle) = match item {
             Item::String(handle) => (&mut self.strings, handle),
@@ -148,11 +151,8 @@ impl Mark {
             Item::Realm(handle) => (&mut self.realms, handle),
             Item::Environment(handle) => (&mut self.environments, handle),
             Item::Script(handle) => (&mut self.scripts, handle),
+            Item::BigInt(handle) => (&mut self.bigints, handle),
             Item::Module(handle) => (&mut self.modules, handle),
-            Item::NoArena => {
-                self.stale = true;
-                return;
-            }
         };
         if handle.key != self.key {
             self.stale = true;
@@ -178,6 +178,7 @@ impl Mark {
                 + self.realms.held()
                 + self.environments.held()
                 + self.scripts.held()
+                + self.bigints.held()
                 + self.modules.held();
             self.peak = self.peak.max(held);
         }
@@ -190,7 +191,7 @@ impl Mark {
             Value::String(string) => self.push(Item::String(string.handle)),
             Value::Object(object) => self.push(Item::Object(object.handle)),
             Value::Symbol(symbol) => self.push(Item::Symbol(symbol.handle)),
-            Value::BigInt(_) => self.push(Item::NoArena),
+            Value::BigInt(bigint) => self.push(Item::BigInt(bigint.handle)),
         }
     }
 
@@ -229,8 +230,8 @@ impl Mark {
             Item::Realm(handle) => (&self.realms, handle),
             Item::Environment(handle) => (&self.environments, handle),
             Item::Script(handle) => (&self.scripts, handle),
+            Item::BigInt(handle) => (&self.bigints, handle),
             Item::Module(handle) => (&self.modules, handle),
-            Item::NoArena => return false,
         };
         workspace.is_marked(handle.index, handle.generation)
     }
@@ -316,6 +317,9 @@ impl Mark {
         if let Some(slot) = self.modules.pop() {
             return Some(Item::Module(handle(slot)));
         }
+        if let Some(slot) = self.bigints.pop() {
+            return Some(Item::BigInt(handle(slot)));
+        }
         None
     }
 }
@@ -358,8 +362,8 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
                 heap.environments.get(handle).map_err(stale)?.trace(mark);
             }
             Item::Script(handle) => heap.scripts.get(handle).map_err(stale)?.trace(mark),
+            Item::BigInt(handle) => heap.bigints.get(handle).map_err(stale)?.trace(mark),
             Item::Module(handle) => heap.modules.get(handle).map_err(stale)?.trace(mark),
-            Item::NoArena => return Err(Stale),
         }
     }
     if mark.stale { Err(Stale) } else { Ok(()) }
@@ -430,8 +434,10 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, St
     credited = credited.saturating_add(heap.realms.sweep());
     credited = credited.saturating_add(heap.environments.sweep());
     credited = credited.saturating_add(heap.scripts.sweep());
+    credited = credited.saturating_add(heap.bigints.sweep());
     credited = credited.saturating_add(heap.modules.sweep());
     credited = credited.saturating_add(heap.atoms.sweep(&heap.strings));
+    credited = credited.saturating_add(heap.bigint_keys.sweep(&heap.bigints));
     heap.accounting.credit(credited);
     #[cfg(test)]
     {
@@ -449,6 +455,7 @@ mod tests {
     use super::{Item, Mark, mark_phase};
     use crate::builtins::async_iteration::AsyncFromSyncIterator;
     use crate::env::EnvironmentRecord;
+    use crate::heap::bigint::BigIntRecord;
     use crate::heap::string::HeapString;
     use crate::heap::{PrivateNameRecord, SymbolRecord};
     use crate::host::hooks::test_host;
@@ -524,6 +531,7 @@ mod tests {
         "env/mod.rs EnvironmentRecord::trace",
         "script.rs ScriptRecord::trace",
         "module/mod.rs ModuleRecord::trace",
+        "heap/bigint.rs BigIntRecord::trace",
     ];
 
     const OBJECT_SITE: &str = "object/mod.rs ObjectRecord::trace";
@@ -661,6 +669,7 @@ mod tests {
             .allocate(EnvironmentRecord::for_test(), 0)
             .unwrap();
         let script = heap.scripts.allocate(ScriptRecord::for_test(), 0).unwrap();
+        let bigint = heap.bigints.allocate(BigIntRecord::for_test(), 0).unwrap();
 
         let mut mark = Mark::take(&mut agent.heap);
         mark.push(Item::String(string));
@@ -673,6 +682,7 @@ mod tests {
         mark.push(Item::Environment(environment));
         mark.push(Item::Script(script));
         mark.push(Item::Module(module));
+        mark.push(Item::BigInt(bigint));
         // Reported twice, traced once.
         mark.push(Item::String(string));
 
@@ -709,6 +719,7 @@ mod tests {
         assert!(mark.is_marked(Item::Environment(environment)));
         assert!(mark.is_marked(Item::Script(script)));
         assert!(mark.is_marked(Item::Module(module)));
+        assert!(mark.is_marked(Item::BigInt(bigint)));
     }
 
     /// An ordinary object record with no prototype.

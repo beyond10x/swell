@@ -31,6 +31,7 @@ fn pattern_stop(stop: Stop) -> PatternStop {
     match stop {
         Stop::OverBudget => PatternStop::MemoryBudget,
         Stop::Interrupted => PatternStop::Interrupted,
+        Stop::StepBudget => PatternStop::StepBudget,
     }
 }
 

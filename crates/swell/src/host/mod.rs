@@ -215,8 +215,8 @@ impl<H: Host> Agent<H> {
         let value = self.heap.roots.get(root)?;
         // A value that names a record is handed out to the running scope, as a new String is,
         // so that it outlives a drop of `root` until the scope ends (HOST-170). The collector
-        // reports no primitive, so none is recorded.
-        if let Value::String(_) | Value::Symbol(_) | Value::Object(_) = value {
+        // reports no other value, so none is recorded.
+        if let Value::String(_) | Value::Symbol(_) | Value::BigInt(_) | Value::Object(_) = value {
             self.hand_out(value);
         }
         Ok(value)

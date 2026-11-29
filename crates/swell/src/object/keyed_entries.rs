@@ -19,7 +19,11 @@
 //! `Heap::atom_of`, which makes nothing, and a String with no atom is in no table. Every
 //! String, `"0"` included, is an atom here: a collection keeps `"0"` and `0` apart, which
 //! `key_from_string` (an array index for `"0"`) would not. The atom table holds an atom weakly;
-//! the table's trace lists the atom of each live key, so it stays while its entry does.
+//! the table's trace lists the atom of each live key, so it stays while its entry does. A
+//! BigInt key is the key BigInt of its value, by the same rule (`heap/bigint.rs`,
+//! `Heap::intern_bigint` at an insertion, `Heap::bigint_key_of` for a lookup or a deletion):
+//! two BigInts of one value are one key, and the trace's listing of the key keeps the key
+//! BigInt, which the table of keys holds weakly.
 //!
 //! A cursor ([`CursorId`]) is a position registered with the table, the index of the next
 //! entry to visit after any operation (`#sec-map.prototype.foreach`, note 1;
@@ -43,8 +47,9 @@
 //! places), so a close is one step and no cursor ever changes its place.
 //!
 //! Bounds (`docs/design/engine.md`, decisions 3 and 4). Every operation charges its steps
-//! before its work through `Agent::charge_steps`: one for `find`, `insert` and `delete`, and a
-//! String key's code units past `FREE_CODE_UNITS` (`charge_code_units`); `open_cursor` one;
+//! before its work through `Agent::charge_steps`: one for `find`, `insert` and `delete`, a
+//! BigInt key's limbs, and a String key's code units past `FREE_CODE_UNITS`
+//! (`charge_code_units`); `open_cursor` one;
 //! `next_live` one per hole it passes. A walk over the cursor list visits every place, open or
 //! free, once, and charges a step per place before it starts: a compaction charges the entries
 //! it moves (with an index map, every live entry, which it numbers again) plus every place,
@@ -78,7 +83,7 @@ use crate::heap::map::KeyedMap;
 use crate::host::agent::Agent;
 use crate::host::{Completion, Host, Termination};
 use crate::object::property::SMALL;
-use crate::value::{ObjectRef, StringRef, SymbolRef, Value};
+use crate::value::{BigIntRef, ObjectRef, StringRef, SymbolRef, Value};
 
 /// The bits of the one NaN of the keys: every NaN is this key.
 const CANONICAL_NAN: u64 = 0x7ff8_0000_0000_0000;
@@ -99,6 +104,8 @@ pub(crate) enum EntryKey {
     String(StringRef),
     Symbol(SymbolRef),
     Object(ObjectRef),
+    /// The key BigInt of the value (`heap/bigint.rs`, `BigIntKeys`).
+    BigInt(BigIntRef),
 }
 
 /// The hash of a key is one 64-bit word through the keyed SipHash of the map (HOST-145): a
@@ -120,6 +127,7 @@ impl Hash for EntryKey {
             EntryKey::String(string) => handle(4, string.handle),
             EntryKey::Symbol(symbol) => handle(5, symbol.handle),
             EntryKey::Object(object) => handle(6, object.handle),
+            EntryKey::BigInt(bigint) => handle(7, bigint.handle),
         };
         state.write_u64(word);
     }
@@ -160,6 +168,7 @@ impl EntryKey {
             EntryKey::String(string) => Value::String(string),
             EntryKey::Symbol(symbol) => Value::Symbol(symbol),
             EntryKey::Object(object) => Value::Object(object),
+            EntryKey::BigInt(bigint) => Value::BigInt(bigint),
         }
     }
 }
@@ -262,8 +271,18 @@ fn new_position(entries: &[Slot], index: Option<&Index>, position: usize, key: E
 }
 
 /// The key of `value` for an insertion: a String is interned, its code units past
-/// `FREE_CODE_UNITS` charged before they are read.
+/// `FREE_CODE_UNITS` charged before they are read; a BigInt is interned
+/// (`Heap::intern_bigint`), a step per limb charged before its limbs are hashed and compared.
 fn key_to_insert<H: Host>(agent: &mut Agent<H>, value: Value) -> Completion<EntryKey> {
+    if let Value::BigInt(bigint) = value {
+        let (_, _, limbs) = agent.bigint_shape(bigint)?;
+        agent.charge_steps(limbs)?;
+        return match agent.heap.intern_bigint(bigint) {
+            Ok(Ok(key)) => Ok(EntryKey::BigInt(key)),
+            Ok(Err(_)) => Err(agent.terminate(Termination::MemoryBudget)),
+            Err(_) => Err(agent.fault()),
+        };
+    }
     let Value::String(string) = value else {
         return key_of_other(agent, value);
     };
@@ -278,8 +297,17 @@ fn key_to_insert<H: Host>(agent: &mut Agent<H>, value: Value) -> Completion<Entr
 
 /// The key of `value` for a lookup or a deletion, or `None` for a String no atom has, which no
 /// table holds: the atom is looked up in place, making nothing, its code units past
-/// `FREE_CODE_UNITS` charged before they are read.
+/// `FREE_CODE_UNITS` charged before they are read; or `None` for a BigInt whose value has no
+/// key BigInt, found in place (`Heap::bigint_key_of`) after a step per limb.
 fn key_to_find<H: Host>(agent: &mut Agent<H>, value: Value) -> Completion<Option<EntryKey>> {
+    if let Value::BigInt(bigint) = value {
+        let (_, _, limbs) = agent.bigint_shape(bigint)?;
+        agent.charge_steps(limbs)?;
+        return match agent.heap.bigint_key_of(bigint) {
+            Ok(key) => Ok(key.map(EntryKey::BigInt)),
+            Err(_) => Err(agent.fault()),
+        };
+    }
     let Value::String(string) = value else {
         return key_of_other(agent, value).map(Some);
     };
@@ -292,8 +320,8 @@ fn key_to_find<H: Host>(agent: &mut Agent<H>, value: Value) -> Completion<Option
     Ok(atom.map(EntryKey::String))
 }
 
-/// The key of a value that is not a String. No BigInt exists before slice 12, so one here is a
-/// broken invariant of the engine.
+/// The key of a value that is neither a String nor a BigInt; one of those here is a broken
+/// invariant of the engine.
 fn key_of_other<H: Host>(agent: &mut Agent<H>, value: Value) -> Completion<EntryKey> {
     match EntryKey::of_value(value) {
         Some(key) => Ok(key),

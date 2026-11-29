@@ -1,7 +1,8 @@
 //! Testing and comparison operations (ECMA-262 7.2, `#sec-testing-and-comparison-operations`):
 //! IsCallable, IsConstructor, IsArray, SameValue, SameValueZero, IsLooselyEqual,
-//! IsStrictlyEqual and IsLessThan. No BigInt exists before slice 12, so the steps for it are not
-//! reached here. Written by `story:object-model-and-realms`.
+//! IsStrictlyEqual and IsLessThan. SameValueNonNumber compares two BigInts by value
+//! (`story:bigint-values-and-literals`); the steps of IsLooselyEqual and IsLessThan for a BigInt
+//! are not reached here. Written by `story:object-model-and-realms`.
 //!
 //! Two Strings are compared in place, with no copy. Equality charges a step per code unit past
 //! [`FREE_CODE_UNITS`], IsLessThan a step per code unit of the shorter String, each before a
@@ -100,7 +101,7 @@ impl<H: Host> Agent<H> {
             (Value::String(x), Value::String(y)) => self.string_equals(x, y)?,
             (Value::Symbol(x), Value::Symbol(y)) => x == y,
             (Value::Object(x), Value::Object(y)) => x == y,
-            (Value::BigInt(_), Value::BigInt(_)) => return Err(self.fault()),
+            (Value::BigInt(x), Value::BigInt(y)) => self.bigint_equal(x, y)?,
             _ => false,
         })
     }

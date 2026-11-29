@@ -48,8 +48,8 @@ pub struct SymbolRef {
     pub(crate) handle: Handle,
 }
 
-/// A handle to a BigInt (6.1.6.2, `#sec-ecmascript-language-types-bigint-type`). No BigInt
-/// exists before slice 12.
+/// A handle to a BigInt (6.1.6.2, `#sec-ecmascript-language-types-bigint-type`), a record of the
+/// heap (`heap/bigint.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BigIntRef {
     pub(crate) handle: Handle,

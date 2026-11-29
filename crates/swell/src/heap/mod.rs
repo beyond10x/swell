@@ -2,8 +2,9 @@
 //! decisions 4 and 18): arenas of slots per kind of record with `(index, generation)` handles
 //! that carry the agent's key (`arena`), the memory budget charged through one accounting
 //! function (`accounting`), the precise mark and sweep collector (`collect`), the host's root
-//! table and its release queue (`roots`), strings and atoms (`string`), and the keyed hash map
-//! (`map`). Written by `story:heap-values-and-host-surface`.
+//! table and its release queue (`roots`), strings and atoms (`string`), BigInt records and the
+//! key BigInts of `Map` and `Set` (`bigint`, `story:bigint-values-and-literals`), and the keyed
+//! hash map (`map`). Written by `story:heap-values-and-host-surface`.
 //!
 //! A later kind of record adds its arena here and its two sites (`heap/collect.rs`). Symbols
 //! (6.1.5, `#sec-ecmascript-language-types-symbol-type`) have their arena and their record here,
@@ -21,6 +22,7 @@ use alloc::vec::Vec;
 
 pub(crate) mod accounting;
 pub(crate) mod arena;
+pub(crate) mod bigint;
 pub(crate) mod collect;
 pub(crate) mod map;
 pub(crate) mod roots;
@@ -39,6 +41,7 @@ use crate::script::ScriptRecord;
 use crate::value::{ObjectRef, StringRef, SymbolRef, Value};
 use accounting::{Accounting, OverBudget};
 use arena::{Access, Arena, Handle};
+use bigint::{BigIntKeys, BigIntRecord};
 use collect::{Item, Mark};
 use map::KeyedMap;
 use roots::RootTable;
@@ -312,10 +315,14 @@ pub(crate) struct Heap {
     pub(crate) realms: Arena<RealmRecord>,
     pub(crate) environments: Arena<EnvironmentRecord>,
     pub(crate) scripts: Arena<ScriptRecord>,
+    /// The BigInt records ([`BigIntRecord`]), `story:bigint-values-and-literals`.
+    pub(crate) bigints: Arena<BigIntRecord>,
     /// The module records ([`ModuleRecord`]), `story:module-records-loading-and-module-runs`.
     pub(crate) modules: Arena<ModuleRecord>,
     pub(crate) roots: RootTable,
     pub(crate) atoms: Atoms,
+    /// The key BigInts of `Map` and `Set`, one per value ([`BigIntKeys`]).
+    pub(crate) bigint_keys: BigIntKeys,
     /// The GlobalSymbolRegistry ([`SymbolRegistry`]).
     pub(crate) registry: SymbolRegistry,
     /// The hasher of every other keyed map of this heap (`map::KeyedMap`, HOST-145): keyed by
@@ -354,9 +361,11 @@ impl Heap {
             realms: Arena::new(key),
             environments: Arena::new(key),
             scripts: Arena::new(key),
+            bigints: Arena::new(key),
             modules: Arena::new(key),
             roots: RootTable::new(key),
             atoms: Atoms::new(hash_key),
+            bigint_keys: BigIntKeys::new(hash_key),
             registry: SymbolRegistry::new(hash_key),
             hasher: SipBuildHasher::new(hash_key),
             trigger_bytes: MIN_TRIGGER_BYTES,
@@ -371,7 +380,7 @@ impl Heap {
         }
     }
 
-    /// The counting build: the floor of the eight arenas ([`Arena::ledger_floor`]).
+    /// The counting build: the floor of the nine arenas ([`Arena::ledger_floor`]).
     #[cfg(test)]
     pub(crate) fn ledger_floor(&self) -> u64 {
         [
@@ -382,6 +391,7 @@ impl Heap {
             self.realms.ledger_floor(),
             self.environments.ledger_floor(),
             self.scripts.ledger_floor(),
+            self.bigints.ledger_floor(),
             self.modules.ledger_floor(),
         ]
         .iter()
@@ -389,9 +399,10 @@ impl Heap {
     }
 
     /// The counting build: the capacity charge, the bytes that stay charged while the agent
-    /// lives: the eight arenas' capacity, each slot with its workspace ([`Arena::capacity_bytes`]),
-    /// the atom table's room ([`Atoms::room_charge`]) and the registry's
-    /// ([`SymbolRegistry::room_charge`]).
+    /// lives: the nine arenas' capacity, each slot with its workspace ([`Arena::capacity_bytes`]),
+    /// the atom table's room ([`Atoms::room_charge`]), the registry's
+    /// ([`SymbolRegistry::room_charge`]) and that of the table of key BigInts
+    /// ([`BigIntKeys::room_charge`]).
     #[cfg(test)]
     pub(crate) fn capacity_charge(&self) -> u64 {
         [
@@ -402,15 +413,17 @@ impl Heap {
             self.realms.capacity_bytes(),
             self.environments.capacity_bytes(),
             self.scripts.capacity_bytes(),
+            self.bigints.capacity_bytes(),
             self.modules.capacity_bytes(),
             self.atoms.room_charge(),
             self.registry.room_charge(),
+            self.bigint_keys.room_charge(),
         ]
         .iter()
         .fold(0u64, |sum, bytes| sum.saturating_add(*bytes))
     }
 
-    /// The counting build: the slots of the eight arenas, live or free.
+    /// The counting build: the slots of the nine arenas, live or free.
     #[cfg(test)]
     pub(crate) fn slot_total(&self) -> usize {
         self.strings.slot_count()
@@ -420,10 +433,11 @@ impl Heap {
             + self.realms.slot_count()
             + self.environments.slot_count()
             + self.scripts.slot_count()
+            + self.bigints.slot_count()
             + self.modules.slot_count()
     }
 
-    /// The counting build: the pushes past capacity onto the eight free lists so far.
+    /// The counting build: the pushes past capacity onto the nine free lists so far.
     #[cfg(test)]
     pub(crate) fn free_list_growths(&self) -> u64 {
         self.strings.growths
@@ -433,6 +447,7 @@ impl Heap {
             + self.realms.growths
             + self.environments.growths
             + self.scripts.growths
+            + self.bigints.growths
             + self.modules.growths
     }
 
@@ -443,9 +458,9 @@ impl Heap {
 
     /// The live reading (`live_bytes()`): the charged reading less the room, the slots of
     /// every arena that hold no record with the workspace of every slot, and the buckets of the
-    /// atom table and of the registry that hold no entry. Between entries that is what the live
-    /// records own with their slots, property maps included, and what the entries of the atom
-    /// table and of the registry own.
+    /// atom table, of the registry and of the table of key BigInts that hold no entry. Between
+    /// entries that is what the live records own with their slots, property maps included, and
+    /// what the entries of the three tables own.
     pub(crate) fn live_bytes(&self) -> u64 {
         let room = [
             self.strings.room_bytes(),
@@ -455,9 +470,11 @@ impl Heap {
             self.realms.room_bytes(),
             self.environments.room_bytes(),
             self.scripts.room_bytes(),
+            self.bigints.room_bytes(),
             self.modules.room_bytes(),
             self.atoms.room_bytes(),
             self.registry.room_bytes(),
+            self.bigint_keys.room_bytes(),
         ]
         .iter()
         .fold(0u64, |sum, bytes| sum.saturating_add(*bytes));
@@ -473,6 +490,7 @@ impl Heap {
         self.realms.clear_marks();
         self.environments.clear_marks();
         self.scripts.clear_marks();
+        self.bigints.clear_marks();
         self.modules.clear_marks();
     }
 
@@ -629,24 +647,15 @@ impl Heap {
         Ok(Ok(SymbolRef { handle }))
     }
 
-    /// Whether `value` names a live record of this heap. A primitive always does; a BigInt
-    /// never does yet, since no arena holds them before slice 12.
+    /// Whether `value` names a live record of this heap. A primitive with no record always
+    /// does.
     pub(crate) fn check_value(&self, value: Value) -> Result<(), Access> {
         match value {
             Value::Undefined | Value::Null | Value::Boolean(_) | Value::Number(_) => Ok(()),
             Value::String(string) => self.strings.get(string.handle).map(|_| ()),
             Value::Object(object) => self.objects.get(object.handle).map(|_| ()),
             Value::Symbol(symbol) => self.symbols.get(symbol.handle).map(|_| ()),
-            Value::BigInt(bigint) => Err(self.no_arena(bigint.handle)),
-        }
-    }
-
-    /// The answer for a handle of a kind that has no arena yet.
-    fn no_arena(&self, handle: Handle) -> Access {
-        if handle.key == self.key {
-            Access::Stale
-        } else {
-            Access::Foreign
+            Value::BigInt(bigint) => self.bigints.get(bigint.handle).map(|_| ()),
         }
     }
 }

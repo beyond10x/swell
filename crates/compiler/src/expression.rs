@@ -366,6 +366,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Expr::Null => t.push(emit(Instruction::Null))?,
             Expr::Boolean(true) => t.push(emit(Instruction::True))?,
             Expr::Boolean(false) => t.push(emit(Instruction::False))?,
+            // The BigIntValue of a BigInt literal (`#sec-static-semantics-bigintvalue`), made
+            // once per compilation; each evaluation makes a record of its limbs.
+            Expr::Number(n) if n.bigint => {
+                t.push(emit(Instruction::BigInt(self.bigint(&n.text)?)))?;
+            }
             Expr::Number(n) => {
                 // `#sec-numericvalue`, computed by `swell-num`.
                 let value = numeric_literal(n.text.as_bytes())
