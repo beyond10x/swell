@@ -20,8 +20,8 @@ HOST-19 test swell::scripts::host_19_zero_parser_nesting_refuses_any_source
 HOST-20 test swell::budgets::host_20_doubling_a_string_past_string_length_throws
 HOST-21 test swell::builtins_string_transform::host_21_repeat_at_and_past_string_length
 HOST-22 test swell::budgets::host_22_zero_string_length_throws_on_concatenation
-HOST-23 pending slice 12
-HOST-24 pending slice 12
+HOST-23 test swell::limits_scripts::host_23_a_power_too_large_is_refused_before_computing
+HOST-24 test swell::limits_scripts::host_24_bigint_bits_zero_allows_only_zero
 HOST-25 test swell::determinism::host_25_key_order_does_not_depend_on_hash_key
 HOST-26 test swell::math_random::host_26_two_agents_with_one_seed_agree_for_1000_values
 HOST-27 test swell::math_random::host_27_two_realms_of_one_agent_differ_for_64_values

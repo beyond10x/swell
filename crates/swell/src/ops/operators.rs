@@ -70,7 +70,9 @@ pub(crate) fn number_bitwise_not(x: f64) -> f64 {
 }
 
 impl<H: Host> Agent<H> {
-    /// ApplyStringOrNumericBinaryOperator (`#sec-applystringornumericbinaryoperator`).
+    /// ApplyStringOrNumericBinaryOperator (`#sec-applystringornumericbinaryoperator`): `+` of
+    /// a String concatenates; otherwise the Number operation of two Numbers, the BigInt
+    /// operation of two BigInts (`Agent::bigint_operation`), and a TypeError for one of each.
     pub(crate) fn apply_string_or_numeric_binary_operator(
         &mut self,
         left: Value,
@@ -107,12 +109,28 @@ impl<H: Host> Agent<H> {
         let left_number = self.to_numeric(left);
         self.release(keep);
         let left_number = left_number?;
-        let right_number = self.to_numeric(right)?;
+        // A BigInt the left operand's `valueOf` made is held by no other root while the right
+        // operand's runs.
+        let keep = self.keep(left_number);
+        let right_number = self.to_numeric(right);
+        self.release(keep);
+        let right_number = right_number?;
         match (left_number, right_number) {
             (Value::Number(x), Value::Number(y)) => {
                 Ok(Value::Number(number_operation(operator, x, y)))
             }
-            // No BigInt exists before slice 12.
+            // Step 7: the BigInt operation of Table 2.
+            (Value::BigInt(x), Value::BigInt(y)) => {
+                Ok(Value::BigInt(self.bigint_operation(operator, x, y)?))
+            }
+            // Step 5: the two types differ.
+            (Value::BigInt(_), Value::Number(_)) | (Value::Number(_), Value::BigInt(_)) => {
+                Err(self.throw_error(
+                    ErrorKind::TypeError,
+                    "Cannot mix BigInt and other types, use explicit conversions",
+                ))
+            }
+            // ToNumeric answers a Number or a BigInt.
             _ => Err(self.fault()),
         }
     }

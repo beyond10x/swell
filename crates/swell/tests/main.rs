@@ -11,6 +11,8 @@ mod async_generator_methods;
 mod async_generators;
 #[cfg(any(not(test_modules), test_modules = "async_methods"))]
 mod async_methods;
+#[cfg(any(not(test_modules), test_modules = "bigint_arithmetic"))]
+mod bigint_arithmetic;
 #[cfg(any(not(test_modules), test_modules = "bigint_comparison"))]
 mod bigint_comparison;
 #[cfg(any(not(test_modules), test_modules = "bigint_values"))]
