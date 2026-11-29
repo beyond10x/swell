@@ -488,11 +488,11 @@ fn the_first_hold_of_a_module_is_answered() {
         ("import(await a);", (HELD_CALL, 1, 1)),
         (
             "import * as ns from \"m\"; import(\"a\");",
-            ("namespace import is not supported before slice 11", 1, 8),
+            (HELD_CALL, 1, 26),
         ),
         (
             "export * as ns from \"m\"; export default import.meta;",
-            ("namespace import is not supported before slice 11", 1, 8),
+            (HELD_META, 1, 41),
         ),
         ("function never() { import(\"a\"); }", (HELD_CALL, 1, 20)),
         ("function never() { import.meta; }", (HELD_META, 1, 20)),

@@ -465,6 +465,7 @@ mod tests {
     use crate::object::collection::{Collection, CollectionIterator};
     use crate::object::ecmascript_function::EcmascriptFunction;
     use crate::object::generator::Generator;
+    use crate::object::module_namespace::ModuleNamespace;
     use crate::object::ordinary::Ordinary;
     use crate::object::promise::Promise;
     use crate::object::property::{Key, Property};
@@ -517,6 +518,7 @@ mod tests {
         "object/async_builtin.rs AsyncBuiltinActivation::trace",
         "object/proxy.rs ProxyObject::trace",
         "object/weak_collection.rs WeakCollection::trace",
+        "object/module_namespace.rs ModuleNamespace::trace",
         "realm/mod.rs RealmRecord::trace",
         "env/global.rs RealmGlobalEnv::trace",
         "env/mod.rs EnvironmentRecord::trace",
@@ -563,6 +565,8 @@ mod tests {
                 0,
             )
             .unwrap();
+        // The module record, which the namespace below names as its [[Module]].
+        let module = heap.modules.allocate(ModuleRecord::for_test(), 0).unwrap();
         let kinds = [
             ObjectKind::Ordinary(Ordinary::for_test()),
             ObjectKind::Array(Array::for_test_with(vec![
@@ -579,6 +583,7 @@ mod tests {
             ObjectKind::Generator(Generator::for_test()),
             ObjectKind::Promise(Promise::for_test()),
             ObjectKind::Collection(Box::new(Collection::for_test())),
+            ObjectKind::ModuleNamespace(ModuleNamespace::for_test(module)),
         ];
         let mut objects: Vec<_> = kinds
             .into_iter()
@@ -656,7 +661,6 @@ mod tests {
             .allocate(EnvironmentRecord::for_test(), 0)
             .unwrap();
         let script = heap.scripts.allocate(ScriptRecord::for_test(), 0).unwrap();
-        let module = heap.modules.allocate(ModuleRecord::for_test(), 0).unwrap();
 
         let mut mark = Mark::take(&mut agent.heap);
         mark.push(Item::String(string));

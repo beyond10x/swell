@@ -329,6 +329,8 @@ impl<H: Host> Agent<H> {
                 ObjectKind::String(_) | ObjectKind::Arguments(_) => false,
                 // Its [[Set]] and [[GetOwnProperty]] may run a trap.
                 ObjectKind::Proxy(_) => false,
+                // Exotic [[GetOwnProperty]] and [[Set]]: an export may be named by an index.
+                ObjectKind::ModuleNamespace(_) => false,
                 // Its dense elements are not in its list.
                 ObjectKind::Array(storage) => storage.elements.is_empty(),
                 // Ordinary, unless it has an override table, whose overrides may run host code

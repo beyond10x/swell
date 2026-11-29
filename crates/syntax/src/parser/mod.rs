@@ -61,11 +61,9 @@ pub(crate) struct Parsed {
 /// The constructs the parser holds ([`Parser::hold`]), one line each: the construct and the
 /// slice that brings it. A source with one of them is parsed to its end, and when it has no
 /// grammar error and no early error its one error is the refusal `<construct> is not supported
-/// before slice <n>` of the first one it holds ([`Parser::held`]). Slice 11 holds two from
-/// `story:module-syntax-and-early-errors` on (`docs/plan/waves.md`, "Slice 11"): a namespace
-/// import, `import * as ns` and `export * as ns from` (`parser/module.rs`), which
-/// `story:module-namespace-objects` lifts, and an AwaitExpression or a `for await` at the top
-/// level of a module ([`Parser::await_at_top_level`]), which `story:top-level-await` lifts; and
+/// before slice <n>` of the first one it holds ([`Parser::held`]). Slice 11 holds from
+/// `story:module-syntax-and-early-errors` on (`docs/plan/waves.md`, "Slice 11") an
+/// AwaitExpression or a `for await` at the top level of a module ([`Parser::await_at_top_level`]), which `story:top-level-await` lifts; and
 /// two from `story:import-call-and-import-meta-syntax` on, both at the `import` of a primary
 /// expression (`parser/expression.rs`): an ImportCall, which `story:dynamic-import` lifts, and
 /// `import.meta`, which `story:import-meta` lifts. A story that holds a construct adds its line
@@ -75,7 +73,6 @@ pub(crate) struct Parsed {
 /// `rustfmt` would join a short list on one line; it is skipped so each hold keeps its own.
 #[rustfmt::skip]
 pub const HOLDS: &[(&str, u32)] = &[
-    ("namespace import", 11),
     ("top-level await", 11),
     ("dynamic import", 11),
     ("import.meta", 11),
