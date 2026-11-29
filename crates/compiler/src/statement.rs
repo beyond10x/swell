@@ -431,6 +431,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             } => {
                 self.reset_completion(span, &mut t)?;
                 let (top, exit) = (self.label(), self.label());
+                if let ForInTarget::VarInit(name, init) = target {
+                    self.for_in_initializer(id, name, *init, &mut t)?;
+                }
                 t.push(Task::Expr(*object))?;
                 t.push(Task::Emit(Instruction::ForInStart, span))?;
                 t.push(Task::ItemsUp)?;
@@ -811,6 +814,24 @@ impl<'a, 'm> Compiler<'a, 'm> {
         t.push(Task::Emit(Instruction::Pop, name_span))
     }
 
+    /// The initializer of the head `for (var name = init in ...)` of the for-in `id`, in
+    /// non-strict code: evaluated, and put to the `var` binding once, before the head's
+    /// expression (`#sec-initializers-in-forin-statement-heads`, steps 2 to 5).
+    fn for_in_initializer(
+        &mut self,
+        id: StmtId,
+        name: &BindingTarget,
+        init: ExprId,
+        t: &mut Tasks<'_, '_>,
+    ) -> Result<(), CompileError> {
+        let target = Target::Binding(self.binding(Site::ForInVar(id))?);
+        let span = name.span();
+        t.append(self.reference(&target, false, span)?)?;
+        t.push(Task::Expr(init))?;
+        t.push(Task::Emit(self.put(&target)?, span))?;
+        t.push(Task::Emit(Instruction::Pop, span))
+    }
+
     /// The value on top, a key or a value of the iterator, goes to the `var` or left-hand side
     /// head of the for-in or for-of `id`, and is dropped: each iteration evaluates the target's
     /// reference, then puts, or destructures the value with the pattern of the head
@@ -825,6 +846,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     ) -> Result<(), CompileError> {
         let pattern = match target {
             ForInTarget::Var(_, target) => target.pattern(),
+            ForInTarget::VarInit(..) => None,
             ForInTarget::Expression(e) => self
                 .ast
                 .expr(*e)
@@ -842,7 +864,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             return t.push(Task::Emit(Instruction::Pop, pspan));
         }
         let (target, target_span) = match target {
-            ForInTarget::Var(_, name) => (
+            ForInTarget::Var(_, name) | ForInTarget::VarInit(name, _) => (
                 Target::Binding(self.binding(Site::ForInVar(id))?),
                 name.span(),
             ),

@@ -644,6 +644,11 @@ pub enum Instruction {
     /// Throws a `SyntaxError` of the current realm with the message `strings[k]`: evaluating a
     /// part of the language that its slice does not have yet (design, "A part before its slice").
     ThrowSyntaxError(u32),
+    /// Throws a `ReferenceError` of the current realm with the message `strings[k]`: the
+    /// reference of a call used as an assignment, update or loop target, which the call already
+    /// evaluated, is put or read in non-strict code
+    /// (`#sec-runtime-errors-for-function-call-assignment-targets`).
+    ThrowReferenceError(u32),
     /// `[v] -> `: returns `v` from the frame.
     Return,
     /// A new declarative environment of `n` slots, whose outer is the LexicalEnvironment,
@@ -1133,6 +1138,7 @@ impl Instruction {
             | Instruction::AsyncIteratorClosed
             | Instruction::Throw
             | Instruction::ThrowSyntaxError(_)
+            | Instruction::ThrowReferenceError(_)
             | Instruction::Return
             | Instruction::PushEnv(_)
             | Instruction::PushNamedEnv(_)

@@ -595,6 +595,7 @@ impl<H: Host> Agent<H> {
             I::AsyncIteratorClosed => self.async_iterator_closed_instruction(),
             I::Throw => self.throw_instruction(),
             I::ThrowSyntaxError(index) => self.throw_syntax_error(index),
+            I::ThrowReferenceError(index) => self.throw_reference_error(index),
             I::Return => self.return_instruction(),
             I::PushEnv(slots) => self.push_env(slots),
             I::PushNamedEnv(table) => self.push_named_env(table),
@@ -1254,6 +1255,13 @@ impl<H: Host> Agent<H> {
         let message = self.constant_text(index);
         self.count_refusal(&message);
         Err(self.throw_error(ErrorKind::SyntaxError, &message))
+    }
+
+    /// `ThrowReferenceError(k)`: the `ReferenceError` of a call used as a target, message
+    /// String constant `k`.
+    fn throw_reference_error(&mut self, index: u32) -> Completion<Flow> {
+        let message = self.constant_text(index);
+        Err(self.throw_error(ErrorKind::ReferenceError, &message))
     }
 
     /// `Return`.

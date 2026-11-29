@@ -563,6 +563,10 @@ pub enum ForInit {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ForInTarget {
     Var(DeclKind, BindingTarget),
+    /// `var BindingIdentifier Initializer` of a for-in head in non-strict code
+    /// (`#sec-initializers-in-forin-statement-heads`): the name, which is never a pattern, and
+    /// the initializer, evaluated and assigned once before the head's expression.
+    VarInit(BindingTarget, ExprId),
     /// A `LeftHandSideExpression`: an assignment target or an ObjectAssignmentPattern.
     Expression(ExprId),
 }
@@ -1561,7 +1565,7 @@ impl HeapBytes for ForInit {
 impl HeapBytes for ForInTarget {
     fn heap_bytes(&self) -> usize {
         match self {
-            ForInTarget::Var(_, target) => target.heap_bytes(),
+            ForInTarget::Var(_, target) | ForInTarget::VarInit(target, _) => target.heap_bytes(),
             ForInTarget::Expression(_) => 0,
         }
     }
@@ -2041,6 +2045,7 @@ impl Stmt {
                             f(Child::Expr(e));
                         }
                     }
+                    ForInTarget::VarInit(_, init) => f(Child::Expr(*init)),
                 }
                 f(Child::Expr(*object));
                 f(Child::Stmt(*body));

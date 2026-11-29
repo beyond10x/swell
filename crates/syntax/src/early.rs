@@ -149,11 +149,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::ast::{
-    Ast, BindingTarget, Child, Class, ClassElement, ClassKey, DeclKind, ExportDeclaration, Expr,
-    ExprId, ForInTarget, ForInit, FromClause, Function, FunctionId, FunctionKind, ModuleExportName,
-    ModuleItem, Name, NumberForm, NumberLiteral, PatternKind, PatternTarget, PropertyKey,
-    PropertyValue, RegExpLiteral, Span, Stmt, StmtId, StringLiteral, SwitchCase, UnaryOp,
-    VarDeclarator,
+    AssignOp, Ast, BindingTarget, Child, Class, ClassElement, ClassKey, DeclKind,
+    ExportDeclaration, Expr, ExprId, ForInTarget, ForInit, FromClause, Function, FunctionId,
+    FunctionKind, ModuleExportName, ModuleItem, Name, NumberForm, NumberLiteral, PatternKind,
+    PatternTarget, PropertyKey, PropertyValue, RegExpLiteral, Span, Stmt, StmtId, StringLiteral,
+    SwitchCase, UnaryOp, VarDeclarator,
 };
 use crate::error::{MessageKind, SyntaxError, message_kind};
 use crate::ledger::{HeapBytes, Meter, map_entry_bytes};
@@ -1141,8 +1141,11 @@ impl<'a, 'm> Checker<'a, 'm> {
     }
 
     /// The target of an assignment, an update or a for-in or for-of head
-    /// (`#sec-static-semantics-assignmenttargettype`).
-    fn target(&mut self, e: ExprId) {
+    /// (`#sec-static-semantics-assignmenttargettype`). With `web_compat`, a call with arguments
+    /// is a target in non-strict code, which throws a `ReferenceError` when it runs
+    /// (`#sec-runtime-errors-for-function-call-assignment-targets`); every other place of a
+    /// target asks for a simple one.
+    fn target(&mut self, e: ExprId, web_compat: bool) {
         let Some(node) = self.ast.expr(e) else {
             return;
         };
@@ -1159,6 +1162,7 @@ impl<'a, 'm> Checker<'a, 'm> {
             | Expr::Index { .. }
             | Expr::SuperMember { .. }
             | Expr::PrivateMember { .. } => {}
+            Expr::Call { .. } if web_compat && !self.strict => {}
             _ => self.error("invalid assignment target", node.span),
         }
     }
@@ -1516,7 +1520,14 @@ impl<'a, 'm> Checker<'a, 'm> {
                 // An assignment pattern is checked as the expression it is.
                 ForInTarget::Expression(e) => {
                     if !self.is_pattern(*e) {
-                        self.target(*e);
+                        self.target(*e, true);
+                    }
+                }
+                // `var BindingIdentifier Initializer`: the name is a `var`, never lexical; the
+                // initializer is a child of the statement, walked like any expression.
+                ForInTarget::VarInit(target, _) => {
+                    for name in target.names() {
+                        self.declared(DeclKind::Var, name);
                     }
                 }
             },
@@ -1691,7 +1702,7 @@ impl<'a, 'm> Checker<'a, 'm> {
                     if let (PatternKind::Assignment, PatternTarget::Expr(t)) = (kind, &p.target)
                         && !self.is_pattern(*t)
                     {
-                        self.target(*t);
+                        self.target(*t, false);
                     }
                 }
             }
@@ -1700,7 +1711,7 @@ impl<'a, 'm> Checker<'a, 'm> {
                     if let (PatternKind::Assignment, PatternTarget::Expr(t)) = (kind, &p.target)
                         && !self.is_pattern(*t)
                     {
-                        self.target(*t);
+                        self.target(*t, false);
                     }
                 }
             }
@@ -1723,10 +1734,11 @@ impl<'a, 'm> Checker<'a, 'm> {
                     self.error("delete of a private reference", span);
                 }
             }
-            Expr::Update { operand, .. } => self.target(*operand),
-            // A pattern's targets are checked with the pattern.
-            Expr::Assign { target, .. } if !self.is_pattern(*target) => {
-                self.target(*target);
+            Expr::Update { operand, .. } => self.target(*operand, true),
+            // A pattern's targets are checked with the pattern. A logical assignment asks for a
+            // simple target (`#sec-assignment-operators-static-semantics-early-errors`).
+            Expr::Assign { op, target, .. } if !self.is_pattern(*target) => {
+                self.target(*target, !matches!(op, AssignOp::Logical(_)));
             }
             // A NotEscapeSequence of a tagged template is no early error: the rule of
             // `#sec-static-semantics-template-early-errors` reads a template without a tag only.

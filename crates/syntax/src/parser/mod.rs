@@ -539,16 +539,6 @@ impl<'a, 'm> Parser<'a, 'm> {
         self.fail(e)
     }
 
-    #[inline(never)]
-    fn refuse_at<T>(&mut self, construct: &str, slice: u32, span: Span) -> R<T> {
-        self.fail(SyntaxError::refused(
-            construct,
-            slice,
-            span.line,
-            span.column,
-        ))
-    }
-
     /// Holds the refusal of `construct`, which slice `slice` brings, at `span` back to the end
     /// of the parse, which goes on: the first hold of a parse is kept ([`Parser::held`]), and the
     /// parse answers it only when it ends without a grammar error and without an early error.

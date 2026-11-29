@@ -20,7 +20,7 @@
 //! (`parser/module.rs`): as a statement, in a Script or inside a module, it is a SyntaxError;
 //! `import.meta` and `import(` start an ExpressionStatement (`parser/expression.rs`, which held
 //! `import(` until `story:dynamic-import`). Refused are the Annex B forms
-//! `if (x) function f() {}`, `L: function f() {}` and `for (var a = 0 in o)` (18); the `var`
+//! `if (x) function f() {}` and `L: function f() {}` (18); the `var`
 //! binding and the duplicate declarations Annex B gives
 //! a function declaration in a block of non-strict code (B.3.2) wait for slice 18 too, so that
 //! such code parses and answers as strict code does until then. An object or array binding
@@ -886,7 +886,8 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// Turns the `for` statement `id`, whose head is followed by `in` or `of`, into a for-in or
     /// a for-of statement: one declarator without an initializer, or an expression that is no
     /// literal pattern. A for-of head has no initializer, in any code
-    /// (`#sec-for-in-and-for-of-statements`; Annex B's is a for-in's).
+    /// (`#sec-for-in-and-for-of-statements`); Annex B's is a for-in's, of a `var` of a name in
+    /// non-strict code ([`ForInTarget::VarInit`]).
     fn for_in_head(&mut self, id: StmtId, start: Span, iteration: IterationKind) -> R<()> {
         let init = match self.stmt_mut(id) {
             Some(Stmt::For { init, .. }) => init.take(),
@@ -899,20 +900,22 @@ impl<'a, 'm> Parser<'a, 'm> {
                 };
                 // The emptied list goes; its capacity is credited.
                 self.m.release(declarators);
-                if d.init.is_some() {
+                if let Some(init) = d.init {
                     // Annex B allows an initializer only for a `var` of a name in non-strict
                     // code (`#sec-initializers-in-forin-statement-heads`).
                     let pattern = d.target.pattern().is_some();
-                    self.m.release(d);
                     if iteration != IterationKind::Enumerate {
+                        self.m.release(d);
                         return self.fail_at("initializer in a for-of head", start);
                     }
                     if self.strict || kind.is_lexical() || pattern {
+                        self.m.release(d);
                         return self.fail_at("initializer in a for-in head", start);
                     }
-                    return self.refuse_at("initializer in a for-in head", 18, start);
+                    ForInTarget::VarInit(d.target, init)
+                } else {
+                    ForInTarget::Var(kind, d.target)
                 }
-                ForInTarget::Var(kind, d.target)
             }
             Some(ForInit::Expression(e)) => {
                 if self.is_literal_pattern(e) {
