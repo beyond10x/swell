@@ -1128,7 +1128,7 @@ fn to_string_and_to_property_key_in_every_place() {
 /// merged: each such arm ends the run in `Terminated(EngineFault)` until its story lands. A
 /// story takes its name out of this list as its first, red step; the close of the slice
 /// asserts the list is empty.
-const PENDING: &[&str] = &[ARITHMETIC, CONSTRUCTOR, JSON_AND_NUMBER];
+const PENDING: &[&str] = &[ARITHMETIC, JSON_AND_NUMBER];
 
 const ARITHMETIC: &str = "bigint-arithmetic-and-bitwise-operators";
 const CONSTRUCTOR: &str = "bigint-constructor-and-prototype";
@@ -1415,8 +1415,7 @@ fn eval_in_a_module_body_charges_the_conversion() {
 }
 
 /// Sources that the table of `no_script_with_a_bigint_reaches_an_engine_fault` does not list.
-/// Each answers the specification's value, or ends where a source of the table owned by
-/// `bigint-constructor-and-prototype` ends (ToObject of a BigInt).
+/// Each answers the specification's value; the last three reach ToObject of a BigInt.
 #[test]
 fn sources_beside_the_table() {
     for (source, expected) in [
@@ -1460,9 +1459,9 @@ fn sources_beside_the_table() {
         ),
         ("'' + 1n", normal("\"1\"")),
         ("`${1n}`", normal("\"1\"")),
-        ("typeof 1n.x", Outcome::Terminated(Termination::EngineFault)),
-        ("delete 1n.x", Outcome::Terminated(Termination::EngineFault)),
-        ("1n.f?.()", Outcome::Terminated(Termination::EngineFault)),
+        ("typeof 1n.x", normal("\"undefined\"")),
+        ("delete 1n.x", normal("true")),
+        ("1n.f?.()", normal("undefined")),
     ] {
         let outcome = run(limits(), source);
         println!("{source:<70} {outcome:?}");

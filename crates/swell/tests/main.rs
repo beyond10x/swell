@@ -29,6 +29,8 @@ mod builtins_array_iteration;
 mod builtins_array_mutation;
 #[cfg(any(not(test_modules), test_modules = "builtins_array_search"))]
 mod builtins_array_search;
+#[cfg(any(not(test_modules), test_modules = "builtins_bigint"))]
+mod builtins_bigint;
 #[cfg(any(not(test_modules), test_modules = "builtins_boolean"))]
 mod builtins_boolean;
 #[cfg(any(not(test_modules), test_modules = "builtins_error_is_error"))]

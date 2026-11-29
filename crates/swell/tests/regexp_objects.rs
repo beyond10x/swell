@@ -539,7 +539,10 @@ fn a_catastrophic_pattern_ends_at_the_step_budget() {
 /// backtrack stack passes the memory budget ends the entry in `Terminated(MemoryBudget)`, where
 /// no `catch` runs; after a collection `heap_bytes()` reads what it read before the match, so
 /// nothing the match charged stays charged. `/a*b/` against 2^20 `a` pushes an entry for each
-/// `a` before it fails, with a memory budget of 8 MiB.
+/// `a` before it fails, with a memory budget of 8 MiB. The script is parsed and run once before
+/// the reading, so the arenas have grown to what the run holds: an arena that grows during the
+/// run keeps its room after the collection, and where it grows depends on the size of the realm
+/// (red at 200 host functions of `task test-realm-sizes`, read once).
 #[test]
 fn a_backtrack_stack_past_the_memory_budget_terminates_the_entry() {
     let mut limits = limits();
@@ -554,17 +557,22 @@ fn a_backtrack_stack_past_the_memory_budget_terminates_the_entry() {
         ),
         Outcome::Normal("1048576".to_string())
     );
-    agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
-    assert_eq!(
-        eval_text(
-            &mut agent,
-            &realm,
-            "try { /a*b/.test(s); } catch (e) { caught = true; }"
-        ),
-        Outcome::Terminated(Termination::MemoryBudget)
+    let script = parse(
+        &mut agent,
+        &realm,
+        "try { /a*b/.test(s); } catch (e) { caught = true; }",
     );
-    agent.collect().unwrap();
+    let terminated = |agent: &mut Agent<TestHost>| {
+        let outcome = agent.evaluate_script(&script).unwrap();
+        assert!(
+            matches!(outcome, HostOutcome::Terminated(Termination::MemoryBudget)),
+            "{outcome:?}"
+        );
+        agent.collect().unwrap();
+    };
+    terminated(&mut agent);
+    let before = agent.heap_bytes().unwrap();
+    terminated(&mut agent);
     assert_eq!(agent.heap_bytes().unwrap(), before);
     assert_eq!(
         eval_text(&mut agent, &realm, "caught"),

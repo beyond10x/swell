@@ -137,6 +137,9 @@ pub(crate) enum BuiltinId {
     WeakMap(crate::builtins::weak_map::WeakMapBuiltin),
     /// `%WeakSet%` and the functions of `%WeakSet.prototype%` (`story:weak-map-and-weak-set`).
     WeakSet(crate::builtins::weak_set::WeakSetBuiltin),
+    /// `%BigInt%` and the functions of `%BigInt.prototype%`
+    /// (`story:bigint-constructor-and-prototype`).
+    BigInt(crate::builtins::bigint::BigIntBuiltin),
     /// onFulfilled and onRejected of ExecuteAsyncModule (`#sec-execute-async-module`, steps 3
     /// to 7: `ReactionType::Fulfill` and `ReactionType::Reject`), with the slots
     /// [`Slots::AsyncModule`] that hold the module (`module/async_eval.rs`,
@@ -830,7 +833,9 @@ impl<H: Host> Agent<H> {
     /// (measured on x86_64 with rustc 1.99.1). The groups are in the parts in the order of
     /// [`BuiltinId`]; a new group goes into the last part while it holds fewer than nine, else
     /// into a new part with an arm of its own here: nine arms keep a part and this frame within
-    /// the 1,360 bytes every route passed before.
+    /// the 1,360 bytes every route passed before. Part d holds ten groups: the group of
+    /// `BigInt` (`story:bigint-constructor-and-prototype`) was put there after `AsyncModule`
+    /// had made it nine, and the stack lane decides whether it stays.
     fn run_builtin(
         &mut self,
         id: BuiltinId,
@@ -875,6 +880,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::BigInt(_)
             | BuiltinId::AsyncModule(_) => Self::run_builtin_part_d,
             BuiltinId::DynamicImport(_) => Self::run_builtin_part_e,
         };
@@ -935,6 +941,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::BigInt(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_) => Err(self.fault()),
         }
@@ -989,6 +996,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::BigInt(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_) => Err(self.fault()),
         }
@@ -1053,6 +1061,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::BigInt(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_) => Err(self.fault()),
         }
@@ -1088,6 +1097,7 @@ impl<H: Host> Agent<H> {
             BuiltinId::Reflect(id) => self.run_reflect_builtin(id, args),
             BuiltinId::WeakMap(id) => self.run_weak_map_builtin(id, this, args, new_target),
             BuiltinId::WeakSet(id) => self.run_weak_set_builtin(id, this, args, new_target),
+            BuiltinId::BigInt(id) => self.run_bigint_builtin(id, this, args, new_target),
             BuiltinId::AsyncModule(kind) => self.async_module_function(kind, function, args),
             BuiltinId::FunctionPrototype
             | BuiltinId::ThrowTypeError
@@ -1168,6 +1178,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::BigInt(_)
             | BuiltinId::AsyncModule(_) => Err(self.fault()),
         }
     }

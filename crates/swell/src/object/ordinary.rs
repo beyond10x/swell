@@ -3,7 +3,8 @@
 //! OrdinaryCreateFromConstructor, with the slots of the ordinary objects of this part: the
 //! Boolean and Number objects ([[BooleanData]], [[NumberData]]), the Dates ([[DateValue]],
 //! `story:date-object-clock-and-time-value`), the Symbol objects
-//! ([[SymbolData]], `story:symbol-constructor-and-well-known-symbols`), the Error objects
+//! ([[SymbolData]], `story:symbol-constructor-and-well-known-symbols`), the BigInt objects
+//! ([[BigIntData]], `story:bigint-constructor-and-prototype`), the Error objects
 //! ([[ErrorData]]), the raw JSON objects ([[IsRawJSON]], `story:json-parse-and-raw-json`), the
 //! Array Iterators and String Iterators (`story:iterator-protocol-and-array-string-iterators`,
 //! `builtins/iterator.rs`), the RegExp String Iterators (`story:regexp-match-all-and-escape`,
@@ -24,7 +25,7 @@ use crate::host::Host;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
 use crate::realm::intrinsics::Intrinsic;
-use crate::value::{ObjectRef, StringRef, SymbolRef, Value};
+use crate::value::{BigIntRef, ObjectRef, StringRef, SymbolRef, Value};
 
 /// What an ordinary object holds beyond the common record.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +50,10 @@ pub(crate) enum OrdinaryData {
     /// of a Symbol makes (`#sec-toobject`): the object keeps its Symbol alive
     /// (`story:symbol-constructor-and-well-known-symbols`).
     Symbol(SymbolRef),
+    /// [[BigIntData]] of a BigInt object (`#sec-properties-of-bigint-instances`), which ToObject
+    /// of a BigInt makes (`#sec-toobject`): the object keeps its BigInt alive, a heap value of
+    /// its own shared with every other holder (`story:bigint-constructor-and-prototype`).
+    BigInt(BigIntRef),
     /// The slots of an Array Iterator (`#sec-properties-of-array-iterator-instances`, Table 70):
     /// [[IteratedArrayLike]], which the iterator keeps alive until it is set to undefined,
     /// [[ArrayLikeNextIndex]] and [[ArrayLikeIterationKind]].
@@ -88,13 +93,14 @@ impl Ordinary {
         Ordinary { data }
     }
 
-    /// Kind site of the collector: [[SymbolData]], what an Array Iterator and a String Iterator
+    /// Kind site of the collector: [[SymbolData]], [[BigIntData]], what an Array Iterator and a String Iterator
     /// iterate, and the RegExp and the String of a RegExp String Iterator; the other slots hold
     /// no handle.
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/ordinary.rs Ordinary::trace");
         match self.data {
             OrdinaryData::Symbol(symbol) => mark.value(Value::Symbol(symbol)),
+            OrdinaryData::BigInt(bigint) => mark.value(Value::BigInt(bigint)),
             OrdinaryData::ArrayIterator {
                 iterated: Some(array),
                 ..
