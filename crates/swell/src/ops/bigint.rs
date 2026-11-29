@@ -7,6 +7,10 @@
 //! [`Agent::bigint_charge`]), the reader of a record ([`Agent::bigint_shape`]),
 //! BigInt::unaryMinus (`#sec-numeric-types-bigint-unaryMinus`), BigInt::toString in radix 10
 //! (`#sec-numeric-types-bigint-tostring`) and BigInt::equal (`#sec-numeric-types-bigint-equal`).
+//! Added by `story:bigint-arithmetic-and-bitwise-operators`: the BigInt operations of the
+//! binary operators ([`Agent::bigint_operation`], Table 2 of
+//! `#sec-applystringornumericbinaryoperator`), BigInt::bitwiseNOT ([`Agent::bigint_not`]) and
+//! the 1n that `++` and `--` add or subtract ([`Agent::bigint_increment`]).
 //!
 //! Bounds. An operation is charged before it computes, from the cost functions of `swell-num`,
 //! which bound it by its operands' lengths alone (`swell_num::bigint::Cost`), in the order the
@@ -20,8 +24,13 @@
 //! (`docs/design/host-interface.md`, section 2, under the table of limits); every BigInt
 //! computed at run time is. A step or memory refusal ends the run before the record is made.
 
-use swell_num::bigint::{BigInt, Cost, Counter, neg_cost, to_radix_cost};
+use swell_num::bigint::{
+    Alloc, BigInt, Bitwise, Cost, Counter, Division, Power, add_bits, add_cost, bitwise_bits,
+    bitwise_cost, div_bits, div_cost, mul_bits, mul_cost, neg_cost, pow_bits, pow_cost, rem_bits,
+    rem_cost, shift_bits, shift_cost, sub_bits, sub_cost, to_radix_cost,
+};
 
+use super::operators::BinaryOperator;
 use crate::heap::accounting::{Charge, OverBudget};
 use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion};
@@ -31,6 +40,97 @@ use crate::value::{BigIntRef, StringRef};
 /// `n` as a count of steps, bytes or bits.
 fn to_u64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// Why an operation of [`Agent::bigint_operation`] made no value.
+enum Refusal {
+    /// A zero divisor (6.1.6.2.5 and .6, step 1): a RangeError.
+    ByZero,
+    /// A negative exponent (6.1.6.2.3, step 1): a RangeError.
+    NegativeExponent,
+    /// The allocator refused a reservation: `Terminated(MemoryBudget)`.
+    Alloc,
+    /// A stale handle, or an operator with no BigInt operation: `Terminated(EngineFault)`.
+    Fault,
+}
+
+impl From<Alloc> for Refusal {
+    fn from(_: Alloc) -> Refusal {
+        Refusal::Alloc
+    }
+}
+
+impl From<Division> for Refusal {
+    fn from(division: Division) -> Refusal {
+        match division {
+            Division::ByZero => Refusal::ByZero,
+            Division::Alloc => Refusal::Alloc,
+        }
+    }
+}
+
+impl From<Power> for Refusal {
+    fn from(power: Power) -> Refusal {
+        match power {
+            Power::NegativeExponent => Refusal::NegativeExponent,
+            Power::Alloc => Refusal::Alloc,
+        }
+    }
+}
+
+/// The lower bound of the bit length of the result of `a operator b` and the operation's cost,
+/// from the operands' lengths and signs (and for `**` and the shifts the exponent's or the
+/// shift's value) alone, by the bound and cost functions of `swell-num`; `None` for `>>>`,
+/// which has no BigInt operation.
+fn lower_bound_and_cost(operator: BinaryOperator, a: &BigInt, b: &BigInt) -> Option<(u64, Cost)> {
+    let (x, y) = (a.bit_len(), b.bit_len());
+    let (p, q) = (to_u64(a.limbs().len()), to_u64(b.limbs().len()));
+    let (x_negative, y_negative) = (a.is_negative(), b.is_negative());
+    let same_sign = x_negative == y_negative;
+    let bitwise = |op| {
+        (
+            bitwise_bits(op, x, x_negative, y, y_negative),
+            bitwise_cost(p, q),
+        )
+    };
+    let ((lower, _), cost) = match operator {
+        BinaryOperator::Add => (add_bits(x, y, same_sign), add_cost(p, q)),
+        BinaryOperator::Subtract => (sub_bits(x, y, same_sign), sub_cost(p, q)),
+        BinaryOperator::Multiply => (mul_bits(x, y), mul_cost(p, q)),
+        BinaryOperator::Divide => (div_bits(x, y), div_cost(p, q)),
+        BinaryOperator::Remainder => (rem_bits(x, y), rem_cost(p, q)),
+        BinaryOperator::Exponentiate => (pow_bits(a, b), pow_cost(a, b)),
+        BinaryOperator::LeftShift => (shift_bits(a, b, true), shift_cost(a, b, true)),
+        BinaryOperator::SignedRightShift => (shift_bits(a, b, false), shift_cost(a, b, false)),
+        BinaryOperator::BitwiseAnd => bitwise(Bitwise::And),
+        BinaryOperator::BitwiseXor => bitwise(Bitwise::Xor),
+        BinaryOperator::BitwiseOr => bitwise(Bitwise::Or),
+        BinaryOperator::UnsignedRightShift => return None,
+    };
+    Some((lower, cost))
+}
+
+/// The BigInt operation of `operator` (Table 2) on `a` and `b`, by `swell-num`.
+fn compute(
+    operator: BinaryOperator,
+    a: &BigInt,
+    b: &BigInt,
+    counter: &mut Counter,
+) -> Result<BigInt, Refusal> {
+    match operator {
+        BinaryOperator::Add => Ok(a.add(b, counter)?),
+        BinaryOperator::Subtract => Ok(a.sub(b, counter)?),
+        BinaryOperator::Multiply => Ok(a.mul(b, counter)?),
+        BinaryOperator::Divide => Ok(a.div(b, counter)?),
+        BinaryOperator::Remainder => Ok(a.rem(b, counter)?),
+        BinaryOperator::Exponentiate => Ok(a.pow(b, counter)?),
+        BinaryOperator::LeftShift => Ok(a.shl(b, counter)?),
+        BinaryOperator::SignedRightShift => Ok(a.shr(b, counter)?),
+        BinaryOperator::BitwiseAnd => Ok(a.and(b, counter)?),
+        BinaryOperator::BitwiseXor => Ok(a.xor(b, counter)?),
+        BinaryOperator::BitwiseOr => Ok(a.or(b, counter)?),
+        BinaryOperator::UnsignedRightShift => Err(Refusal::Fault),
+    }
 }
 
 impl<H: Host> Agent<H> {
@@ -183,5 +283,97 @@ impl<H: Host> Agent<H> {
             _ => None,
         };
         equal.ok_or_else(|| self.fault())
+    }
+
+    /// The BigInt operation of `operator` on `x` and `y` (Table 2 of
+    /// `#sec-applystringornumericbinaryoperator`, `story:bigint-arithmetic-and-bitwise-operators`):
+    /// `>>>` is a TypeError (BigInt::unsignedRightShift, `#sec-numeric-types-bigint-unsignedRightShift`)
+    /// before anything else. Otherwise, before the operation computes: the lower bound of its
+    /// result's bit length against `bigint_bits`, a RangeError above it; its steps; its result
+    /// and its scratch as one temporary ([`Agent::bigint_charge`]): limit, steps, memory, the
+    /// order of `Agent::concatenate`. Then the operation of `swell-num`: a zero divisor is a
+    /// RangeError (`#sec-numeric-types-bigint-divide`, `#sec-numeric-types-bigint-remainder`,
+    /// step 1), a negative exponent a RangeError (`#sec-numeric-types-bigint-exponentiate`, step
+    /// 1), a reservation the allocator refuses `Terminated(MemoryBudget)`. The record is made by
+    /// [`Agent::new_bigint`], limited, so a result whose exact length is above `bigint_bits`
+    /// throws the RangeError there; the temporary is given back after.
+    pub(crate) fn bigint_operation(
+        &mut self,
+        operator: BinaryOperator,
+        x: BigIntRef,
+        y: BigIntRef,
+    ) -> Completion<BigIntRef> {
+        if operator == BinaryOperator::UnsignedRightShift {
+            return Err(self.throw_error(
+                ErrorKind::TypeError,
+                "BigInts have no unsigned right shift, use >> instead",
+            ));
+        }
+        let bounds = match (self.heap.bigint(x), self.heap.bigint(y)) {
+            (Ok(a), Ok(b)) => lower_bound_and_cost(operator, a, b),
+            _ => None,
+        };
+        let Some((lower, cost)) = bounds else {
+            return Err(self.fault());
+        };
+        self.bigint_check_bits(lower)?;
+        let charge = self.bigint_charge(cost)?;
+        let mut counter = Counter::new();
+        let result = match (self.heap.bigint(x), self.heap.bigint(y)) {
+            (Ok(a), Ok(b)) => compute(operator, a, b, &mut counter),
+            _ => Err(Refusal::Fault),
+        };
+        let value = match result {
+            Ok(value) => value,
+            Err(refusal) => {
+                drop(charge);
+                return Err(match refusal {
+                    Refusal::ByZero => self.throw_error(ErrorKind::RangeError, "Division by zero"),
+                    Refusal::NegativeExponent => {
+                        self.throw_error(ErrorKind::RangeError, "Exponent must be non-negative")
+                    }
+                    Refusal::Alloc => self.terminate(Termination::MemoryBudget),
+                    Refusal::Fault => self.fault(),
+                });
+            }
+        };
+        let made = self.new_bigint(value, true);
+        drop(charge);
+        made
+    }
+
+    /// BigInt::bitwiseNOT (`#sec-numeric-types-bigint-bitwiseNOT`): −x − 1, with the lower
+    /// bound of `bitwise_bits` checked against `bigint_bits` and `bitwise_cost` charged before
+    /// it computes, as [`Agent::bigint_operation`] does; the record is limited.
+    pub(crate) fn bigint_not(&mut self, x: BigIntRef) -> Completion<BigIntRef> {
+        let (negative, bits, limbs) = self.bigint_shape(x)?;
+        let (lower, _) = bitwise_bits(Bitwise::Not, bits, negative, 0, false);
+        self.bigint_check_bits(lower)?;
+        let charge = self.bigint_charge(bitwise_cost(limbs, 0))?;
+        let mut counter = Counter::new();
+        let value = match self.heap.bigint(x) {
+            Ok(number) => number.not(&mut counter),
+            Err(_) => return Err(self.fault()),
+        };
+        let Ok(value) = value else {
+            return Err(self.terminate(Termination::MemoryBudget));
+        };
+        let made = self.new_bigint(value, true);
+        drop(charge);
+        made
+    }
+
+    /// `++` (`up`) and `--` of a BigInt (`#sec-postfix-increment-operator` and beside it):
+    /// BigInt::add or BigInt::subtract of 1n, through [`Agent::bigint_operation`]. The 1n is
+    /// the record of a constant ([`Agent::bigint_constant`]), which no safe point separates from
+    /// its use.
+    pub(crate) fn bigint_increment(&mut self, x: BigIntRef, up: bool) -> Completion<BigIntRef> {
+        let one = self.bigint_constant(&[1])?;
+        let operator = if up {
+            BinaryOperator::Add
+        } else {
+            BinaryOperator::Subtract
+        };
+        self.bigint_operation(operator, x, one)
     }
 }

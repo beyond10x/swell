@@ -1128,7 +1128,7 @@ fn to_string_and_to_property_key_in_every_place() {
 /// merged: each such arm ends the run in `Terminated(EngineFault)` until its story lands. A
 /// story takes its name out of this list as its first, red step; the close of the slice
 /// asserts the list is empty.
-const PENDING: &[&str] = &[ARITHMETIC, CONSTRUCTOR, JSON_AND_NUMBER];
+const PENDING: &[&str] = &[CONSTRUCTOR, JSON_AND_NUMBER];
 
 const ARITHMETIC: &str = "bigint-arithmetic-and-bitwise-operators";
 const CONSTRUCTOR: &str = "bigint-constructor-and-prototype";
