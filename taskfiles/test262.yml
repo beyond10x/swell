@@ -42,14 +42,15 @@ tasks:
       another slice than the count gives it, or a file holds a case or a run the whole run
       does not make: a count from parts never guesses an outcome.
       With TEST262_YARDSTICK=1 (default empty; task slow-test262 sets it) the count is read
-      against a fixed piece of work beside it: the task builds the release runner and the
-      release CLI (swell-cli) first, so that the count's CPU seconds hold no compile, and runs
-      the runner through taskfiles/slow-yardstick.sh, which runs taskfiles/slow-yardstick.js
-      with that CLI in a loop beside the count (one run, then 4 s of sleep: one core at most)
-      and writes TEST262_OUT/yardstick, the CPU seconds of the count and of a run of the
-      script (task slow-yardstick-check of taskfiles/gate-time.yml reads it). With
-      TEST262_FROM_PARTS or a TEST262_RUN other than all it builds no CLI, runs the count as
-      without the variable and writes "slow-yardstick not read: ..." there instead. Every run
+      against a fixed piece of work beside it: the task builds the release runner first, so
+      that the count's CPU seconds hold no compile, and runs it through
+      taskfiles/slow-yardstick.sh, which runs "swell-test262 yardstick" of the same binary (a
+      fixed computation that calls nothing of the engine) in a loop beside the count (one run,
+      then 4 s of sleep: one core at most) and writes TEST262_OUT/yardstick, the CPU seconds
+      of the count and of a run of the yardstick (task slow-yardstick-check of
+      taskfiles/gate-time.yml reads it). With TEST262_FROM_PARTS or a TEST262_RUN other than
+      all it runs the count as without the variable and writes "slow-yardstick not read: ..."
+      there instead. Every run
       removes the file first, so a reading an earlier run left is never read.
       Each TEST262_ variable is read as a template value, as test262-moves-check reads its own:
       a value given on the command line wins over the same variable exported in the
@@ -115,10 +116,9 @@ tasks:
             --runs "$out/runs.tsv" > "$lines" 2> "$log"
         }
         if [ -n "$yardstick" ] && [ -z "$from" ] && [ "$run" = all ]; then
-          cargo build --locked --release -q -p swell-test262 -p swell-cli ||
-            { echo "test262: cargo build of swell-test262 and swell-cli for the yardstick failed"; exit 1; }
-          bin=${CARGO_TARGET_DIR:-target}/release
-          count sh taskfiles/slow-yardstick.sh "$out/yardstick" "$bin/swell" taskfiles/slow-yardstick.js "$bin/swell-test262" || status=$?
+          cargo build --locked --release -q -p swell-test262 ||
+            { echo "test262: cargo build of swell-test262 for the yardstick failed"; exit 1; }
+          count sh taskfiles/slow-yardstick.sh "$out/yardstick" "${CARGO_TARGET_DIR:-target}/release/swell-test262" || status=$?
         else
           if [ -n "$yardstick" ]; then
             echo "slow-yardstick not read: the count is no whole run (TEST262_RUN $run, TEST262_FROM_PARTS ${from:-empty})" > "$out/yardstick"
@@ -789,8 +789,9 @@ tasks:
       TEST262_YARDSTICK=1; task slow-yardstick-check of taskfiles/gate-time.yml): it prints
       "slow-yardstick slow-test262 <ratio> of <bound>: ..." and fails over the bound, the local
       catch of the forge's 624.0 s of 600 on 286cc708 while the lane here read far under its
-      bound. A reading the machine cannot make, or a count that is no whole run, prints
-      "slow-yardstick slow-test262: not read (<reason>); no bound decides" and passes.
+      bound; a run of the yardstick that exited non-zero fails it too. A reading the machine
+      cannot make, or a count that is no whole run, prints "slow-yardstick slow-test262: not
+      read (<reason>); no bound decides" and passes.
     silent: true
     vars:
       TEST262_EXPECTED: '{{.TEST262_EXPECTED | default "conformance/test262/expected.txt"}}'

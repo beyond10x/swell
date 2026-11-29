@@ -1,9 +1,10 @@
 #!/bin/sh
 # Planted defect of the yardstick of the lane slow (taskfiles/gate-time.yml, task
 # slow-yardstick-check; story slow-test262-keeps-room-under-its-bound-on-the-slower-runner): a
-# test262 run whose CPU seconds, counted in runs of the fixed script beside it, are over
-# SLOW_YARDSTICK_BOUND is refused, naming both numbers; a reading the machine could not make
-# passes with a line that says so.
+# test262 run whose CPU seconds, counted in runs of the yardstick beside it ("swell-test262
+# yardstick"), are over SLOW_YARDSTICK_BOUND is refused, naming both numbers; a run of the
+# yardstick that failed is refused; a reading the machine could not make passes with a line
+# that says so.
 # No case runs: the script plants the reading "slow-yardstick <count cpu> <runs> <mean> <lowest>
 # <highest>" that taskfiles/slow-yardstick.sh writes, in a directory of its own
 # (.out/gate-tests/<name>/run) whose Taskfile.yml includes taskfiles/gate-time.yml. The bound
@@ -16,6 +17,14 @@
 # 3. "slow-yardstick not read: <reason>": exits 0 and prints "slow-yardstick slow-test262: not
 #    read (<reason>); no bound decides".
 # 4. No reading file: exits non-zero, naming the file.
+# 5. A ratio over the bound only before the rounding to one decimal (the bound plus 0.04):
+#    exits 0 and prints the bound as the ratio; the check compares the rounded ratio.
+# 6. A ratio over the bound by 0.06, which rounds to 0.1 over: exits non-zero.
+# 7. A reading of 5 fields (no highest run): exits non-zero, saying the file holds no reading.
+# 8. SLOW_YARDSTICK_BOUND=abc with a reading at the bound: exits non-zero, saying the bound is
+#    not a number.
+# 9. "slow-yardstick failed: a run of the yardstick exited 1": exits non-zero and prints
+#    "slow-yardstick: a run of the yardstick exited 1".
 # Run from the repository root: sh tests/gate/slow-yardstick-refuses-a-test262-run-over-its-bound.sh
 # The same output from task on any machine: no colour, and no "::error" line that go-task adds
 # under GITHUB_ACTIONS (gate-selftest-is-colour-proof.sh checks this).
@@ -67,5 +76,41 @@ if t > "$dir/none.out" 2>&1; then
   fail "slow-yardstick-check exited 0 with no reading ($dir/none.out)"
 fi
 grep -qF ".out/test262/yardstick" "$dir/none.out" || fail "slow-yardstick-check did not name the missing reading ($dir/none.out)"
+
+# A run of the yardstick at 1.0000 CPU seconds, so that the ratio is the count's CPU seconds.
+plant_one() {
+  awk -v r="$1" 'BEGIN { printf "slow-yardstick %.2f 37 1.0000 0.9000 1.2000\n", r }' > "$reading"
+}
+
+plant_one "$(awk -v b="$bound" 'BEGIN { printf "%.2f", b + 0.04 }')"
+t > "$dir/rounded.out" 2>&1 || fail "slow-yardstick-check refused a test262 run 0.04 over the bound of $bound, at it after the rounding ($dir/rounded.out)"
+want=$(awk -v b="$bound" 'BEGIN { printf "slow-yardstick slow-test262 %.1f of %s: ", b, b }')
+grep -qF "$want" "$dir/rounded.out" || fail "slow-yardstick-check printed no line starting \"$want\" ($dir/rounded.out)"
+
+plant_one "$(awk -v b="$bound" 'BEGIN { printf "%.2f", b + 0.06 }')"
+if t > "$dir/rounded-over.out" 2>&1; then
+  fail "slow-yardstick-check exited 0 with a test262 run 0.06 over the bound of $bound ($dir/rounded-over.out)"
+fi
+want="slow-yardstick: the test262 run took $(awk -v b="$bound" 'BEGIN { printf "%.1f", b + 0.1 }') runs of the yardstick's CPU seconds, over the bound of $bound"
+grep -qxF "$want" "$dir/rounded-over.out" || fail "slow-yardstick-check did not print \"$want\" ($dir/rounded-over.out)"
+
+awk -v b="$bound" 'BEGIN { printf "slow-yardstick %.2f 37 1.0000 0.9000\n", b }' > "$reading"
+if t > "$dir/five.out" 2>&1; then
+  fail "slow-yardstick-check exited 0 with a reading of 5 fields ($dir/five.out)"
+fi
+grep -qF "holds no reading" "$dir/five.out" || fail "slow-yardstick-check did not say that a reading of 5 fields is none ($dir/five.out)"
+
+plant "$bound"
+if task -d "$dir/run" slow-yardstick-check SLOW_YARDSTICK_BOUND=abc > "$dir/abc.out" 2>&1; then
+  fail "slow-yardstick-check exited 0 with the bound abc ($dir/abc.out)"
+fi
+grep -qF "SLOW_YARDSTICK_BOUND abc is not a number" "$dir/abc.out" || fail "slow-yardstick-check did not say that the bound abc is not a number ($dir/abc.out)"
+
+echo "slow-yardstick failed: a run of the yardstick exited 1" > "$reading"
+if t > "$dir/failed.out" 2>&1; then
+  fail "slow-yardstick-check exited 0 with a run of the yardstick that exited 1 ($dir/failed.out)"
+fi
+want="slow-yardstick: a run of the yardstick exited 1"
+grep -qxF "$want" "$dir/failed.out" || fail "slow-yardstick-check did not print \"$want\" ($dir/failed.out)"
 
 echo "$name: ok"
