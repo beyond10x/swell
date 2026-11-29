@@ -534,6 +534,21 @@ Every number below comes from the gate, `task check`, on the released commit.
   file, one with another `type` with a thrown `TypeError`, and one without it with the file
   parsed as source text, one module per path and kind. A module record grows to 296 bytes.
   The story's list has 10 cases.
+- The ESS conformance target runs the module commands of the model over the Rust interface
+  (`story:ess-target-module-commands`, `conformance/ess/src/target.rs`): `ParseModule`,
+  `LoadRequestedModules`, `FinishLoadingImportedModule`, `LinkModule` and `EvaluateModule`,
+  and the awaited `HostLoadImportedModule` and `AsyncModuleExecutionSettled`. `task
+  conform-engine` reads `60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported` (18
+  and 42 before); its floor is 24 passed and `ESS_UNSUPPORTED_MAX` is 36, and the step
+  checks a third planted defect, a target whose link does nothing
+  (`a_target_whose_link_does_nothing_fails_a_scenario`). Of the 36, 27 are synthesized
+  module scenarios that parse in a realm of another agent, which the interface refuses
+  (HOST-31) and the model does not state. A handle the scenario holds, named with another
+  agent, is unsupported for a module and a load as for a script (HOST-153); a faulted
+  agent answers `faulted` first; the conformance host names the import attribute `type`.
+  No scenario of the suite runs the load hook or the finish of a load: unit tests of the
+  target hold them, and the await of the settle makes a checkpoint of its own, since the
+  authored scenario states none.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba

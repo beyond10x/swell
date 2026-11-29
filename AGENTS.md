@@ -9,8 +9,9 @@ and `swell-unicode`, the parser for the ES5 grammar (`swell-syntax`), the byteco
 (`swell-compiler`), and in `swell` the heap, the values, the object model, realms, the
 interpreter and the builtins the test262 harness calls exist. **Slice 1 is delivered** (waves 1 to
 6: `docs/plan/slice-01-wave-1.md` to `-6.md`): its 31 test262 cases pass in all 62 runs, no host
-requirement is pending for it, and 18 of the 60 scenarios of the ESS model pass on the engine
-(the other 42 need a later slice and say so). 172 of 222 host requirements have a test.
+requirement is pending for it, and 24 of the 60 scenarios of the ESS model pass on the engine
+(the other 36 are unsupported and say why: 27 of them parse a module in a realm of another
+agent, HOST-31). 172 of 222 host requirements have a test.
 `Agent::evaluate_script` runs a script of the ES5 grammar under a step and a memory budget. The
 gate holds the test262 counts: 36,027 of the 44,812 run cases pass (2026-11-27, the second part of wave big-2, `docs/plan/wave-big-2.md`; 32,455 the same day at its first part; 26,026 on 2026-11-26 at the close of slice 4; 24,838 in `0.9.0`, 20,229 in `0.8.0`, 18,155 in `0.7.0`, 17,775 in `0.6.0`, 16,412 in `0.5.0`, 13,575 in `0.4.0`, 12,120 in `0.3.0`). Release `0.1.0` was cut at the close of
 wave 5 of slice 1, release `0.2.0` after the close of slice 2. **Slice 2 is delivered**, `language-core`, six stories in four waves (`docs/plan/waves.md`,
