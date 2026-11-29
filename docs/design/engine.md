@@ -279,7 +279,7 @@ the repository (decision 14).
 tests link `std`. They name no allocator: the program that links them provides it, the shell the
 system's and an embedder its own. What comes from the system comes through the host trait, and an
 adapter is whatever implements it: with system access (the shell), without, or emulated (a clock
-that stands still, fixed seeds; modules from memory once slice 11 delivers loading)
+that stands still, fixed seeds, modules from a map in memory)
 (`host-interface.md`, decision 1, "Adapters"). The repository's emulated host is a test host in
 the integration-test binary of `swell`, a `std` program, that calls no system API. No host here is
 built without `std`: a program that runs the engine without `std` needs a global allocator, and

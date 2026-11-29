@@ -549,6 +549,15 @@ Every number below comes from the gate, `task check`, on the released commit.
   No scenario of the suite runs the load hook or the finish of a load: unit tests of the
   target hold them, and the await of the settle makes a checkpoint of its own, since the
   authored scenario states none.
+- The emulated host of the tests loads modules from memory
+  (`story:module-determinism-and-emulated-loading`, `crates/swell/tests/emulated_host.rs`):
+  a map from specifier to source, parsed on the hook's context and finished inside the
+  hook, one module per specifier for the life of the host. A cycle, a module that imports
+  itself and two importers of one module load, link and evaluate with each body run once;
+  a second root gets the module an earlier load parsed. A specifier the map lacks is
+  finished with a `TypeError` the host makes, a source that does not parse with its
+  `SyntaxError`, and the graph's promise rejects. The host keeps the modules its hook
+  parsed as handles and reads one before it answers with it (HOST-196).
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
@@ -909,8 +918,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   comparison or shift in it and at the `)` after a parameter. A test host of the emulated kind in
   the `std` test binary of `swell` (`crates/swell/tests/emulated_host.rs`: a clock that stands
   still, fixed seeds, no system API and no output macro of the `std` prelude) reads `Date.now()`
-  twice and gets the fixed time, and two agents of it draw the same `Math.random` values; module
-  loading from memory is slice 11 and not delivered. Step 4 of `story:core-builds-without-std`.
+  twice and gets the fixed time, and two agents of it draw the same `Math.random` values; its
+  module loading from memory is the entry of `story:module-determinism-and-emulated-loading`
+  under the additions. Step 4 of `story:core-builds-without-std`.
 - The engine crate lists the methods that reserve room in a `Vec`, `VecDeque` or `String`
   (`with_capacity`, `reserve`, `reserve_exact`, `try_reserve`, `try_reserve_exact`) as
   disallowed in `crates/swell/clippy.toml`. Each of the 58 calls clippy found (54 in the
@@ -1020,6 +1030,22 @@ Every number below comes from the gate, `task check`, on the released commit.
   JSON module the call made `Linked` back to `Unlinked`, and one that another graph
   linked before the call stays `Linked`
   (`swell::json_modules::host_75_a_terminated_link_leaves_a_json_module_unlinked`).
+- `HOST-159` (slice 11) has a test: a fixed corpus of eight module graphs, each run as
+  `parse_module`, `load_requested_modules`, `link`, `evaluate_module` and a checkpoint by
+  two agents of one process with their calls interleaved and by two child processes, gives
+  the same transcript byte for byte. The graphs: a cycle of five modules with named and
+  namespace imports and `export * as`; a module with a top-level `await` that four modules
+  wait for; four modules waiting for one, gathered in an order other than their evaluation
+  order; `import.meta` read twice, with two properties; a JSON module imported by name and
+  as a namespace; a request with `type: "json"` on a host that supports no attribute; a
+  graph whose `link` throws; a graph whose load the host refuses once and makes again. The
+  transcript holds the hook calls with what of their arguments is printable (the load hook
+  with each request's specifier, attributes and referrer), the outcomes, the statuses of
+  the modules the host keeps, `last_entry_steps()`, `heap_bytes()` and the collection
+  reports. The corpus asks for its JSON modules without the attribute `type`, so it does
+  not reach the check of `HOST-64` or a load hook call with attributes. No public item is
+  added or changed
+  (`swell::determinism::host_159_a_corpus_of_modules_makes_the_same_calls_in_one_process_and_across_two`).
 - `Overrides`: the override table of a host object, generic over the host type
   (`Overrides<H>`), with one optional function per internal method:
   `Overrides::get_prototype_of`, `Overrides::set_prototype_of`,

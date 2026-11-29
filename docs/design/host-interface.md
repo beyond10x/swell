@@ -95,12 +95,16 @@ reads the system clock and files), have none (it answers from what its embedder 
 emulate it. `crates/swell/tests/emulated_host.rs` is an emulated host of the last kind: a test
 host in the integration-test binary of `swell`, which links `std` and its system allocator, that
 calls no system API (its source names no `std` path, nothing of HOST-2's scan and no output
-macro of the `std` prelude); its clock stands still, its seeds are fixed and its jobs are kept
-in memory. No host of the repository is built without `std`: a program that runs the engine
-without `std` needs a global allocator, and one over a fixed block needs `unsafe impl
-GlobalAlloc`, which `#![forbid(unsafe_code)]` rules out in every crate here; a host library
-without `std` would need neither an allocator nor an entry point, and would run nothing. Module
-loading from memory, the third part of such a host, is slice 11 and not delivered. The crates
+macro of the `std` prelude); its clock stands still, its seeds are fixed, its jobs are kept in
+memory and its modules come from a map in memory, one module per specifier. No host of the
+repository is built without `std`: a program that runs the engine without `std` needs a global
+allocator, and one over a fixed block needs `unsafe impl GlobalAlloc`, which
+`#![forbid(unsafe_code)]` rules out in every crate here; a host library without `std` would
+need neither an allocator nor an entry point, and would run nothing. Module loading from memory
+is the third part of such a host: its load hook answers each request from that map and
+finishes it inside the hook, and a specifier the map lacks is finished with a `TypeError` the
+host makes. A hook cannot make a root of a module, so the host keeps the modules its hook
+parsed as handles and reads one before it answers with it (HOST-196). The crates
 name no allocator: the program that links them provides it, the shell the system's and an
 embedder its own. In place of such a host the gate holds: HOST-2's source scan; a build of
 `swell` and every crate it depends on for `x86_64-unknown-none`, a target without `std` (`task
