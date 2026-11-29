@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:staging-reread-after-slices-13-to-18
 kind: story
-status: draft
+status: archived
 title: Re-read the 448 staging cases that wait for a feature of slices 13 to 18 and settle what still fails
 summary: 'Five lists (13: 135, 14: 10, 15: 211, 16: 15, 18: 77) run after the closes of slices 13 to 18; reread.tsv groups a, b, c; order 2; 448 cases.'
 relations:
@@ -20,7 +20,9 @@ scope:
   path: docs/plan/slice-19/later-18.cases.txt
 - confidence: inferred
   path: docs/plan/slice-19/reread.tsv
-revision: 7
+revision: 8
+transitions:
+- {from: "draft", to: "archived", at: "2026-11-29T22:12:13Z", actor: "agent:decomposer", revision: 8}
 ---
 ## Context
 

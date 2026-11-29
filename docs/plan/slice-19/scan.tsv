@@ -415,10 +415,10 @@ test/staging/sm/Proxy/global-receiver.js	passing	-		passed	passed
 test/staging/sm/Proxy/proxy-__proto__.js	later-18	18	18 __proto__ accessor;	threw TypeError: Cannot use a property of undefined	failed
 test/staging/sm/Proxy/regress-bug1037770.js	passing	-		passed	passed
 test/staging/sm/Proxy/regress-bug950407.js	later-18	13,18	13 name in text;18 __proto__ accessor;	threw ReferenceError: ArrayBuffer is not defined	failed
-test/staging/sm/Proxy/revoked-get-function-realm-typeerror.js	later-14	13,14	13 name in text;14 name in text;	threw ReferenceError: Int8Array is not defined	failed
+test/staging/sm/Proxy/revoked-get-function-realm-typeerror.js	later-13	13	13 name in text;	threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/Reflect/defineProperty.js	passing	-		passed	passed
 test/staging/sm/Reflect/get.js	later-13	13	13 name in text;	threw ReferenceError: Uint8Array is not defined	failed
-test/staging/sm/Reflect/isExtensible.js	later-14	13,14	13 name in text;14 name in text;	threw ReferenceError: Uint8Array is not defined	failed
+test/staging/sm/Reflect/isExtensible.js	later-13	13	13 name in text;	threw ReferenceError: Uint8Array is not defined	failed
 test/staging/sm/Reflect/ownKeys.js	later-13	13	13 name in text;	threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/Reflect/preventExtensions.js	later-13	13	13 name in text;	threw ReferenceError: Int32Array is not defined	failed
 test/staging/sm/RegExp/15.10.5-01.js	passing	-		passed	passed
@@ -571,7 +571,7 @@ test/staging/sm/TypedArray/constructor-byteoffsets-bounds.js	later-13	13	13 incl
 test/staging/sm/TypedArray/constructor-iterator-primitive.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/TypedArray/constructor-non-detached.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/TypedArray/constructor-not-callable.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
-test/staging/sm/TypedArray/constructor-typedarray-species-other-global.js	later-14	13,14	13 include sm/non262-TypedArray-shell.js;14 name in text;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
+test/staging/sm/TypedArray/constructor-typedarray-species-other-global.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/TypedArray/constructor-undefined-args.js	later-13	13	13 name in text;	threw ReferenceError: ArrayBuffer is not defined	failed
 test/staging/sm/TypedArray/constructor_bad-args.js	later-13	13	13 name in text;	threw ReferenceError: ArrayBuffer is not defined	failed
 test/staging/sm/TypedArray/detached-array-buffer-checks.js	later-13	13	13 include detachArrayBuffer.js;	threw ReferenceError: ArrayBuffer is not defined	failed
@@ -624,7 +624,7 @@ test/staging/sm/TypedArray/set.js	later-13	13	13 include sm/non262-TypedArray-sh
 test/staging/sm/TypedArray/slice-bitwise-same.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/TypedArray/slice-conversion.js	later-13	13	13 name in text;	threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/TypedArray/slice-detached.js	later-13	13	13 include detachArrayBuffer.js;	threw ReferenceError: ArrayBuffer is not defined	failed
-test/staging/sm/TypedArray/slice-memcpy.js	later-14	13,14	13 include sm/non262-TypedArray-shell.js;14 name in text;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
+test/staging/sm/TypedArray/slice-memcpy.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/TypedArray/slice-species.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/TypedArray/slice.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
 test/staging/sm/TypedArray/sort-negative-nan.js	later-13	13	13 include sm/non262-TypedArray-shell.js;	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	failed
@@ -661,7 +661,7 @@ test/staging/sm/argumentsLengthOpt.js	passing	-		passed	passed
 test/staging/sm/async-functions/inner-caller.js	passing	-		passed	passed
 test/staging/sm/async-functions/property.js	passing	-		passed	passed
 test/staging/sm/class/compPropDestr.js	passing	-		passed	passed
-test/staging/sm/class/extendBuiltinConstructors.js	later-14	13,14	13 name in text;14 name in text;	threw ReferenceError: ArrayBuffer is not defined	failed
+test/staging/sm/class/extendBuiltinConstructors.js	later-13	13	13 name in text;	threw ReferenceError: ArrayBuffer is not defined	failed
 test/staging/sm/class/methDefn.js	passing	-		passed	passed
 test/staging/sm/class/methodsPrototype.js	later-18	18	18 __proto__ accessor;	threw TypeError: Cannot convert undefined or null to object	failed
 test/staging/sm/class/newTargetNonFunction.js	passing	-		passed	passed

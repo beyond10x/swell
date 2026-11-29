@@ -5,9 +5,11 @@
 # list is counted in slice 19 or is a line of left.tsv.
 #   taken.tsv  the cases the close of slice 12 took out of slice 19 (all passing; on no list). A run made before that
 #              close counts them in slice 19 (the base run of the decomposition); a run made after it does not.
-#   left.tsv   the cases of a list that the close of a slice 13 to 18 takes into its slice by a rule line
-#              `dir <file> <slice>`: the line is written in the commit that moves the case; the decomposition writes
-#              none, so the file is empty on the plan's base.
+#   left.tsv   the cases of a list that a run no longer counts in slice 19: the cases the closes of slices 13 to 18 took
+#              into their slices by rule lines `dir <file> <slice>` and the cases excluded by `exclude-case` lines. One
+#              writer, the close of slice 19 (story:slice-19-conformance-close), in the change that makes its run; the
+#              decomposition writes none, so the file is empty on the plan's base. Fields, tab separated: path, the slice
+#              the case went to (`19` for an excluded case, which stays counted there), the reason (`dir` or `exclude-case`).
 # Usage: sh docs/plan/slice-19/lists.sh <runs> [<directory of the lists>]
 # <runs> holds run lines (taskfiles/test262.yml: "test262-run", the slice, the path, the mode, the outcome, the
 # cause; separated by tabs) of a full run. Prints one line per list, "<list> <cases>", then

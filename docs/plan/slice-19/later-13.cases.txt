@@ -27,7 +27,9 @@ test/staging/sm/Math/log2-approx.js
 test/staging/sm/Math/sinh-approx.js
 test/staging/sm/Math/tanh-approx.js
 test/staging/sm/Math/trunc.js
+test/staging/sm/Proxy/revoked-get-function-realm-typeerror.js
 test/staging/sm/Reflect/get.js
+test/staging/sm/Reflect/isExtensible.js
 test/staging/sm/Reflect/ownKeys.js
 test/staging/sm/Reflect/preventExtensions.js
 test/staging/sm/Symbol/species.js
@@ -42,6 +44,7 @@ test/staging/sm/TypedArray/constructor-byteoffsets-bounds.js
 test/staging/sm/TypedArray/constructor-iterator-primitive.js
 test/staging/sm/TypedArray/constructor-non-detached.js
 test/staging/sm/TypedArray/constructor-not-callable.js
+test/staging/sm/TypedArray/constructor-typedarray-species-other-global.js
 test/staging/sm/TypedArray/constructor-undefined-args.js
 test/staging/sm/TypedArray/constructor_bad-args.js
 test/staging/sm/TypedArray/detached-array-buffer-checks.js
@@ -91,6 +94,7 @@ test/staging/sm/TypedArray/set.js
 test/staging/sm/TypedArray/slice-bitwise-same.js
 test/staging/sm/TypedArray/slice-conversion.js
 test/staging/sm/TypedArray/slice-detached.js
+test/staging/sm/TypedArray/slice-memcpy.js
 test/staging/sm/TypedArray/slice-species.js
 test/staging/sm/TypedArray/slice.js
 test/staging/sm/TypedArray/sort-negative-nan.js
@@ -123,6 +127,7 @@ test/staging/sm/TypedArray/values.js
 test/staging/sm/TypedArray/with-detached.js
 test/staging/sm/TypedArray/with.js
 test/staging/sm/TypedArray/write-out-of-bounds-tonumber.js
+test/staging/sm/class/extendBuiltinConstructors.js
 test/staging/sm/extensions/TypedArray-set-object-funky-length-detaches.js
 test/staging/sm/extensions/TypedArray-subarray-arguments-detaching.js
 test/staging/sm/extensions/arraybuffer-prototype.js

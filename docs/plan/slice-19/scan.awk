@@ -1,6 +1,6 @@
 # scan.awk: every case of slice 19 by the list it is on: the parts of slices 13 to 18 that a failing case reads, the
 # story that owns a failing case no later part explains, or "passing".
-# Usage: LC_ALL=C gawk -v root=<test262 checkout> -v meta=.cache/inventory/meta.tsv -v taken=docs/plan/slice-19/taken.tsv \
+# Usage: LC_ALL=C gawk -v root=<test262 checkout> -v meta=.cache/inventory/meta.tsv -v taken=docs/plan/slice-19/taken.tsv -v not14=docs/plan/slice-19/not-14.tsv \
 #          -v hand=docs/plan/slice-19/annexb-by-hand.tsv -v kinds=docs/plan/slice-19/kinds.tsv \
 #          -f docs/plan/slice-19/scan.awk <cases>
 # where <cases> is "path<TAB>detail" of each case of slice 19, the detail the cause of its first failing run or
@@ -16,7 +16,7 @@
 #       Uint8Array, detachArrayBuffer, a feature of that slice, or a harness file that builds typed arrays
 #       (sm/non262-TypedArray-shell.js, sm/non262-Math-shell.js, testTypedArray.js, resizableArrayBufferUtils.js,
 #       detachArrayBuffer.js)
-#   14  shared memory: Atomics, SharedArrayBuffer
+#   14  shared memory: Atomics, SharedArrayBuffer (a case whose text only guards the name, listed in not-14.tsv, does not read it)
 #   15  Iterator helpers (the feature iterator-helpers and the others of the slice, the name Iterator), explicit
 #       resource management (the feature, DisposableStack, AsyncDisposableStack, SuppressedError, a using declaration)
 #   16  weak references: WeakRef, FinalizationRegistry, the feature host-gc-required ($262.gc)
@@ -53,6 +53,7 @@ BEGIN { FS = "\t"; OFS = "\t"
   while (hand != "" && (getline line < hand) > 0) { split(line, h, "\t"); if (h[1] != "") by_hand[h[1]] = h[2] }
   while (kinds != "" && (getline line < kinds) > 0) { split(line, k, "\t"); if (k[1] != "") kind[k[1]] = k[2] }
   while (taken != "" && (getline line < taken) > 0) { split(line, k, "\t"); if (k[1] != "") tk[k[1]] = k[2] }
+  while (not14 != "" && (getline line < not14) > 0) { split(line, k, "\t"); if (k[1] != "") n14[k[1]] = 1 }
   tshell["sm/non262-TypedArray-shell.js"] = 1; tshell["sm/non262-Math-shell.js"] = 1; tshell["testTypedArray.js"] = 1
   tshell["resizableArrayBufferUtils.js"] = 1; tshell["detachArrayBuffer.js"] = 1 }
 $2 == "passed" { print $1, (($1 in tk) ? "taken-" tk[$1] : "passing"), "-", "", "passed", "passed"; next }
@@ -74,7 +75,7 @@ $2 == "passed" { print $1, (($1 in tk) ? "taken-" tk[$1] : "passing"), "-", "", 
     if (f[i] == "IsHTMLDDA") note("18", "feature IsHTMLDDA")
   }
   if (c2 ~ /ArrayBuffer|DataView|(Int8|Uint8|Uint8Clamped|Int16|Uint16|Int32|Uint32|Float16|Float32|Float64|BigInt64|BigUint64)Array|TypedArray|f16round|fromBase64|toBase64|setFromBase64|toHex|fromHex/) note("13", "name in text")
-  if (c2 ~ /(^|[^A-Za-z0-9_$])(Atomics|SharedArrayBuffer)($|[^A-Za-z0-9_$])/) note("14", "name in text")
+  if (!(p in n14) && c2 ~ /(^|[^A-Za-z0-9_$])(Atomics|SharedArrayBuffer)($|[^A-Za-z0-9_$])/) note("14", "name in text")
   if (c2 ~ /(^|[^A-Za-z0-9_$.])Iterator($|[^A-Za-z0-9_$])|DisposableStack|SuppressedError|(^|[^A-Za-z0-9_$.])(await +)?using +[A-Za-z_]/) note("15", "name in text")
   if (c2 ~ /WeakRef|FinalizationRegistry|\$262\.gc|(^|[^A-Za-z0-9_$.])gc\(/) note("16", "name in text")
   if (c ~ /tcoHelper/) note("17", "include tcoHelper.js")
