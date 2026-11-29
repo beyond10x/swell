@@ -36,7 +36,7 @@ scope:
   path: crates/syntax/src/parser/expression.rs
 - confidence: cited
   path: crates/syntax/src/parser/mod.rs
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:04Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:05Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
@@ -92,3 +92,52 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 The early errors of `import.meta` (`story:import-call-and-import-meta-syntax`); `import.meta` properties a real host gives (`url`, `resolve`: the host's, HTML's); the command-line host's hooks (they keep the defaults; `story:cli-module-loader`).
+
+## As delivered
+
+Delivered on `impl/importmeta` at `b660d544` (base `1c35ca30`; `50b064e8` the work,
+`fc2da164` the syntax expectations after the lift of the hold, `f18fbea4` and `b660d544`
+two corrections), after two adversary passes (`review-result:adversary-importmeta-pass-1`,
+`review-result:adversary-importmeta-pass-2`) and the coordinator's read
+(`review-result:importmeta-coordinator-read`). Where the code differs from the text above,
+the code holds, and the stories that build on it read this list:
+
+- Size: 18 files, 1,413 lines added (the text above: about 450), 164 of them under
+  `crates/swell/src`; `crates/swell/tests/import_meta.rs` holds 15 tests (the text above
+  counts 5), `crates/swell/tests/hooks.rs` 2 new, `crates/compiler/tests/compile.rs` 1.
+- `Instruction::ImportMeta` has no operand and is the last variant; `Instruction` stays 12
+  bytes. It got a line in `Instruction::target` of `crates/compiler/src/bytecode.rs`, which
+  has no wildcard. The text above names a line for `crates/compiler/src/disasm.rs`: none
+  was needed, its match ends in an arm that prints the variant's name.
+- The first evaluation in a module, in this order: an object with a null prototype; one
+  step; `host_get_import_meta_properties`; `running()` and the interrupt read; every key
+  and value of the `Ok` list checked (HOST-224: a released handle or a handle of another
+  agent ends the entry in `Terminated(EngineFault)` and the agent reads `Faulted`); each
+  property defined as CreateDataPropertyOrThrow does, one step each (the text above names
+  no step for a property) and charged to the memory budget; one step;
+  `host_finalize_import_meta`; `running()` and the interrupt read; the object kept in the
+  record's `ImportMetaState`. Every later evaluation in that module answers the kept
+  object and calls no hook.
+- Nothing is kept unless the whole sequence ended: a `Throw` of the properties hook, a
+  budget or an interrupt at any step of it, also one set inside either hook, leaves the
+  module without an object, and the next evaluation calls both hooks again. An interrupt
+  set inside a hook ends the run before any script code runs, on a `Throw` too.
+- A budget that ends at the step before the finalize hook ends the entry before the hook
+  is called, as HOST-211 has it for a clock hook.
+- `ImportMetaState` is 16 bytes and `ModuleRecord` 208 (192 on the base); a library test
+  holds both. The record's trace reports the kept object.
+- The two hooks left as provided answer an empty list and nothing: `import.meta` is then
+  an empty object with a null prototype, one per module (HOST-158).
+- Tests of the requirements: HOST-68, HOST-158 and HOST-224; 6 lines of
+  `conformance/host/requirements.txt` stay pending for slice 11 on the unit's branch.
+- The parser no longer holds `import.meta`: it parses in module code; in a Script, eval
+  code and a `Function` body it stays the early error "import.meta outside a module".
+  `crates/syntax/tests/import_call.rs` and the doc sentences on the hold in
+  `crates/syntax/src/lib.rs` and `parser/statement.rs` joined the unit's writes.
+- Written beyond the text above: `crates/swell/src/module/mod.rs` (the two constructors and
+  two size tests) and `crates/compiler/tests/compile.rs` (one case: seven sites give seven
+  instructions, eval code is refused at the parse).
+- The part run reads `passed 6 bound 6 B 1 F 5 R 0`.
+- Not done: no mutant drops the memory charge of a property (older code); the line of
+  `conformance/test262/later-parts.tsv` that names the hold's message is stale and is
+  `story:slice-11-conformance-close`'s to write.
