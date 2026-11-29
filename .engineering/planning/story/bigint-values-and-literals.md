@@ -66,7 +66,7 @@ scope:
   path: crates/syntax/tests/sources/valid/bigint-literals.js
 - confidence: cited
   path: website/data/status.json
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:02Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:02Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
@@ -120,3 +120,68 @@ test262. The full run is not the unit's: the unit runs the runner on a part of t
 ## Out of scope
 
 Comparisons with `<`, `>`, `<=`, `>=`, `==` and `!=` (`story:bigint-comparison-and-loose-equality`); the binary operators, `~`, `++` and `--` (`story:bigint-arithmetic-and-bitwise-operators`); `%BigInt%`, `%BigInt.prototype%`, ToObject and the wrapper object (`story:bigint-constructor-and-prototype`); `JSON` and `Number` of a BigInt (`story:bigint-json-number-and-joined-cases`); the cases that need slice 11 (`docs/plan/slice-12/close-slice-11.cases.txt`, the close).
+
+## As delivered
+
+Delivered on `impl/bigvalues` at `74a3eab6` (base `5f09f906`; `65dd35e7` the work,
+`489781ef` and `74a3eab6` two corrections, `5f09dd83` a merge of the wave branch), after
+two adversary passes (`review-result:adversary-bigvalues-pass-1`,
+`review-result:adversary-bigvalues-pass-2`) and the coordinator's read
+(`review-result:bigvalues-coordinator-read`). Where the code differs from the text above,
+the code holds:
+
+- Size: 37 files against the wave branch, 2,802 lines added; `bigint_values.rs` holds 33
+  tests (the text above counts 10), the compiler's `mod tests` 18.
+- The record: `BigIntRecord` holds `value: swell_num::bigint::BigInt` (sign and limbs),
+  not `limbs: Box<[u64]>`. `Heap::bigint(BigIntRef) -> Result<&BigInt, Access>` reads it
+  without a copy.
+- The functions of `crates/swell/src/ops/bigint.rs`: `new_bigint(value, limited)`,
+  `bigint_check_bits(lower)`, `bigint_charge(Cost) -> Completion<Charge>` (the type is
+  `Charge`, not `Held`), `bigint_shape(ref)` (sign, bit length, limbs),
+  `bigint_constant(&[u64])`, `bigint_negate`, `bigint_to_string`, `bigint_equal`.
+- The compiler: `Code::bigints: Vec<Vec<u64>>` is keyed by limbs only (a literal is never
+  negative); `with_bigint_literal(text, m, f)` and `cost_bytes(Cost)` are `pub(crate)` in
+  `crates/compiler/src/lib.rs`; `NumberLiteral::text` leaves off the `n`.
+- The keys of `Map` and `Set`: an interning table of key BigInts beside the atom table
+  (`BigIntKeys`, `crates/swell/src/heap/bigint.rs`), one key BigInt per value;
+  `EntryKey::BigInt(BigIntRef)`, hash kind 7. An entry owns a copy of the limbs and holds
+  the key's handle weakly; the keyed table's trace keeps the key alive; the sweep drops
+  the entries whose BigInt died and credits the copies. Insert and lookup charge a step
+  per limb before hashing.
+- Steps of a literal's conversion, added by a ruling after pass 1: the frontend's ledger
+  has a step channel (`Ledger::steps`, a provided method that charges nothing by default;
+  `Stop::StepBudget`). The compiler charges the steps of `from_radix_digits_cost` before a
+  literal's conversion and those of `to_radix_cost` before the decimal text of a BigInt
+  property name, then the bytes. `Agent::entry_ledger` (`crates/swell/src/script.rs`)
+  charges the running entry's budget and reads the interrupt first; `eval` and the
+  `Function` constructors compile with it, and a refusal ends the run in
+  `Terminated(StepBudget)`. This changed four files outside the line "Writes":
+  `crates/syntax/src/ledger.rs`, `crates/syntax/src/regexp.rs` (one match arm),
+  `crates/swell/src/script.rs` and `crates/swell/src/dynamic_code.rs`.
+- Outside an entry (the host's `parse_script` and `parse_module`, and `Cx::parse_script`
+  inside one) the conversion charges no step and reads no interrupt: the source's
+  length, which the memory budget bounds, bounds it
+  (`story:a-host-compile-of-a-long-bigint-literal-is-bounded-in-time`, a backlog draft).
+- A literal is not limited by `bigint_bits`, also in `eval` code
+  (`a_literal_in_eval_code_is_not_limited_by_bigint_bits`).
+- A method named by a BigInt literal is converted twice, once for the function's name
+  and once for the key, and charged for both
+  (`a_method_named_by_a_bigint_literal_is_charged_its_steps_twice`).
+- Six places end a script with a BigInt in `Terminated(EngineFault)` until their stories:
+  `ops/operators.rs` (the binary operators), `numeric_number` and `increment` of
+  `interp/dispatch.rs` (`story:bigint-arithmetic-and-bitwise-operators`); ToObject in
+  `ops/conversion.rs` (`story:bigint-constructor-and-prototype`); `builtins/number.rs`
+  and `builtins/json/mod.rs` (`story:bigint-json-number-and-joined-cases`). The test
+  `no_script_with_a_bigint_reaches_an_engine_fault` holds 44 sources, each with its
+  owner, and the list `PENDING` of those three stories: a story takes its name out of
+  the list as its first step, and the close of the slice asserts the list is empty. A
+  second table of that test holds five answers of today that
+  `story:bigint-comparison-and-loose-equality` changes (`1n == 1`, `1n == '1'` and
+  `1n == true` answer `false`; `1n < 2n` and `1n <= 2` throw a `TypeError`), and
+  `sources_beside_the_table` asserts the fault for three sources that reach ToObject
+  (`typeof 1n.x`, `delete 1n.x`, `1n.f?.()`).
+- Two tests were cut for their CPU seconds with a collection at every safe point:
+  `bigints_made_in_a_loop_are_collected` runs 40 negations there (the text above says
+  200), and the literal forms and the temporary of a negation run fewer rounds.
+- The test262 part run of the story's list on `65dd35e7`: 392 files passed, 107 of them
+  anew.
