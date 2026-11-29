@@ -18,7 +18,7 @@ scope:
   path: crates/swell/tests/determinism.rs
 - confidence: cited
   path: crates/swell/tests/emulated_host.rs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:06Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:06Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
@@ -71,3 +71,51 @@ test262: no case moves; the story writes no file the runner reads.
 ## Out of scope
 
 `import()` in the corpus (`story:dynamic-import` holds its own tests; a module corpus with `import()` is a later extension of this test, not this story's); the command-line host's loader (`story:cli-module-loader`); determinism of the clock (slice 4) and of weak references (slice 16).
+
+## As delivered
+
+Delivered on `impl/moddet` at `d0ea79e7` (base `11b6b0bc`; `08d4e871` the work, `f2b7b6b9`
+and `d0ea79e7` two corrections), after two adversary passes
+(`review-result:adversary-moddet-pass-1`, `review-result:adversary-moddet-pass-2`) and the
+coordinator's read (`review-result:moddet-coordinator-read`). Where the code differs from
+the text above, the code holds, and the stories that build on it read this list:
+
+- Size: 3 files, 1,788 lines added and 43 removed; `determinism::` has 8 tests and
+  `emulated_host::` 18. No file under `crates/swell/src` changes and no public name of the
+  host interface.
+- The corpus of HOST-159 has eight graphs: a cycle of five modules with named and
+  namespace imports and `export * as`, each body printing its name and one writing the
+  statuses of the graph; a module with a top-level `await` that four modules wait for; four
+  modules waiting for one, gathered in an order other than their evaluation order;
+  `import.meta` read twice, with two properties; a JSON module imported by name and as a
+  namespace; a request with `type: "json"` on a host that supports no attribute; a graph
+  whose `link` throws; a graph whose load the host refuses once and makes again. The
+  transcript of one agent has 181 lines; the test names the lines each graph must reach.
+- A departure: the corpus asks for its JSON modules without the attribute `type`, and one
+  root asks with it and records the rejection of HOST-58 with no hook call. HOST-159 so
+  reaches neither the check of HOST-64 nor a call of the load hook with attributes; the
+  tests of `json_modules::` hold both for one agent. A second host type that names `type`
+  would compile the engine once more in the test binary.
+- The transcript holds, per call: the hook calls with what of their arguments is printable
+  and a function of the corpus, the outcome, the statuses of every module the host keeps,
+  `last_entry_steps()`, `heap_bytes()` and the collection reports. Not in it: the callback
+  of `host_make_job_callback` and the realms of `host_prepare_to_run_job` and
+  `host_enqueue_promise_job`
+  (`story:the-determinism-transcript-names-the-handles-of-the-job-hooks`, a backlog draft).
+  No line is made with the `Debug` text of an outcome; a guard fails the test on `Ok(`,
+  `Err(` or `key: ` in a line.
+- The emulated host keeps one module per specifier of its map for its whole life: the
+  roots as roots of its data, and the modules its load hook parsed as handles, which it
+  reads (`HookCx::module_status`) before it answers a request with one; a stale handle is
+  dropped and the source parsed anew. A hook cannot make a root of a module. A kept module
+  is alive because a finish records it in its referrer and the host keeps every root. No
+  test makes a kept handle go stale.
+- The emulated host finishes every request inside the hook: with the module, with the
+  first `SyntaxError` of a source that does not parse, or with a `TypeError` it makes for
+  a specifier its map lacks. An answer of the engine that is no module and no value to
+  throw (a parse over the memory budget) ends the load helper with the specifier named.
+- The check that the emulated host names no system API reads its one file; a call of a
+  test-crate helper that reads the file system passes it
+  (`story:the-emulated-host-check-follows-the-helpers-it-calls`, a backlog draft).
+- CPU seconds of HOST-159's test alone on a loaded node: 0.106 to 0.109 in the default
+  mode, 0.932 to 1.070 with a collection at every safe point.
