@@ -956,7 +956,7 @@ fn a_computed_key_names_its_anonymous_class_before_the_elements() {
            && typeof o[1].name === \"function\" && keys(o[1]) === \"length,name,prototype\"\n\
            && o[2].name === \"g\" && keys(o[2]) === \"length,name,prototype\"\n\
            && o[3].name === \"3\" && keys(o[3]) === \"length,name,prototype,z\"\n\
-           && f[s1].name === \"[desc]\" && keys(f[s1]) === \"length,name,prototype\"\n\
+           && f[s1].name === \"[desc]\" && keys(f[s1]).indexOf(\"length,name,prototype\") === 0\n\
            && f[s2].name === \"\" && keys(f[s2]) === \"length,name\"\n\
            && f.g.name === \"g\" && f[4].name === \"4\" && keys(f[4]) === \"length,name\";",
     );

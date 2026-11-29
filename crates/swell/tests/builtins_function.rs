@@ -14,6 +14,7 @@ use support::host::{
     TestHost, agent, agent_with, data, get, get_object, global, is_error_of, key, limits, object,
     realm, string, text, thrown,
 };
+use support::script::{Outcome as ScriptOutcome, eval_text, parse};
 use support::stack::{TestPath, test_path};
 use swell::{Completion, Cx, HostCall, ObjectRef, Outcome, Value};
 
@@ -447,4 +448,114 @@ fn bound_chain_of_100000_links_needs_no_rust_stack() {
             ]
         );
     });
+}
+
+/// The `caller` of a function as one word of a script: `none` for a function with no own
+/// `caller`, else the value, then `w`, `e` and `c` for each of writable, enumerable and
+/// configurable that is true.
+const CALLER_WORD: &str = "function word(f) {\n\
+     var d = Object.getOwnPropertyDescriptor(f, \"caller\");\n\
+     if (d === undefined) return \"none\";\n\
+     return String(d.value) + (d.writable ? \"w\" : \"\") + (d.enumerable ? \"e\" : \"\") +\n\
+     (d.configurable ? \"c\" : \"\");\n\
+     }\n";
+
+/// Forbidden Extensions (`#sec-forbidden-extensions`) lets a non-strict function carry an own
+/// `caller` that is never a strict function: an ordinary function of a FunctionDeclaration, a
+/// FunctionExpression or `Function(...)` has the data property `caller` holding undefined, not
+/// writable, not enumerable, configurable. An arrow, a method, a generator, an async function,
+/// a class constructor and a strict function have none, and reading `caller` of a strict
+/// function finds the accessor of `%Function.prototype%` (AddRestrictedFunctionProperties,
+/// `#sec-addrestrictedfunctionproperties`), whose getter throws a TypeError.
+#[test]
+fn a_sloppy_function_has_an_own_undefined_caller_and_a_strict_one_has_none() {
+    let mut agent = agent().unwrap();
+    let realm = realm(&mut agent);
+    let source = format!(
+        "{CALLER_WORD}\
+         function declaration() {{}}\n\
+         function of(make) {{\n\
+         try {{ return word(make()); }} catch (e) {{ return \"threw \" + e.name + \" \" + e.message; }}\n\
+         }}\n\
+         var words = [\n\
+         of(() => declaration), of(() => function () {{}}), of(() => function named() {{}}),\n\
+         of(() => new Function(\"\")), of(() => Function(\"a\", \"return a\")),\n\
+         of(() => () => 1), of(() => ({{ m() {{}} }}).m),\n\
+         of(() => Object.getOwnPropertyDescriptor({{ get g() {{ return 1; }} }}, \"g\").get),\n\
+         of(() => function* () {{}}), of(() => async function () {{}}), of(() => async () => 1),\n\
+         of(() => class {{}}), of(() => function () {{ \"use strict\"; }}),\n\
+         of(() => new Function(\"'use strict';\"))\n\
+         ];\n\
+         var accessor = Object.getOwnPropertyDescriptor(Function.prototype, \"caller\");\n\
+         var thrower;\n\
+         try {{ (function () {{ \"use strict\"; }}).caller; thrower = \"read\"; }}\n\
+         catch (e) {{ thrower = e.name; }}\n\
+         words.join(\"|\") + \"|\" + typeof accessor.get + (accessor.get === accessor.set) +\n\
+         \"|\" + thrower + \"|\" + declaration.caller + \"|\" + declaration.hasOwnProperty(\"caller\");"
+    );
+    assert_eq!(
+        eval_text(&mut agent, &realm, &source),
+        ScriptOutcome::Normal(
+            "\"undefinedc|undefinedc|undefinedc|undefinedc|undefinedc|none|none|none|none|none|\
+             none|none|none|none|functiontrue|TypeError|undefined|true\""
+                .to_string()
+        )
+    );
+}
+
+/// The bytes a script adds to a fresh agent that holds `var f;`: `parse_script` of `make`
+/// before the first reading, `heap_bytes()` after a collection before and after the script
+/// assigns `f`, and after a collection once the script `f = null` dropped it. Answers the
+/// growth and the credit.
+fn function_bytes(make: &str) -> (u64, u64) {
+    let mut agent = agent().unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &realm, "var f = null; 0;"),
+        ScriptOutcome::Normal("0".to_string())
+    );
+    let make = parse(&mut agent, &realm, make);
+    let drop_it = parse(&mut agent, &realm, "f = null; 0;");
+    agent.collect().unwrap();
+    let before = agent.heap_bytes().unwrap();
+    assert!(matches!(
+        agent.evaluate_script(&make).unwrap(),
+        Outcome::Normal(_)
+    ));
+    agent.collect().unwrap();
+    let held = agent.heap_bytes().unwrap();
+    assert!(matches!(
+        agent.evaluate_script(&drop_it).unwrap(),
+        Outcome::Normal(_)
+    ));
+    agent.collect().unwrap();
+    let freed = agent.heap_bytes().unwrap();
+    (held.saturating_sub(before), held.saturating_sub(freed))
+}
+
+/// The `caller` of a non-strict function is charged with the function (the same `add_property`
+/// as its `length` and `name`), and the sweep that frees the function credits it: with the
+/// script `f = function () {}` the function object holds exactly the bytes of one more own
+/// data property than the same function made strict, which is what defining the key `caller`
+/// on that strict function adds; and the collection after `f = null` gives back everything
+/// the function held. An ordinary function has `length`, `name` and `prototype` in a list of
+/// room for four, so its `caller` fills the fourth place and only a fifth property is what the
+/// growth of the list pays for: each script therefore also sets a property `x`.
+#[test]
+fn a_function_with_caller_charges_the_property() {
+    let (sloppy, sloppy_freed) = function_bytes("f = function () {}; f.x = 1; 0;");
+    let (strict, strict_freed) = function_bytes("f = function () { \"use strict\"; }; f.x = 1; 0;");
+    let (defined, defined_freed) = function_bytes(
+        "f = function () { \"use strict\"; };\n\
+         Object.defineProperty(f, \"caller\", { value: undefined, configurable: true });\n\
+         f.x = 1; 0;",
+    );
+    assert!(sloppy > strict, "{sloppy} bytes sloppy, {strict} strict");
+    assert_eq!(
+        sloppy, defined,
+        "{sloppy} bytes sloppy, {defined} with the property defined"
+    );
+    assert_eq!(sloppy_freed, sloppy);
+    assert_eq!(strict_freed, strict);
+    assert_eq!(defined_freed, defined);
 }

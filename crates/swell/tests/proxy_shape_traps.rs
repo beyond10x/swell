@@ -2399,7 +2399,9 @@ fn for_in_ends_at_a_revoked_proxy_and_at_a_cycle_of_trap_answers_and_gives_back_
 /// The steps of `for`-`in` over ordinary shapes, the same as with the filter of
 /// `c8e54d7f` (HasProperty, planted back at the head of the correction in a copy): a chain of
 /// ten objects, the same with a key of the third deleted in the loop, an Array with a named
-/// key, `arguments`, a String object with a named key, a String, a function with a named key.
+/// key, `arguments`, a String object with a named key, a String, a function with a named key
+/// (70 steps, one more than before the own `caller` of a non-strict function: the key is
+/// visited and not enumerable).
 #[test]
 fn for_in_over_ordinary_shapes_spends_the_steps_it_spent() {
     for (source, steps, answer) in [
@@ -2427,7 +2429,7 @@ fn for_in_over_ordinary_shapes_spends_the_steps_it_spent() {
         ("var n = 0; for (var k in \"abc\") n++; n;", 117, "3"),
         (
             "function f() {} f.x = 1; var n = 0; for (var k in f) n++; n;",
-            69,
+            70,
             "1",
         ),
     ] {
