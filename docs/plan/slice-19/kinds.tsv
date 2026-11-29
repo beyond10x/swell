@@ -1,0 +1,7 @@
+test/staging/sm/Date/non-iso.js	close-decided	Date.parse of forms outside the three of decision 6 (no fallback)
+test/staging/sm/String/replace-math.js	story-string-length-limit-before-the-memory-budget	a result of 2^36 code units: the memory budget of 512 MiB is spent before string_length 2^30 refuses it
+test/staging/sm/expressions/optional-chain.js	story-optional-chain-evaluation-defect	the first failure is "the value is not a function"; the failing link is not located by reading
+test/staging/sm/extensions/regress-591450.js	story-function-declaration-named-like-a-destructured-parameter	parse_script of a function with destructuring parameters and a declaration of the name of one ends in EngineFault
+test/staging/sm/fields/await-identifier-script.js	close-decided	await as an identifier in a field initializer inside an async function (the pinned draft reads an AwaitExpression)
+test/staging/sm/regress/regress-610026.js	story-a-script-of-millions-of-statements-fits-the-memory-budget	eval of 4.2 million empty blocks ends in MemoryBudget
+test/staging/sm/statements/regress-642975.js	close-decided	RegExp.lastMatch, the legacy static properties (feature legacy-regexp, excluded, decision 7)

@@ -1,0 +1,9 @@
+test/staging/sm/BigInt/Number-conversion-rounding.js	12
+test/staging/sm/BigInt/decimal.js	12
+test/staging/sm/BigInt/large-bit-length.js	12
+test/staging/sm/BigInt/mod.js	12
+test/staging/sm/BigInt/property-name.js	12
+test/staging/sm/expressions/optional-chain-first-expression.js	12
+test/staging/sm/expressions/short-circuit-compound-assignment.js	12
+test/staging/sm/fields/numeric-fields.js	12
+test/staging/sm/syntax/syntax-parsed-arrow-then-bigint.js	12

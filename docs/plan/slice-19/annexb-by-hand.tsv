@@ -1,0 +1,14 @@
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b.js	function in a block, B.3.3
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-arguments.js	function in a block, B.3.3
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-eval.js	function in a block, B.3.3
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-notapplicable.js	function in a block, B.3.3
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-same-name.js	function in a block, B.3.3
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-with.js	function in a block, B.3.3
+test/staging/sm/regress/regress-554955-5.js	function in a block, B.3.3
+test/staging/sm/regress/regress-602621.js	function in a block, B.3.3
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-label.js	refusal of the parser counted without its text, B.3.2 B.3.4 B.3.5
+test/staging/sm/strict/strict-function-statements.js	refusal of the parser counted without its text, B.3.2 B.3.4 B.3.5
+test/staging/sm/syntax/declaration-forbidden-in-label.js	refusal of the parser counted without its text, B.3.2 B.3.4 B.3.5
+test/staging/sm/statements/for-in-with-declaration.js	refusal of the parser counted without its text, B.3.2 B.3.4 B.3.5
+test/staging/sm/Function/function-name-for.js	refusal of the parser counted without its text, B.3.2 B.3.4 B.3.5
+test/staging/sm/extensions/destructuring-for-inof-__proto__.js	__proto__ read in a destructuring pattern, B.2.2.1
