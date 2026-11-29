@@ -11,16 +11,20 @@
 //! Its third part is module loading from memory
 //! (`story:module-determinism-and-emulated-loading`): the host keeps a map from specifier to
 //! source text, and its load hook parses the source on the hook's context and finishes the
-//! request inside the hook; a specifier the map does not hold is finished with a `TypeError`
-//! the host makes.
+//! request inside the hook, one module per specifier within a load; a specifier the map does
+//! not hold is finished with a `TypeError` the host makes.
 #![cfg(test)]
+
+extern crate alloc;
+
+use alloc::rc::Rc;
 
 use crate::source_scan::scan::{ambient_authority, code_of, has_word, std_paths};
 use crate::support::scripted::{Hooks, Scripted};
 use swell::{
-    Agent, Completion, Cx, ErrorKind, HookCx, HostCall, Job, Limits, LoadRequest, Module,
-    ModuleStatus, ObjectRef, Outcome, Parsed, PromiseState, PropertyKey, Realm, RealmRef, Root,
-    Seeds, Source, Value,
+    Abrupt, Agent, Completion, Cx, ErrorKind, HookCx, HostCall, Job, Limits, LoadRequest, Module,
+    ModuleRef, ModuleStatus, ObjectRef, Outcome, Parsed, PromiseState, PropertyKey, Realm,
+    RealmRef, Root, Seeds, Source, Value,
 };
 
 /// The clock's one answer, nanoseconds since the epoch: 2026-11-18T11:06:40.123456789Z.
@@ -41,10 +45,23 @@ struct EmulatedHost {
     modules: ModuleMap,
     /// The realm the load hook parses in.
     realm: Option<RealmRef>,
+    /// The modules the agent parsed for the host, by specifier: the roots of its loads
+    /// ([`load_root`]), each held by a root of the host's data for the run.
+    roots: Vec<(&'static str, Rc<Module>)>,
+    /// The modules the load hook parsed in the running load, by specifier. A scoped handle is
+    /// valid until the outermost entry that made it ends, and the agent keeps the module alive
+    /// while it is; after it, the importers hold the module and ask for it no more. So the
+    /// list is the host's for one load ([`load`] empties it). A hook cannot make a root of a
+    /// module (`Module` is made by the agent's calls only), so this is how the host keeps
+    /// what it parsed there: with [`EmulatedHost::roots`], one module per specifier.
+    parsed: Vec<(String, ModuleRef)>,
     /// The specifier of each request the load hook was handed, in order.
     loads: Vec<String>,
     /// The Numbers the host function `report` was given, in order.
     reports: Vec<f64>,
+    /// What the load hook could not do that is no throw, each with its specifier: [`load`]
+    /// answers it as its error.
+    failures: Vec<String>,
 }
 
 /// A map from a module specifier to its source text, held in memory: a list of pairs the
@@ -76,34 +93,98 @@ fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Scripted>,
     cx.host_mut().state_mut::<EmulatedHost>().jobs.push(job);
 }
 
-/// HostLoadImportedModule from memory: the source the map holds for the specifier, parsed on
-/// the hook's context (`HookCx::parse_module`) and finished inside the hook
-/// (`HookCx::finish_loading_imported_module`); a specifier the map does not hold is finished
-/// with a `TypeError` this host makes (`HookCx::new_error`), which rejects the graph's promise,
-/// and a source that does not parse with its first `SyntaxError`.
+/// What the load hook finishes the request for `specifier` with: the root the host keeps for
+/// the specifier, or the module the hook parsed for it earlier in the running load; else the
+/// source the map holds, parsed on the hook's context (`HookCx::parse_module`) and kept, or
+/// its first `SyntaxError`; else a `TypeError` this host makes (`HookCx::new_error`). `Err`
+/// with the specifier named when the engine answers no module and no value to throw.
+fn load_answer_of(
+    cx: &mut HookCx<'_, Scripted>,
+    specifier: &str,
+) -> Result<Result<ModuleRef, Value>, String> {
+    let host = cx.host().state::<EmulatedHost>();
+    let root = host
+        .roots
+        .iter()
+        .find(|(name, _)| *name == specifier)
+        .map(|(_, module)| Rc::clone(module));
+    if let Some(root) = root {
+        return cx
+            .module_ref(&root)
+            .map(Ok)
+            .map_err(|error| format!("{specifier}: module_ref answered {error:?}"));
+    }
+    if let Some(&(_, module)) = host.parsed.iter().find(|(name, _)| name == specifier) {
+        return Ok(Ok(module));
+    }
+    let source = host.modules.source(specifier);
+    let realm = host
+        .realm
+        .ok_or_else(|| format!("{specifier}: the host has no realm to parse in"))?;
+    let Some(source) = source else {
+        let message = format!("the emulated host has no module {specifier}");
+        return match cx.new_error(realm, ErrorKind::TypeError, &message) {
+            Ok(Ok(error)) => Ok(Err(Value::Object(error))),
+            Ok(Err(abrupt)) => Ok(Err(thrown(specifier, abrupt)?)),
+            Err(error) => Err(format!("{specifier}: new_error answered {error:?}")),
+        };
+    };
+    match cx.parse_module(realm, Source::Utf8(source), None) {
+        Ok(Parsed::Parsed(module)) => {
+            let host = cx.host_mut().state_mut::<EmulatedHost>();
+            host.parsed.push((specifier.to_string(), module));
+            Ok(Ok(module))
+        }
+        Ok(Parsed::Errors(errors)) => match errors.first() {
+            Some(error) => cx
+                .get(error)
+                .map(Err)
+                .map_err(|error| format!("{specifier}: get answered {error:?}")),
+            None => Err(format!("{specifier}: parse_module answered no error")),
+        },
+        Ok(Parsed::Terminated(termination)) => Err(format!(
+            "{specifier}: parse_module answered {termination:?}"
+        )),
+        Err(error) => Err(format!("{specifier}: parse_module answered {error:?}")),
+    }
+}
+
+/// The value `abrupt` throws, or `Err` naming `specifier` and the termination.
+fn thrown(specifier: &str, abrupt: Abrupt) -> Result<Value, String> {
+    match abrupt {
+        Abrupt::Throw(value) => Ok(value),
+        Abrupt::Terminated(termination) => Err(format!("{specifier}: {termination:?}")),
+    }
+}
+
+/// HostLoadImportedModule from memory: the request finished inside the hook
+/// (`HookCx::finish_loading_imported_module`) with the answer of [`load_answer_of`]; a
+/// `TypeError` or `SyntaxError` rejects the graph's promise. What is no module and no throw
+/// (an answer of the engine that is not one, a finish it refuses or that ends in a
+/// termination) goes to [`EmulatedHost::failures`], and the request stays unfinished.
 fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
     let specifier = String::from_utf16_lossy(request.specifier());
     let host = cx.host_mut().state_mut::<EmulatedHost>();
     host.loads.push(specifier.clone());
-    let source = host.modules.source(&specifier);
-    let realm = host.realm.expect("the load hook has a realm to parse in");
-    let result = match source {
-        Some(source) => match cx.parse_module(realm, Source::Utf8(source), None).unwrap() {
-            Parsed::Parsed(module) => Ok(module),
-            Parsed::Errors(errors) => Err(cx.get(&errors[0]).unwrap()),
-            Parsed::Terminated(termination) => panic!("{specifier}: {termination:?}"),
+    let failure = match load_answer_of(cx, &specifier) {
+        Ok(answer) => match cx.finish_loading_imported_module(request, answer) {
+            Ok(Ok(())) | Ok(Err(Abrupt::Throw(_))) => None,
+            Ok(Err(Abrupt::Terminated(termination))) => {
+                Some(format!("{specifier}: the finish answered {termination:?}"))
+            }
+            Err(error) => Some(format!(
+                "{specifier}: the finish answered {:?}",
+                error.error
+            )),
         },
-        None => {
-            let message = format!("the emulated host has no module {specifier}");
-            let error = cx
-                .new_error(realm, ErrorKind::TypeError, &message)
-                .unwrap()
-                .unwrap();
-            Err(Value::Object(error))
-        }
+        Err(failure) => Some(failure),
     };
-    let finished = cx.finish_loading_imported_module(request, result);
-    assert!(matches!(finished, Ok(Ok(()))), "{finished:?}");
+    if let Some(failure) = failure {
+        cx.host_mut()
+            .state_mut::<EmulatedHost>()
+            .failures
+            .push(failure);
+    }
 }
 
 fn host_system_utc_epoch_nanoseconds(cx: &mut HookCx<'_, Scripted>, _global: ObjectRef) -> i128 {
@@ -144,19 +225,20 @@ fn limits() -> Limits {
     }
 }
 
-/// An agent of the emulated host with `seeds`, and a realm of it.
-fn agent_and_realm(seeds: Seeds) -> (Agent<Scripted>, Realm) {
-    let mut agent = Agent::new(
-        Scripted::new(EmulatedHost::default(), HOOKS),
-        limits(),
-        seeds,
-    )
-    .unwrap();
+/// An agent of the emulated host with `seeds` and `limits`, and a realm of it.
+fn agent_and_realm_with(seeds: Seeds, limits: Limits) -> (Agent<Scripted>, Realm) {
+    let mut agent =
+        Agent::new(Scripted::new(EmulatedHost::default(), HOOKS), limits, seeds).unwrap();
     let realm = match agent.create_realm(None, None).unwrap() {
         Outcome::Normal(realm) => realm,
         other => panic!("create_realm answered {other:?}"),
     };
     (agent, realm)
+}
+
+/// An agent of the emulated host with `seeds`, and a realm of it.
+fn agent_and_realm(seeds: Seeds) -> (Agent<Scripted>, Realm) {
+    agent_and_realm_with(seeds, limits())
 }
 
 /// The Number a script completes with.
@@ -246,10 +328,13 @@ fn report(cx: &mut Cx<'_, Scripted>, call: HostCall<'_>) -> Completion<Value> {
     Ok(Value::Undefined)
 }
 
-/// An agent of the host whose map holds `modules`, the host function `report` its global, and
-/// a realm of it, which the load hook parses in.
-fn module_agent(modules: &[(&'static str, &'static str)]) -> (Agent<Scripted>, Realm) {
-    let (mut agent, realm) = agent_and_realm(seeds());
+/// An agent of the host with `limits` whose map holds `modules`, the host function `report`
+/// its global, and a realm of it, which the load hook parses in.
+fn module_agent_with_limits(
+    limits: Limits,
+    modules: &[(&'static str, &'static str)],
+) -> (Agent<Scripted>, Realm) {
+    let (mut agent, realm) = agent_and_realm_with(seeds(), limits);
     let global = agent.global_object(&realm).unwrap();
     let realm_ref = agent
         .with_cx(&realm, |cx| {
@@ -276,9 +361,44 @@ fn module_agent(modules: &[(&'static str, &'static str)]) -> (Agent<Scripted>, R
     (agent, realm)
 }
 
-/// The module of the map's `specifier`, parsed by the agent, and the promise of its graph's
-/// load.
-fn load_root(agent: &mut Agent<Scripted>, realm: &Realm, specifier: &str) -> (Module, Root) {
+/// An agent of the host whose map holds `modules`, under the limits of this module.
+fn module_agent(modules: &[(&'static str, &'static str)]) -> (Agent<Scripted>, Realm) {
+    module_agent_with_limits(limits(), modules)
+}
+
+/// LoadRequestedModules of `module` through this host: the promise of its graph, or what went
+/// wrong, each with its specifier: an answer of the load hook that is no throw
+/// ([`EmulatedHost::failures`]), or an outcome of the load that is not `Normal`. The modules
+/// the hook parsed in an earlier load are forgotten first ([`EmulatedHost::parsed`]).
+fn load(agent: &mut Agent<Scripted>, module: &Module) -> Result<Root, String> {
+    let host = agent.host_mut().state_mut::<EmulatedHost>();
+    host.parsed.clear();
+    host.failures.clear();
+    let outcome = agent
+        .load_requested_modules(module, None)
+        .map_err(|error| format!("load_requested_modules answered {error:?}"))?;
+    let host = agent.host().state::<EmulatedHost>();
+    if !host.failures.is_empty() {
+        return Err(host.failures.join("; "));
+    }
+    match outcome {
+        Outcome::Normal(promise) => Ok(promise),
+        Outcome::Throw(_) => Err("load_requested_modules threw".to_string()),
+        Outcome::Terminated(termination) => Err(format!(
+            "load_requested_modules answered {termination:?} after {} hook calls",
+            host.loads.len()
+        )),
+    }
+}
+
+/// The module of the map's `specifier`, parsed by the agent and kept by the host as a root
+/// ([`EmulatedHost::roots`]), and the promise of its graph's load through [`load`], which must
+/// answer one.
+fn load_root(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    specifier: &'static str,
+) -> (Rc<Module>, Root) {
     let source = agent
         .host()
         .state::<EmulatedHost>()
@@ -289,14 +409,31 @@ fn load_root(agent: &mut Agent<Scripted>, realm: &Realm, specifier: &str) -> (Mo
         .parse_module(realm, Source::Utf8(source), None)
         .unwrap()
     {
-        Parsed::Parsed(module) => module,
+        Parsed::Parsed(module) => Rc::new(module),
         other => panic!("{specifier} did not parse: {other:?}"),
     };
-    let promise = match agent.load_requested_modules(&module, None).unwrap() {
-        Outcome::Normal(promise) => promise,
-        other => panic!("load_requested_modules answered {other:?}"),
-    };
+    agent
+        .host_mut()
+        .state_mut::<EmulatedHost>()
+        .roots
+        .push((specifier, Rc::clone(&module)));
+    let promise = load(agent, &module).unwrap_or_else(|error| panic!("{specifier}: {error}"));
     (module, promise)
+}
+
+/// Link and evaluate `module`, whose graph loaded, and answer the state of the evaluation's
+/// promise.
+fn link_and_evaluate(agent: &mut Agent<Scripted>, module: &Module) -> PromiseState {
+    let linked = agent.link(module).unwrap();
+    assert!(
+        matches!(linked, Outcome::Normal(())),
+        "link answered {linked:?}"
+    );
+    let evaluated = match agent.evaluate_module(module).unwrap() {
+        Outcome::Normal(promise) => promise,
+        other => panic!("evaluate_module answered {other:?}"),
+    };
+    agent.promise_state(&evaluated).unwrap()
 }
 
 /// The graph of [`the_emulated_host_loads_a_graph_from_memory`]: a module that gives the value
@@ -319,12 +456,7 @@ fn the_emulated_host_loads_a_graph_from_memory() {
     let state = agent.promise_state(&loaded).unwrap();
     assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
     assert_eq!(agent.host().state::<EmulatedHost>().loads, ["./lib.mjs"]);
-    assert!(matches!(agent.link(&module).unwrap(), Outcome::Normal(())));
-    let evaluated = match agent.evaluate_module(&module).unwrap() {
-        Outcome::Normal(promise) => promise,
-        other => panic!("evaluate_module answered {other:?}"),
-    };
-    let state = agent.promise_state(&evaluated).unwrap();
+    let state = link_and_evaluate(&mut agent, &module);
     assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
     assert_eq!(agent.host().state::<EmulatedHost>().reports, [42.0]);
     assert_eq!(
@@ -356,6 +488,158 @@ fn a_missing_module_of_the_emulated_host_rejects_the_graph() {
     assert_eq!(agent.host().state::<EmulatedHost>().loads, ["./absent.mjs"]);
     assert_eq!(agent.module_status(&module).unwrap(), ModuleStatus::New);
     assert!(agent.host().state::<EmulatedHost>().reports.is_empty());
+}
+
+/// The limits of the tests whose graph would not end without one module per specifier: a
+/// memory budget of 2 MiB, which such a load meets soon in both collection modes.
+fn small_limits() -> Limits {
+    Limits {
+        memory_bytes: 2 * 1024 * 1024,
+        ..limits()
+    }
+}
+
+/// A cycle in the map (`a` imports `b`, `b` imports `a`): the second request for `./a.mjs` is
+/// answered with the module the first one made, so the graph loads, links and evaluates, and
+/// each module's body runs once.
+#[test]
+fn a_cycle_in_the_map_loads_links_and_evaluates() {
+    let (mut agent, realm) = module_agent_with_limits(
+        small_limits(),
+        &[
+            ("./main.mjs", "import { a } from \"./a.mjs\";\nreport(a);\n"),
+            (
+                "./a.mjs",
+                "import { b } from \"./b.mjs\";\nexport const a = 1;\nexport function readB() { return b; }\n",
+            ),
+            (
+                "./b.mjs",
+                "import { a } from \"./a.mjs\";\nexport const b = 2;\nexport function readA() { return a; }\n",
+            ),
+        ],
+    );
+    let (module, loaded) = load_root(&mut agent, &realm, "./main.mjs");
+    let state = agent.promise_state(&loaded).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(
+        agent.host().state::<EmulatedHost>().loads,
+        ["./a.mjs", "./b.mjs", "./a.mjs"]
+    );
+    let state = link_and_evaluate(&mut agent, &module);
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(agent.host().state::<EmulatedHost>().reports, [1.0]);
+}
+
+/// A module that imports itself by its own specifier, the root of the map: the request for its
+/// specifier gets the root the host keeps, so the graph is one module, whose body runs once.
+#[test]
+fn a_module_that_imports_itself_loads() {
+    let (mut agent, realm) = module_agent_with_limits(
+        small_limits(),
+        &[(
+            "./main.mjs",
+            "import { own as again } from \"./main.mjs\";\nexport const own = 3;\nreport(again);\n",
+        )],
+    );
+    let (module, loaded) = load_root(&mut agent, &realm, "./main.mjs");
+    let state = agent.promise_state(&loaded).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    let state = link_and_evaluate(&mut agent, &module);
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(agent.host().state::<EmulatedHost>().reports, [3.0]);
+}
+
+/// Two importers name one specifier (`left` and `right` both import `./lib.mjs`): both get one
+/// module record, whose body runs once.
+#[test]
+fn a_module_two_importers_name_is_evaluated_once() {
+    let (mut agent, realm) = module_agent(&[
+        (
+            "./main.mjs",
+            "import \"./left.mjs\";\nimport \"./right.mjs\";\n",
+        ),
+        ("./left.mjs", "import \"./lib.mjs\";\n"),
+        ("./right.mjs", "import \"./lib.mjs\";\n"),
+        ("./lib.mjs", "report(7);\n"),
+    ]);
+    let (module, loaded) = load_root(&mut agent, &realm, "./main.mjs");
+    let state = agent.promise_state(&loaded).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    let state = link_and_evaluate(&mut agent, &module);
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(agent.host().state::<EmulatedHost>().reports, [7.0]);
+}
+
+/// A module of the map whose source does not parse: the hook finishes the request with its
+/// first `SyntaxError`, the graph's promise rejects with it, the root stays `New` and no code
+/// runs.
+#[test]
+fn a_module_whose_source_does_not_parse_rejects_the_graph_with_its_syntax_error() {
+    let (mut agent, realm) = module_agent(&[
+        (
+            "./main.mjs",
+            "import { x } from \"./bad.mjs\";\nreport(x);\n",
+        ),
+        ("./bad.mjs", "export const = 1;\n"),
+    ]);
+    let (module, loaded) = load_root(&mut agent, &realm, "./main.mjs");
+    let error = match agent.promise_state(&loaded).unwrap() {
+        PromiseState::Rejected(error) => error,
+        other => panic!("the graph's promise is {other:?}"),
+    };
+    let summary = agent.error_summary(&error).unwrap().unwrap();
+    assert_eq!(summary.kind, ErrorKind::SyntaxError);
+    assert_eq!(agent.host().state::<EmulatedHost>().loads, ["./bad.mjs"]);
+    assert_eq!(agent.module_status(&module).unwrap(), ModuleStatus::New);
+    assert!(agent.host().state::<EmulatedHost>().reports.is_empty());
+}
+
+/// A missing module deep in the graph, after a sibling that loads: the graph rejects with the
+/// host's `TypeError`; once the map holds the module, a second load of the same root asks the
+/// hook only for the request that failed (the root holds the sibling, `mid` the module it
+/// asked for nothing yet), and the graph runs.
+#[test]
+fn a_missing_module_deep_in_the_graph_rejects_after_its_sibling_loaded() {
+    let (mut agent, realm) = module_agent(&[
+        (
+            "./main.mjs",
+            "import \"./ok.mjs\";\nimport \"./mid.mjs\";\n",
+        ),
+        ("./ok.mjs", "report(1);\n"),
+        ("./mid.mjs", "import \"./absent.mjs\";\n"),
+    ]);
+    let (module, loaded) = load_root(&mut agent, &realm, "./main.mjs");
+    let error = match agent.promise_state(&loaded).unwrap() {
+        PromiseState::Rejected(error) => error,
+        other => panic!("the graph's promise is {other:?}"),
+    };
+    let summary = agent.error_summary(&error).unwrap().unwrap();
+    assert_eq!(summary.kind, ErrorKind::TypeError);
+    let message: Vec<u16> = "the emulated host has no module ./absent.mjs"
+        .encode_utf16()
+        .collect();
+    assert_eq!(summary.message, Some(message));
+    assert_eq!(
+        agent.host().state::<EmulatedHost>().loads,
+        ["./ok.mjs", "./mid.mjs", "./absent.mjs"]
+    );
+    assert_eq!(agent.module_status(&module).unwrap(), ModuleStatus::New);
+    agent
+        .host_mut()
+        .state_mut::<EmulatedHost>()
+        .modules
+        .entries
+        .push(("./absent.mjs", "report(3);\n"));
+    let again = load(&mut agent, &module).unwrap_or_else(|error| panic!("{error}"));
+    let state = agent.promise_state(&again).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(
+        agent.host().state::<EmulatedHost>().loads,
+        ["./ok.mjs", "./mid.mjs", "./absent.mjs", "./absent.mjs"]
+    );
+    let state = link_and_evaluate(&mut agent, &module);
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(agent.host().state::<EmulatedHost>().reports, [1.0, 3.0]);
 }
 
 /// The module reaches nothing of the system: its source names no `std` path, and none of the
@@ -395,4 +679,17 @@ fn the_filter_sees_a_grouped_std_import() {
 fn the_filter_sees_an_output_macro_of_the_std_prelude() {
     let planted = "fn host_enqueue_generic_job() { eprintln!(\"job\"); print!(\"x\"); }\n";
     assert_eq!(system_api(planted), ["print!", "eprintln!"], "{planted}");
+}
+
+/// The check sees a file read written through a `use` of a `std` path, through `std` renamed
+/// and through a path from the crate root.
+#[test]
+fn the_filter_sees_a_file_read_through_a_use() {
+    for planted in [
+        "use std::fs::read_to_string as load;\nfn f() { let _ = load(\"x\"); }\n",
+        "use std as host;\nfn f() { let _ = host::fs::read_to_string(\"x\"); }\n",
+        "fn f() { let _ = ::std::fs::read_to_string(\"x\"); }\n",
+    ] {
+        assert!(!system_api(planted).is_empty(), "{planted}");
+    }
 }
