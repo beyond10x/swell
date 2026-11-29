@@ -46,7 +46,7 @@ scope:
   path: crates/syntax/src/parser/mod.rs
 - confidence: cited
   path: crates/syntax/src/parser/statement.rs
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:13Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:13Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
@@ -100,3 +100,52 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 `import()` of a module with top-level `await` (`story:dynamic-import`); the ESS target's `AsyncModuleExecutionSettled` (`story:ess-target-module-commands`); `Atomics.waitAsync` and other jobs (slice 14).
+
+## As delivered
+
+Delivered on `impl/tla` at `e35dc32a` (base `1c35ca30`; `39f09191` the work, `16737087`
+the design of HOST-225, `48df18a6` and `e35dc32a` two corrections), after two adversary
+passes (`review-result:adversary-tla-pass-1`, `review-result:adversary-tla-pass-2`) and
+the coordinator's read (`review-result:tla-coordinator-read`). Where the code differs from
+the text above, the code holds, and the stories that build on it read this list:
+
+- Size: 28 files, 3,114 lines added (the text above: about 1,100), 733 of them under
+  `crates/swell/src`; `crates/swell/tests/top_level_await.rs` holds 36 tests (the text
+  above counts 7), `crates/compiler/tests/compile.rs` 1 new.
+- [[HasTLA]] is `ModuleCode::async_slot`: `Some` with a local slot of the body exactly for
+  an `await` or a `for await` at the module's top level; the code then starts with
+  `AsyncStart` of that slot, and the disassembly's first line ends `tla <slot>`.
+- A module with top-level `await`, or one that waits for such a module, reads
+  `EvaluatingAsync` after `evaluate_module` and `Evaluated` after the checkpoint that
+  settles it (HOST-99). The graph's promise settles from that job.
+- The two reactions of a module's capability are built-in closures that hold the module
+  (`BuiltinId::AsyncModule`, `Slots::AsyncModule { module }`), attached with no call
+  before the body runs: a replaced `Promise.prototype.then` sees none of them.
+- [[AsyncEvaluationOrder]] takes the agent's module walk counter; `Agent` got no field.
+  GatherAvailableAncestors sorts by it with a bottom-up merge sort. The walk spends one
+  step for each parent visited, for each comparison and for each module rejected.
+- HOST-225, new: `Cx::perform_microtask_checkpoint` answers `Normal` with both counts 0
+  while `evaluate_module` runs (`agent.checkpointing || agent.evaluating` in
+  `crates/swell/src/host/mod.rs`), takes no job and counts no step. `evaluating` is set in
+  `evaluate_module_guarded` and in `async_module_function` and put back at every end.
+- Termination: a module whose resumed body a termination cut stays `EvaluatingAsync`, its
+  promise pending, and no later checkpoint runs it. The modules a settling job had
+  gathered and not yet run stay so too, whichever graph they belong to. A later
+  `evaluate_module` of such a module answers the same pending promise and runs no body.
+- A resumption refused at the re-entry bound ends its job with a `RangeError`, which
+  `host_clean_up_after_job` gets as `Err`, once; the module stays `EvaluatingAsync`.
+- A rejection reaches every ancestor with the same error, and a later `evaluate_module`
+  answers it.
+- `AsyncState` is 56 bytes and `ModuleRecord` 248 on the unit's branch (192 on the base).
+- The parser no longer holds `top-level await`; `Module::top_level_await` is set. The
+  early errors of `await` stand.
+- Tests of the requirements: HOST-99 and HOST-225; `conformance/host/requirements.txt` has
+  225 lines.
+- Written beyond the text above: `crates/swell/src/host/mod.rs` (the refusal),
+  `crates/compiler/src/bytecode.rs` (a doc comment), `crates/compiler/tests/compile.rs`,
+  the syntax tests of the hold, `crates/swell/tests/modules.rs` (a helper made
+  `pub(crate)`), `docs/design/host-interface.md` (the coordinator's commit).
+- The part run reads `passed 538 bound 538 B 298 F 240 R 0`.
+- Not done: the nine mutants of pass 1 other than the trace of `Slots::AsyncModule` were
+  not run again after the corrections; the import.meta hooks could not be reached from a
+  resumed body on the unit's branch.
