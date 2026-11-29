@@ -1032,6 +1032,19 @@ fn module_source(rng: &mut Rng) -> String {
     }
 }
 
+/// The text of a JSON module (`story:json-modules`): values of each kind, nested ones, and
+/// texts that are not JSON.
+fn json_source(rng: &mut Rng) -> String {
+    match rng.below(6) {
+        0 => "{\"a\": [1, \"two\", null], \"b\": {\"c\": true}}".to_string(),
+        1 => "-1.5e3".to_string(),
+        2 => format!("{}0{}", "[".repeat(40), "]".repeat(40)),
+        3 => "{ notJson: 0 }".to_string(),
+        4 => String::new(),
+        _ => "[1, 2".to_string(),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Answers as text, and the checks on them.
 // ---------------------------------------------------------------------------------------------
@@ -1405,6 +1418,32 @@ macro_rules! scoped_op {
                 let (origin, request) = pool!($cx).requests.swap_remove(i);
                 scoped_finish_body!($cx, me, origin, request)
             }
+            15 => {
+                // `parse_json_module` in a realm the sequence has seen (`story:json-modules`).
+                let count = pool!($cx).realm_refs.len();
+                if count == 0 {
+                    return "cx.parse_json_module(no realm)".to_string();
+                }
+                let i = pool!($cx).rng.index(count);
+                let (origin, r) = pool!($cx).realm_refs[i];
+                let text = json_source(&mut pool!($cx).rng);
+                let answer = $cx.parse_json_module(r, Source::Utf8(&text));
+                if is_foreign(origin, me) {
+                    foreign_answer("cx.parse_json_module", &answer);
+                }
+                let line = format!("cx.parse_json_module({text:?}) -> {}", shape(&answer));
+                match answer {
+                    Ok(Ok(module)) => {
+                        let pool = &mut pool!($cx);
+                        keep(&mut pool.rng, &mut pool.module_refs, (me, module));
+                    }
+                    Ok(Err(swell::Abrupt::Throw(thrown))) => {
+                        keep_value(&mut pool!($cx), me, thrown);
+                    }
+                    _ => {}
+                }
+                line
+            }
             _ => {
                 let (origin, v) = value(&mut pool!($cx));
                 let answer = $cx.root(v);
@@ -1417,12 +1456,12 @@ macro_rules! scoped_op {
     }};
 }
 
-/// One operation of a setup closure's `HookCx`; the three module operations (12 to 14) take one
+/// One operation of a setup closure's `HookCx`; the four module operations (12 to 15) take one
 /// share of thirteen together.
 fn hook_op(cx: &mut HookCx<'_, Scripted>) -> String {
     let rng = &mut cx.host_mut().state_mut::<FuzzHost>().pool.rng;
     let choice = match rng.below(13) {
-        12 => 12 + rng.below(3),
+        12 => 12 + rng.below(4),
         other => other,
     };
     scoped_op!(cx, choice)
@@ -1647,13 +1686,16 @@ fn cx_op(cx: &mut Cx<'_, Scripted>) -> String {
             }
             line
         }
-        // The module operations `Cx` and `HookCx` share (12 to 14), one share together.
+        // The module operations `Cx` and `HookCx` share (12 to 15), one share together.
         36 => {
-            // The module operations: the three of `HookCx` and `Cx`, and `link` and
+            // The module operations: the four of `HookCx` and `Cx`, and `link` and
             // `evaluate_module`, which are `Cx`'s alone, in one share.
-            let module_op = pool!(cx).rng.below(5);
+            let module_op = pool!(cx).rng.below(6);
             if module_op < 3 {
                 return scoped_op!(cx, 12 + module_op);
+            }
+            if module_op == 5 {
+                return scoped_op!(cx, 15);
             }
             let count = pool!(cx).module_refs.len();
             if count == 0 {
@@ -2339,10 +2381,35 @@ fn op_read(world: &mut World, a: usize) -> String {
 
 /// The entry points and reads of modules (`story:module-records-loading-and-module-runs`):
 /// `parse_module`, `load_requested_modules`, `finish_loading_imported_module` of a request the
-/// hook kept, and the reads of a `Module`; and `link` and `evaluate_module`
-/// (`story:module-linking-and-evaluation`), in the same share.
+/// hook kept, and the reads of a `Module`; `link` and `evaluate_module`
+/// (`story:module-linking-and-evaluation`) and `parse_json_module` (`story:json-modules`), in
+/// the same share.
 fn op_module(world: &mut World, a: usize) -> String {
-    match world.pool.rng.below(6) {
+    match world.pool.rng.below(7) {
+        6 => {
+            let Some((origin, realm)) = world.take_realm() else {
+                return "parse_json_module(no realm)".to_string();
+            };
+            let text = json_source(&mut world.pool.rng);
+            let answer = world.on(a, |agent| {
+                agent.parse_json_module(&realm, Source::Utf8(&text))
+            });
+            if is_foreign(origin, a) {
+                foreign_answer("parse_json_module", &answer);
+            }
+            let line = format!("parse_json_module({text:?}) -> {}", shape(&answer));
+            match answer {
+                Ok(Outcome::Normal(module)) => {
+                    keep(&mut world.pool.rng, &mut world.pool.modules, (a, module));
+                }
+                Ok(Outcome::Throw(root)) => {
+                    keep(&mut world.pool.rng, &mut world.pool.roots, (a, root));
+                }
+                _ => {}
+            }
+            world.pool.realms.push((origin, realm));
+            line
+        }
         4 => {
             let Some((origin, module)) = world.take_module() else {
                 return "link(no module)".to_string();

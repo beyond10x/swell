@@ -21,6 +21,13 @@
 //! each judgement of a module run (a negative met at the wrong phase or with the wrong name, an
 //! `async` module case, an assertion of the body), and under `planted/` three cases of the
 //! story's list with one expected value changed, beside two unchanged under `control/`.
+//! `tests/fixtures/modules-json/` holds two JSON module cases: one that reads the value of its
+//! fixture, and a `resolution` negative that differs from it in the file, whose text is not
+//! JSON. `tests/fixtures/modules-json-kinds/` holds thirteen more: one file loaded by path and
+//! kind, a refused `type`, a named import, a `.json` file read as source text, and three value
+//! cases with a planted twin each. `tests/fixtures/modules-json-rejected/` holds six: a load
+//! rejected by a missing file, a text that is not JSON and `type: "css"`, each under the
+//! `resolution` negative that names its error and under one that names another.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -961,7 +968,8 @@ fn the_module_cases_of_the_fixture_tree_have_their_outcomes() -> TestResult {
         ),
         ("absolute.js", "Failed", names_no_file("/two_FIXTURE.js")),
         ("bare.js", "Failed", names_no_file("two_FIXTURE.js")),
-        ("json.js", "Failed", String::new()),
+        // `story:json-modules`: the loader makes the JSON module, and the graph runs.
+        ("json.js", "Passed", String::new()),
     ];
     let mut wrong = Vec::new();
     for (name, outcome, detail) in &expected {
@@ -1040,6 +1048,53 @@ fn a_resolution_negative_passes_on_the_link_error() -> TestResult {
     Ok(())
 }
 
+/// `story:json-modules`: the cases of the fixture tree `modules-json`. The loader finishes a
+/// request with `type: "json"` with `parse_json_module` of the file: `json.js` imports the
+/// value of its fixture as its default and passes, which holds that a graph with the attribute
+/// is not refused (HOST-58) and that a default import of a JSON module links;
+/// `json-invalid.js` differs from it in the file, whose text is not JSON, and passes its
+/// `resolution` negative on the `SyntaxError` of that parse, which its detail names. No
+/// `_FIXTURE` file runs.
+#[test]
+fn a_json_module_loads_its_value() -> TestResult {
+    let (printed, lines) = counted_runs("modules-json", "modules-json", &[])?;
+    assert_line(&printed, "test262 language/import 2 0 0 2 2 0 0");
+    let runs = |name: &str| -> Vec<(String, String, String)> {
+        runs_of(&lines, &format!("test/language/import/{name}"))
+            .iter()
+            .map(|l| {
+                (
+                    field(l, 4).to_string(),
+                    field(l, 5).to_string(),
+                    field(l, 6).to_string(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        runs("json.js"),
+        [("module".to_string(), "Passed".to_string(), String::new())]
+    );
+    let invalid = runs("json-invalid.js");
+    let detail = "loading rejected: SyntaxError: JSON module: the text is not JSON at code unit 2";
+    assert!(
+        matches!(
+            invalid.as_slice(),
+            [(mode, outcome, text)]
+                if mode == "module" && outcome == "Passed" && text.starts_with(detail)
+        ),
+        "{invalid:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| !field(line, 3).contains("_FIXTURE")),
+        "{lines:?}"
+    );
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    Ok(())
+}
+
 /// The loader refuses a specifier that leaves the case's directory: `escape.js` of the
 /// module-cases tree imports `../outside_FIXTURE.js`, a file that exists one directory up; the
 /// graph is rejected with the loader's `Error` that names the specifier, and the run fails on
@@ -1113,5 +1168,117 @@ fn a_planted_wrong_value_fails_a_case_of_the_list() -> TestResult {
             "{name}: {runs:?}"
         );
     }
+    Ok(())
+}
+
+/// `story:json-modules`: the cases of the fixture tree `modules-json-kinds`. The loader keeps
+/// one module per path and kind: a file imported as a JSON module and as source text in one case
+/// is two modules, in either order (`both.js`, `both-reversed.js`); a `type` other than `"json"`
+/// is refused with a `TypeError` (`css.js`); a JSON file outside the case's directory is refused
+/// as a source file is (`outside.js`); the case file imported as JSON is not JSON (`self.js`); a
+/// named import of a JSON module fails to link on the named export (`named.js`, the reason of
+/// `json-named-bindings.js`); a `.json` file without the attribute is parsed as source text
+/// (`plain-json.js`). Three of the story's value cases pass unchanged and fail with one expected
+/// value changed (`value-*.js`, `value-*-planted.js`).
+#[test]
+fn json_modules_load_by_path_and_kind() -> TestResult {
+    let (_, lines) = counted_runs("modules-json-kinds", "modules-json-kinds", &[])?;
+    let outside = "loading rejected: Error: ../outside_FIXTURE.json: names no file within the \
+                   case's directory";
+    let expected: [(&str, &str, &str); 13] = [
+        ("both.js", "Passed", ""),
+        ("both-reversed.js", "Passed", ""),
+        ("css.js", "Passed", "loading rejected: TypeError: "),
+        ("outside.js", "Failed", outside),
+        (
+            "self.js",
+            "Passed",
+            "loading rejected: SyntaxError: JSON module: ",
+        ),
+        (
+            "named.js",
+            "Passed",
+            "link: SyntaxError: the requested module has no export named name",
+        ),
+        ("plain-json.js", "Passed", "loading rejected: SyntaxError: "),
+        ("value-number.js", "Passed", ""),
+        ("value-string.js", "Passed", ""),
+        ("value-array.js", "Passed", ""),
+        ("value-number-planted.js", "Failed", ""),
+        ("value-string-planted.js", "Failed", ""),
+        ("value-array-planted.js", "Failed", ""),
+    ];
+    let mut wrong = Vec::new();
+    for (name, outcome, detail) in expected {
+        let runs: Vec<(String, String, String)> =
+            runs_of(&lines, &format!("test/language/import/{name}"))
+                .iter()
+                .map(|l| {
+                    (
+                        field(l, 4).to_string(),
+                        field(l, 5).to_string(),
+                        field(l, 6).to_string(),
+                    )
+                })
+                .collect();
+        let right = matches!(
+            runs.as_slice(),
+            [(mode, got, text)] if mode == "module" && got == outcome && text.starts_with(detail)
+        );
+        if !right {
+            wrong.push(format!("{name}: {runs:?}"));
+        }
+        if name == "plain-json.js" && runs.iter().any(|(_, _, text)| text.contains("JSON module")) {
+            wrong.push(format!("{name} was parsed as JSON: {runs:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(lines.len(), 13, "{lines:?}");
+    Ok(())
+}
+
+/// `story:json-modules`: the cases of the fixture tree `modules-json-rejected`. With the cause
+/// the loader recorded gone, a rejected load of a module run is judged by the name of the error
+/// against a `resolution` negative, on both sides: a missing JSON file (`Error`), a JSON text
+/// that is not JSON (`SyntaxError`) and `type: "css"` (`TypeError`) each pass the negative that
+/// names their error and fail the one that names another.
+#[test]
+fn a_rejected_load_is_judged_by_the_error_name() -> TestResult {
+    let (_, lines) = counted_runs("modules-json-rejected", "modules-json-rejected", &[])?;
+    let missing = "loading rejected: Error: test/language/import/absent_FIXTURE.json: cannot be \
+                   read";
+    let invalid = "loading rejected: SyntaxError: JSON module: the text is not JSON at code unit 2";
+    let css = "loading rejected: TypeError: ";
+    let expected: [(&str, &str, &str); 6] = [
+        ("missing-error.js", "Passed", missing),
+        ("missing-wrong.js", "Failed", missing),
+        ("invalid-error.js", "Passed", invalid),
+        ("invalid-wrong.js", "Failed", invalid),
+        ("css-error.js", "Passed", css),
+        ("css-wrong.js", "Failed", css),
+    ];
+    let mut wrong = Vec::new();
+    for (name, outcome, detail) in expected {
+        let runs: Vec<(String, String, String)> =
+            runs_of(&lines, &format!("test/language/import/{name}"))
+                .iter()
+                .map(|l| {
+                    (
+                        field(l, 4).to_string(),
+                        field(l, 5).to_string(),
+                        field(l, 6).to_string(),
+                    )
+                })
+                .collect();
+        let right = matches!(
+            runs.as_slice(),
+            [(mode, got, text)] if mode == "module" && got == outcome && text.starts_with(detail)
+        );
+        if !right {
+            wrong.push(format!("{name}: {runs:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(lines.len(), 6, "{lines:?}");
     Ok(())
 }

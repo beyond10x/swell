@@ -683,12 +683,11 @@ fn module_checkpoint(agent: &mut Agent<RunnerHost>, steps: &mut u64) -> Option<E
 /// scripts are evaluated, then `load_requested_modules` of the case with that [[HostDefined]],
 /// the loader of `host.rs` finishing every load inside the hook, and a microtask checkpoint,
 /// their steps the run's. A pending graph fails the run; a rejected one is judged by a
-/// `resolution` negative ([`resolution_judged`]), and fails with the cause the loader recorded
-/// when it recorded one. Then `link`, whose `Throw` is judged the same way; a case with a
-/// `resolution` negative whose graph linked fails. Then `evaluate_module` and a checkpoint, and
-/// the evaluation's promise: fulfilled passes a case without a `negative` (an `async` case is
-/// judged by [`judge_async`]), rejected is judged as a script's throw is for a `runtime`
-/// negative.
+/// `resolution` negative ([`resolution_judged`]). Then `link`, whose `Throw` is judged the
+/// same way; a case with a `resolution` negative whose graph linked fails. Then
+/// `evaluate_module` and a checkpoint, and the evaluation's promise: fulfilled passes a case
+/// without a `negative` (an `async` case is judged by [`judge_async`]), rejected is judged as a
+/// script's throw is for a `runtime` negative.
 fn run_module(
     agent: &mut Agent<RunnerHost>,
     realm: &Realm,
@@ -735,13 +734,8 @@ fn run_module(
     match agent.promise_state(&promise) {
         Ok(PromiseState::Fulfilled(_)) => {}
         Ok(PromiseState::Rejected(reason)) => {
-            return match agent.host_mut().load_cause.take() {
-                Some(cause) => End::failed(cause),
-                None => {
-                    let error = describe(agent, realm, &reason);
-                    resolution_judged(&error, negative, "loading rejected")
-                }
-            };
+            let error = describe(agent, realm, &reason);
+            return resolution_judged(&error, negative, "loading rejected");
         }
         Ok(PromiseState::Pending) => return End::failed("loading: the graph's promise is pending"),
         Err(error) => return End::failed(format!("loading: host error {error:?}")),

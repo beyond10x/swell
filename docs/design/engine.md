@@ -2537,7 +2537,14 @@ charged to the memory budget when they are made.
    ([[AsyncEvaluationOrder]], [[PendingAsyncDependencies]], [[AsyncParentModules]]), the
    `import.meta` object, and the default export of a JSON module's synthetic record. Each type
    is empty, with an empty trace, until the story of its part fills it. That keeps the record's
-   own struct one story's and gives each later part a file no other part writes.
+   own struct one story's and gives each later part a file no other part writes. A JSON
+   module's record keeps a status as every record does, which the draft's Synthetic Module
+   Record has not, so the walks treat it as any module. Its environment, with the one
+   binding `default`, is made at its first Link and kept, where the draft's Link
+   (`ecma262:sec-smr-Link`) makes a new one at every Link: an importer linked earlier reads
+   the binding through the environment it resolved, and the binding holds the one value. A
+   Link that a termination ends sets a JSON module it had made `linked` back to `unlinked`
+   with the rest (HOST-75) and keeps that environment.
 3. The module environment. The top level of a module is a named declarative environment with its
    slots in a fixed order: the imports first, then the `var` names in the order of their first
    declaration, then the lexically declared names in source order, which is the order in
@@ -3729,9 +3736,13 @@ first.
   but jobs, except `Atomics.waitAsync` timeouts, for which the runner's host answers
   `HostEnqueueTimeoutJob` by running the job when the queue is otherwise empty.
 - **Modules.** A loader over the case's directory: `./name` is resolved against the directory
-  of the referring module's file, within the case's directory; `.json` is a JSON module;
-  `_FIXTURE` files are loaded only as dependencies. There is one module per resolved path in a
-  run, so a cycle loads each file once, and every load is finished inside the hook.
+  of the referring module's file, within the case's directory; a request with the attribute
+  `type: "json"` is loaded as a JSON module (`parse_json_module`), a request with any
+  other value of `type` is refused with a `TypeError`, and a request without the attribute
+  is loaded as source text, whatever the file's name;
+  `_FIXTURE` files are loaded only as dependencies. There is one module per resolved path
+  and kind in a run, so a cycle loads each file once, and every load is finished inside the
+  hook.
 - **Budgets.** Every run has a step budget and a memory budget, so a hanging case is a failed
   case, printed as `budget`. First values: 2^30 steps and 512 MiB, chosen, not derived; the runner
   prints the twenty most expensive cases by steps so the values can be set from data.

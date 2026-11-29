@@ -828,6 +828,37 @@ impl<H: Host> Agent<H> {
         Ok(parsed)
     }
 
+    /// ParseJSONModule (`#sec-parse-json-module`) of `source` in `realm`, as an outermost entry
+    /// whose current realm is `realm`: a JSON module (`module/json.rs`), `New`, with no request
+    /// and no [[HostDefined]], whose one export `default` is the value of the text; `Throw` of
+    /// a `SyntaxError` of `realm` for a text that is not JSON. It runs no code and calls no
+    /// hook; ParseJSON spends a step per code unit and per value and charges every value to the
+    /// memory budget, as `JSON.parse` does, so a text over a budget answers `Terminated`.
+    /// `realm` is checked first. A safe point.
+    pub fn parse_json_module(
+        &mut self,
+        realm: &Realm,
+        source: Source<'_>,
+    ) -> Result<Outcome<Module>, HostError> {
+        self.alive()?;
+        let realm = self.live_realm(realm)?;
+        let mut made = None;
+        let outcome = self.outermost_entry(realm, |agent| {
+            let module = agent.parse_json_module_in(realm, source)?;
+            made = Some(agent.heap.roots.add_module(module));
+            Ok(Value::Undefined)
+        });
+        Ok(match (outcome, made) {
+            (Outcome::Normal(_), Some(module)) => Outcome::Normal(Module(module)),
+            (Outcome::Normal(_), None) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            (Outcome::Throw(thrown), _) => Outcome::Throw(thrown),
+            (Outcome::Terminated(termination), _) => Outcome::Terminated(termination),
+        })
+    }
+
     /// LoadRequestedModules (`#sec-LoadRequestedModules`) of `module` with `host_defined`, as
     /// an outermost entry whose current realm is the module's [[Realm]]: the graph's promise,
     /// as a root (HOST-39: never `Throw`). It calls `host_load_imported_module` once for each
@@ -872,8 +903,9 @@ impl<H: Host> Agent<H> {
     /// HOST-59). It answers `Normal(())`, never `Throw`, also when the graph stopped loading,
     /// which it then leaves as it is. The request
     /// is handed back in a `FinishError`, nothing changed, for a faulted agent, a request, module
-    /// or value of another agent, a stale module or value, and a referrer that holds another
-    /// module for the request (HOST-63). A safe point.
+    /// or value of another agent, a stale module or value, a request with the attribute
+    /// `type: "json"` and a module not made by `parse_json_module` (HOST-64), and a referrer that
+    /// holds another module for the request (HOST-63), in that order. A safe point.
     #[expect(
         clippy::result_large_err,
         reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"
@@ -908,6 +940,12 @@ impl<H: Host> Agent<H> {
                 });
             }
         };
+        if self.finish_not_json(&request, result) {
+            return Err(FinishError {
+                error: FinishErrorKind::NotJsonModule,
+                request,
+            });
+        }
         if self.finish_mismatch(&request, result) {
             return Err(FinishError {
                 error: FinishErrorKind::ModuleMismatch,

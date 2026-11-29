@@ -479,6 +479,12 @@ impl<H: Host> Agent<H> {
         if let Err(abrupt) = self.running() {
             return Ok(Err(abrupt));
         }
+        if self.finish_not_json(&request, result) {
+            return Err(FinishError {
+                error: FinishErrorKind::NotJsonModule,
+                request,
+            });
+        }
         if self.finish_mismatch(&request, result) {
             return Err(FinishError {
                 error: FinishErrorKind::ModuleMismatch,
@@ -486,6 +492,29 @@ impl<H: Host> Agent<H> {
             });
         }
         Ok(self.finish_load(request, result))
+    }
+
+    /// ParseJSONModule of `source` in `realm` for `Cx` and `HookCx`, as
+    /// [`Agent::parse_json_module`] answers it, over scoped handles, on the running entry's
+    /// steps: the module as a `ModuleRef` valid until the outermost entry ends, or the thrown
+    /// `SyntaxError`, handed out. `begins` is `Cx`'s start of an operation that spends steps
+    /// (`Agent::begin`); `HookCx` runs inside an entry and does not start one.
+    fn scoped_parse_json_module(
+        &mut self,
+        realm: RealmRef,
+        source: Source<'_>,
+        begins: bool,
+    ) -> Result<Completion<ModuleRef>, HostError> {
+        self.alive()?;
+        self.host_realm(realm.handle).map_err(host_error)?;
+        let started = if begins { self.begin() } else { self.running() };
+        let completion = started
+            .and_then(|()| self.parse_json_module_in(realm.handle, source))
+            .map(|handle| {
+                self.scoped_modules.push(handle);
+                ModuleRef { handle }
+            });
+        Ok(hand_out_throw(self, completion))
     }
 
     fn scoped_new_error(
@@ -730,7 +759,8 @@ macro_rules! scoped_methods {
             /// call in their order and before the next request of the same module, at every
             /// `reentry_depth`; made with no walk below, the graph's loading goes on before it
             /// returns (HOST-59, `module/loading.rs`, "Walks do not nest"). The handles are
-            /// checked first, then the sticky termination, then the referrer's module for the
+            /// checked first, then the sticky termination, then the kind of the module for a
+            /// request with `type: "json"` (HOST-64), then the referrer's module for the
             /// request (HOST-63).
             #[expect(
                 clippy::result_large_err,
@@ -885,6 +915,19 @@ macro_rules! scoped_methods {
 
 scoped_methods!(Cx);
 scoped_methods!(HookCx);
+
+impl<H: Host> HookCx<'_, H> {
+    /// ParseJSONModule (`#sec-parse-json-module`) of `source` in `realm`, as
+    /// [`Cx::parse_json_module`] answers it, inside the entry that runs the hook, on its steps:
+    /// the load hook makes the module it finishes a request with `type: "json"` with (HOST-64).
+    pub fn parse_json_module(
+        &mut self,
+        realm: RealmRef,
+        source: Source<'_>,
+    ) -> Result<Completion<ModuleRef>, HostError> {
+        self.agent.scoped_parse_json_module(realm, source, false)
+    }
+}
 
 /// The operations of `Cx` that can run code (decision 14). Each checks its handles first, then
 /// the sticky termination; the values it answers, thrown ones included, are handed out.
@@ -1268,6 +1311,19 @@ impl<H: Host> Cx<'_, H> {
         }
         let completion = agent.evaluate_module_guarded(module.handle);
         Ok(agent.hand_out_completion(completion))
+    }
+
+    /// ParseJSONModule (`#sec-parse-json-module`) of `source` in `realm`, as
+    /// [`Agent::parse_json_module`] answers it, inside the running entry, on its steps: the
+    /// module as a `ModuleRef` valid until the outermost entry ends, or the `SyntaxError` of
+    /// `realm` it throws, handed out. `realm` is the current realm while it parses, also from a
+    /// host function of another realm. It runs no code and calls no hook.
+    pub fn parse_json_module(
+        &mut self,
+        realm: RealmRef,
+        source: Source<'_>,
+    ) -> Result<Completion<ModuleRef>, HostError> {
+        self.agent.scoped_parse_json_module(realm, source, true)
     }
 
     /// Queue the host microtask `task` behind every queued entry, with the current realm of this

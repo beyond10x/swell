@@ -241,6 +241,32 @@ impl<H: Host> Agent<H> {
         matches!(loaded, Some(existing) if existing != module)
     }
 
+    /// Whether `request` asks for a JSON module and `result` is a module of another kind, read
+    /// before anything changes (HOST-64; `#sec-HostLoadImportedModule`: with the attribute
+    /// `type` `"json"`, "result must either be the Completion Record returned by an invocation
+    /// of ParseJSONModule or a throw completion"): a module whose record is not synthetic
+    /// (`json.rs`). The read of the attributes charges no step: a request reaches the host only
+    /// with keys of `SUPPORTED_IMPORT_ATTRIBUTES`, each once (a key written twice is an early
+    /// error), so the host's list bounds it.
+    pub(crate) fn finish_not_json(
+        &self,
+        request: &LoadRequest,
+        result: Result<Handle, Value>,
+    ) -> bool {
+        let Ok(module) = result else {
+            return false;
+        };
+        let json = request.attributes().iter().any(|attribute| {
+            attribute.key.iter().copied().eq("type".encode_utf16())
+                && attribute.value.iter().copied().eq("json".encode_utf16())
+        });
+        json && self
+            .heap
+            .modules
+            .get(module)
+            .is_ok_and(|record| record.synthetic.is_none())
+    }
+
     /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request` with
     /// `result`, whose handles and mismatch the caller checked: step 1 keeps the module in the
     /// referrer's [[LoadedModules]], by the referrer's kind; step 2 continues by the payload.
@@ -661,6 +687,10 @@ impl<H: Host> Agent<H> {
         };
         let position = usize::try_from(index).unwrap_or(usize::MAX);
         let Some(compiled) = record.compiled.as_ref().map(Rc::clone) else {
+            // A JSON module has no code and so no request (`json.rs`).
+            if record.synthetic.is_some() {
+                return Ok(RequestRead::End);
+            }
             return Err(self.fault());
         };
         let loaded = record.loaded.get(position).copied().flatten();
