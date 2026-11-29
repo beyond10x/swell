@@ -26,6 +26,8 @@ use core::cmp::Ordering;
 use super::ordinary::applied_property;
 use super::property::{Descriptor, Key, Property, SMALL, Slot};
 use super::{KeyList, ListedIndices, ObjectKind};
+use crate::heap::Heap;
+use crate::heap::arena::Access;
 use crate::heap::collect::Mark;
 use crate::host::ErrorKind;
 use crate::host::agent::Agent;
@@ -119,6 +121,144 @@ const MAX_LENGTH: f64 = 4_294_967_295.0;
 
 /// The code units of `"length"`.
 const LENGTH_UNITS: [u16; 6] = [0x6c, 0x65, 0x6e, 0x67, 0x74, 0x68];
+
+/// Whether an object of `kind` in the chain of an Array answers an index as an ordinary object
+/// whose list holds every property it has ([`Agent::array_set_index`]).
+fn holds_indices_in_its_list(kind: &ObjectKind) -> bool {
+    match kind {
+        // Exotic [[GetOwnProperty]] for indices: the String's code units, the arguments
+        // object's mapped parameters.
+        ObjectKind::String(_) | ObjectKind::Arguments(_) => false,
+        // Its [[Set]] and [[GetOwnProperty]] may run a trap.
+        ObjectKind::Proxy(_) => false,
+        // Exotic [[GetOwnProperty]] and [[Set]]: an export may be named by an index.
+        ObjectKind::ModuleNamespace(_) => false,
+        // Its dense elements are not in its list.
+        ObjectKind::Array(storage) => storage.elements.is_empty(),
+        // Ordinary, unless it has an override table, whose overrides may run host code
+        // (`object/host_overrides.rs`).
+        ObjectKind::Host(host) => host.overridden().is_none(),
+        // Ordinary [[GetOwnProperty]], [[DefineOwnProperty]] and [[Set]]: its list holds every
+        // property it has. A generator object's methods are all ordinary
+        // (`#sec-properties-of-generator-instances`; `object/generator.rs`), and so are a
+        // promise's (`#sec-properties-of-promise-instances`; `object/promise.rs`).
+        ObjectKind::Ordinary(_)
+        | ObjectKind::BuiltinFunction(_)
+        | ObjectKind::BoundFunction(_)
+        | ObjectKind::EcmascriptFunction(_)
+        | ObjectKind::RegExp(_)
+        | ObjectKind::Generator(_)
+        | ObjectKind::Promise(_)
+        | ObjectKind::Collection(_)
+        | ObjectKind::CollectionIterator(_)
+        | ObjectKind::AsyncActivation(_)
+        | ObjectKind::AsyncFromSyncIterator(_)
+        | ObjectKind::AsyncGenerator(_)
+        | ObjectKind::AsyncBuiltinActivation(_)
+        | ObjectKind::WeakCollection(_) => true,
+    }
+}
+
+impl Heap {
+    /// The value and [[Writable]] of the `"length"` of `array`, read where ArrayCreate put it:
+    /// the first entry of its list, which it stays, since it is not configurable (no deletion
+    /// removes it) and a compaction keeps the order. `None` when that entry is not it.
+    fn head_length(&self, array: ObjectRef) -> Option<(f64, bool)> {
+        let record = self.objects.get(array.handle).ok()?;
+        let (Key::String(name), property) = record.properties.first()? else {
+            return None;
+        };
+        let Slot::Data {
+            value: Value::Number(length),
+            writable,
+        } = property.slot
+        else {
+            return None;
+        };
+        let name = self.strings.get(name.handle).ok()?;
+        (name.cmp_units(&LENGTH_UNITS) == Ordering::Equal).then_some((length, writable))
+    }
+
+    /// The prototypes of the chain of `array`, when none of them can hold an index
+    /// ([`holds_indices_in_its_list`] and no list of one ever held an index): the steps
+    /// OrdinarySet charges passing them. `Ok(None)` when one can; `Err` when an object of the
+    /// chain is not in the heap.
+    fn index_free_hops(&self, array: ObjectRef) -> Result<Option<u64>, Access> {
+        let mut hops: u64 = 0;
+        let mut next = self.objects.get(array.handle)?.prototype;
+        while let Some(object) = next {
+            let record = self.objects.get(object.handle)?;
+            if !holds_indices_in_its_list(&record.kind) || record.properties.may_hold_index() {
+                return Ok(None);
+            }
+            hops += 1;
+            next = record.prototype;
+        }
+        Ok(Some(hops))
+    }
+
+    /// The `PutIndex` of the plain loop (`interp/plain.rs`): what [`Agent::array_set_index`]
+    /// does for `value` at `index` on `array`, its own receiver, when the dense storage needs
+    /// no growth and the steps of the walk over the chain are at most `steps_left`. Answers
+    /// those steps, with the element stored and the length raised; `None` changes nothing, and
+    /// the dispatch runs the instruction.
+    pub(crate) fn put_dense_in_room(
+        &mut self,
+        array: ObjectRef,
+        index: u32,
+        value: Value,
+        steps_left: u64,
+    ) -> Option<u64> {
+        let position = usize::try_from(index).ok()?;
+        let record = self.objects.get_mut(array.handle).ok()?;
+        let ObjectKind::Array(storage) = &mut record.kind else {
+            return None;
+        };
+        #[cfg(test)]
+        if storage.sparse {
+            return None;
+        }
+        if let Some(slot) = storage.elements.get_mut(position)
+            && slot.is_some()
+        {
+            *slot = Some(value);
+            return Some(0);
+        }
+        if position > storage.elements.len()
+            || position >= storage.elements.capacity()
+            || !record.extensible
+            || record.properties.may_hold_index()
+        {
+            return None;
+        }
+        let Some((length, true)) = self.head_length(array) else {
+            return None;
+        };
+        let hops = self.index_free_hops(array).ok()??;
+        if hops > steps_left {
+            return None;
+        }
+        let record = self.objects.get_mut(array.handle).ok()?;
+        let ObjectKind::Array(storage) = &mut record.kind else {
+            return None;
+        };
+        if position == storage.elements.len() {
+            storage.elements.push(Some(value));
+        } else {
+            *storage.elements.get_mut(position)? = Some(value);
+        }
+        let raised = f64::from(index) + 1.0;
+        if raised > length
+            && let Some(Property {
+                slot: Slot::Data { value, .. },
+                ..
+            }) = record.properties.at_mut(0)
+        {
+            *value = Value::Number(raised);
+        }
+        Some(hops)
+    }
+}
 
 impl<H: Host> Agent<H> {
     /// ArrayCreate (`#sec-arraycreate`), with `%Array.prototype%` of the current realm when
@@ -255,25 +395,6 @@ impl<H: Host> Agent<H> {
         Ok(true)
     }
 
-    /// The value and [[Writable]] of the `"length"` of `array`, read where ArrayCreate put it:
-    /// the first entry of its list, which it stays, since it is not configurable (no deletion
-    /// removes it) and a compaction keeps the order. `None` when that entry is not it.
-    fn head_length(&self, array: ObjectRef) -> Option<(f64, bool)> {
-        let record = self.heap.objects.get(array.handle).ok()?;
-        let (Key::String(name), property) = record.properties.first()? else {
-            return None;
-        };
-        let Slot::Data {
-            value: Value::Number(length),
-            writable,
-        } = property.slot
-        else {
-            return None;
-        };
-        let name = self.heap.strings.get(name.handle).ok()?;
-        (name.cmp_units(&LENGTH_UNITS) == Ordering::Equal).then_some((length, writable))
-    }
-
     /// OrdinarySet (`#sec-ordinaryset`) of `value` at `index` on `array`, its own receiver,
     /// when the answer is known without the general path; `None` leaves the store to it.
     ///
@@ -316,51 +437,14 @@ impl<H: Host> Agent<H> {
         {
             return Ok(None);
         }
-        let Some((length, true)) = self.head_length(array) else {
+        let Some((length, true)) = self.heap.head_length(array) else {
             return Ok(None);
         };
-        let mut hops: u64 = 0;
-        let mut next = self.engine_object(array)?.prototype;
-        while let Some(object) = next {
-            let record = self.engine_object(object)?;
-            let plain = match &record.kind {
-                // Exotic [[GetOwnProperty]] for indices: the String's code units, the
-                // arguments object's mapped parameters.
-                ObjectKind::String(_) | ObjectKind::Arguments(_) => false,
-                // Its [[Set]] and [[GetOwnProperty]] may run a trap.
-                ObjectKind::Proxy(_) => false,
-                // Exotic [[GetOwnProperty]] and [[Set]]: an export may be named by an index.
-                ObjectKind::ModuleNamespace(_) => false,
-                // Its dense elements are not in its list.
-                ObjectKind::Array(storage) => storage.elements.is_empty(),
-                // Ordinary, unless it has an override table, whose overrides may run host code
-                // (`object/host_overrides.rs`).
-                ObjectKind::Host(host) => host.overridden().is_none(),
-                // Ordinary [[GetOwnProperty]], [[DefineOwnProperty]] and [[Set]]: its list
-                // holds every property it has. A generator object's methods are all ordinary
-                // (`#sec-properties-of-generator-instances`; `object/generator.rs`), and so are a
-                // promise's (`#sec-properties-of-promise-instances`; `object/promise.rs`).
-                ObjectKind::Ordinary(_)
-                | ObjectKind::BuiltinFunction(_)
-                | ObjectKind::BoundFunction(_)
-                | ObjectKind::EcmascriptFunction(_)
-                | ObjectKind::RegExp(_)
-                | ObjectKind::Generator(_)
-                | ObjectKind::Promise(_)
-                | ObjectKind::Collection(_)
-                | ObjectKind::CollectionIterator(_)
-                | ObjectKind::AsyncActivation(_)
-                | ObjectKind::AsyncFromSyncIterator(_)
-                | ObjectKind::AsyncGenerator(_)
-                | ObjectKind::AsyncBuiltinActivation(_)
-                | ObjectKind::WeakCollection(_) => true,
-            };
-            if !plain || record.properties.may_hold_index() {
-                return Ok(None);
-            }
-            hops += 1;
-            next = record.prototype;
-        }
+        let hops = match self.heap.index_free_hops(array) {
+            Ok(Some(hops)) => hops,
+            Ok(None) => return Ok(None),
+            Err(_) => return Err(self.fault()),
+        };
         for _ in 0..hops {
             self.charge_steps(1)?;
         }

@@ -53,7 +53,10 @@
 //! Memory: the captures, the counters, the registers of the lookarounds and the backtrack
 //! stack grow by capacity, each growth charged before it is made, and every byte is credited
 //! on every way out: a match, no match and a stop. The captures a match answers are the
-//! caller's from then on, as the match array is (RegExpBuiltinExec charges it).
+//! caller's from then on, as the match array is (RegExpBuiltinExec charges it). The
+//! backtrack stack is charged per entry it counts; the two entries the fused loop pushes for a
+//! character (its way out and its counter's old value) count as two and are stored in the room
+//! of one (`Entry::Step`), so its list holds at most what is charged.
 
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -200,9 +203,18 @@ pub fn search_slot_visits(
     machine.finish(result.map(|_| visits))
 }
 
+/// What [`search_fused`] answers: the search's answer, the characters the fused loop matched,
+/// and the pairs of entries it kept in the room of one (`Entry::Step`).
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct FusedSearch {
+    pub found: Result<Option<Found>, Stop>,
+    pub fused: u64,
+    pub paired: u64,
+}
+
 /// For the tests of the fused loop over one class (`Machine::repeat_class`): the search of
-/// [`search`] with that loop run fused (`fuse`) or instruction by instruction, and the
-/// characters the fused loop matched.
+/// [`search`] with that loop run fused (`fuse`) or instruction by instruction.
 #[doc(hidden)]
 pub fn search_fused(
     program: &Program,
@@ -210,9 +222,13 @@ pub fn search_fused(
     start: usize,
     budget: &mut dyn Budget,
     fuse: bool,
-) -> (Result<Option<Found>, Stop>, u64) {
+) -> FusedSearch {
     if start > subject.len() {
-        return (Ok(None), 0);
+        return FusedSearch {
+            found: Ok(None),
+            fused: 0,
+            paired: 0,
+        };
     }
     let mut machine = Machine::new(program, subject, budget);
     machine.fuse = fuse;
@@ -223,8 +239,12 @@ pub fn search_fused(
             captures: machine.captures(),
         })
     });
-    let fused = machine.fused;
-    (machine.finish(result), fused)
+    let (fused, paired) = (machine.fused, machine.paired);
+    FusedSearch {
+        found: machine.finish(result),
+        fused,
+        paired,
+    }
 }
 
 /// The iterations a quantifier's loop has run, and the position the current one started at.
@@ -249,6 +269,30 @@ enum Entry {
     /// The barrier of a lookaround entered at `pos`: taken back after its body failed, a
     /// negative one goes on at `pc` and a positive one fails.
     Look { negative: bool, pc: u32, pos: usize },
+    /// Two entries in the room of one, which the fused loop over one class pushes for a
+    /// character ([`Machine::repeat_class`]): `Counter { counter, old: Counter { count, start:
+    /// pos } }` on top of `Resume { pc: exit, pos }`. Counted as two in the stack's length,
+    /// its steps and its charge ([`Machine::length`]).
+    Step {
+        exit: u32,
+        counter: u32,
+        count: u32,
+        pos: usize,
+    },
+}
+
+// The pair fits the room of one entry: the stack's charge per entry is what it was.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Entry>() == 24);
+
+impl Entry {
+    /// The entries this one counts for: two for a pair, else one.
+    fn count(self) -> usize {
+        match self {
+            Entry::Step { .. } => 2,
+            _ => 1,
+        }
+    }
 }
 
 /// What one instruction answers: go on at an instruction and a position, or fail.
@@ -276,7 +320,15 @@ struct Machine<'p, 's, 'b> {
     slots: Vec<usize>,
     counters: Vec<Counter>,
     looks: Vec<usize>,
+    /// The backtrack stack. A pair (`Entry::Step`) counts as two entries, so the list holds
+    /// no more than [`Machine::length`] and grows within [`Machine::room`].
     stack: Vec<Entry>,
+    /// The entries of the backtrack stack, a pair counted as two: what its steps and its
+    /// charge are counted on.
+    length: usize,
+    /// The entries the backtrack stack's charge pays for: doubled (at least 4) when the
+    /// length reaches it, each growth charged first.
+    room: usize,
     visits: u64,
     /// The stack of evaluation of a class under `v`.
     truth: Vec<bool>,
@@ -293,6 +345,8 @@ struct Machine<'p, 's, 'b> {
     fuse: bool,
     /// The characters the fused loop matched, for those tests.
     fused: u64,
+    /// The pairs the fused loop pushed, for those tests.
+    paired: u64,
 }
 
 /// What a class of [`Program::classes`] answered for a character
@@ -324,6 +378,8 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
             counters: Vec::new(),
             looks: Vec::new(),
             stack: Vec::new(),
+            length: 0,
+            room: 0,
             visits: 0,
             truth: Vec::new(),
             matched: Vec::new(),
@@ -332,6 +388,7 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
             known: None,
             fuse: true,
             fused: 0,
+            paired: 0,
         }
     }
 
@@ -372,15 +429,41 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
         Ok(())
     }
 
-    /// Push `entry` onto the backtrack stack, its capacity doubled (at least 4) first when it
-    /// is full.
+    /// Push `entry` onto the backtrack stack: counted ([`Machine::count_entry`]), then stored.
     fn push(&mut self, entry: Entry) -> Result<(), Stop> {
+        self.count_entry()?;
+        self.store(entry)
+    }
+
+    /// One more entry counted on the backtrack stack, its room doubled (at least 4) and the
+    /// growth charged first when the length has reached it.
+    fn count_entry(&mut self) -> Result<(), Stop> {
+        if self.length == self.room {
+            let wanted = self.room.saturating_mul(2).max(4);
+            let bytes = wanted
+                .saturating_sub(self.room)
+                .saturating_mul(size_of::<Entry>());
+            self.charge(bytes)?;
+            self.room = wanted;
+        }
+        self.length = self.length.saturating_add(1);
+        Ok(())
+    }
+
+    /// Store `entry`, counted, in the list of the backtrack stack: the list holds no more
+    /// entries than are counted, so it grows within the room charged.
+    fn store(&mut self, entry: Entry) -> Result<(), Stop> {
         if self.stack.len() == self.stack.capacity() {
-            let wanted = self.stack.capacity().saturating_mul(2).max(4);
-            let mut stack = core::mem::take(&mut self.stack);
-            let grown = self.reserve(&mut stack, wanted);
-            self.stack = stack;
-            grown?;
+            let wanted = self
+                .stack
+                .capacity()
+                .saturating_mul(2)
+                .max(4)
+                .min(self.room);
+            let more = wanted.saturating_sub(self.stack.len());
+            if self.stack.try_reserve_exact(more).is_err() {
+                return Err(Stop::MemoryBudget);
+            }
         }
         self.stack.push(entry);
         Ok(())
@@ -538,6 +621,7 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
             *start = at;
         }
         self.stack.clear();
+        self.length = 0;
         self.below = None;
         let mut pc = 0u32;
         let mut pos = at;
@@ -573,10 +657,16 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
     /// Take entries from the backtrack stack until one resumes an instruction: that
     /// instruction and its position, or `None` when the stack is empty and the try failed.
     fn backtrack(&mut self) -> Result<Next, Stop> {
-        while !self.stack.is_empty() {
+        while self.length > 0 {
             self.step()?;
             let Some(entry) = self.stack.pop() else { break };
+            self.length = self.length.saturating_sub(1);
             match entry {
+                // The pair's counter is taken; its way out stays, in the room the pair left.
+                Entry::Step { exit, pos, .. } => {
+                    self.restore(entry);
+                    self.stack.push(Entry::Resume { pc: exit, pos });
+                }
                 Entry::Resume { pc, pos } => return Ok(Some((pc, pos))),
                 Entry::SetResume { pc, pos, below } => {
                     self.below = Some(below);
@@ -596,10 +686,11 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
     /// Take every entry of the backtrack stack, one step each charged first, and undo its
     /// change: the end of a try that fails without the stack emptied.
     fn unwind(&mut self) -> Result<(), Stop> {
-        self.steps(self.stack.len())?;
+        self.steps(self.length)?;
         while let Some(entry) = self.stack.pop() {
             self.restore(entry);
         }
+        self.length = 0;
         Ok(())
     }
 
@@ -615,6 +706,17 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
             Entry::Counter { counter, old } => {
                 if let Some(value) = self.counters.get_mut(counter as usize) {
                     *value = old;
+                }
+            }
+            // Its counter; its way out restores nothing.
+            Entry::Step {
+                counter,
+                count,
+                pos,
+                ..
+            } => {
+                if let Some(value) = self.counters.get_mut(counter as usize) {
+                    *value = Counter { count, start: pos };
                 }
             }
             Entry::Resume { .. } | Entry::SetResume { .. } | Entry::Look { .. } => {}
@@ -755,30 +857,57 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
             .get(class as usize)
             .map_or(0, |set| set.properties_len);
         loop {
-            // The `Repeat`: from the minimum on, the way out is kept first.
-            if self.counter(counter).count >= min {
-                self.push(Entry::Resume { pc: exit, pos })?;
+            // The `Repeat`: from the minimum on, the way out is kept first. It is counted and
+            // charged here and stored with the counter's entry below, as a pair when it can be.
+            let resume = self.counter(counter).count >= min;
+            if resume {
+                self.count_entry()?;
             }
             // The `Class`.
             self.step()?;
             self.steps(properties.saturating_sub(1) as usize)?;
             let to = match self.read(pos, back) {
                 Some((c, to)) if self.class_holds(class, c) => to,
-                _ => return Ok(None),
+                _ => {
+                    if resume {
+                        self.store(Entry::Resume { pc: exit, pos })?;
+                    }
+                    return Ok(None);
+                }
             };
-            // The `RepeatTail`.
+            // The `RepeatTail`, its counter's entry counted and charged as `set_counter` does.
             self.step()?;
             let current = self.counter(counter);
             if current.count >= min && to == current.start {
+                if resume {
+                    self.store(Entry::Resume { pc: exit, pos })?;
+                }
                 return Ok(None);
             }
-            self.set_counter(
-                counter,
-                Counter {
+            self.count_entry()?;
+            if resume && current.start == pos {
+                self.store(Entry::Step {
+                    exit,
+                    counter,
+                    count: current.count,
+                    pos,
+                })?;
+                self.paired = self.paired.saturating_add(1);
+            } else {
+                if resume {
+                    self.store(Entry::Resume { pc: exit, pos })?;
+                }
+                self.store(Entry::Counter {
+                    counter,
+                    old: current,
+                })?;
+            }
+            if let Some(value) = self.counters.get_mut(counter as usize) {
+                *value = Counter {
                     count: current.count.saturating_add(1),
                     start: to,
-                },
-            )?;
+                };
+            }
             pos = to;
             self.fused = self.fused.saturating_add(1);
             // The next `Repeat`.
@@ -986,6 +1115,7 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
                 negative,
                 end,
             } => {
+                // The index the barrier takes in the list.
                 let height = self.stack.len();
                 if let Some(register) = self.looks.get_mut(look as usize) {
                     *register = height;
@@ -1241,10 +1371,15 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
             && self.subject.unit(index - 1).is_some_and(is_lead)
     }
 
-    /// The exit of a lookaround whose body matched; its register holds its barrier's index.
+    /// The exit of a lookaround whose body matched; its register holds its barrier's index in
+    /// the list. The entries from the barrier up are counted as the stack counts them, a pair
+    /// as two.
     fn look_end(&mut self, look: u32, negative: bool, next: u32) -> Result<Next, Stop> {
         let barrier = self.looks.get(look as usize).copied().unwrap_or(0);
-        let taken = self.stack.len().saturating_sub(barrier);
+        let taken = self
+            .stack
+            .get(barrier..)
+            .map_or(0, |entries| entries.iter().map(|entry| entry.count()).sum());
         self.steps(taken)?;
         if negative {
             // The body matched, so the lookaround fails: every entry down to the barrier is
@@ -1254,6 +1389,7 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
                     self.restore(entry);
                 }
             }
+            self.length = self.length.saturating_sub(taken);
             return Ok(None);
         }
         let Some(Entry::Look { pos, .. }) = self.stack.get(barrier).copied() else {
@@ -1261,10 +1397,23 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
         };
         // Atomic: no entry resumes inside the body; the restores are kept, so that a failure
         // after the lookaround undoes its captures.
+        // A pair keeps its counter.
         let mut kept = barrier;
         for i in barrier.saturating_add(1)..self.stack.len() {
             let Some(entry) = self.stack.get(i).copied() else {
                 break;
+            };
+            let entry = match entry {
+                Entry::Step {
+                    counter,
+                    count,
+                    pos,
+                    ..
+                } => Entry::Counter {
+                    counter,
+                    old: Counter { count, start: pos },
+                },
+                entry => entry,
             };
             if matches!(entry, Entry::Capture { .. } | Entry::Counter { .. }) {
                 if let Some(slot) = self.stack.get_mut(kept) {
@@ -1274,6 +1423,10 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
             }
         }
         self.stack.truncate(kept);
+        self.length = self
+            .length
+            .saturating_sub(taken)
+            .saturating_add(kept.saturating_sub(barrier));
         Ok(Some((next, pos)))
     }
 }

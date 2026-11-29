@@ -51,8 +51,8 @@ pub(super) enum Element {
 
 impl<H: Host> Agent<H> {
     /// The one arm of the run loop for the instructions of classes: it reads the instruction
-    /// again from the running frame (the one before its `pc`, which `Agent::execute_next` has
-    /// moved past it) and sends it to the function of its own below. Not inlined and given no
+    /// again from the running frame (the one before its `pc`, which `Agent::next_instruction`
+    /// has moved past it) and sends it to the function of its own below. Not inlined and given no
     /// argument, so the arm adds nothing to the frame of the loop (`Agent::execute`), which
     /// stays on the Rust stack at every re-entry. Another instruction never reaches it: a fault
     /// of the agent.

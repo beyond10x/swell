@@ -47,6 +47,15 @@ pub(crate) fn number_to_int32(number: f64) -> i32 {
     i32::try_from(signed).unwrap_or(0)
 }
 
+/// The array index a Number is the key of ([`Agent::to_property_key`]): an integral Number from
+/// +0 to 2^32 - 2, or -0, whose ToString is "0". `None` for every other Number.
+#[inline]
+pub(crate) fn number_index(number: f64) -> Option<u32> {
+    // A non-negative integer below 2^32 - 1, which the cast keeps exactly; -0 is 0.
+    ((0.0..ARRAY_INDEX_END).contains(&number) && fmath::trunc(number) == number)
+        .then_some(number as u32)
+}
+
 /// ToUint32 (`#sec-touint32`) of a Number.
 pub(crate) fn number_to_uint32(number: f64) -> u32 {
     if !number.is_finite() || number == 0.0 {
@@ -343,11 +352,9 @@ impl<H: Host> Agent<H> {
     /// `key_from_string` charges none.
     pub(crate) fn to_property_key(&mut self, value: Value) -> Completion<Key> {
         if let Value::Number(number) = value
-            && (0.0..ARRAY_INDEX_END).contains(&number)
-            && fmath::trunc(number) == number
+            && let Some(index) = number_index(number)
         {
-            // A non-negative integer below 2^32 - 1, which the cast keeps exactly; -0 is 0.
-            return Ok(Key::Index(number as u32));
+            return Ok(Key::Index(index));
         }
         let key = self.to_primitive(value, Some(PreferredType::String))?;
         if let Value::Symbol(symbol) = key {

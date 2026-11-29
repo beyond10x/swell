@@ -209,6 +209,16 @@ pub struct Agent<H: Host> {
     /// The lib tests: the instructions the plain loop ran.
     #[cfg(test)]
     pub(crate) plain_steps: u64,
+    /// The lib tests: the instructions the plain loop read and handed to the dispatch.
+    #[cfg(test)]
+    pub(crate) plain_handed: u64,
+    /// The lib tests: the plain instructions `Agent::run` dispatched alone, with no plain one
+    /// after them, without the plain loop.
+    #[cfg(test)]
+    pub(crate) plain_lone: u64,
+    /// The lib tests: the `PutIndex` instructions the plain loop ran.
+    #[cfg(test)]
+    pub(crate) plain_puts: u64,
     /// The bytes of property maps freed by the last sweep, to credit (`object/mod.rs`).
     pub(crate) credit: Rc<Cell<u64>>,
     /// The bytes of the host's charges whose `HostBytes` were dropped, to credit after the
@@ -345,6 +355,12 @@ impl<H: Host> Agent<H> {
             plain_loop: true,
             #[cfg(test)]
             plain_steps: 0,
+            #[cfg(test)]
+            plain_handed: 0,
+            #[cfg(test)]
+            plain_lone: 0,
+            #[cfg(test)]
+            plain_puts: 0,
             credit: Rc::new(Cell::new(0)),
             host_credit: Rc::new(Cell::new(0)),
             entry_realm: None,
