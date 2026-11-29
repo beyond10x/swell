@@ -7,7 +7,7 @@
 # Usage: sh docs/plan/slice-17/guard.sh <runs> [<guard-dirs file>]
 # <runs> holds run lines (taskfiles/test262.yml: "test262-run", the slice, the path, the mode, the
 # outcome, the cause; separated by tabs) of a full run. Prints the paths, sorted, one per line.
-# docs/plan/slice-17/guard-calls.cases.txt is this output over the full run on ce8b09cb (3,864
+# docs/plan/slice-17/guard-calls.cases.txt is this output over the full run on ce8b09cb (3,924
 # cases at the commit that wrote this); the story's acceptance compares the committed file with
 # the output over the base run of the join and expects no case missing from it that passed.
 # Reads nothing but its arguments. POSIX sh and awk.

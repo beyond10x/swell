@@ -2,8 +2,11 @@
 # The lists of slice 17 partition the slice: every case the run counts in slice 17 is on exactly one
 # list of docs/plan/slice-17/ (the story list story-tail-calls.cases.txt and close-later.tsv, whose
 # first field is the path), and every case of a list is counted in slice 17, or is a line of
-# incoming.tsv (a case another slice's close is to move into slice 17; the decomposition writes
-# none, and a close that moves cases into slice 17 writes the file in the commit that moves them).
+# incoming.tsv (a case another slice's close is to move into slice 17 off that slice's list; the
+# decomposition writes none). close-into-17.tsv is the close's file of cases of later slices that
+# come into slice 17 by a rule line (path, the slice it leaves, the line that takes it): when the file
+# exists it counts as a list, so the cases it names are counted in slice 17 by the run after the
+# close and are on a list.
 # close-later.tsv holds the decomposition's lines (path, the later slice, the later parts; none on
 # the plan's base, so the file is empty there) and the lines the coordinator adds when it takes a
 # case off the story list (path, the slice or the story that takes it, one reason), in the commit
@@ -32,6 +35,7 @@ fi
 runs=$1
 dir=${2:-docs/plan/slice-17}
 set -- "$dir"/story-*.cases.txt "$dir/close-later.tsv"
+[ ! -f "$dir/close-into-17.tsv" ] || set -- "$@" "$dir/close-into-17.tsv"
 for f in "$@"; do
   if [ ! -f "$f" ]; then
     echo "lists.sh: $f is not a file" >&2

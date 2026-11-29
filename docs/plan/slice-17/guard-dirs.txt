@@ -18,6 +18,7 @@ test/language/expressions/super/
 test/language/expressions/tagged-template/
 test/language/function-code/
 test/language/statements/async-function/
+test/language/statements/await-using/
 test/language/statements/block/
 test/language/statements/class/subclass/
 test/language/statements/do-while/
@@ -30,4 +31,5 @@ test/language/statements/labeled/
 test/language/statements/return/
 test/language/statements/switch/
 test/language/statements/try/
+test/language/statements/using/
 test/language/statements/while/
