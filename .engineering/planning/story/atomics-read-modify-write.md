@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:atomics-read-modify-write
 kind: story
-status: draft
+status: active
 title: Atomics.add, and, compareExchange, exchange, or, sub and xor
 summary: builtins/atomics/rmw.rs replaced, seven realm places; no test; order 3; 106 cases.
 relations:
@@ -19,7 +19,10 @@ scope:
   path: crates/swell/tests/fixtures/realm_places.txt
 - confidence: cited
   path: crates/swell/tests/main.rs
-revision: 7
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:19:04Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:19:04Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 ---
 ## Context
 

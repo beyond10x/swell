@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:atomics-wait-notify-and-wait-async
 kind: story
-status: draft
+status: active
 title: Atomics.wait, waitAsync and notify with the waiter list, its jobs and the runner loop over jobs
 summary: builtins/atomics/wait.rs replaced, waiters on the agent, time_out_waiter, judge_async job loop; HOST-85, HOST-86; order 3; 109 cases.
 relations:
@@ -30,7 +30,10 @@ scope:
   path: crates/test262/src/run.rs
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 12
+revision: 14
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:19:04Z", actor: "human:operator", revision: 13, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:19:05Z", actor: "human:operator", revision: 14, executor: "agent:coordinator"}
 ---
 ## Context
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:ess-target-job-commands
 kind: story
-status: draft
+status: active
 title: The ESS target answers HostEnqueueGenericJob and HostEnqueueTimeoutJob
 summary: conformance/ess target.rs, lib.rs and the floors of conform-engine.yml; two tests; no engine source; order 4.
 relations:
@@ -15,7 +15,10 @@ scope:
   path: conformance/ess/src/target.rs
 - confidence: cited
   path: taskfiles/conform-engine.yml
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:19:05Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:19:05Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 ---
 ## Context
 

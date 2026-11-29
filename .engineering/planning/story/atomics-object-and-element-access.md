@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:atomics-object-and-element-access
 kind: story
-status: draft
+status: active
 title: The Atomics object, load, store, isLockFree, pause and the validation the other Atomics functions share
 summary: builtins/atomics/mod.rs, one BuiltinId group with seams rmw.rs and wait.rs, ValidateAtomicAccess; no test; order 2; 45 cases.
 relations:
@@ -25,7 +25,10 @@ scope:
   path: crates/swell/tests/builtins_symbol_values.rs
 - confidence: cited
   path: crates/swell/tests/fixtures/realm_places.txt
-revision: 10
+revision: 12
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:19:03Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:19:04Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
 ---
 ## Context
 

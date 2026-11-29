@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:shared-array-buffer
 kind: story
-status: draft
+status: active
 title: SharedArrayBuffer, its growth through the host hook and its shared flag on the buffer record
 summary: builtins/shared_array_buffer.rs, HostGrowSharedArrayBuffer, IsSharedArrayBuffer sites of slice 13, three tests; HOST-123; order 1; 218 cases.
 relations:
@@ -28,7 +28,10 @@ scope:
   path: crates/swell/tests/main.rs
 - confidence: inferred
   path: crates/swell/tests/shared_array_buffer.rs
-revision: 13
+revision: 15
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:19:06Z", actor: "human:operator", revision: 14, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:19:06Z", actor: "human:operator", revision: 15, executor: "agent:coordinator"}
 ---
 ## Context
 

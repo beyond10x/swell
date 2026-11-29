@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slice-14-conformance-close
 kind: story
-status: draft
+status: active
 title: 'Every run of slice 14 passes: the joint case checked, the 112 and 7 kept out, the realm fixtures regenerated'
 summary: close-joint.cases.txt (1 case) checked, close-later.tsv settled, close-into-14.tsv, section 12, expected.txt, realm fixtures; order 5.
 relations:
@@ -32,7 +32,10 @@ scope:
   path: docs/design/engine.md
 - confidence: inferred
   path: docs/plan/slice-14/close-into-14.tsv
-revision: 16
+revision: 18
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:19:07Z", actor: "human:operator", revision: 17, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:19:07Z", actor: "human:operator", revision: 18, executor: "agent:coordinator"}
 ---
 ## Context
 

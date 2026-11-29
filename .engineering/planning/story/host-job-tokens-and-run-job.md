@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:host-job-tokens-and-run-job
 kind: story
-status: draft
+status: active
 title: A generic or timeout job is a token the host runs with Agent::run_job
 summary: Generic and Timeout work for Job, enqueue_generic_job, enqueue_timeout_job, two run_job arms; HOST-88, HOST-151, HOST-154; order 1; after the registry story of slice 16; no cases, guard-jobs.
 relations:
@@ -18,7 +18,10 @@ scope:
   path: crates/swell/src/host/job.rs
 - confidence: cited
   path: crates/swell/src/host/mod.rs
-revision: 8
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:19:06Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:19:06Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 ---
 ## Context
 
