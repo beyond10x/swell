@@ -656,7 +656,11 @@ fn long_import(units: usize) -> String {
 }
 
 /// Charge host bytes until `room` bytes of the budget are left, after a collection.
-fn leave_room(agent: &mut Agent<Scripted>, realm: &Realm, room: u64) -> swell::HostBytes {
+pub(crate) fn leave_room(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    room: u64,
+) -> swell::HostBytes {
     assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
     let used = agent.heap_bytes().unwrap();
     let budget = limits().memory_bytes;

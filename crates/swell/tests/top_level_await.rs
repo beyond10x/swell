@@ -593,33 +593,47 @@ fn queue_two_and_checkpoint(cx: &mut Cx<'_, Scripted>, call: HostCall<'_>) -> Co
 }
 
 /// HOST-225 (decision 10): a host function called by module code during `evaluate_module` that
-/// makes a checkpoint gets `Normal` with both counts 0 at once; the two microtasks it queued
-/// have not run when the body goes on, and the checkpoint after the evaluation runs both, in
-/// their order. Called from a script, with no evaluation running, the same function runs them
-/// at once (HOST-193). A resumed module body and a synchronous body that a settling job runs
-/// are inside a checkpoint, where HOST-81 answers 0 and 0 already.
+/// makes a checkpoint gets `Normal` with both counts 0 at once and the body goes on; the two
+/// microtasks it queued, and a promise job queued before it, have not run, and the checkpoint
+/// after the evaluation runs the job and both microtasks, in their order, once. The refused
+/// checkpoint counts no step of the outer entry: the same body with `qc()` and with `q2()` (the
+/// same microtasks, no checkpoint) spends the same steps. Called from a script, with no
+/// evaluation running, the same function runs its microtasks at once (HOST-193). A resumed
+/// module body and a synchronous body that a settling job runs are inside a checkpoint, where
+/// HOST-81 answers 0 and 0 already.
 #[test]
 fn host_225_a_checkpoint_inside_evaluate_module_takes_no_job() {
-    let (mut agent, realm) = agent();
-    define_note(&mut agent, &realm);
-    define(&mut agent, &realm, "qc", queue_two_and_checkpoint);
-    let root = loaded(&mut agent, &realm, &[], "qc(); note('body');");
-    link(&mut agent, &root);
-    let evaluated = evaluate(&mut agent, &root);
-    assert_eq!(loader(&mut agent).notes, ["cp 0 0", "body"]);
+    let mut spent = Vec::new();
+    for call in ["qc", "q2"] {
+        let (mut agent, realm) = checkpoint_agent(limits());
+        let root = loaded(
+            &mut agent,
+            &realm,
+            &[],
+            &format!(
+                "Promise.resolve().then(() => {{ let i = 0; while (i < 50) i++; note('job'); }}); \
+                 {call}(); note('body');"
+            ),
+        );
+        link(&mut agent, &root);
+        let evaluated = evaluate(&mut agent, &root);
+        spent.push(agent.last_entry_steps().unwrap());
+        let inside: &[&str] = if call == "qc" {
+            &["cp 0 0", "body"]
+        } else {
+            &["body"]
+        };
+        assert_eq!(loader(&mut agent).notes, inside, "{call}");
+        assert_eq!(
+            promise(&mut agent, &realm, &evaluated),
+            "Fulfilled(Undefined)"
+        );
+        drained_then_free(&mut agent, &realm, (1, 2), &["job", "m1", "m2"], call);
+    }
     assert_eq!(
-        promise(&mut agent, &realm, &evaluated),
-        "Fulfilled(Undefined)"
+        spent[0], spent[1],
+        "steps with qc() and with q2(): {spent:?}"
     );
-    let checkpoint = agent.perform_microtask_checkpoint().unwrap();
-    let Outcome::Normal(report) = checkpoint else {
-        panic!("{checkpoint:?}");
-    };
-    assert_eq!((report.promise_jobs, report.host_microtasks), (0, 2));
-    assert_eq!(loader(&mut agent).notes, ["cp 0 0", "body", "m1", "m2"]);
-    loader(&mut agent).notes.clear();
-    run(&mut agent, &realm, "qc(); note('script');");
-    assert_eq!(loader(&mut agent).notes, ["m1", "m2", "cp 0 2", "script"]);
 
     let (mut agent, realm) = crate::modules::agent();
     define_note(&mut agent, &realm);
@@ -1239,26 +1253,43 @@ fn await_turns(in_module: bool, awaited: &str) -> String {
     loader(&mut agent).notes.join(";")
 }
 
-/// `#sec-await` in a module body as in an `async` function: the same number of checkpoint turns
-/// for a native promise, a thenable (whose `then` is called), a value that is no promise and a
-/// promise of a chain.
+/// `#sec-await` in a module body as in an `async` function for `awaited`: the same number of
+/// checkpoint turns and the same value, and the thenable's `then` called (noted first) exactly
+/// when `awaited` is a thenable.
+fn assert_turns_of_an_async_function(awaited: &str) {
+    let module = await_turns(true, awaited);
+    let function = await_turns(false, awaited);
+    assert_eq!(module, function, "{awaited}");
+    assert_eq!(
+        module.starts_with("then;"),
+        awaited.contains("then"),
+        "{module}"
+    );
+}
+
+/// An `await` of a native promise in a module takes the turns of an `async` function.
 #[test]
-fn an_await_in_a_module_takes_the_turns_of_an_async_function() {
-    for awaited in [
-        "Promise.resolve(1)",
-        "{ then(r) { note('then'); r(1); } }",
-        "1",
-        "Promise.reject(1).catch((x) => x)",
-    ] {
-        let module = await_turns(true, awaited);
-        let function = await_turns(false, awaited);
-        assert_eq!(module, function, "{awaited}");
-        assert_eq!(
-            module.starts_with("then;"),
-            awaited.contains("then"),
-            "{module}"
-        );
-    }
+fn an_await_of_a_native_promise_takes_the_turns_of_an_async_function() {
+    assert_turns_of_an_async_function("Promise.resolve(1)");
+}
+
+/// An `await` of a thenable in a module takes the turns of an `async` function, and its `then`
+/// is called.
+#[test]
+fn an_await_of_a_thenable_takes_the_turns_of_an_async_function() {
+    assert_turns_of_an_async_function("{ then(r) { note('then'); r(1); } }");
+}
+
+/// An `await` of a value that is no promise in a module takes the turns of an `async` function.
+#[test]
+fn an_await_of_a_value_takes_the_turns_of_an_async_function() {
+    assert_turns_of_an_async_function("1");
+}
+
+/// An `await` of a promise of a chain in a module takes the turns of an `async` function.
+#[test]
+fn an_await_of_a_promise_of_a_chain_takes_the_turns_of_an_async_function() {
+    assert_turns_of_an_async_function("Promise.reject(1).catch((x) => x)");
 }
 
 /// The patches of the script below record each call of `Promise.prototype.then`, of a
@@ -1768,4 +1799,356 @@ fn host_44_holds_inside_evaluate_only() {
         promise(&mut agent, &realm, &evaluated),
         "Fulfilled(Undefined)"
     );
+}
+
+/// The host function `q2()`: the two host microtasks of [`queue_two_and_checkpoint`], queued
+/// without a checkpoint.
+fn queue_two(cx: &mut Cx<'_, Scripted>, _call: HostCall<'_>) -> Completion<Value> {
+    for name in ["m1", "m2"] {
+        let queued = cx.queue_microtask(Box::new(move |cx: &mut Cx<'_, Scripted>| {
+            cx.host_mut()
+                .state_mut::<crate::modules::Loader>()
+                .notes
+                .push(name.to_string());
+        }));
+        assert!(queued.is_ok(), "{queued:?}");
+    }
+    Ok(Value::Undefined)
+}
+
+thread_local! {
+    /// The interrupt handle `intr()` uses.
+    static INTERRUPT_HANDLE: std::cell::Cell<Option<swell::InterruptHandle>> =
+        const { std::cell::Cell::new(None) };
+    /// The realm `sc()` parses its script in.
+    static SCRIPT_REALM: std::cell::RefCell<Option<swell::Realm>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The host function `intr()`: the agent's interrupt flag set.
+fn interrupt_now(_cx: &mut Cx<'_, Scripted>, _call: HostCall<'_>) -> Completion<Value> {
+    INTERRUPT_HANDLE.with(|slot| {
+        if let Some(handle) = slot.take() {
+            handle.interrupt();
+        }
+    });
+    Ok(Value::Undefined)
+}
+
+/// The host function `sc()`: the script `qc(); note('inner');` parsed and run through its `Cx`.
+fn script_inside(cx: &mut Cx<'_, Scripted>, _call: HostCall<'_>) -> Completion<Value> {
+    let realm = SCRIPT_REALM
+        .with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map(|realm| cx.realm_ref(realm).unwrap())
+        })
+        .unwrap();
+    let script = match cx
+        .parse_script(realm, Source::Utf8("qc(); note('inner');"), None)
+        .unwrap()
+    {
+        Parsed::Parsed(script) => script,
+        other => panic!("{other:?}"),
+    };
+    cx.evaluate_script(script).unwrap()?;
+    Ok(Value::Undefined)
+}
+
+/// An agent with `note`, `qc`, `q2`, `ev2`, `intr` and `sc`.
+fn checkpoint_agent(limits: Limits) -> (swell::Agent<Scripted>, swell::Realm) {
+    let (mut agent, realm) = agent_with(limits);
+    define_note(&mut agent, &realm);
+    define(&mut agent, &realm, "qc", queue_two_and_checkpoint);
+    define(&mut agent, &realm, "q2", queue_two);
+    define(&mut agent, &realm, "ev2", evaluate_named);
+    define(&mut agent, &realm, "intr", interrupt_now);
+    define(&mut agent, &realm, "sc", script_inside);
+    (agent, realm)
+}
+
+/// After an evaluation ended: the host's checkpoint runs what was queued inside it with the
+/// counts `expected` and the notes `queued`; a second runs nothing (none twice); `qc()` called
+/// by a script then runs its two microtasks at once (HOST-193).
+fn drained_then_free(
+    agent: &mut swell::Agent<Scripted>,
+    realm: &swell::Realm,
+    expected: (u64, u64),
+    queued: &[&str],
+    what: &str,
+) {
+    loader(agent).notes.clear();
+    let checkpoint = agent.perform_microtask_checkpoint().unwrap();
+    let Outcome::Normal(report) = checkpoint else {
+        panic!("{what}: {checkpoint:?}");
+    };
+    assert_eq!(
+        (
+            (report.promise_jobs, report.host_microtasks),
+            loader(agent).notes.clone()
+        ),
+        (
+            expected,
+            queued.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        ),
+        "{what}: the checkpoint after the evaluation"
+    );
+    loader(agent).notes.clear();
+    let again = agent.perform_microtask_checkpoint().unwrap();
+    let Outcome::Normal(report) = again else {
+        panic!("{what}: {again:?}");
+    };
+    assert_eq!(
+        (
+            (report.promise_jobs, report.host_microtasks),
+            loader(agent).notes.len()
+        ),
+        ((0, 0), 0),
+        "{what}: a second checkpoint"
+    );
+    run(agent, realm, "qc();");
+    assert_eq!(
+        loader(agent).notes,
+        ["m1", "m2", "cp 0 2"],
+        "{what}: qc() from a script"
+    );
+    loader(agent).notes.clear();
+}
+
+/// `evaluating` is put back after a body that throws (an end of an evaluation): the
+/// microtasks `qc()` queued inside run in the host's checkpoint after it, once, in order,
+/// and `qc()` from a script then runs its own at once. The three tests below hold the other
+/// ends.
+#[test]
+fn the_refusal_ends_with_a_throw_of_the_evaluation() {
+    let (mut agent, realm) = checkpoint_agent(limits());
+    let root = loaded(&mut agent, &realm, &[], "qc(); note('body'); throw 1;");
+    link(&mut agent, &root);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(loader(&mut agent).notes, ["cp 0 0", "body"]);
+    assert!(promise(&mut agent, &realm, &evaluated).starts_with("Rejected"));
+    drained_then_free(&mut agent, &realm, (0, 2), &["m1", "m2"], "throw");
+}
+
+/// `evaluating` is put back after the three terminations of an evaluation: by steps, by
+/// memory and by an interrupt; the microtasks `qc()` queued inside survive each and run in
+/// the host's checkpoint after it, once, in order. The memory budget is reached with 256 KiB
+/// of it left (host bytes charged first), so the body's strings stay small.
+#[test]
+fn the_refusal_ends_with_each_termination_of_the_evaluation() {
+    let (mut agent, realm) = checkpoint_agent(Limits {
+        steps_per_entry: 1_000,
+        ..limits()
+    });
+    let root = loaded(&mut agent, &realm, &[], "qc(); for (;;) {}");
+    link(&mut agent, &root);
+    let outcome = agent.evaluate_module(&root).unwrap();
+    assert!(
+        matches!(outcome, Outcome::Terminated(Termination::StepBudget)),
+        "{outcome:?}"
+    );
+    assert_eq!(loader(&mut agent).notes, ["cp 0 0"]);
+    drained_then_free(&mut agent, &realm, (0, 2), &["m1", "m2"], "steps");
+
+    let (mut agent, realm) = checkpoint_agent(limits());
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[],
+        "qc(); (function () { var a = []; for (;;) a.push('x'.repeat(4096) + a.length); })();",
+    );
+    link(&mut agent, &root);
+    let eaten = crate::modules::leave_room(&mut agent, &realm, 256 * 1024);
+    let outcome = agent.evaluate_module(&root).unwrap();
+    assert!(
+        matches!(outcome, Outcome::Terminated(Termination::MemoryBudget)),
+        "{outcome:?}"
+    );
+    assert_eq!(loader(&mut agent).notes, ["cp 0 0"]);
+    drop(eaten);
+    let collected = agent.collect().unwrap();
+    assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+    drained_then_free(&mut agent, &realm, (0, 2), &["m1", "m2"], "memory");
+
+    let (mut agent, realm) = checkpoint_agent(limits());
+    INTERRUPT_HANDLE.with(|slot| slot.set(Some(agent.interrupt_handle())));
+    let root = loaded(&mut agent, &realm, &[], "qc(); intr(); for (;;) {}");
+    link(&mut agent, &root);
+    let outcome = agent.evaluate_module(&root).unwrap();
+    assert!(
+        matches!(outcome, Outcome::Terminated(Termination::Interrupted)),
+        "{outcome:?}"
+    );
+    assert_eq!(loader(&mut agent).notes, ["cp 0 0"]);
+    drained_then_free(&mut agent, &realm, (0, 2), &["m1", "m2"], "interrupt");
+}
+
+/// `evaluating` is put back after the answers of `evaluate_module` that run no body or end
+/// it early: an `EvaluationInProgress` answer inside, a module `Evaluated` already and a
+/// `ModuleStatus { found: New }` answer.
+#[test]
+fn the_refusal_ends_with_each_answer_of_evaluate_module() {
+    let (mut agent, realm) = checkpoint_agent(limits());
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[("./a.js", "note('a');")],
+        "import './a.js'; qc(); ev2('./a.js'); note('root');",
+    );
+    link(&mut agent, &root);
+    let evaluated = evaluate(&mut agent, &root);
+    assert_eq!(
+        loader(&mut agent).notes,
+        ["a", "cp 0 0", "ev EvaluationInProgress", "root"]
+    );
+    drained_then_free(&mut agent, &realm, (0, 2), &["m1", "m2"], "in progress");
+    let again = evaluate(&mut agent, &root);
+    assert!(same(&mut agent, &realm, &evaluated, &again));
+    drained_then_free(&mut agent, &realm, (0, 0), &[], "evaluated already");
+    let fresh = module(&mut agent, &realm, "qc();");
+    assert!(
+        matches!(
+            agent.evaluate_module(&fresh),
+            Err(swell::HostError::ModuleStatus {
+                found: ModuleStatus::New
+            })
+        ),
+        "a module not linked"
+    );
+    drained_then_free(&mut agent, &realm, (0, 0), &[], "module status");
+}
+
+/// `evaluating` is put back after `Cx::evaluate_module` from a script, of a body that ends
+/// normally and of one that throws: the microtasks queued inside run when the script's own
+/// `qc()` makes its checkpoint, in their order.
+#[test]
+fn the_refusal_ends_with_cx_evaluate_module_from_a_script() {
+    let (mut agent, realm) = checkpoint_agent(limits());
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[("./x.js", "qc(); note('x');"), ("./y.js", "qc(); throw 2;")],
+        "import './x.js'; import './y.js';",
+    );
+    link(&mut agent, &root);
+    run(&mut agent, &realm, "ev2('./x.js'); ev2('./y.js'); qc();");
+    assert_eq!(
+        loader(&mut agent).notes,
+        [
+            "cp 0 0", "x", "ev ok", "cp 0 0", "ev ok", "m1", "m2", "m1", "m2", "m1", "m2", "cp 0 6"
+        ]
+    );
+    drained_then_free(&mut agent, &realm, (0, 0), &[], "cx.evaluate_module");
+}
+
+/// The refusal holds on every path inside `evaluate_module`: `qc()` reached from a function the
+/// body calls, a getter, a Proxy trap, a callback of a built-in, a `toString` of a coercion and
+/// a script the host function `sc()` runs through its `Cx`. Each answers 0 and 0 and the body
+/// goes on; the host's checkpoint runs all twelve microtasks in their order, once.
+#[test]
+fn the_refusal_holds_on_every_path_inside_the_evaluation() {
+    let (mut agent, realm) = checkpoint_agent(limits());
+    let root = loaded(
+        &mut agent,
+        &realm,
+        &[],
+        "function f() { qc(); } f(); \
+         var o = { get g() { qc(); return 1; } }; o.g; \
+         var p = new Proxy({}, { get() { qc(); return 2; } }); p.x; \
+         [1].map(() => qc()); \
+         '' + { toString() { qc(); return ''; } }; \
+         sc(); note('body');",
+    );
+    link(&mut agent, &root);
+    SCRIPT_REALM.with(|slot| *slot.borrow_mut() = Some(realm));
+    let evaluated = evaluate(&mut agent, &root);
+    let realm = SCRIPT_REALM.with(|slot| slot.borrow_mut().take()).unwrap();
+    assert_eq!(
+        loader(&mut agent).notes,
+        [
+            "cp 0 0", "cp 0 0", "cp 0 0", "cp 0 0", "cp 0 0", "cp 0 0", "inner", "body"
+        ]
+    );
+    assert_eq!(
+        promise(&mut agent, &realm, &evaluated),
+        "Fulfilled(Undefined)"
+    );
+    let queued = ["m1", "m2"].repeat(6);
+    drained_then_free(&mut agent, &realm, (0, 12), &queued, "paths");
+}
+
+/// The section "Termination" of `async_eval.rs`: a module whose body a termination cut stays
+/// `evaluating-async`, not marked, its promise and that of every module waiting for it pending,
+/// and no later checkpoint changes them; `evaluate_module` answers the same pending promise and
+/// runs no body. Once for a resumed body cut, once for a synchronous body a settling job ran.
+#[test]
+fn a_body_a_termination_cut_stays_evaluating_async() {
+    for (a, root_source, cut) in [
+        (
+            "await 0; note('a'); for (;;) {}",
+            "import './a.js'; note('root');",
+            "./a.js",
+        ),
+        (
+            "await 0; note('a');",
+            "import './a.js'; note('root'); for (;;) {}",
+            "",
+        ),
+    ] {
+        let (mut agent, realm) = checkpoint_agent(Limits {
+            steps_per_entry: 1_000,
+            ..limits()
+        });
+        let root = loaded(&mut agent, &realm, &[("./a.js", a)], root_source);
+        link(&mut agent, &root);
+        let evaluated = evaluate(&mut agent, &root);
+        let checkpoint = agent.perform_microtask_checkpoint().unwrap();
+        assert!(
+            matches!(checkpoint, Outcome::Terminated(Termination::StepBudget)),
+            "{checkpoint:?}"
+        );
+        let module_a = parsed(&mut agent, "./a.js");
+        let notes = loader(&mut agent).notes.clone();
+        let ran: &[&str] = if cut.is_empty() {
+            &["a", "root"]
+        } else {
+            &["a"]
+        };
+        assert_eq!(notes, ran, "{root_source}");
+        let left = |agent: &mut swell::Agent<Scripted>| {
+            (
+                state_of(agent, &realm, module_a),
+                status(agent, &root),
+                agent.module_terminated(&root).unwrap(),
+                promise(agent, &realm, &evaluated),
+                loader(agent).notes.clone(),
+            )
+        };
+        let expected = (
+            (
+                if cut.is_empty() {
+                    ModuleStatus::Evaluated
+                } else {
+                    ModuleStatus::EvaluatingAsync
+                },
+                false,
+            ),
+            ModuleStatus::EvaluatingAsync,
+            false,
+            "Pending".to_string(),
+            notes,
+        );
+        assert_eq!(left(&mut agent), expected, "{root_source}");
+        let later = agent.perform_microtask_checkpoint().unwrap();
+        let Outcome::Normal(report) = later else {
+            panic!("{later:?}");
+        };
+        assert_eq!((report.promise_jobs, report.host_microtasks), (0, 0));
+        assert_eq!(left(&mut agent), expected, "{root_source}");
+        let again = evaluate(&mut agent, &root);
+        assert!(same(&mut agent, &realm, &evaluated, &again));
+        let more = agent.perform_microtask_checkpoint().unwrap();
+        assert!(matches!(more, Outcome::Normal(_)), "{more:?}");
+        assert_eq!(left(&mut agent), expected, "{root_source}");
+    }
 }
