@@ -52,6 +52,7 @@ pub struct Rules {
     excludes: BTreeMap<String, String>,
     exclude_slices: BTreeMap<u32, String>,
     exclude_includes: BTreeMap<String, String>,
+    exclude_cases: BTreeMap<String, String>,
     /// The place of each slice the order line names: 1 for the slice delivered first.
     places: BTreeMap<u32, usize>,
 }
@@ -92,7 +93,14 @@ pub fn read(design: &str) -> (Rules, Vec<String>) {
         count += 1;
         let known = matches!(
             kind,
-            "dir" | "feature" | "flag" | "exclude" | "exclude-slice" | "exclude-include" | "order"
+            "dir"
+                | "feature"
+                | "flag"
+                | "exclude"
+                | "exclude-slice"
+                | "exclude-include"
+                | "exclude-case"
+                | "order"
         );
         if !known {
             problems.push(format!("swell-slices: unknown kind {kind}: {line}"));
@@ -137,6 +145,17 @@ pub fn read(design: &str) -> (Rules, Vec<String>) {
                 rules
                     .exclude_includes
                     .insert(first.to_string(), second.to_string());
+            }
+            "exclude-case" => {
+                if first.starts_with("test/") {
+                    rules
+                        .exclude_cases
+                        .insert(first.to_string(), second.to_string());
+                } else {
+                    problems.push(format!(
+                        "swell-slices: an exclude-case line names a path under test/: {line}"
+                    ));
+                }
             }
             "exclude-slice" => match number(first) {
                 Some(slice) => {
@@ -243,6 +262,18 @@ impl Rules {
         self.excludes
             .iter()
             .map(|(name, reason)| (name.as_str(), reason.as_str()))
+    }
+
+    /// The reason of the `exclude-case` line naming exactly `path`, if there is one.
+    pub fn excludes_case(&self, path: &str) -> Option<&str> {
+        self.exclude_cases.get(path).map(String::as_str)
+    }
+
+    /// The cases the `exclude-case` lines name, with their reasons.
+    pub fn excluded_cases(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.exclude_cases
+            .iter()
+            .map(|(path, reason)| (path.as_str(), reason.as_str()))
     }
 }
 
@@ -405,5 +436,72 @@ mod tests {
                 "swell-slices: an order line is \"order delivery <slice>,<slice>,...\": order numbers 1,2,3,6,5,4"
             ]
         );
+    }
+
+    #[test]
+    fn an_exclude_case_line_is_read_with_its_reason() {
+        let mut lines = RULES.to_vec();
+        lines.push("order delivery 1,2,3,6,5,4");
+        lines.push("exclude-case test/built-ins/Date/x.js date-parse-forms");
+        let rules = rules(&lines);
+        assert_eq!(
+            rules.excludes_case("test/built-ins/Date/x.js"),
+            Some("date-parse-forms")
+        );
+        assert_eq!(rules.excludes_case("test/built-ins/Date/y.js"), None);
+        assert_eq!(rules.excludes_case("test/built-ins/Date/x"), None);
+        assert_eq!(rules.excludes_case("test/built-ins/Date/"), None);
+        assert_eq!(
+            rules.excluded_cases().collect::<Vec<_>>(),
+            [("test/built-ins/Date/x.js", "date-parse-forms")]
+        );
+    }
+
+    #[test]
+    fn an_exclude_case_line_needs_three_words_and_a_path_under_test() {
+        let with = |line: &str| {
+            let mut lines = RULES.to_vec();
+            lines.push("order delivery 1,2,3,6,5,4");
+            lines.push(line);
+            problems(&lines)
+        };
+        assert_eq!(
+            with("exclude-case test/built-ins/Date/x.js"),
+            ["swell-slices: not three words: exclude-case test/built-ins/Date/x.js"]
+        );
+        assert_eq!(
+            with("exclude-case test/built-ins/Date/x.js a b"),
+            ["swell-slices: not three words: exclude-case test/built-ins/Date/x.js a b"]
+        );
+        assert_eq!(
+            with("exclude-case built-ins/Date/x.js a"),
+            [
+                "swell-slices: an exclude-case line names a path under test/: exclude-case built-ins/Date/x.js a"
+            ]
+        );
+        assert_eq!(
+            with("exclude-case test/built-ins/Date/x.js a"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_exclude_case_line_leaves_the_slice_of_the_case_alone() {
+        let mut lines = RULES.to_vec();
+        lines.push("order delivery 1,2,3,6,5,4");
+        let without = rules(&lines);
+        lines.push("exclude-case test/built-ins/RegExp/x.js legacy-regexp");
+        let with = rules(&lines);
+        for (path, features) in [
+            ("test/built-ins/RegExp/x.js", &["Symbol"][..]),
+            ("test/built-ins/RegExp/x.js", &[][..]),
+            ("test/built-ins/Object/x.js", &[][..]),
+        ] {
+            assert_eq!(
+                slice(&with, path, features, &[]),
+                slice(&without, path, features, &[])
+            );
+        }
+        assert_eq!(slice(&with, "test/built-ins/RegExp/x.js", &[], &[]), "05");
     }
 }

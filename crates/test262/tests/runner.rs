@@ -380,6 +380,66 @@ fn an_exclude_include_line_excludes_a_case() -> TestResult {
 }
 
 #[test]
+fn a_case_named_by_an_exclude_case_line_is_counted_excluded() -> TestResult {
+    // design-exclude-case.md is design.md with `exclude-case` for language/types/number/plain.js,
+    // a case that passes under design.md (slice 02, directory language/types). It stays counted
+    // in its slice and directory, moves from run and passed to excluded, and no run line of it
+    // is made.
+    let case = "test/language/types/number/plain.js";
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner-exclude-case");
+    std::fs::create_dir_all(&dir)?;
+    // The run lines of `design`, and what `count` printed.
+    let run = |design: &str| -> Result<(Printed, String), Box<dyn Error>> {
+        let file = dir.join(format!("{design}.runs"));
+        let file = file.to_string_lossy().into_owned();
+        let printed = runner(&[
+            "count",
+            "--test262",
+            &fixture("tree"),
+            "--design",
+            &fixture(design),
+            "--features",
+            &fixture("features.txt"),
+            "--runs",
+            &file,
+        ])?;
+        Ok((printed, std::fs::read_to_string(&file)?))
+    };
+    let (before, before_runs) = run("design.md")?;
+    assert!(before.has("test262 language/types 1 0 0 1 1 0 0"));
+    assert!(before.has("test262-slice 02 6 11 0 0 6 3 3 0"));
+    let passed = |runs: &str| {
+        runs.lines()
+            .filter(|l| l.contains(case) && l.contains("\tPassed\t"))
+            .count()
+    };
+    assert_eq!(passed(&before_runs), 2, "{before_runs}");
+    let (printed, runs) = run("design-exclude-case.md")?;
+    assert_eq!(
+        printed.code,
+        Some(0),
+        "{}{}",
+        printed.stdout,
+        printed.stderr
+    );
+    assert!(!runs.contains(case), "{runs}");
+    for line in [
+        "test262 language/types 1 1 0 0 0 0 0",
+        "test262-slice 02 6 11 1 0 5 2 3 0",
+        "test262 total 22 6 1 15 5 10 0",
+    ] {
+        assert!(printed.has(line), "{line} not in\n{}", printed.stdout);
+    }
+    assert!(
+        !printed.stdout.contains(case) && !printed.stderr.contains(case),
+        "{}{}",
+        printed.stdout,
+        printed.stderr
+    );
+    Ok(())
+}
+
+#[test]
 fn can_block_is_true_counts_as_not_applicable() -> TestResult {
     let printed = count_tree()?;
     assert!(
