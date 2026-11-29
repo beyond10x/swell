@@ -30,7 +30,7 @@ scope:
   path: docs/plan/slice-11/close-into-11.tsv
 - confidence: cited
   path: docs/plan/slice-11/close-later.tsv
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:10Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:10Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
@@ -78,3 +78,46 @@ It depends on every other story of the slice (their lists are what it checks); d
 ## Out of scope
 
 Any engine, compiler, parser or runner source file but the two comments (a failing case of a part of slice 11 goes back to its owner); BigInt (slice 12) and the 4 slice-12 cases that use `import()`; the epic, `AGENTS.md`, `README.md`, `CHANGELOG.md`, `docs/plan/waves.md`, `website/data/status.json` and `conformance/slices-delivered.txt` (the coordinator); `taskfiles/test262.yml`; the design text outside section 12.
+
+## As delivered
+
+Delivered on `impl/close11` at `466fa846` (base `5f09f906`; `428d2221` the work,
+`466fa846` one correction), after one adversary pass
+(`review-result:adversary-close11-pass-1`) and the coordinator's read
+(`review-result:close11-coordinator-read`). Where the result differs from the text above,
+the result holds:
+
+- No case of slice 11 needs a later slice: all 1,281 cases pass in every run on the base
+  of the close. `conformance/test262/moves.tsv`, `later-parts.tsv` and `close-later.tsv`
+  are unchanged, and there is no file of cases moved out.
+- 13 cases of `test/staging/` come in from slice 19, listed in
+  `docs/plan/slice-11/close-into-11.tsv` (5 fields a line): the 5 cases of
+  `sm/module/` by the line `dir test/staging/sm/module/ 11`, and 8 by a line each
+  (`sm/async-functions/` 2, `sm/expressions/` 1, `sm/fields/` 3, `sm/misc/` 1,
+  `top-level-await/` 1). 12 failed at the start because no module run was made before
+  the slice; `sm/misc/future-reserved-words` failed on 8 refusals of slice 11.
+- Two cases that fail at the start and pass now stay in their slice by a `feature` line:
+  `language/statements/for-of/head-await-using-bound-names-in-stmt` (slice 15), which
+  passes on another parse error than the one it is written for, and
+  `language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined`
+  (slice 12).
+- The numbers: `test262-slice 11 1294 1846 0 0 1294 1294 0 0`; `test262-slice 19 1072
+  1994 0 0 1072 607 463 2`; `test262 total 53801 8982 7 44812 38370 6440 2`, as before
+  the close. Section 12 of `docs/design/engine.md` holds them.
+- The lines of `later-parts.tsv` that name `import.meta`, `import` and `export` stay:
+  the moves check reads their first field in the case sources and never compares their
+  third field with the parser. Section 12 says the three items name refusals the parser
+  no longer makes.
+- Added to the story by a ruling of the coordinator: three tests of the ESS conformance
+  target (`conformance/ess/src/target.rs`). An `import()` request stays recorded and its
+  promise pending while the await of a module load answers the module's own request;
+  two `import()` requests around a module request both stay recorded; an `import()` of
+  a module body is recorded with that module as its referrer and the await answers it
+  as a stated load. The last holds what the target does; the model's comment says a
+  script or a realm (`story:the-host-model-states-the-module-referrer-of-an-import-call`,
+  a backlog draft).
+- No check compares `close-into-11.tsv` with the block
+  (`story:a-close-check-compares-the-incoming-lines-with-the-block`, a backlog draft).
+- The coordinator's part on the join: `11` in `conformance/slices-delivered.txt`, the
+  site's data, the epic's counts and its bullet on a module resolver, the entry of
+  `docs/plan/waves.md`, the numbers of `AGENTS.md` and `README.md`, the changelog.
