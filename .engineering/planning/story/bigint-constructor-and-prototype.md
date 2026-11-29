@@ -32,7 +32,7 @@ scope:
   path: crates/swell/tests/builtins_symbol_values.rs
 - confidence: cited
   path: crates/swell/tests/fixtures/realm_places.txt
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:01Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:01Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
@@ -78,3 +78,39 @@ test262. The full run is not the unit's: the unit runs the runner on a part of t
 ## Out of scope
 
 The operators (`story:bigint-arithmetic-and-bitwise-operators`, `story:bigint-comparison-and-loose-equality`); `JSON.stringify` of a BigInt or its wrapper, `Number` of a BigInt and the operator cases with a wrapper object (`story:bigint-json-number-and-joined-cases`); `BigInt64Array`, `BigUint64Array` and `DataView`'s BigInt methods (slice 13); `Intl` and the `toLocaleString` of ECMA-402 (not in the engine).
+
+## As delivered
+
+Delivered on `impl/bigbuiltin` at `ad0dab32` (base `74a3eab6`; `0e42719d` the work,
+`89980aea` and `ad0dab32` two corrections), after two adversary passes
+(`review-result:adversary-bigbuiltin-pass-1`, `review-result:adversary-bigbuiltin-pass-2`)
+and the coordinator's read (`review-result:bigbuiltin-coordinator-read`). Where the code
+differs from the text above, the code holds:
+
+- Size: 14 files, 2,974 lines added; `builtins_bigint.rs` holds 29 tests (the text above
+  counts 11).
+- The group `BuiltinId::BigInt` is the last variant and runs in part e of `run_builtin`,
+  with `DynamicImport`; part d holds nine groups.
+- `Agent::number_to_bigint(f64)` and `Agent::to_bigint(Value)` are `pub(crate)`;
+  StringToBigInt, `asIntN` and `asUintN`, ToIndex, the radix and ThisBigIntValue are
+  functions private to `builtins/bigint.rs`. The intrinsics are `Intrinsic::BigInt` and
+  `Intrinsic::BigIntPrototype`; the data of a BigInt object is `OrdinaryData::BigInt`.
+- The order of a conversion: the lower bound of the result against `bigint_bits` where it
+  is known before computing; the steps and the temporary charged by the cost functions of
+  `swell-num`; the computation; the record made limited; the temporary given back.
+- The control of the test of the `asUintN` refusal is a round trip through `asIntN`; the
+  story's control ran out of the step budget.
+- A method of `String.prototype` given a BigInt primitive does not look up `@@split`,
+  `@@replace` or `@@search` on `BigInt.prototype`: the pinned specification looks only at
+  an Object. `Object(1n)` reaches the method.
+- The radix of `toString` is taken by SnapToInteger; `toLocaleString` is `toString` in
+  radix 10 and reads no argument.
+- Three tests outside the story no longer fit their memory room to one size of the
+  realm: one of `regexp_objects.rs` and two of `private_methods.rs`.
+- One `toString` of a long BigInt reads the interrupt once, before it converts
+  (`story:an-interrupt-ends-a-long-bigint-operation-within-a-fixed-amount-of-work`, a
+  backlog draft). Nothing counts the groups of a part of `run_builtin`
+  (`story:a-check-counts-the-groups-of-each-part-of-run-builtin`, a backlog draft).
+- `JSON.stringify` of a BigInt object is the JSON story's.
+- The part run of the story's check on the last head: 398 cases, `passed 398 bound 398 B
+  299 F 99 R 0`.
