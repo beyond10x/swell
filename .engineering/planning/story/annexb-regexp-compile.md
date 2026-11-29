@@ -1,0 +1,76 @@
+---
+format: aep.planning-md/3
+id: story:annexb-regexp-compile
+kind: story
+status: draft
+title: RegExp.prototype.compile with the realm and legacy-features slots
+summary: object/regexp.rs, builtins/regexp/mod.rs, realm places; order 1; 24 cases (all failing)
+relations:
+- decomposes: epic:slice-18-annex-b
+scope:
+- confidence: cited
+  path: crates/swell/src/builtins/regexp/mod.rs
+- confidence: cited
+  path: crates/swell/src/object/regexp.rs
+- confidence: cited
+  path: crates/swell/tests/fixtures/realm_places.txt
+- confidence: cited
+  path: crates/swell/tests/regexp_objects.rs
+revision: 2
+---
+## Context
+
+`RegExp.prototype.compile ( pattern, flags )` (B.2.4.1, `#sec-regexp.prototype.compile`, length 2): RegExpInitialize on an object that already exists. Steps 3 and 4 read two slots of RegExpAlloc (`#sec-regexpalloc`): a `TypeError` when the realm of the receiver is not the current realm (the cross-realm case), and a `TypeError` when [[LegacyFeaturesEnabled]] is false, which RegExpAlloc sets to true only when `newTarget` is the current realm's `%RegExp%` (the subclass case). Steps 5 to 8: when `pattern` is a RegExp, `flags` must be undefined (else `TypeError`) and the pattern and flags are that object's [[OriginalSource]] and [[OriginalFlags]]; otherwise they are `pattern` and `flags`. Then RegExpInitialize, which sets `lastIndex` to 0 with a strict `Set` (a non-writable `lastIndex` throws). The answer is the receiver.
+
+The design says what the story builds and what it keeps out: `docs/design/engine.md` item 4 at line 3430 ("What `RegExp.prototype.compile` needs": the three slots of the record are replaced in place, the new program charged before it is made and the old one credited when it is replaced, with the bytes the record owns changed by the difference), and `crates/swell/src/object/regexp.rs` lines 11 to 14 ("Not kept: [[LegacyFeaturesEnabled]] and the [[Realm]] of RegExpAlloc, which only `RegExp.prototype.compile` (slice 18) and the legacy static properties read"). The epic keeps `legacy-regexp` (the statics `RegExp.$1`, `RegExp.lastMatch`, `conformance/test262/features.txt` line 162) out of scope; the slot [[LegacyFeaturesEnabled]] itself is one boolean that `compile` needs, and this story keeps it (the statics read the same slot later).
+
+The list of this story, `docs/plan/slice-18/story-regexp.cases.txt`, is the key `regexp` of `docs/plan/slice-18/scan.tsv`: 24 cases, all failing: the 21 of `test/annexB/built-ins/RegExp/prototype/compile/`, `.../flags/order-after-compile.js` and the two of `.../Symbol.split/` (`Symbol.match-getter-recompiles-source.js`, `toint32-limit-recompiles-source.js`), which call `compile` from inside a getter or a conversion while a `split` runs.
+
+## Domain relations
+
+- A RegExp object → its [[Realm]] and [[LegacyFeaturesEnabled]]: one to one each, owned by the object, set once by RegExpAlloc and never changed — inferable (inferred from ECMA-262 `#sec-regexpalloc` and `crates/swell/src/object/regexp.rs` lines 11 to 14, which name them as not kept until this slice; no `ess/1` document declares it).
+- A RegExp object → its program: one to one, owned by the object, replaced in place by `compile`; the bytes the record owns follow the program — inferable (inferred from `docs/design/engine.md` line 3426 to 3433).
+
+## Change
+
+Failing tests first: the runner part below on the base, and the two tests of the charge.
+
+- `crates/swell/src/object/regexp.rs`: `RegExpObject` gets two fields after `program` (line 36): `realm: RealmRef` and `legacy_features: bool`, and a method `replace(&mut self, source, flags, program) -> (old program bytes)` that stores the three slots at once; the module comment (lines 11 to 14) is rewritten to say they are kept. `RegExpObject::trace` is unchanged (a realm handle is no heap value; the unit checks whether `RealmRef` needs marking and follows the other kinds that hold one).
+- `crates/swell/src/builtins/regexp/mod.rs`: `RegExpBuiltin::Compile` after the last variant of the enum (line 67 on); `PrototypeProperty::Method("compile", 2, RegExpBuiltin::Compile)` as the first entry of `PROTOTYPE_PROPERTIES` (line 155, before `exec`), whose array length 18 becomes 19; the arm in the function that runs the builtins (`run_regexp_builtin`) after the arm of `Exec`; RegExpAlloc (find `regexp_initialize` at line 492 and its callers, `regexp_create` at line 484 and the constructor) records the realm and sets `legacy_features` as the specification does; `compile` itself in the same file after `regexp_initialize_kept` (line 505): the program is compiled and charged before the old one is credited, so a refusal of the budget (the pattern too large) leaves the object as it was and throws; `lastIndex` is set with the strict `Set`.
+- The walk of the realm: `slot --timeout 30m --fetch crates/swell/tests/fixtures task realm-places-expected` writes `crates/swell/tests/fixtures/realm_places.txt` again with the one place `global.RegExp.prototype.compile`.
+- Tests (2 added, in `crates/swell/tests/regexp_objects.rs` after its last test): `compile_replaces_the_program_and_moves_the_bytes_by_the_difference` (a literal of a short pattern, `compile` to a long one: the bytes the record owns grow by the difference and shrink back on a second `compile`; a collection at the end frees the record and credits all of it) and `a_compile_the_budget_refuses_leaves_the_object_as_it_was` (a pattern whose program the memory budget refuses: `compile` throws the budget's error, `source` and `flags` and `exec` behave as before). test262 holds the rest.
+
+Insertion points in shared files. `crates/swell/src/builtins/regexp/mod.rs`: as named, in this file and `object/regexp.rs` only. `crates/swell/src/object/builtin_function.rs`: no hunk (`BuiltinId::RegExp` exists). `crates/swell/tests/fixtures/realm_places.txt`: the one new line. `crates/swell/tests/main.rs`: no line.
+
+## Documentation text
+
+For `for-coordinator.md`: item 4 of the RegExp paragraph (line 3430) adds that [[Realm]] and [[LegacyFeaturesEnabled]] are kept by this story; `legacy-regexp` stays excluded.
+
+## Requirements
+
+No host requirement. No public name of the host interface changes.
+
+Writes: `crates/swell/src/object/regexp.rs`, `crates/swell/src/builtins/regexp/mod.rs`, `crates/swell/tests/regexp_objects.rs`, `crates/swell/tests/fixtures/realm_places.txt` (regenerated). Order 1; builds at the same time as every other story of order 1.
+
+## Acceptance
+
+`RegExp.prototype.compile` re-initializes a RegExp object in place with the program's bytes charged and credited by the difference, and the 24 cases of `docs/plan/slice-18/story-regexp.cases.txt` pass in every mode with no run that passed in the base run failing.
+
+Commands: `cargo nextest run --locked -p swell --test main -E 'test(/^regexp_objects::/) | test(/^regexp_symbol_methods::/) | test(/^regexp_refusals::/) | test(/^builtins_symbol_values::/)'` passes and `regexp_objects::` counts two tests more than on the base; then `slot --timeout 30m --fetch .out/test262-result sh docs/plan/slice-18/run-part.sh docs/plan/slice-18/story-regexp.cases.txt docs/plan/slice-18/guard-builtins.cases.txt` and `sh docs/plan/slice-18/check.sh docs/plan/slice-18/story-regexp.cases.txt .out/test262-base/runs.tsv .out/test262-result/runs.tsv` prints `passed 24 bound 24 B 0 F 24 R 0` and exits 0.
+
+## Out of scope
+
+The statics of `legacy-regexp` (`RegExp.$1`, `RegExp.input`, `RegExp.lastMatch` and the rest) and the `RegExp.prototype.compile` of any other feature; the Annex B pattern grammar of B.1.2 (delivered in slice 5).
+
+
+## Rules every story carries
+
+- No `unsafe` (every crate forbids it), no third-party crate, no panic in library code (no `unwrap`, `expect`, unchecked index or arithmetic that can overflow; an error is a completion or a `Result`). The engine crates are `#![no_std]` with `extern crate alloc`: `core::` and `alloc::` paths, float functions from `swell_num`, `task libm-check` holds this.
+- The failing test is written first and its red output kept for the report. A test of the story's own is added only for what test262 does not hold (a host requirement, a limit or budget, a charge of steps or bytes, a fault the engine must not raise); each is under 1.5 CPU seconds alone, one over 5 s is named with its time in the report, and the story says how many it adds.
+- Time: a test runs at most 60 s, the gate's test steps end within 120 s, a pool job ends within 10 minutes unless it names its time with `slot --timeout` (30 minutes at most; `SLOT_TIMEOUT=30m cargo ...` for a call the shim wraps). A job that ended with exit 124 is not started again unchanged. A `timeout` wrapped around a command extends nothing.
+- No Python in anything committed (Rust, POSIX sh, awk). A script that only measures, probes, watches or waits starts without the `slot` prefix; a build or a test takes it (`slot task check`, `cargo` through the shim).
+- One integration-test binary per crate: a new test file goes under `crates/<crate>/tests/` and `sh taskfiles/test-main.sh write` regenerates `tests/main.rs`, which a unit that meets a conflict in it regenerates, taking either side. No debug info in test builds. An expensive product is made once, never per test.
+- No person's name, login, employer name, home path or private host name, no decision number of a session, no time estimate and no effort size in any file of the repository or in a commit message.
+- Public names of the host interface (`conformance/host/surface.txt`, compared by the gate) change only where the story says so. The files that are the coordinator's are not edited: `CHANGELOG.md`, `AGENTS.md`, `README.md`, `Cargo.lock`, `conformance/test262/expected.txt`, `conformance/test262/expected.digest`, `conformance/slices-delivered.txt`, `website/data/status.json`, `docs/plan/waves.md`, `docs/plan/slice-18/` and everything under `.engineering/`; the text a story would put there goes into `<scratch>/for-coordinator.md` and the report says so.
+- A story that adds a function to the realm regenerates `crates/swell/tests/fixtures/realm_places.txt` with `slot --timeout 30m --fetch crates/swell/tests/fixtures task realm-places-expected`; a conflict in that file is resolved by running the task again, taking either side first.
+- The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
