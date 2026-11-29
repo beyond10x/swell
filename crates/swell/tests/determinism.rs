@@ -43,7 +43,8 @@ struct Transcript {
     graph: Option<&'static Graph>,
     /// The modules of that graph the agent parsed before the load, by specifier.
     kept: Vec<(&'static str, Rc<Module>)>,
-    /// The modules of that graph the load hook parsed, by specifier.
+    /// The modules of that graph the load hook parsed, by specifier, kept for all the calls
+    /// of the graph: a finish recorded each in its referrer, which the host keeps.
     parsed: Vec<(&'static str, ModuleRef)>,
     /// The promise of the graph's load.
     loaded: Option<Root>,
@@ -1248,7 +1249,9 @@ struct Graph {
 /// imports and `export * as`, each body writing its name, the root of the cycle the statuses
 /// of the modules (`statuses()`, [`module_agent`]); a module with top-level `await` on a
 /// promise another module of the graph resolves, which four modules wait for, imported in
-/// an order other than the one they run in; `import.meta` read twice, with two properties; a
+/// an order other than the one they run in; four modules waiting for one with top-level
+/// `await`, gathered in an order other than their [[AsyncEvaluationOrder]], which the sort of
+/// AsyncModuleExecutionFulfilled restores; `import.meta` read twice, with two properties; a
 /// JSON module imported by name and as a namespace; a request with the attribute
 /// `type: "json"`, which this host does not support (HOST-58: the load rejects and no hook is
 /// called); a graph whose link fails, with a JSON module in it; and a graph whose load the
@@ -1351,6 +1354,43 @@ print("p3");"#,
                 r#"import { release } from "./gate.mjs";
 print("release");
 release("late");"#,
+            ),
+        ],
+    },
+    Graph {
+        root: "./order-root.mjs",
+        modules: &[
+            (
+                "./order-root.mjs",
+                Parse::Before,
+                r#"import "./order-a.mjs";
+import "./order-b.mjs";
+import "./order-c.mjs";
+print("order-root");"#,
+            ),
+            (
+                "./order-tla.mjs",
+                Parse::Before,
+                r#"await 0;
+print("order-tla");"#,
+            ),
+            (
+                "./order-a.mjs",
+                Parse::Before,
+                r#"import "./order-tla.mjs";
+print("order-a");"#,
+            ),
+            (
+                "./order-b.mjs",
+                Parse::Before,
+                r#"import "./order-tla.mjs";
+print("order-b");"#,
+            ),
+            (
+                "./order-c.mjs",
+                Parse::Before,
+                r#"import "./order-a.mjs";
+print("order-c");"#,
             ),
         ],
     },
@@ -1472,27 +1512,35 @@ fn module_limits() -> Limits {
 /// The host function `statuses` of the module corpus: writes the status of each module the
 /// host keeps, in the order of the graph, read while a body runs.
 fn body_statuses(cx: &mut Cx<'_, Scripted>, _call: HostCall<'_>) -> Completion<Value> {
-    let kept: Vec<(&'static str, Rc<Module>)> = cx
-        .host()
-        .state::<Transcript>()
-        .kept
-        .iter()
-        .map(|(name, module)| (*name, Rc::clone(module)))
-        .collect();
-    let shown: Vec<String> = kept
-        .iter()
-        .map(
-            |(name, module)| match cx.module_ref(module).and_then(|m| cx.module_status(m)) {
-                Ok(status) => format!("{name} {status:?}"),
-                Err(error) => format!("{name} error {error:?}"),
-            },
-        )
-        .collect();
+    let shown = statuses_on(cx);
     cx.host_mut()
         .state_mut::<Transcript>()
         .lines
-        .push(format!("statuses of the body {}", shown.join(", ")));
+        .push(format!("statuses of the body {shown}"));
     Ok(Value::Undefined)
+}
+
+/// The status of each module the host keeps, in the order the host got them: the modules the
+/// agent parsed for the graph, then those the load hook parsed, whose handles the host keeps
+/// past their entry (a read of a handle whose record is gone answers its error).
+fn statuses_on(cx: &Cx<'_, Scripted>) -> String {
+    let state = cx.host().state::<Transcript>();
+    let kept = state.kept.iter().map(|(name, module)| {
+        let status = cx.module_ref(module).and_then(|m| cx.module_status(m));
+        (*name, status)
+    });
+    let parsed = state
+        .parsed
+        .iter()
+        .map(|&(name, module)| (name, cx.module_status(module)));
+    let shown: Vec<String> = kept
+        .chain(parsed)
+        .map(|(name, status)| match status {
+            Ok(status) => format!("{name} {status:?}"),
+            Err(error) => format!("{name} error {error:?}"),
+        })
+        .collect();
+    shown.join(", ")
 }
 
 /// An agent of the module corpus, its realm, the host functions of the corpus run and
@@ -1552,15 +1600,12 @@ fn kept(agent: &Agent<Scripted>, specifier: &str) -> Rc<Module> {
         .unwrap_or_else(|| panic!("the host keeps no module {specifier}"))
 }
 
-/// The status of each module the host keeps, in the order of the graph.
-fn statuses(agent: &Agent<Scripted>) -> String {
-    let state = agent.host().state::<Transcript>();
-    let shown: Vec<String> = state
-        .kept
-        .iter()
-        .map(|(name, module)| format!("{name} {:?}", agent.module_status(module).unwrap()))
-        .collect();
-    shown.join(", ")
+/// The status of each module the host keeps ([`statuses_on`]), read after a call.
+fn statuses(agent: &mut Agent<Scripted>, realm: &Realm) -> String {
+    match agent.with_cx(realm, |cx| statuses_on(cx)) {
+        Ok(shown) => shown,
+        Err(error) => format!("with_cx answered {error:?}"),
+    }
 }
 
 /// The state of the promise `promise` holds, with what it settled with.
@@ -1615,14 +1660,11 @@ fn parse_kept(
 
 /// `load_requested_modules` of the root `root`, written as the line `word`: the state of its
 /// promise, the calls of the load hook, the steps and heap bytes of the entry and the status
-/// of each module the host keeps. The modules the hook parsed in an earlier entry are
-/// forgotten first: their handles ended with it. The promise of the first load is kept for
-/// [`Phase::Read`].
+/// of each module the host keeps. The modules the hook parsed in an earlier load of the
+/// graph stay the host's. The promise of the first load is kept for [`Phase::Read`].
 fn load_phase(agent: &mut Agent<Scripted>, realm: &Realm, root: &str, word: &str) {
     let module = kept(agent, root);
-    let state = agent.host_mut().state_mut::<Transcript>();
-    state.parsed.clear();
-    state.hook_calls = 0;
+    agent.host_mut().state_mut::<Transcript>().hook_calls = 0;
     let outcome = agent.load_requested_modules(&module, None).unwrap();
     let reads = entry_reads(agent);
     let calls = agent.host().state::<Transcript>().hook_calls;
@@ -1637,7 +1679,7 @@ fn load_phase(agent: &mut Agent<Scripted>, realm: &Realm, root: &str, word: &str
         }
         Err(shown) => shown,
     };
-    let statuses = statuses(agent);
+    let statuses = statuses(agent, realm);
     write(
         agent,
         format!("{word} {root}: {shown}; hook calls {calls}; {reads}; statuses {statuses}"),
@@ -1688,7 +1730,7 @@ fn run_module_phase(
                 Ok(Outcome::Terminated(termination)) => format!("terminated {termination:?}"),
                 Err(error) => format!("error {error:?}"),
             };
-            let statuses = statuses(agent);
+            let statuses = statuses(agent, realm);
             write(
                 agent,
                 format!("link {root}: {shown}; {reads}; statuses {statuses}"),
@@ -1709,7 +1751,7 @@ fn run_module_phase(
                 },
                 Err(error) => format!("error {error:?}"),
             };
-            let statuses = statuses(agent);
+            let statuses = statuses(agent, realm);
             write(
                 agent,
                 format!("evaluate {root}: {shown}; {reads}; statuses {statuses}"),
@@ -1730,7 +1772,7 @@ fn run_module_phase(
                 Some(promise) => promise_text(agent, realm, promise),
                 None => "none".to_string(),
             };
-            let statuses = statuses(agent);
+            let statuses = statuses(agent, realm);
             write(
                 agent,
                 format!(
@@ -1804,6 +1846,16 @@ const MODULE_CORPUS_REACHES: &[&str] = &[
     "print p3",
     "print tla-root late",
     "evaluation fulfilled undefined",
+    // Four modules wait for `order-tla`, gathered as `a`, `c`, `b`, root (`c` waits for `a`,
+    // so it is gathered right after it) and run in [[AsyncEvaluationOrder]]: the sort orders
+    // them.
+    "evaluate ./order-root.mjs: promise pending",
+    "print order-tla",
+    "print order-a",
+    "print order-b",
+    "print order-c",
+    "print order-root",
+    "evaluation fulfilled undefined",
     // `import.meta` read twice: one object, one pair of hook calls, two properties in order.
     "hook host_get_import_meta_properties ./meta.mjs",
     "hook host_finalize_import_meta ./meta.mjs",
@@ -1824,17 +1876,26 @@ const MODULE_CORPUS_REACHES: &[&str] = &[
     "hook host_load_imported_module \"./flaky.json\" [] from ./retry.mjs",
     "refuse ./flaky.json",
     "load ./retry.mjs: promise rejected object TypeError: the host refuses ./flaky.json once; hook calls 2",
+    // The modules parsed in the hook are kept and have their status written after each
+    // later call, in the order the host got them.
+    "statuses ./retry.mjs New, ./held.mjs New",
     // The load again: the root holds `held.mjs`, so the one hook call is for the JSON
     // module, parsed in the hook.
     "hook host_load_imported_module \"./flaky.json\" [] from ./retry.mjs",
     "parse in the hook ./flaky.json",
     "reload ./retry.mjs: promise fulfilled undefined; hook calls 1",
+    "statuses ./retry.mjs Unlinked, ./held.mjs Unlinked, ./flaky.json Unlinked",
+    "link ./retry.mjs: normal",
+    "statuses ./retry.mjs Linked, ./held.mjs Linked, ./flaky.json Linked",
     "print held",
     "print retry true",
+    "statuses ./retry.mjs Evaluated, ./held.mjs Evaluated, ./flaky.json Evaluated",
 ];
 
 /// Text the `Debug` form of an outcome, a completion or a handle writes, which holds the
-/// agent's key for a root or a handle: no line of the module corpus's transcript has it.
+/// agent's key for a root or a handle: no line of the module corpus's transcript has it. A
+/// corpus line that must hold one of `Ok(`, `Err(` or `key: ` narrows the guard in the same
+/// change.
 const DEBUG_TEXT: &[&str] = &[
     "Normal(",
     "Throw(",

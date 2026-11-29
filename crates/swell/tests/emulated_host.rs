@@ -22,9 +22,9 @@ use alloc::rc::Rc;
 use crate::source_scan::scan::{ambient_authority, code_of, has_word, std_paths};
 use crate::support::scripted::{Hooks, Scripted};
 use swell::{
-    Abrupt, Agent, Completion, Cx, ErrorKind, HookCx, HostCall, Job, Limits, LoadRequest, Module,
-    ModuleRef, ModuleStatus, ObjectRef, Outcome, Parsed, PromiseState, PropertyKey, Realm,
-    RealmRef, Root, Seeds, Source, Value,
+    Abrupt, Agent, Completion, Cx, ErrorKind, HookCx, HostCall, HostError, Job, Limits,
+    LoadRequest, Module, ModuleRef, ModuleStatus, ObjectRef, Outcome, Parsed, PromiseState,
+    PropertyKey, Realm, RealmRef, Root, Seeds, Source, Value,
 };
 
 /// The clock's one answer, nanoseconds since the epoch: 2026-11-18T11:06:40.123456789Z.
@@ -48,13 +48,18 @@ struct EmulatedHost {
     /// The modules the agent parsed for the host, by specifier: the roots of its loads
     /// ([`load_root`]), each held by a root of the host's data for the run.
     roots: Vec<(&'static str, Rc<Module>)>,
-    /// The modules the load hook parsed in the running load, by specifier. A scoped handle is
-    /// valid until the outermost entry that made it ends, and the agent keeps the module alive
-    /// while it is; after it, the importers hold the module and ask for it no more. So the
-    /// list is the host's for one load ([`load`] empties it). A hook cannot make a root of a
-    /// module (`Module` is made by the agent's calls only), so this is how the host keeps
-    /// what it parsed there: with [`EmulatedHost::roots`], one module per specifier.
+    /// The modules the load hook parsed, by specifier, for the life of the host: with
+    /// [`EmulatedHost::roots`], one module per specifier across loads. A hook cannot make a
+    /// root of a module (`Module` is made by the agent's calls only), so the list holds
+    /// handles. A handle kept past its entry keeps nothing alive, and a read of it says
+    /// whether its record is still there (`docs/design/host-interface.md`, HOST-196). A kept
+    /// module is alive in this host because a finish records it in its referrer, and every
+    /// root of a load is a root of the host's data for the run. An entry goes stale one way:
+    /// a module parsed in the hook whose finish answered an error, so that no referrer holds
+    /// it. So the hook reads a handle before it answers with it ([`load_answer_of`]).
     parsed: Vec<(String, ModuleRef)>,
+    /// How many modules the load hook parsed.
+    parses: usize,
     /// The specifier of each request the load hook was handed, in order.
     loads: Vec<String>,
     /// The Numbers the host function `report` was given, in order.
@@ -94,10 +99,12 @@ fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Scripted>,
 }
 
 /// What the load hook finishes the request for `specifier` with: the root the host keeps for
-/// the specifier, or the module the hook parsed for it earlier in the running load; else the
-/// source the map holds, parsed on the hook's context (`HookCx::parse_module`) and kept, or
-/// its first `SyntaxError`; else a `TypeError` this host makes (`HookCx::new_error`). `Err`
-/// with the specifier named when the engine answers no module and no value to throw.
+/// the specifier, or the module the hook parsed for it earlier, once a read of its handle
+/// (`HookCx::module_status`) shows its record is there (a stale one is dropped and parsed
+/// anew); else the source the map holds, parsed on the hook's context
+/// (`HookCx::parse_module`) and kept, or its first `SyntaxError`; else a `TypeError` this host
+/// makes (`HookCx::new_error`). `Err` with the specifier named when the engine answers no
+/// module and no value to throw.
 fn load_answer_of(
     cx: &mut HookCx<'_, Scripted>,
     specifier: &str,
@@ -114,9 +121,18 @@ fn load_answer_of(
             .map(Ok)
             .map_err(|error| format!("{specifier}: module_ref answered {error:?}"));
     }
-    if let Some(&(_, module)) = host.parsed.iter().find(|(name, _)| name == specifier) {
-        return Ok(Ok(module));
+    let kept = host.parsed.iter().position(|(name, _)| name == specifier);
+    if let Some(at) = kept {
+        let module = host.parsed[at].1;
+        match cx.module_status(module) {
+            Ok(_) => return Ok(Ok(module)),
+            Err(HostError::StaleHandle) => {
+                cx.host_mut().state_mut::<EmulatedHost>().parsed.remove(at);
+            }
+            Err(error) => return Err(format!("{specifier}: module_status answered {error:?}")),
+        }
     }
+    let host = cx.host().state::<EmulatedHost>();
     let source = host.modules.source(specifier);
     let realm = host
         .realm
@@ -133,6 +149,7 @@ fn load_answer_of(
         Ok(Parsed::Parsed(module)) => {
             let host = cx.host_mut().state_mut::<EmulatedHost>();
             host.parsed.push((specifier.to_string(), module));
+            host.parses += 1;
             Ok(Ok(module))
         }
         Ok(Parsed::Errors(errors)) => match errors.first() {
@@ -368,11 +385,11 @@ fn module_agent(modules: &[(&'static str, &'static str)]) -> (Agent<Scripted>, R
 
 /// LoadRequestedModules of `module` through this host: the promise of its graph, or what went
 /// wrong, each with its specifier: an answer of the load hook that is no throw
-/// ([`EmulatedHost::failures`]), or an outcome of the load that is not `Normal`. The modules
-/// the hook parsed in an earlier load are forgotten first ([`EmulatedHost::parsed`]).
+/// ([`EmulatedHost::failures`], emptied first), or an outcome of the load that is not
+/// `Normal`. The modules the hook parsed in an earlier load stay the host's
+/// ([`EmulatedHost::parsed`]).
 fn load(agent: &mut Agent<Scripted>, module: &Module) -> Result<Root, String> {
     let host = agent.host_mut().state_mut::<EmulatedHost>();
-    host.parsed.clear();
     host.failures.clear();
     let outcome = agent
         .load_requested_modules(module, None)
@@ -659,8 +676,8 @@ fn the_type_that_implements_host_for_this_host_names_no_system_api() {
 }
 
 /// The check of `the_module_names_no_system_api` sees a grouped import of `std::env` and of
-/// `std::time::SystemTime` (adversary pass 1 on unit gate: a search for the text `std::time`
-/// did not), and passes text that names `core` and `alloc` only.
+/// `std::time::SystemTime` (a search for the text `std::time` did not), and passes text that
+/// names `core` and `alloc` only.
 #[test]
 fn the_filter_sees_a_grouped_std_import() {
     let planted =
@@ -673,8 +690,7 @@ fn the_filter_sees_a_grouped_std_import() {
 }
 
 /// The module is part of a `std` test binary, whose prelude brings `eprintln!` and `print!`
-/// (writes to the process's standard streams) without a `std` path; the check names both
-/// (adversary pass 2 on unit gate).
+/// (writes to the process's standard streams) without a `std` path; the check names both.
 #[test]
 fn the_filter_sees_an_output_macro_of_the_std_prelude() {
     let planted = "fn host_enqueue_generic_job() { eprintln!(\"job\"); print!(\"x\"); }\n";
@@ -692,4 +708,147 @@ fn the_filter_sees_a_file_read_through_a_use() {
     ] {
         assert!(!system_api(planted).is_empty(), "{planted}");
     }
+}
+
+/// A load rejected halfway (the root imports two modules the map holds and a third it does
+/// not), a collection, then a second root that imports the same two: the hook answers the
+/// second load with the two modules the first one parsed, kept alive by the first root that
+/// holds them, so it parses neither again and each body runs once over both loads.
+#[test]
+fn a_load_rejected_halfway_leaves_its_modules_to_the_next_root() {
+    let (mut agent, realm) = module_agent(&[
+        (
+            "./first.mjs",
+            "import \"./one.mjs\";\nimport \"./two.mjs\";\nimport \"./absent.mjs\";\n",
+        ),
+        (
+            "./second.mjs",
+            "import \"./one.mjs\";\nimport \"./two.mjs\";\nreport(3);\n",
+        ),
+        ("./one.mjs", "report(1);\n"),
+        ("./two.mjs", "report(2);\n"),
+    ]);
+    let (_first, loaded) = load_root(&mut agent, &realm, "./first.mjs");
+    let state = agent.promise_state(&loaded).unwrap();
+    assert!(matches!(state, PromiseState::Rejected(_)), "{state:?}");
+    assert_eq!(
+        agent.host().state::<EmulatedHost>().loads,
+        ["./one.mjs", "./two.mjs", "./absent.mjs"]
+    );
+    assert_eq!(agent.host().state::<EmulatedHost>().parses, 2);
+    let collected = agent.collect().unwrap();
+    assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+    let (second, loaded) = load_root(&mut agent, &realm, "./second.mjs");
+    let state = agent.promise_state(&loaded).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    let host = agent.host().state::<EmulatedHost>();
+    assert_eq!(host.loads[3..], ["./one.mjs", "./two.mjs"]);
+    assert_eq!(
+        host.parses, 2,
+        "the second load parses neither module again"
+    );
+    let state = link_and_evaluate(&mut agent, &second);
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(
+        agent.host().state::<EmulatedHost>().reports,
+        [1.0, 2.0, 3.0]
+    );
+}
+
+/// A second root, loaded after a first load ended and a collection, imports a specifier the
+/// first load parsed in the hook: the host answers it with the module it made, whose body
+/// has run, so the body runs once.
+#[test]
+fn a_second_root_gets_the_module_an_earlier_load_parsed() {
+    let (mut agent, realm) = module_agent(&[
+        ("./first.mjs", "import \"./lib.mjs\";\n"),
+        ("./second.mjs", "import \"./lib.mjs\";\n"),
+        ("./lib.mjs", "report(7);\n"),
+    ]);
+    let (first, loaded) = load_root(&mut agent, &realm, "./first.mjs");
+    let state = agent.promise_state(&loaded).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    let state = link_and_evaluate(&mut agent, &first);
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(agent.host().state::<EmulatedHost>().reports, [7.0]);
+    let collected = agent.collect().unwrap();
+    assert!(matches!(collected, Outcome::Normal(_)), "{collected:?}");
+    let (second, loaded) = load_root(&mut agent, &realm, "./second.mjs");
+    let state = agent.promise_state(&loaded).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    let state = link_and_evaluate(&mut agent, &second);
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    assert_eq!(agent.host().state::<EmulatedHost>().reports, [7.0]);
+}
+
+/// Four modules wait on `tla.mjs`, gathered by GatherAvailableAncestors in the order `a`,
+/// `c`, `b`, `root` (`c` is a parent of `a`, which the walk visits before `b`), while
+/// [[AsyncEvaluationOrder]] is `a`, `b`, `c`, `root`: the sort of
+/// AsyncModuleExecutionFulfilled (step 11) orders them, so the bodies report 1, 2, 3, 4 after
+/// `tla.mjs` reports 0.
+#[test]
+fn the_waiting_modules_run_in_async_evaluation_order_not_in_gathered_order() {
+    let (mut agent, realm) = module_agent(&[
+        (
+            "./root.mjs",
+            "import \"./a.mjs\";\nimport \"./b.mjs\";\nimport \"./c.mjs\";\nreport(4);\n",
+        ),
+        ("./tla.mjs", "await 0;\nreport(0);\n"),
+        ("./a.mjs", "import \"./tla.mjs\";\nreport(1);\n"),
+        ("./b.mjs", "import \"./tla.mjs\";\nreport(2);\n"),
+        ("./c.mjs", "import \"./a.mjs\";\nreport(3);\n"),
+    ]);
+    let (module, loaded) = load_root(&mut agent, &realm, "./root.mjs");
+    let state = agent.promise_state(&loaded).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    let state = link_and_evaluate(&mut agent, &module);
+    assert!(matches!(state, PromiseState::Pending), "{state:?}");
+    let checkpoint = agent.perform_microtask_checkpoint().unwrap();
+    assert!(matches!(checkpoint, Outcome::Normal(_)), "{checkpoint:?}");
+    assert_eq!(
+        agent.host().state::<EmulatedHost>().reports,
+        [0.0, 1.0, 2.0, 3.0, 4.0]
+    );
+}
+
+/// The hook's parse of a module over the memory budget answers `Terminated(MemoryBudget)`,
+/// which is no module and no throw: the load answers it as its error, with the specifier
+/// named.
+#[test]
+fn a_parse_over_the_memory_budget_ends_the_load_with_the_specifier_named() {
+    let big: &'static str =
+        Box::leak(format!("export const s = \"{}\";\n", "x".repeat(1 << 16)).into_boxed_str());
+    let modules = [
+        (
+            "./main.mjs",
+            "import { s } from \"./big.mjs\";\nreport(s.length);\n",
+        ),
+        ("./big.mjs", big),
+    ];
+    let base = {
+        let (probe, _realm) = module_agent(&modules);
+        probe.heap_bytes().unwrap()
+    };
+    let small = Limits {
+        memory_bytes: base + 16 * 1024,
+        ..limits()
+    };
+    let (mut agent, realm) = module_agent_with_limits(small, &modules);
+    let module = match agent
+        .parse_module(&realm, Source::Utf8(modules[0].1), None)
+        .unwrap()
+    {
+        Parsed::Parsed(module) => Rc::new(module),
+        other => panic!("./main.mjs did not parse: {other:?}"),
+    };
+    agent
+        .host_mut()
+        .state_mut::<EmulatedHost>()
+        .roots
+        .push(("./main.mjs", Rc::clone(&module)));
+    let error = match load(&mut agent, &module) {
+        Ok(_) => panic!("the load answered a promise"),
+        Err(error) => error,
+    };
+    assert_eq!(error, "./big.mjs: parse_module answered MemoryBudget");
 }
