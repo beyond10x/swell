@@ -36,7 +36,7 @@ use crate::object::builtin_function::BuiltinId;
 use crate::object::ordinary::OrdinaryData;
 use crate::object::property::Property;
 use crate::realm::intrinsics::{Intrinsic, Making};
-use crate::value::{BigIntRef, ObjectRef, Value};
+use crate::value::{ObjectRef, Value};
 use alloc::format;
 use alloc::string::String;
 use swell_num::bigint::{Counter, to_f64_cost};
@@ -282,10 +282,16 @@ impl<H: Host> Agent<H> {
             Some(&value) => match self.to_numeric(value)? {
                 // c. Else, let n be primitive.
                 Value::Number(number) => number,
-                // b. If primitive is a BigInt, let n be 𝔽(ℝ(primitive)).
-                Value::BigInt(bigint) => self.bigint_to_number(bigint)?,
-                // ToNumeric answers a Number or a BigInt.
-                _ => return Err(self.fault()),
+                // b. A BigInt (and the fault of anything else) behind one call; its completion
+                // is matched, not taken by `?`, which holds more of this frame.
+                #[expect(
+                    clippy::question_mark,
+                    reason = "`?` here holds 32 more bytes of this frame in the stack-debug build"
+                )]
+                primitive => match self.numeric_to_number(primitive) {
+                    Ok(number) => number,
+                    Err(abrupt) => return Err(abrupt),
+                },
             },
             // 2. Else, let n be +0𝔽.
             None => 0.0,
@@ -305,13 +311,23 @@ impl<H: Host> Agent<H> {
         Ok(Value::Object(object))
     }
 
-    /// 𝔽(ℝ(x)) of the BigInt `x`, step 1.b of `Number ( value )`: the Number nearest to its
-    /// value, ties to even, ±∞ from ±(2^1024 − 2^970) on (`swell_num::bigint::BigInt::to_f64`).
-    /// A step per limb it reads (`to_f64_cost`) is charged before it reads them, as every BigInt
-    /// operation of the engine is charged before it computes; over the step budget the run ends
-    /// before the Number is made. Nothing is allocated.
+    /// Steps 1.b and 1.c of `Number ( value )`: n of `primitive`, which ToNumeric answered. A
+    /// Number is n; a BigInt x gives 𝔽(ℝ(x)), the Number nearest to its value, ties to even, ±∞
+    /// from ±(2^1024 − 2^970) on (`swell_num::bigint::BigInt::to_f64`). A step per limb it reads
+    /// (`to_f64_cost`) is charged before it reads them, as every BigInt operation of the engine
+    /// is charged before it computes; over the step budget the run ends before the Number is
+    /// made. Nothing is allocated. Out of line, so that the frame of `number_constructor`, which
+    /// a re-entry through `valueOf` pays, holds nothing of step 1.b but this call.
     #[inline(never)]
-    fn bigint_to_number(&mut self, x: BigIntRef) -> Completion<f64> {
+    fn numeric_to_number(&mut self, primitive: Value) -> Completion<f64> {
+        let x = match primitive {
+            // c. Else, let n be primitive.
+            Value::Number(number) => return Ok(number),
+            // b. If primitive is a BigInt, let n be 𝔽(ℝ(primitive)).
+            Value::BigInt(bigint) => bigint,
+            // ToNumeric answers a Number or a BigInt.
+            _ => return Err(self.fault()),
+        };
         let (_, _, limbs) = self.bigint_shape(x)?;
         let charge = self.bigint_charge(to_f64_cost(limbs))?;
         let number = match self.heap.bigint(x) {
