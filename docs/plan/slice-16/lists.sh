@@ -3,9 +3,11 @@
 # list of docs/plan/slice-16/ (the story lists story-*.cases.txt, which include the close's own,
 # story-close.cases.txt, and the two lists of the close, close-slice-13.cases.txt and
 # close-later.tsv, whose first field is the path), and every case of a list is counted in slice 16,
-# or is a line of incoming.tsv (a case another slice's close is to move into slice 16; the
-# decomposition writes none, and a close of another slice that moves cases into slice 16 writes
-# the file in the commit that moves them).
+# or is a line of close-into-16.tsv (a case of a later slice that the close of slice 16 takes in;
+# the decomposition writes none; the close writes each case in that file and adds it to
+# story-close.cases.txt in the same commit, so that after the change the sum of the lists equals
+# the count of slice 16: "slice <n> lists <n> incoming 0"). A case that leaves slice 16 is taken
+# off its list and off close-later.tsv in the commit that moves it (it is a line of moves.tsv).
 # close-slice-13.cases.txt holds the cases that read a part of slice 13 (the typed array
 # constructors), which the close of slice 16 checks once slice 13 is delivered.
 # close-later.tsv holds the lines the coordinator adds when it takes a case off a story list (path,
@@ -18,11 +20,11 @@
 # then
 #   missing <path>     a case of slice 16 on no list;
 #   twice <path>       a case on two lists, or twice on one;
-#   outside <path>     a case of a list that the run does not count in slice 16 and incoming.tsv
+#   outside <path>     a case of a list that the run does not count in slice 16 and close-into-16.tsv
 #                      does not name;
-#   incoming <path>    a case of incoming.tsv the run does not count in slice 16 yet (no failure);
+#   incoming <path>    a case of close-into-16.tsv the run does not count in slice 16 yet (no failure);
 #   slice <n> lists <m> incoming <k>
-# with n the cases of slice 16 in the run, m the cases on the lists and k the lines of incoming.tsv
+# with n the cases of slice 16 in the run, m the cases on the lists and k the lines of close-into-16.tsv
 # the run does not count in slice 16 yet; and exits 1 when it printed a line "missing", "twice" or
 # "outside", or when n + k differs from m. Reads nothing but its arguments and the lists. POSIX sh
 # and awk.
@@ -46,7 +48,7 @@ if [ ! -s "$runs" ]; then
   echo "lists.sh: $runs is empty or missing" >&2
   exit 2
 fi
-incoming="$dir/incoming.tsv"
+incoming="$dir/close-into-16.tsv"
 [ -f "$incoming" ] || incoming=/dev/null
 LC_ALL=C awk -F '\t' -v runs="$runs" -v incoming="$incoming" '
   BEGIN {
