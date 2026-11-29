@@ -7,6 +7,7 @@ title: A generic or timeout job is a token the host runs with Agent::run_job
 summary: Generic and Timeout work for Job, enqueue_generic_job, enqueue_timeout_job, two run_job arms; HOST-88, HOST-151, HOST-154; order 1; after the registry story of slice 16; no cases, guard-jobs.
 relations:
 - decomposes: epic:slice-14-shared-memory
+- depends_on: story:finalization-registry-and-cleanup-jobs
 scope:
 - confidence: cited
   path: crates/swell/src/compile_fail.rs
