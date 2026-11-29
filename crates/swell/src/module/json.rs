@@ -23,10 +23,6 @@ impl SyntheticState {
 
     /// GetExportedNames() of a Synthetic Module Record (`#sec-smr-getexportednames`): its
     /// [[ExportNames]]; none yet.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "story:module-namespace-objects calls it")
-    )]
     pub(crate) fn exported_names(&self) -> &'static [&'static str] {
         &[]
     }

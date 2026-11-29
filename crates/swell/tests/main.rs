@@ -175,6 +175,8 @@ mod math_random;
 mod math_sum_precise;
 #[cfg(any(not(test_modules), test_modules = "misuse"))]
 mod misuse;
+#[cfg(any(not(test_modules), test_modules = "module_namespaces"))]
+mod module_namespaces;
 #[cfg(any(not(test_modules), test_modules = "modules"))]
 mod modules;
 #[cfg(any(not(test_modules), test_modules = "names"))]

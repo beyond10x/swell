@@ -1189,7 +1189,6 @@ fn import_and_export_where_no_module_item_stands() {
 
 #[test]
 fn holds_answer_after_every_error_and_in_source_order() {
-    let ns = "namespace import is not supported before slice 11".to_string();
     let tla = "top-level await is not supported before slice 11".to_string();
     for text in [
         "import * as ns from \"m\";\nx = ;",
@@ -1206,9 +1205,7 @@ fn holds_answer_after_every_error_and_in_source_order() {
     }
     for (text, expected) in [
         ("await 0;\nimport * as ns from \"m\";", &tla),
-        ("import * as ns from \"m\";\nexport default await 0;", &ns),
-        ("export * as ns from \"m\";", &ns),
-        ("import a, * as b from \"m\";", &ns),
+        ("import * as ns from \"m\";\nexport default await 0;", &tla),
         ("{ await 0; }", &tla),
         ("if (x) await 0;", &tla),
         ("class C { [await 0]() {} }", &tla),
@@ -1232,6 +1229,8 @@ fn holds_answer_after_every_error_and_in_source_order() {
         "class C { async m() { await 0; } }",
         "({ async m() { await 0; } });",
         "async (x = 1) => { await x; };",
+        "export * as ns from \"m\";",
+        "import a, * as b from \"m\";",
     ] {
         let m = parsed(text).unwrap();
         assert!(!m.top_level_await, "{text:?}");
@@ -1320,7 +1319,10 @@ const CHARGED_SOURCES: [&str; 6] = [
 #[test]
 fn module_charges_balance() {
     let options = ParseOptions { max_nesting: LIMIT };
-    for text in CHARGED_SOURCES {
+    for text in CHARGED_SOURCES
+        .into_iter()
+        .chain(["import * as ns from \"m\";"])
+    {
         let source = units(text);
         let mut ledger = HoldingLedger {
             held: 0,
@@ -1334,7 +1336,6 @@ fn module_charges_balance() {
     for text in [
         "import a from \"m\";\nlet a;",
         "export { a };",
-        "import * as ns from \"m\";",
         "await 0;",
         "import \"m\" with { a: \"1\", a: \"2\" };",
         "var a;\nexport { a, a };",

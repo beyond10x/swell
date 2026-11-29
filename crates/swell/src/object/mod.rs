@@ -11,8 +11,8 @@
 //! (`object/async_function.rs`), which does too, as does the activation of a built-in async
 //! function (`object/async_builtin.rs`, `story:array-from-async`).
 //!
-//! Every kind but the Array, String, arguments and Proxy exotic objects uses the ordinary internal
-//! methods (`object/ordinary.rs`); a host object runs the overrides its table gives and the
+//! Every kind but the Array, String, arguments, Proxy and module namespace exotic objects uses the
+//! ordinary internal methods (`object/ordinary.rs`); a host object runs the overrides its table gives and the
 //! ordinary methods it does not (`object/host_overrides.rs`). [[Call]] and
 //! [[Construct]] have an arm for each function kind, the bound function and ECMAScript function
 //! arms calling into files their own stories fill.
@@ -50,6 +50,7 @@ pub(crate) mod generator;
 pub(crate) mod host_overrides;
 pub(crate) mod invariants;
 pub(crate) mod keyed_entries;
+pub(crate) mod module_namespace;
 pub(crate) mod ordinary;
 pub(crate) mod private_names;
 pub(crate) mod promise;
@@ -76,6 +77,7 @@ use bound_function::BoundFunction;
 use builtin_function::BuiltinFunction;
 use ecmascript_function::EcmascriptFunction;
 use generator::Generator;
+use module_namespace::ModuleNamespace;
 use ordinary::Ordinary;
 use promise::Promise;
 use property::{Descriptor, Key, Properties, Property, Room, sort_indices};
@@ -240,6 +242,9 @@ pub(crate) enum ObjectKind {
     /// [[WeakSetData]] in a box of its kind, `story:weak-map-and-weak-set`
     /// (`object/weak_collection.rs`).
     WeakCollection(alloc::boxed::Box<weak_collection::WeakCollection>),
+    /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
+    /// `story:module-namespace-objects` (`object/module_namespace.rs`).
+    ModuleNamespace(ModuleNamespace),
 }
 
 /// Which kind an object is, for the dispatch.
@@ -265,6 +270,7 @@ pub(crate) enum KindTag {
     AsyncBuiltinActivation,
     Proxy,
     WeakCollection,
+    ModuleNamespace,
 }
 
 impl ObjectRecord {
@@ -311,6 +317,7 @@ impl ObjectRecord {
             ObjectKind::AsyncBuiltinActivation(activation) => activation.trace(mark),
             ObjectKind::Proxy(proxy) => proxy.trace(mark),
             ObjectKind::WeakCollection(table) => table.trace(mark),
+            ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
         }
     }
 
@@ -339,6 +346,7 @@ impl ObjectRecord {
             ObjectKind::AsyncBuiltinActivation(_) => KindTag::AsyncBuiltinActivation,
             ObjectKind::Proxy(_) => KindTag::Proxy,
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
+            ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
         }
     }
 }
@@ -445,6 +453,8 @@ impl<H: Host> Agent<H> {
     pub(crate) fn get_prototype_of(&mut self, object: ObjectRef) -> Completion<Option<ObjectRef>> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_get_prototype_of(object),
+            // 10.4.6.1: null. The ordinary method reads [[Prototype]], None for every namespace.
+            KindTag::ModuleNamespace => Ok(None),
             KindTag::Host => self.host_get_prototype_of(object),
             _ => self.ordinary_get_prototype_of(object),
         }
@@ -464,6 +474,8 @@ impl<H: Host> Agent<H> {
                 Ok(self.get_prototype_of(object)? == prototype)
             }
             KindTag::Proxy => self.proxy_set_prototype_of(object, prototype),
+            // 10.4.6.2: ! SetImmutablePrototype(O, V), whose current prototype is null.
+            KindTag::ModuleNamespace => Ok(prototype.is_none()),
             KindTag::Host => self.host_set_prototype_of(object, prototype),
             _ => self.ordinary_set_prototype_of(object, prototype),
         }
@@ -473,6 +485,8 @@ impl<H: Host> Agent<H> {
     pub(crate) fn is_extensible(&mut self, object: ObjectRef) -> Completion<bool> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_is_extensible(object),
+            // 10.4.6.3: false.
+            KindTag::ModuleNamespace => Ok(false),
             KindTag::Host => self.host_is_extensible(object),
             _ => self.ordinary_is_extensible(object),
         }
@@ -482,6 +496,9 @@ impl<H: Host> Agent<H> {
     pub(crate) fn prevent_extensions(&mut self, object: ObjectRef) -> Completion<bool> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_prevent_extensions(object),
+            // 10.4.6.4: true. The ordinary method clears [[Extensible]] and answers true too;
+            // the namespace's [[IsExtensible]] answers false without reading the flag.
+            KindTag::ModuleNamespace => Ok(true),
             KindTag::Host => self.host_prevent_extensions(object),
             _ => self.ordinary_prevent_extensions(object),
         }
@@ -500,6 +517,7 @@ impl<H: Host> Agent<H> {
             KindTag::String => self.string_get_own_property_method(object, key),
             KindTag::Arguments => self.arguments_get_own_property(object, key),
             KindTag::Proxy => self.proxy_get_own_property(object, key),
+            KindTag::ModuleNamespace => self.namespace_get_own_property(object, key),
             KindTag::Host => self.host_get_own_property(object, key),
             _ => self.ordinary_get_own_property(object, key),
         }
@@ -518,6 +536,7 @@ impl<H: Host> Agent<H> {
             KindTag::String => self.string_define_own_property(object, key, descriptor),
             KindTag::Arguments => self.arguments_define_own_property(object, key, descriptor),
             KindTag::Proxy => self.proxy_define_own_property(object, key, descriptor),
+            KindTag::ModuleNamespace => self.namespace_define_own_property(object, key, descriptor),
             KindTag::Host => self.host_define_own_property(object, key, descriptor),
             _ => self.ordinary_define_own_property(object, key, descriptor),
         }
@@ -527,6 +546,7 @@ impl<H: Host> Agent<H> {
     pub(crate) fn has_property(&mut self, object: ObjectRef, key: Key) -> Completion<bool> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_has_property(object, key),
+            KindTag::ModuleNamespace => self.namespace_has_property(object, key),
             KindTag::Host => self.host_has_property(object, key),
             _ => self.ordinary_has_property(object, key),
         }
@@ -542,6 +562,9 @@ impl<H: Host> Agent<H> {
     ) -> Completion<Value> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_get(object, key, receiver),
+            // 10.4.6.8. OrdinaryGet over the namespace's [[GetOwnProperty]] gives the same value,
+            // error and steps: an export is a data property and the prototype is null.
+            KindTag::ModuleNamespace => self.namespace_get(object, key, receiver),
             KindTag::Host => self.host_get(object, key, receiver),
             _ => self.ordinary_get(object, key, receiver),
         }
@@ -558,6 +581,8 @@ impl<H: Host> Agent<H> {
     ) -> Completion<bool> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_set(object, key, value, receiver),
+            // 10.4.6.9: false.
+            KindTag::ModuleNamespace => Ok(false),
             KindTag::Host => self.host_set(object, key, value, receiver),
             _ => self.ordinary_set(object, key, value, receiver),
         }
@@ -570,6 +595,7 @@ impl<H: Host> Agent<H> {
             KindTag::Arguments => self.arguments_delete(object, key),
             KindTag::Array => self.array_delete(object, key),
             KindTag::Proxy => self.proxy_delete(object, key),
+            KindTag::ModuleNamespace => self.namespace_delete(object, key),
             KindTag::Host => self.host_delete(object, key),
             _ => self.ordinary_delete(object, key),
         }
@@ -584,6 +610,7 @@ impl<H: Host> Agent<H> {
             KindTag::String => self.string_own_property_keys(object),
             KindTag::Array => self.array_own_property_keys(object),
             KindTag::Proxy => self.proxy_own_property_keys(object),
+            KindTag::ModuleNamespace => self.namespace_own_property_keys(object),
             KindTag::Host => self.host_own_property_keys(object),
             _ => self.ordinary_own_property_keys(object),
         }

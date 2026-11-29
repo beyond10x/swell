@@ -214,7 +214,7 @@ impl ModuleRecord {
             loaded: Vec::new(),
             visited_by: 0,
             link: LinkState::default(),
-            namespace: NamespaceState,
+            namespace: NamespaceState::default(),
             async_eval: AsyncState,
             import_meta: ImportMetaState,
             synthetic: None,
@@ -315,7 +315,7 @@ impl<H: Host> Agent<H> {
             loaded,
             visited_by: 0,
             link: LinkState::default(),
-            namespace: NamespaceState,
+            namespace: NamespaceState::default(),
             async_eval: AsyncState,
             import_meta: ImportMetaState,
             synthetic: None,
@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(
             sizes,
             [
-                224, 96, 32, 168, 208, 160, 12, 12, 192, 12, 16, 168, 168, 80
+                224, 96, 32, 168, 208, 160, 12, 12, 208, 12, 16, 168, 168, 80
             ]
         );
     }
@@ -487,12 +487,13 @@ mod tests {
 /// The record and its link state at the sizes `story:module-linking-and-evaluation` reported.
 #[cfg(test)]
 mod sizes {
-    /// `ModuleRecord` 192 bytes and `LinkState` 80, with the field sizes the report names:
+    /// `ModuleRecord` 208 bytes (192 and the 16 of [[Namespace]], `story:module-namespace-objects`)
+    /// and `LinkState` 80, with the field sizes the report names:
     /// `environment` and `cycle_root` 16 each, `evaluation_error` 16, `top_level_capability` 16.
     #[test]
     fn module_record_and_link_state_keep_the_reported_sizes() {
         use core::mem::size_of;
-        assert_eq!(size_of::<super::ModuleRecord>(), 192);
+        assert_eq!(size_of::<super::ModuleRecord>(), 208);
         assert_eq!(size_of::<crate::module::link::LinkState>(), 80);
         assert_eq!(size_of::<Option<crate::heap::arena::Handle>>(), 16);
         assert_eq!(size_of::<Option<crate::value::Value>>(), 16);

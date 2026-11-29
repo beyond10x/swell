@@ -9,9 +9,10 @@
 //! `export { a as b }` with or without a FromClause, `export *` and `export * as ns`), and
 //! StatementListItems, which `parser/statement.rs` reads as it reads those of a script.
 //!
-//! Two constructs are parsed whole and held ([`Parser::hold`], `HOLDS`): a namespace import, at
-//! the `*` of `import * as` and of `export * as ns from` (`story:module-namespace-objects`), and
-//! top-level `await` (`parser/mod.rs`, [`Parser::await_at_top_level`], `story:top-level-await`).
+//! One construct is parsed whole and held ([`Parser::hold`], `HOLDS`): top-level `await`
+//! (`parser/mod.rs`, [`Parser::await_at_top_level`], `story:top-level-await`). A namespace
+//! import, `import * as` and `export * as ns from`, was held until
+//! `story:module-namespace-objects`.
 //!
 //! After the early errors (`early.rs`, `check_module`), [`module_entries`] computes the lists of
 //! ParseModule (`#sec-parsemodule`) from the items once: ModuleRequests
@@ -35,9 +36,6 @@ use crate::token::{Keyword, Punct, TokenKind};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-
-/// The construct a namespace import is held as (`HOLDS`).
-const NAMESPACE_IMPORT: &str = "namespace import";
 
 /// The name ExportEntries give the value of an anonymous `export default`
 /// (`#sec-exports-static-semantics-exportentries`).
@@ -214,11 +212,9 @@ impl<'a, 'm> Parser<'a, 'm> {
         Ok(declaration)
     }
 
-    /// `NameSpaceImport : * as ImportedBinding`, held, or `NamedImports : { ImportsList? ,? }`.
+    /// `NameSpaceImport : * as ImportedBinding` or `NamedImports : { ImportsList? ,? }`.
     fn namespace_or_named_imports(&mut self, declaration: &mut ImportDeclaration) -> R<()> {
         if self.is(Punct::Star) {
-            let star = self.start();
-            self.hold(NAMESPACE_IMPORT, 11, star);
             self.advance()?;
             self.expect_name("as")?;
             declaration.namespace = Some(self.binding_identifier()?);
@@ -327,12 +323,10 @@ impl<'a, 'm> Parser<'a, 'm> {
     }
 
     /// `export * FromClause WithClause? ;` or `export * as ModuleExportName FromClause
-    /// WithClause? ;`, the second held at its `*`, from the `*`.
+    /// WithClause? ;`, from the `*`.
     fn export_star(&mut self, start: Span) -> R<ExportDeclaration> {
-        let star = self.start();
         self.advance()?;
         if self.is_name("as") {
-            self.hold(NAMESPACE_IMPORT, 11, star);
             self.advance()?;
             let name = self.module_export_name()?;
             self.expect_name("from")?;
@@ -846,7 +840,7 @@ mod tests {
         }
     }
 
-    /// The entries of the namespace forms the parse holds, read past the hold: an imported
+    /// The entries of the namespace forms, which the parse no longer holds: an imported
     /// namespace re-exported is an indirect entry with [[ImportName]] namespace (the pinned
     /// draft's ParseModule, step 10.a.ii), and `export * as` is one too.
     #[test]
@@ -864,7 +858,7 @@ mod tests {
         let Ok(parsed) = super::super::parse_module(&source, 100, &meter) else {
             panic!("did not parse");
         };
-        assert!(parsed.held.is_some());
+        assert!(parsed.held.is_none());
         let errors =
             crate::early::check_module(&parsed.ast, &parsed.items, &parsed.body, 100, &meter);
         assert!(errors.is_empty(), "{errors:?}");
@@ -939,6 +933,15 @@ mod tests {
         }
     }
 
+    /// The module `text`, which holds nothing, as `parse_module` answers it.
+    fn parsed(text: &str) -> crate::Module {
+        let source: Vec<u16> = text.encode_utf16().collect();
+        match crate::parse_module(&source, crate::ParseOptions { max_nesting: 100 }) {
+            Ok(module) => module,
+            Err(errors) => panic!("{text:?}: {errors:?}"),
+        }
+    }
+
     fn request(specifier: &str, attributes: &[(&str, &str)]) -> crate::ast::ModuleRequest {
         crate::ast::ModuleRequest {
             specifier: specifier.encode_utf16().collect(),
@@ -952,13 +955,13 @@ mod tests {
         }
     }
 
-    /// The three held forms with their holds lifted: the requests with their attributes, the
-    /// entries, [[HasTLA]] in the module, the bindings and their spans.
+    /// The three forms once held, top-level `await` with its hold lifted: the requests with their
+    /// attributes, the entries, [[HasTLA]] in the module, the bindings and their spans.
     #[test]
     fn held_forms_answer_their_module_once_lifted() {
         use crate::ast::{ExportDeclaration, ModuleExportName, ModuleItem, Stmt};
         // A namespace import.
-        let m = lifted("import * as ns from \"m\" with { type: \"json\" };\nns.x;");
+        let m = parsed("import * as ns from \"m\" with { type: \"json\" };\nns.x;");
         assert_eq!(m.requests, vec![request("m", &[("type", "json")])]);
         assert_eq!(
             m.import_entries,
@@ -985,7 +988,7 @@ mod tests {
         assert_eq!((d.from.span.line, d.from.span.column), (1, 21));
         assert_eq!(d.from.with.len(), 1);
         // `export * as` with attributes and a string name.
-        let m = lifted(
+        let m = parsed(
             "export * as ns from \"m\" with { type: \"json\" };\nexport * as \"a b\" from \"m\";",
         );
         assert_eq!(
@@ -1054,14 +1057,11 @@ mod tests {
         assert!(m.local_export_entries.is_empty());
     }
 
-    /// A held construct is refused at its first token: the `*` of a namespace import or of
-    /// `export * as`, the `await` of an AwaitExpression or of `for await`.
+    /// A held construct is refused at its first token: the `await` of an AwaitExpression or of
+    /// `for await`.
     #[test]
     fn held_refusals_stand_at_the_first_token() {
         for (text, construct, line, column) in [
-            ("import * as ns from \"m\";", "namespace import", 1, 8),
-            ("import a, * as b from \"m\";", "namespace import", 1, 11),
-            ("x;\nexport * as ns from \"m\";", "namespace import", 2, 8),
             ("x;\n  await 0;", "top-level await", 2, 3),
             ("for await (x of y);", "top-level await", 1, 5),
             (

@@ -549,8 +549,9 @@ impl<H: Host> Agent<H> {
     /// `SyntaxError` for `null` or `ambiguous`; the `var` bindings are `undefined` (step 21),
     /// the functions are instantiated with the module as their ScriptOrModule component and
     /// the environment as theirs (step 24), and the lexical bindings stay uninitialized. A
-    /// namespace (an `import * as`, an `export * as`) is held by the parser until
-    /// `story:module-namespace-objects`, so meeting one is a broken invariant.
+    /// namespace import (step 7.b), and an import ResolveExport answers with NAMESPACE (an
+    /// `export * as`, step 7.c.iii), hold the namespace GetModuleNamespace answers
+    /// (`module/namespace.rs`), initialized.
     fn initialize_environment(&mut self, module: Handle) -> Completion<()> {
         let compiled = self.compiled_module(module)?;
         let Some(part) = module_part(&compiled) else {
@@ -575,8 +576,14 @@ impl<H: Host> Agent<H> {
         }
         for import in &part.imports {
             let imported = self.imported_module(module, import.request)?;
-            let ModuleImportName::Name(index) = import.import_name else {
-                return Err(self.fault());
+            let index = match import.import_name {
+                ModuleImportName::Name(index) => index,
+                ModuleImportName::Namespace => {
+                    let namespace = self.get_module_namespace(imported)?;
+                    let value = SlotValue::Value(Value::Object(namespace));
+                    self.set_module_slot(env, import.slot, value)?;
+                    continue;
+                }
             };
             let name = ExportName::Code(Rc::clone(&compiled), index);
             let target = match self.resolve_export(imported, name.clone())? {
@@ -593,7 +600,12 @@ impl<H: Host> Agent<H> {
                     };
                     ImportTarget::new(environment, slot)
                 }
-                Resolution::Namespace(_) => return Err(self.fault()),
+                Resolution::Namespace(bound) => {
+                    let namespace = self.get_module_namespace(bound)?;
+                    let value = SlotValue::Value(Value::Object(namespace));
+                    self.set_module_slot(env, import.slot, value)?;
+                    continue;
+                }
                 resolution @ (Resolution::Null | Resolution::Ambiguous) => {
                     let what = if resolution == Resolution::Null {
                         "no export"
@@ -610,13 +622,9 @@ impl<H: Host> Agent<H> {
         let functions = u64::try_from(part.function_declarations.len()).unwrap_or(u64::MAX);
         self.charge_steps(slots.saturating_add(functions))?;
         for (slot, kind) in part.slots.iter().enumerate() {
-            match kind {
-                ModuleSlot::Var => {
-                    let slot = u32::try_from(slot).unwrap_or(u32::MAX);
-                    self.set_module_slot(env, slot, SlotValue::Value(Value::Undefined))?;
-                }
-                ModuleSlot::NamespaceImport => return Err(self.fault()),
-                _ => {}
+            if let ModuleSlot::Var = kind {
+                let slot = u32::try_from(slot).unwrap_or(u32::MAX);
+                self.set_module_slot(env, slot, SlotValue::Value(Value::Undefined))?;
             }
         }
         for declaration in &part.function_declarations {
@@ -800,10 +808,6 @@ impl<H: Host> Agent<H> {
     /// order than the draft's. Only the set is the draft's: `story:module-namespace-objects`
     /// sorts the names (sortedExports of `#sec-modulenamespacecreate`), and
     /// nothing else may read the order of this list.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "story:module-namespace-objects calls it")
-    )]
     pub(crate) fn exported_names(&mut self, module: Handle) -> Completion<ChargedVec<ExportName>> {
         // Keep `name` unless it is known, or is `default` of a module a star export reached.
         let keep = |agent: &mut Self,

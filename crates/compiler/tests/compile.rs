@@ -1797,9 +1797,9 @@ fn a_script_and_eval_code_have_no_module_part() {
 /// The one test of the namespace paths (`ModuleSlot::NamespaceImport`,
 /// `ModuleImportName::Namespace` and their lines of the disassembly): an ImportEntry whose
 /// [[ImportName]] is namespace-object and an indirect ExportEntry of a namespace
-/// (`export * as ns from`), put into a parsed tree in place of a named entry, because the parser
-/// still refuses both forms. The sources of `story:module-namespace-objects` are the first to
-/// reach these paths. The slot is an immutable namespace slot and both entries print
+/// (`export * as ns from`), put into a parsed tree in place of a named entry. The parser held
+/// both forms until `story:module-namespace-objects`, whose sources reach the same paths
+/// through it. The slot is an immutable namespace slot and both entries print
 /// `namespace`.
 #[test]
 fn namespace_entries_compile_where_no_source_reaches() {
