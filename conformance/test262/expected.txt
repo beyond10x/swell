@@ -109,7 +109,7 @@ test262 language/expressions/bitwise-not 16 0 0 16 14 2 0
 test262 language/expressions/bitwise-or 30 0 0 30 24 6 0
 test262 language/expressions/bitwise-xor 30 0 0 30 24 6 0
 test262 language/expressions/call 92 0 0 92 86 6 0
-test262 language/expressions/class 4109 10 0 4099 4078 21 0
+test262 language/expressions/class 4109 10 0 4099 4082 17 0
 test262 language/expressions/coalesce 24 0 0 24 22 2 0
 test262 language/expressions/comma 6 0 0 6 5 1 0
 test262 language/expressions/compound-assignment 455 0 0 455 455 0 0
@@ -141,7 +141,7 @@ test262 language/expressions/modulus 40 0 0 40 34 6 0
 test262 language/expressions/multiplication 40 0 0 40 35 5 0
 test262 language/expressions/new 59 0 0 59 59 0 0
 test262 language/expressions/new.target 14 0 0 14 14 0 0
-test262 language/expressions/object 1170 0 0 1170 1168 2 0
+test262 language/expressions/object 1170 0 0 1170 1169 1 0
 test262 language/expressions/optional-chaining 38 0 0 38 38 0 0
 test262 language/expressions/postfix-decrement 37 0 0 37 36 1 0
 test262 language/expressions/postfix-increment 38 0 0 38 37 1 0
@@ -172,7 +172,7 @@ test262 language/import 129 113 0 16 6 10 0
 test262 language/keywords 25 0 0 25 25 0 0
 test262 language/line-terminators 41 0 0 41 41 0 0
 test262 language/literals 536 0 0 536 516 20 0
-test262 language/module-code 599 4 0 595 352 243 0
+test262 language/module-code 599 4 0 595 584 11 0
 test262 language/punctuators 11 0 0 11 11 0 0
 test262 language/reserved-words 27 0 0 27 27 0 0
 test262 language/rest-parameters 11 0 0 11 11 0 0
@@ -183,7 +183,7 @@ test262 language/statements/async-generator 301 0 0 301 301 0 0
 test262 language/statements/await-using 98 0 0 98 29 69 0
 test262 language/statements/block 21 0 0 21 19 2 0
 test262 language/statements/break 20 0 0 20 20 0 0
-test262 language/statements/class 4419 16 0 4403 4373 30 0
+test262 language/statements/class 4419 16 0 4403 4377 26 0
 test262 language/statements/const 136 0 0 136 136 0 0
 test262 language/statements/continue 24 0 0 24 24 0 0
 test262 language/statements/debugger 2 0 0 2 2 0 0
@@ -219,7 +219,7 @@ test262 staging/set-methods 3 0 0 3 3 0 0
 test262 staging/sm 1406 2 0 1404 989 413 2
 test262 staging/source-phase-imports 2 2 0 0 0 0 0
 test262 staging/top-level-await 1 0 0 1 0 1 0
-test262 total 53801 8982 7 44812 37634 7176 2
+test262 total 53801 8982 7 44812 37875 6935 2
 test262-slice 01 31 62 0 0 31 31 0 0
 test262-slice 02 4259 7543 0 0 4259 4259 0 0
 test262-slice 03 7011 13829 0 0 7011 7010 1 0
@@ -230,7 +230,7 @@ test262-slice 07 1472 2801 0 0 1472 1472 0 0
 test262-slice 08 9478 18803 0 0 9478 9478 0 0
 test262-slice 09 1858 3678 0 0 1858 1858 0 0
 test262-slice 10 3759 7258 0 0 3759 3759 0 0
-test262-slice 11 1281 1833 0 0 1281 548 733 0
+test262-slice 11 1281 1833 0 0 1281 789 492 0
 test262-slice 12 381 760 0 0 381 39 342 0
 test262-slice 13 3066 6088 0 0 3066 0 3066 0
 test262-slice 14 598 1192 112 7 479 0 479 0
