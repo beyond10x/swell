@@ -487,9 +487,8 @@ Every number below comes from the gate, `task check`, on the released commit.
   probe. A module record grows from 192 to 208 bytes. The 71 cases of the story's list
   pass.
 - `import.meta` in module code (`#sec-meta-properties-runtime-semantics-evaluation`,
-  `story:import-meta`): the parser no longer holds `import.meta`, and `swell_syntax::HOLDS`
-  keeps two lines, `top-level await` and `dynamic import`. In a Script, eval code and a
-  `Function` body it stays the early error "import.meta outside a module". The compiler
+  `story:import-meta`): the parser no longer holds `import.meta`. In a Script, eval code
+  and a `Function` body it stays the early error "import.meta outside a module". The compiler
   emits the instruction `ImportMeta` (no operand; `Instruction` stays 12 bytes). The first
   evaluation in a module makes an object with a null prototype, asks the host for its
   properties and lets the host finish it; the object is kept in the module record, and
@@ -498,6 +497,24 @@ Every number below comes from the gate, `task check`, on the released commit.
   interrupt at any step, also an interrupt set inside either hook, leaves the module
   without an object, and the next evaluation calls both hooks again. A module record grows
   to 224 bytes. The 6 cases of the story's list pass, 5 of them anew.
+- Top-level `await` and the asynchronous part of module evaluation
+  (`#sec-execute-async-module`, `#sec-async-module-execution-fulfilled`,
+  `#sec-async-module-execution-rejected`, `#sec-gather-available-ancestors`,
+  `story:top-level-await`): the parser no longer holds `top-level await`, and
+  `swell_syntax::HOLDS` keeps one line, `dynamic import`. A module whose body has an
+  `await` or a `for await` at its top level ([[HasTLA]], `ModuleCode::async_slot`) is
+  compiled as an `async` body and runs with a capability whose two reactions, built-in
+  closures that hold the module, are attached before the body runs; a replaced
+  `Promise.prototype.then` reaches none of them. A module that has top-level `await` or
+  waits for one reads `EvaluatingAsync` after `evaluate_module` and `Evaluated` after the
+  checkpoint that settles it; the graph's promise settles from that job. Ancestors run in
+  [[AsyncEvaluationOrder]]; a rejection reaches every ancestor with the same error, and a
+  later `evaluate_module` answers it. The walk spends one step for each parent visited, for
+  each comparison of its sort and for each module rejected. A termination that cuts a
+  resumed body or a settling job leaves the modules not yet run at `EvaluatingAsync` and
+  their promises pending, and no later checkpoint runs them; a resumption refused at the
+  re-entry bound ends its job with a `RangeError` that `host_clean_up_after_job` gets. A
+  module record grows to 280 bytes. The story's list has 240 cases.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
@@ -936,6 +953,17 @@ Every number below comes from the gate, `task check`, on the released commit.
   runs, on a `Throw` of the properties hook too. The two hooks left as provided answer
   `Ok(vec![])` and nothing: `import.meta` is then an empty object, one per module
   (`swell::hooks::host_158_import_meta_hooks_left_as_provided_give_the_defaults`).
+- `HOST-225` (new, slice 11): a host function called by module code during
+  `evaluate_module` that calls `cx.perform_microtask_checkpoint` gets `Normal` with both
+  counts 0 at once; no job runs, no step is counted for it, and the checkpoint the host
+  makes after `evaluate_module` returned runs the queued jobs in their order. A resumed
+  module body and a body that a settling job runs are inside a checkpoint, where `HOST-81`
+  answers the same. No public item of `value.rs` or of `host/*.rs` is added or changed
+  (`swell::top_level_await::host_225_a_checkpoint_inside_evaluate_module_takes_no_job`).
+- `HOST-99` (slice 11) has a test: a module with a top-level `await` reads
+  `EvaluatingAsync` after `evaluate_module` and `Evaluated` after the checkpoint that
+  settles it
+  (`swell::top_level_await::host_99_a_module_with_top_level_await_reads_evaluating_async_then_evaluated`).
 - `Overrides`: the override table of a host object, generic over the host type
   (`Overrides<H>`), with one optional function per internal method:
   `Overrides::get_prototype_of`, `Overrides::set_prototype_of`,
