@@ -686,11 +686,13 @@ Every number below comes from the gate, `task check`, on the released commit.
     call and stores the two backtrack entries of a character in the room of one, counted
     and charged as two: its backtrack list holds half the bytes.
 - The lane `slow` reads its test262 run against a fixed computation of the runner that calls
-  nothing of the engine (`swell-test262 yardstick`), run beside it, and fails when the run
-  takes more than 1839.5 runs of its CPU seconds, or when a run of it fails
-  (`slow-yardstick-check`): the code the forge read at 624.0 s of its 600 reads 1913.1 to
-  2310.4 on the build node, the head with the cuts 1217.4 to 1454.3. On that head the lane
-  read 381.3 s of 900 on the build node, `slow-test262` 209.4 of 600.
+  nothing of the engine (`swell-test262 yardstick`), run beside it, and fails, on the CPU
+  model the bound was read on, when the run takes more than 1839.5 runs of its CPU seconds
+  (`slow-yardstick-check`); on other models it prints the ratio and leaves the decision to
+  the part's seconds; a failed run of the yardstick fails on every model. The code the forge
+  read at 624.0 s of its 600 reads 1913.1 to 2310.4 on the build node, the head with the
+  cuts 1217.4 to 1454.3. On that head the lane read 381.3 s of 900 on the build node,
+  `slow-test262` 209.4 of 600.
 - The gate's step `test` runs each test once in two runs
   (story gate-test-steps-hold-the-budget-on-the-slower-runner): the tests of swell's
   integration-test binary (`swell::main`) that `taskfiles/realm-room-tests.awk -v rule=stack`

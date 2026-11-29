@@ -1197,7 +1197,14 @@ session coordinates; this section is its procedure, taken from how surf is run
   exited <n>`). The bound is the ratio that `286cc708` with only the subcommand added read on
   the build node at a low load, 1913.1, scaled by 600 / 624.0: the forge read that code's
   `slow-test262` at 624.0 s of 600 (run 46247667714) while the lane on the build node read
-  far under its bound. The ratio moves with the load: 1913.1 and 2310.4 on `286cc708`
+  far under its bound. The bound decides only on the CPU model it was read on
+  (`SLOW_YARDSTICK_MODEL`, the build node's Intel Xeon Platinum 8375C): a ratio of the
+  engine's work to integer mixing does not carry over to another model. On any other model,
+  or with no model read, the check prints the ratio and `the bound <bound> was read on
+  <model>; this machine is <model>; no bound decides` and passes; there the part's seconds
+  decide (`slow-time-sum`), and the forge's log carries the ratio of each of its models. The
+  planted script gives the model through `YARDSTICK_CPUINFO` (default `/proc/cpuinfo`).
+  The ratio moves with the load: 1913.1 and 2310.4 on `286cc708`
   (20.8 %), 1217.4 and 1454.3 on the head of the story's unit (19.5 %), both codes on their
   sides of the bound at both loads; with a spin of 48 rounds per dispatched instruction
   planted, that head read 1449.5, 19.1 % over its low reading. Under load the line errs to

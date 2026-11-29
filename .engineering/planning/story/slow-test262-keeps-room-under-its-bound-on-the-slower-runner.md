@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The part slow-test262 keeps a fifth of its bound free on the forge's slower runner
 summary: The forge read slow-test262 at 581.6 s of 600 on an AMD EPYC 7763; two runs of one code there differed by about 10 s. Slice 5 is 72.8 % of the run's time, most of it the property-escape cases. Backlog, from the forge's reading on the fourth pull request of wave big-2.
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:02:37Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T10:02:37Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -61,7 +61,7 @@ the share of each, and the story's bound is set from it.
 
 ## As delivered
 
-Delivered on `impl/slowroom` at `fed97efe` (two parts and two corrections), after two
+Delivered on `impl/slowroom` at `6d7f4d03` (two parts and three corrections), after two
 adversary passes (`review-result:adversary-slowroom-pass-1`,
 `review-result:adversary-slowroom-pass-2`) and the coordinator's read
 (`review-result:slowroom-coordinator-read`). Where the code differs from the text above,
@@ -85,4 +85,8 @@ the code holds:
   The ratio moves about 20 % with the load of a shared machine and errs to red.
 - The lib tests that compare the plain loop on and off are compiled only without
   `collect-every-safe-point`: the loop runs nothing there.
+- After the read the coordinator found that the bound of `slow-yardstick-check` would have
+  decided on the forge's CPU models, where nobody has read the ratio. A third correction
+  (`6d7f4d03`) lets it decide only on the CPU model it was read on (`SLOW_YARDSTICK_MODEL`);
+  on another model the check prints the ratio and passes, and the part's seconds decide.
 - The acceptance's reading on the forge follows the push of the wave branch.
