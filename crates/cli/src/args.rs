@@ -50,13 +50,15 @@ flags (a number is decimal, or max for the largest value of its type; 0 is a lim
 
 exit status:
   0   the script and its jobs ended normally
-  1   an uncaught throw (its message on standard error)
-  2   a syntax error
+  1   an uncaught throw (its message on standard error), or a file an import names that
+      cannot be loaded or does not parse
+  2   a syntax error of the script or module the command line names
   3   the step budget
   4   the memory budget
-  5   a depth limit: frame_depth, reentry_depth or parser_nesting
+  5   a depth limit: frame_depth, reentry_depth or parser_nesting, also the nesting of an
+      imported file or of eval code
   6   interrupted (--timeout)
-  64  a usage error, or a file that cannot be read
+  64  a usage error, or a file the command line names that cannot be read or is not UTF-8
   70  an engine fault
 ";
 

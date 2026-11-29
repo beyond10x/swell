@@ -230,7 +230,7 @@ target/release/swell [flags] -e 'print(6 * 7)'
 target/release/swell [flags] --module main.mjs
 ```
 
-The binary creates one agent and one realm, runs the script, then runs the promise jobs the script queued. With `--module` it runs a module file and its static imports from the files beside it: a `./` or `../` specifier is resolved against the directory of the importing module's file, each file is loaded once a run, and top-level `await` runs through the same promise jobs. An `import()` stays pending; an import with an attribute is refused with a `SyntaxError`. It runs the agent on a thread with `Limits::min_stack_bytes()` bytes of stack. The realm has two globals that ECMA-262 does not define:
+The binary creates one agent and one realm, runs the script, then runs the promise jobs the script queued. With `--module` it runs a module file and its static imports from the files beside it: a `./` or `../` specifier is resolved against the directory of the importing module's file, each file is loaded once a run, and top-level `await` runs through the same promise jobs. An imported path that is not a regular file is refused with a `TypeError`, and an imported file's bytes are charged to the memory budget before it is read. An `import()` without an attribute stays pending; one with an attribute rejects with a `TypeError`. A static import with an attribute is refused with a `SyntaxError`. It runs the agent on a thread with `Limits::min_stack_bytes()` bytes of stack. The realm has two globals that ECMA-262 does not define:
 
 - `print(...args)` converts each argument to a string, joins them with a space and writes them to standard output, followed by a newline.
 - `console.log` is the same function.
@@ -257,11 +257,11 @@ A number is decimal, or `max` for the largest value of its type. A limit that is
 | exit status | outcome |
 |---|---|
 | 0 | the script and its jobs ended normally |
-| 1 | an uncaught throw; its kind, message and position go to standard error |
-| 2 | a syntax error |
+| 1 | an uncaught throw; its kind, message and position go to standard error. A file an import names that cannot be loaded or does not parse is one |
+| 2 | a syntax error of the script or module the command line names |
 | 3 | `Terminated(StepBudget)` |
 | 4 | `Terminated(MemoryBudget)` |
-| 5 | a depth limit: the `RangeError` of `frame_depth` or `reentry_depth`, or the parse error of `parser_nesting` |
+| 5 | a depth limit: the `RangeError` of `frame_depth` or `reentry_depth`, or the parse error of `parser_nesting`, also in an imported file or in `eval` code |
 | 6 | `Terminated(Interrupted)`, after `--timeout` |
-| 64 | a usage error, or a file that cannot be read or is not UTF-8 |
+| 64 | a usage error, or a file the command line names that cannot be read or is not UTF-8 |
 | 70 | `Terminated(EngineFault)`, or an entry point that answered `Err(HostError)` |

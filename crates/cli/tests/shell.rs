@@ -415,3 +415,1016 @@ fn an_unreadable_module_file_exits_64() -> TestResult {
     );
     Ok(())
 }
+
+// Module runs over trees written at run time: each test writes its module files under its own
+// directory of `CARGO_TARGET_TMPDIR` and runs `swell --module` on one of them.
+
+/// Writes `files` (path relative to the directory, text) under a fresh directory `name` of the
+/// test's temporary directory and answers the directory.
+fn tree(name: &str, files: &[(&str, &str)]) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("modules")
+        .join(name);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    for (file, text) in files {
+        let path = dir.join(file);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, text)?;
+    }
+    Ok(dir)
+}
+
+fn arg(path: &std::path::Path) -> Result<String, Box<dyn Error>> {
+    Ok(path.to_str().ok_or("path is not UTF-8")?.to_string())
+}
+
+/// Runs `swell <flags> --module <dir>/<file>`.
+fn run_in(dir: &std::path::Path, flags: &[&str], file: &str) -> Result<Ran, Box<dyn Error>> {
+    let root = arg(&dir.join(file))?;
+    let mut args: Vec<&str> = flags.to_vec();
+    args.push("--module");
+    args.push(&root);
+    swell(&args)
+}
+
+/// Expects exit `code`, standard output `stdout` and exactly the one line `line` on standard
+/// error.
+fn expect_run(ran: &Ran, code: i32, stdout: &str, line: &str) -> TestResult {
+    expect(ran, code)?;
+    assert_eq!(ran.stdout, stdout, "stderr {:?}", ran.stderr);
+    assert_eq!(ran.stderr, format!("{line}\n"));
+    Ok(())
+}
+
+/// Expects exit 1, nothing on standard output and one line on standard error that starts with
+/// `prefix`.
+fn expect_prefix(ran: &Ran, prefix: &str) -> TestResult {
+    expect(ran, 1)?;
+    assert_eq!(ran.stdout, "", "stderr {:?}", ran.stderr);
+    assert!(ran.stderr.starts_with(prefix), "stderr {:?}", ran.stderr);
+    assert_eq!(ran.stderr.lines().count(), 1, "stderr {:?}", ran.stderr);
+    Ok(())
+}
+
+#[test]
+fn a_module_that_imports_itself_runs_once() -> TestResult {
+    let dir = tree(
+        "self",
+        &[(
+            "m/self.mjs",
+            "import \"./self.mjs\"; import \"../m/self.mjs\"; print(\"self\");\n",
+        )],
+    )?;
+    let ran = run_in(&dir, &[], "m/self.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(ran.stdout, "self\n");
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn one_specifier_in_two_directories_names_two_files() -> TestResult {
+    let dir = tree(
+        "two-dirs",
+        &[
+            (
+                "root.mjs",
+                "import \"./a/entry.mjs\"; import \"./b/entry.mjs\";\n",
+            ),
+            (
+                "a/entry.mjs",
+                "import { name } from \"./x.mjs\"; print(\"a sees\", name);\n",
+            ),
+            (
+                "a/x.mjs",
+                "print(\"a/x body\"); export const name = \"a/x\";\n",
+            ),
+            (
+                "b/entry.mjs",
+                "import { name } from \"./x.mjs\"; print(\"b sees\", name);\n",
+            ),
+            (
+                "b/x.mjs",
+                "print(\"b/x body\"); export const name = \"b/x\";\n",
+            ),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(
+        ran.stdout, "a/x body\na sees a/x\nb/x body\nb sees b/x\n",
+        "stderr {:?}",
+        ran.stderr
+    );
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn five_spellings_of_one_file_give_one_module() -> TestResult {
+    let dir = tree(
+        "spellings",
+        &[
+            (
+                "m/root.mjs",
+                "import * as one from \"./a/x.mjs\";\n\
+                 import * as two from \"./a/../a/x.mjs\";\n\
+                 import * as three from \"../m/a/x.mjs\";\n\
+                 import * as four from \"./b/../a/x.mjs\";\n\
+                 import * as five from \"./a//x.mjs\";\n\
+                 print(one === two, two === three, three === four, four === five);\n",
+            ),
+            ("m/a/x.mjs", "print(\"a/x body\"); export const v = 1;\n"),
+            ("m/b/x.mjs", "print(\"b/x body\");\n"),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "m/root.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(
+        ran.stdout, "a/x body\ntrue true true true\n",
+        "stderr {:?}",
+        ran.stderr
+    );
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn a_symbolic_link_and_its_target_give_one_module() -> TestResult {
+    let dir = tree(
+        "symlink",
+        &[
+            (
+                "m/root.mjs",
+                "import * as a from \"./real/x.mjs\";\n\
+                 import * as b from \"./link/x.mjs\";\n\
+                 import * as c from \"./alias.mjs\";\n\
+                 print(a === b, b === c);\n",
+            ),
+            (
+                "m/real/x.mjs",
+                "import \"./sibling.mjs\"; print(\"x body\"); export const v = 1;\n",
+            ),
+            ("m/real/sibling.mjs", "print(\"real sibling\");\n"),
+            ("m/sibling.mjs", "print(\"link sibling\");\n"),
+        ],
+    )?;
+    std::os::unix::fs::symlink(dir.join("m/real"), dir.join("m/link"))?;
+    std::os::unix::fs::symlink(dir.join("m/real/x.mjs"), dir.join("m/alias.mjs"))?;
+    let ran = run_in(&dir, &[], "m/root.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(
+        ran.stdout, "real sibling\nx body\ntrue true\n",
+        "stderr {:?}",
+        ran.stderr
+    );
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn the_root_under_another_spelling_runs_once() -> TestResult {
+    let dir = tree(
+        "root-again",
+        &[
+            (
+                "m/root.mjs",
+                "import { back } from \"./dep.mjs\";\n\
+                 export const marker = 1;\n\
+                 print(\"root body\", back());\n",
+            ),
+            (
+                "m/dep.mjs",
+                "import * as root from \"../m/root.mjs\";\n\
+                 export function back() { return root.marker; }\n\
+                 print(\"dep body\");\n",
+            ),
+        ],
+    )?;
+    std::os::unix::fs::symlink(dir.join("m/root.mjs"), dir.join("link.mjs"))?;
+    for file in ["m/root.mjs", "m/../m/root.mjs", "./m/root.mjs", "link.mjs"] {
+        let ran = run_in(&dir, &[], file)?;
+        expect(&ran, 0).map_err(|e| format!("{file}: {e}"))?;
+        assert_eq!(ran.stdout, "dep body\nroot body 1\n", "{file}");
+        assert_eq!(ran.stderr, "", "{file}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_load_asked_twice_fails_with_one_line() -> TestResult {
+    let dir = tree(
+        "failed-twice",
+        &[
+            (
+                "root.mjs",
+                "import \"./b.mjs\"; import \"./c.mjs\"; print(\"root\");\n",
+            ),
+            ("b.mjs", "import \"./absent.mjs\"; print(\"b\");\n"),
+            ("c.mjs", "import \"./absent.mjs\"; print(\"c\");\n"),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect_run(
+        &ran,
+        1,
+        "",
+        "swell: uncaught TypeError: cannot load \"./absent.mjs\": No such file or directory (os error 2)",
+    )
+}
+
+#[test]
+fn an_imported_file_with_a_syntax_error_exits_1_with_its_message() -> TestResult {
+    let dir = tree(
+        "imported-syntax",
+        &[
+            ("root.mjs", "import \"./bad.mjs\"; print(\"root\");\n"),
+            ("bad.mjs", "export default 1;\nexport default 2;\n"),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect_run(
+        &ran,
+        1,
+        "",
+        "swell: uncaught SyntaxError: duplicate export name default (2:8)",
+    )
+}
+
+#[test]
+fn a_nesting_limit_in_the_root_module_exits_5() -> TestResult {
+    let deep = format!("export default {}1{};\n", "(".repeat(50), ")".repeat(50));
+    let dir = tree("nesting-root", &[("deep.mjs", &deep)])?;
+    let ran = run_in(&dir, &["--nesting", "20"], "deep.mjs")?;
+    expect(&ran, 5)?;
+    assert!(
+        ran.stderr.contains("parser_nesting"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn a_nesting_limit_in_an_imported_file_exits_5() -> TestResult {
+    // `swell --help` and the page: 5 is "a depth limit: ... parser_nesting".
+    let deep = format!("export default {}1{};\n", "(".repeat(50), ")".repeat(50));
+    let dir = tree(
+        "nesting-import",
+        &[
+            ("root.mjs", "import \"./deep.mjs\"; print(\"root\");\n"),
+            ("deep.mjs", &deep),
+        ],
+    )?;
+    let ran = run_in(&dir, &["--nesting", "20"], "root.mjs")?;
+    expect(&ran, 5)?;
+    assert!(
+        ran.stderr.contains("parser_nesting"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn an_imported_directory_exits_1_with_one_line() -> TestResult {
+    let dir = tree(
+        "directory",
+        &[
+            ("m/dir-a.mjs", "import \"./a\";\n"),
+            ("m/dir-dot.mjs", "import \"./\";\n"),
+            ("m/dir-up.mjs", "import \"../m/\";\n"),
+            ("m/a/x.mjs", "print(\"x\");\n"),
+        ],
+    )?;
+    for (file, specifier) in [
+        ("m/dir-a.mjs", "./a"),
+        ("m/dir-dot.mjs", "./"),
+        ("m/dir-up.mjs", "../m/"),
+    ] {
+        let ran = run_in(&dir, &[], file)?;
+        expect_run(
+            &ran,
+            1,
+            "",
+            &format!("swell: uncaught TypeError: cannot load \"{specifier}\": not a regular file"),
+        )
+        .map_err(|e| format!("{file}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_imported_file_exits_1_with_one_line() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tree(
+        "unreadable",
+        &[
+            ("root.mjs", "import \"./b.mjs\"; print(\"root\");\n"),
+            ("b.mjs", "print(\"b\");\n"),
+        ],
+    )?;
+    let b = dir.join("b.mjs");
+    std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000))?;
+    if std::fs::read(&b).is_ok() {
+        // A user who reads every file (root) cannot see this branch.
+        eprintln!("unreadable: skipped, the file is readable to this user");
+        return Ok(());
+    }
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o644))?;
+    expect_run(
+        &ran,
+        1,
+        "",
+        "swell: uncaught TypeError: cannot load \"./b.mjs\": Permission denied (os error 13)",
+    )
+}
+
+#[test]
+fn specifiers_the_shell_does_not_load_exit_1_with_one_line() -> TestResult {
+    let specifiers = [
+        "/etc/hostname",
+        "file:///etc/hostname",
+        "",
+        ".",
+        "..",
+        ".mjs",
+        "lib/value.mjs",
+        "https://example.invalid/x.mjs",
+    ];
+    for (index, specifier) in specifiers.iter().enumerate() {
+        let file = format!("root{index}.mjs");
+        let text = format!("import \"{specifier}\"; print(\"root\");\n");
+        let dir = tree(&format!("specifier-{index}"), &[(&file, &text)])?;
+        let ran = run_in(&dir, &[], &file)?;
+        expect_run(
+            &ran,
+            1,
+            "",
+            &format!(
+                "swell: uncaught TypeError: cannot load \"{specifier}\": the shell loads only a specifier that starts with ./ or ../"
+            ),
+        )
+        .map_err(|e| format!("{specifier:?}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_specifier_with_a_nul_exits_1_with_one_line() -> TestResult {
+    let dir = tree(
+        "nul",
+        &[("root.mjs", "import \"./a\\u0000.mjs\"; print(\"root\");\n")],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect_prefix(&ran, "swell: uncaught TypeError: cannot load \"./a")
+}
+
+#[test]
+fn a_lone_surrogate_does_not_load_another_file() -> TestResult {
+    // The specifier "./\uD800.mjs" names no file a UTF-8 path can spell; the file "\u{FFFD}.mjs"
+    // beside it is another name.
+    let dir = tree(
+        "surrogate",
+        &[
+            ("root.mjs", "import \"./\\uD800.mjs\"; print(\"root\");\n"),
+            ("\u{FFFD}.mjs", "print(\"wrong file\");\n"),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect_run(
+        &ran,
+        1,
+        "",
+        "swell: uncaught TypeError: cannot load \"./\u{FFFD}.mjs\": the specifier is not well-formed Unicode",
+    )
+}
+
+#[test]
+fn a_very_long_specifier_exits_1_with_one_line() -> TestResult {
+    let specifier = format!("./{}.mjs", "a".repeat(5000));
+    let text = format!("import \"{specifier}\"; print(\"root\");\n");
+    let dir = tree("long", &[("root.mjs", &text)])?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect_run(
+        &ran,
+        1,
+        "",
+        &format!(
+            "swell: uncaught TypeError: cannot load \"{specifier}\": File name too long (os error 36)"
+        ),
+    )
+}
+
+#[test]
+fn a_specifier_that_climbs_above_the_root_exits_1_with_one_line() -> TestResult {
+    let specifier = format!("{}swell-absent.mjs", "../".repeat(40));
+    let text = format!("import \"{specifier}\"; print(\"root\");\n");
+    let dir = tree("climb", &[("root.mjs", &text)])?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect_run(
+        &ran,
+        1,
+        "",
+        &format!(
+            "swell: uncaught TypeError: cannot load \"{specifier}\": No such file or directory (os error 2)"
+        ),
+    )
+}
+
+const TLA: (&str, &str) = (
+    "tla.mjs",
+    "print(\"t1\"); await Promise.resolve(); print(\"t2\");\n",
+);
+
+#[test]
+fn top_level_await_in_a_dependency_runs_in_the_drafts_order() -> TestResult {
+    let dir = tree(
+        "tla-order",
+        &[
+            (
+                "root.mjs",
+                "import \"./tla.mjs\"; import \"./sync.mjs\"; print(\"root\");\n",
+            ),
+            TLA,
+            ("sync.mjs", "print(\"s\");\n"),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(ran.stdout, "t1\ns\nt2\nroot\n", "stderr {:?}", ran.stderr);
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn a_rejected_top_level_await_exits_1() -> TestResult {
+    let dir = tree(
+        "tla-reject",
+        &[
+            ("root.mjs", "import \"./dep.mjs\"; print(\"root\");\n"),
+            (
+                "dep.mjs",
+                "print(\"d1\"); await null; throw new RangeError(\"late\");\n",
+            ),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect(&ran, 1)?;
+    assert_eq!(ran.stdout, "d1\n", "stderr {:?}", ran.stderr);
+    assert!(
+        ran.stderr.starts_with("swell: uncaught RangeError: late"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    assert_eq!(ran.stderr.lines().count(), 1, "stderr {:?}", ran.stderr);
+    Ok(())
+}
+
+#[test]
+fn a_root_that_throws_after_its_dependency_awaited_exits_1() -> TestResult {
+    let dir = tree(
+        "tla-root-throws",
+        &[
+            (
+                "root.mjs",
+                "import \"./tla.mjs\"; throw new TypeError(\"root throws\");\n",
+            ),
+            TLA,
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect(&ran, 1)?;
+    assert_eq!(ran.stdout, "t1\nt2\n", "stderr {:?}", ran.stderr);
+    assert!(
+        ran.stderr
+            .starts_with("swell: uncaught TypeError: root throws"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn a_module_body_that_throws_exits_1() -> TestResult {
+    let dir = tree(
+        "body-throws",
+        &[
+            (
+                "root.mjs",
+                "print(\"before\"); throw new TypeError(\"boom\");\n",
+            ),
+            ("seven.mjs", "throw 7;\n"),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect(&ran, 1)?;
+    assert_eq!(ran.stdout, "before\n");
+    assert!(
+        ran.stderr.starts_with("swell: uncaught TypeError: boom"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    let ran = run_in(&dir, &[], "seven.mjs")?;
+    expect(&ran, 1)?;
+    assert!(
+        ran.stderr.starts_with("swell: uncaught 7"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dependency_that_never_settles_exits_1_and_says_so() -> TestResult {
+    let dir = tree(
+        "dep-pending",
+        &[
+            ("root.mjs", "import \"./dep.mjs\"; print(\"root\");\n"),
+            ("dep.mjs", "print(\"p\"); await new Promise(() => {});\n"),
+        ],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect_run(
+        &ran,
+        1,
+        "p\n",
+        "swell: the module's evaluation did not settle",
+    )
+}
+
+const SETTLE: &str = ".then(() => print(\"loaded\"), (e) => print(\"rejected\", e.name))";
+
+#[test]
+fn import_calls_from_a_dependency_eval_and_a_job_stay_pending() -> TestResult {
+    let dep = format!("import(\"./x.mjs\"){SETTLE}; print(\"inner\");\n");
+    let eval = format!(
+        "eval('import(\"./x.mjs\"){}'); print(\"after\");\n",
+        SETTLE.replace('\'', "\\'")
+    );
+    let job =
+        format!("Promise.resolve().then(() => import(\"./x.mjs\")){SETTLE}; print(\"after\");\n");
+    let bare = format!("import(\"lib\"){SETTLE}; print(\"after\");\n");
+    let missing = format!("import(\"./absent.mjs\"){SETTLE}; print(\"after\");\n");
+    let dir = tree(
+        "dynamic",
+        &[
+            ("dep-root.mjs", "import \"./dep.mjs\"; print(\"root\");\n"),
+            ("dep.mjs", &dep),
+            ("eval.mjs", &eval),
+            ("job.mjs", &job),
+            ("bare.mjs", &bare),
+            ("missing.mjs", &missing),
+            ("x.mjs", "print(\"x body\");\n"),
+        ],
+    )?;
+    for (file, stdout) in [
+        ("dep-root.mjs", "inner\nroot\n"),
+        ("eval.mjs", "after\n"),
+        ("job.mjs", "after\n"),
+        ("bare.mjs", "after\n"),
+        ("missing.mjs", "after\n"),
+    ] {
+        let ran = run_in(&dir, &[], file)?;
+        expect(&ran, 0).map_err(|e| format!("{file}: {e}"))?;
+        assert_eq!(ran.stdout, stdout, "{file}: stderr {:?}", ran.stderr);
+        assert_eq!(ran.stderr, "", "{file}");
+    }
+    Ok(())
+}
+
+#[test]
+fn import_with_an_attribute_rejects_with_a_type_error() -> TestResult {
+    let text = format!(
+        "import(\"./x.mjs\", {{ with: {{ type: \"json\" }} }}){SETTLE}; print(\"after\");\n"
+    );
+    let dir = tree(
+        "dynamic-attribute",
+        &[("root.mjs", &text), ("x.mjs", "print(\"x body\");\n")],
+    )?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(
+        ran.stdout, "after\nrejected TypeError\n",
+        "stderr {:?}",
+        ran.stderr
+    );
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn import_in_a_script_file_stays_pending() -> TestResult {
+    let text = format!("import(\"./x.mjs\"){SETTLE}; print(\"after\");\n");
+    let dir = tree(
+        "dynamic-script",
+        &[("script.js", &text), ("x.mjs", "print(\"x body\");\n")],
+    )?;
+    let ran = swell(&[&arg(&dir.join("script.js"))?])?;
+    expect(&ran, 0)?;
+    assert_eq!(ran.stdout, "after\n", "stderr {:?}", ran.stderr);
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+const LOOP: (&str, &str) = ("loop.mjs", "print(\"start\"); for (;;) {}\n");
+
+#[test]
+fn a_loop_in_a_module_ends_with_the_step_budget() -> TestResult {
+    let dir = tree(
+        "steps",
+        &[
+            LOOP,
+            ("root.mjs", "import \"./loop.mjs\"; print(\"root\");\n"),
+        ],
+    )?;
+    for file in ["loop.mjs", "root.mjs"] {
+        let ran = run_in(&dir, &["--steps", "400"], file)?;
+        expect_run(&ran, 3, "start\n", "swell: step budget of 400 steps spent")
+            .map_err(|e| format!("{file}: {e}"))?;
+    }
+    // Flags after the file count too.
+    let root = arg(&dir.join("loop.mjs"))?;
+    let ran = swell(&["--module", &root, "--steps", "400"])?;
+    expect_run(&ran, 3, "start\n", "swell: step budget of 400 steps spent")
+}
+
+#[test]
+fn a_loop_in_a_module_is_interrupted_after_the_timeout() -> TestResult {
+    let dir = tree("timeout", &[LOOP])?;
+    let ran = run_in(&dir, &["--steps", "max", "--timeout", "50"], "loop.mjs")?;
+    expect_run(&ran, 6, "start\n", "swell: interrupted")
+}
+
+#[test]
+fn a_memory_loop_in_a_module_exits_4() -> TestResult {
+    let dir = tree(
+        "memory",
+        &[(
+            "memory.mjs",
+            "print(\"start\"); const s = \"x\".repeat(20000000); print(s.length);\n",
+        )],
+    )?;
+    let ran = run_in(&dir, &["--memory", "8000000"], "memory.mjs")?;
+    expect_run(
+        &ran,
+        4,
+        "start\n",
+        "swell: memory budget of 8000000 bytes reached",
+    )
+}
+
+#[test]
+fn a_deep_recursion_in_a_module_exits_5() -> TestResult {
+    let dir = tree(
+        "depth",
+        &[(
+            "depth.mjs",
+            "function f(n) { return f(n + 1) + 1; } f(0);\n",
+        )],
+    )?;
+    let ran = run_in(&dir, &["--depth", "200"], "depth.mjs")?;
+    expect(&ran, 5)?;
+    assert!(
+        ran.stderr.contains("frame_depth"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn a_large_import_under_a_memory_budget_exits_4() -> TestResult {
+    let big = format!("export default [{}];\n", "[0, 1, 2, 3],".repeat(200_000));
+    let dir = tree(
+        "memory-import",
+        &[
+            ("root.mjs", "import \"./big.mjs\"; print(\"root\");\n"),
+            ("big.mjs", &big),
+        ],
+    )?;
+    let ran = run_in(&dir, &["--memory", "8000000"], "root.mjs")?;
+    expect_run(&ran, 4, "", "swell: memory budget of 8000000 bytes reached")
+}
+
+/// A chain of `count` modules `m0.mjs` → `m1.mjs` → ...; the last prints `end` and, when
+/// `cycle`, imports `m0.mjs` again.
+fn chain(name: &str, count: usize, cycle: bool) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let mut texts = Vec::new();
+    for i in 0..count {
+        let text = if i + 1 < count {
+            format!("import \"./m{}.mjs\";\n", i + 1)
+        } else if cycle {
+            "import \"./m0.mjs\"; print(\"end\");\n".to_string()
+        } else {
+            "print(\"end\");\n".to_string()
+        };
+        texts.push((format!("m{i}.mjs"), text));
+    }
+    let files: Vec<(&str, &str)> = texts
+        .iter()
+        .map(|(f, t)| (f.as_str(), t.as_str()))
+        .collect();
+    tree(name, &files)
+}
+
+#[test]
+fn a_chain_of_200_modules_runs() -> TestResult {
+    for cycle in [false, true] {
+        let dir = chain(&format!("chain-{cycle}"), 200, cycle)?;
+        let ran = run_in(&dir, &[], "m0.mjs")?;
+        expect(&ran, 0).map_err(|e| format!("cycle {cycle}: {e}"))?;
+        assert_eq!(ran.stdout, "end\n", "cycle {cycle}");
+        assert_eq!(ran.stderr, "", "cycle {cycle}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_chain_of_modules_under_a_step_budget_exits_3() -> TestResult {
+    let dir = chain("chain-steps", 200, false)?;
+    let ran = run_in(&dir, &["--steps", "50"], "m0.mjs")?;
+    expect_run(&ran, 3, "", "swell: step budget of 50 steps spent")
+}
+
+#[test]
+fn a_chain_of_modules_under_a_depth_limit_ends_without_a_fault() -> TestResult {
+    let dir = chain("chain-depth", 200, false)?;
+    let ran = run_in(&dir, &["--depth", "200", "--reentry", "20"], "m0.mjs")?;
+    eprintln!(
+        "chain-depth: exit {:?}, stdout {:?}, stderr {:?}",
+        ran.code, ran.stdout, ran.stderr
+    );
+    assert!(matches!(ran.code, Some(0..=6)), "exit {:?}", ran.code);
+    assert!(!ran.stderr.contains("panicked"), "stderr {:?}", ran.stderr);
+    Ok(())
+}
+
+#[test]
+fn module_flag_twice_is_a_usage_error() -> TestResult {
+    let dir = tree(
+        "twice",
+        &[("a.mjs", "print(1);\n"), ("b.mjs", "print(2);\n")],
+    )?;
+    let a = arg(&dir.join("a.mjs"))?;
+    let b = arg(&dir.join("b.mjs"))?;
+    let ran = swell(&["--module", &a, "--module", &b])?;
+    expect(&ran, 64)?;
+    assert_eq!(ran.stdout, "");
+    assert!(
+        ran.stderr.starts_with("swell: more than one script:"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn a_root_module_file_that_is_not_utf8_or_a_directory_exits_64() -> TestResult {
+    let dir = tree("root-unreadable", &[("sub/x.mjs", "print(1);\n")])?;
+    std::fs::write(dir.join("latin1.mjs"), b"print('\xff');\n")?;
+    let latin1 = arg(&dir.join("latin1.mjs"))?;
+    let ran = swell(&["--module", &latin1])?;
+    expect(&ran, 64)?;
+    assert_eq!(ran.stdout, "");
+    assert_eq!(
+        ran.stderr.lines().next(),
+        Some(format!("swell: {latin1} is not UTF-8").as_str())
+    );
+    let sub = arg(&dir.join("sub"))?;
+    let ran = swell(&["--module", &sub])?;
+    expect(&ran, 64)?;
+    assert_eq!(
+        ran.stderr.lines().next(),
+        Some(format!("swell: cannot read {sub}: Is a directory (os error 21)").as_str())
+    );
+    Ok(())
+}
+
+#[test]
+fn the_usage_text_and_the_page_name_the_same_flags() -> TestResult {
+    let page = std::fs::read_to_string(format!(
+        "{}/../../website/docs/embedding.md",
+        env!("CARGO_MANIFEST_DIR")
+    ))?;
+    let ran = swell(&["--help"])?;
+    expect(&ran, 0)?;
+    let flag_words = |line: &str| -> Vec<String> {
+        line.split(|c: char| c == '`' || c == ',' || c.is_whitespace())
+            .filter(|w| w.starts_with('-') && w.len() > 1)
+            .map(str::to_string)
+            .collect()
+    };
+    let mut on_page: Vec<String> = page
+        .lines()
+        .filter(|l| l.starts_with("| `-"))
+        .flat_map(|l| flag_words(l.split('|').nth(1).unwrap_or("")))
+        .collect();
+    let mut in_usage: Vec<String> = ran
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("  -"))
+        .flat_map(|l| flag_words(l.trim_start().split("  ").next().unwrap_or("")))
+        .collect();
+    on_page.sort();
+    in_usage.sort();
+    assert_eq!(on_page, in_usage);
+    Ok(())
+}
+
+#[test]
+fn a_symbolic_link_loop_exits_1_with_one_line() -> TestResult {
+    let dir = tree("symlink-loop", &[("root.mjs", "import \"./loop.mjs\";\n")])?;
+    std::os::unix::fs::symlink(dir.join("loop.mjs"), dir.join("loop.mjs"))?;
+    let ran = run_in(&dir, &[], "root.mjs")?;
+    expect_run(
+        &ran,
+        1,
+        "",
+        "swell: uncaught TypeError: cannot load \"./loop.mjs\": Too many levels of symbolic links (os error 40)",
+    )
+}
+
+#[test]
+fn an_interrupt_during_loading_exits_6() -> TestResult {
+    let body = format!("export default [{}];\n", "[0, 1],".repeat(3000));
+    let mut texts = Vec::new();
+    for i in 0..200 {
+        let text = if i + 1 < 200 {
+            format!("import \"./m{}.mjs\";\n{body}", i + 1)
+        } else {
+            format!("print(\"end\");\n{body}")
+        };
+        texts.push((format!("m{i}.mjs"), text));
+    }
+    let files: Vec<(&str, &str)> = texts
+        .iter()
+        .map(|(f, t)| (f.as_str(), t.as_str()))
+        .collect();
+    let dir = tree("interrupt-loading", &files)?;
+    for timeout in ["1", "3", "10", "30"] {
+        let started = std::time::Instant::now();
+        let ran = run_in(&dir, &["--timeout", timeout], "m0.mjs")?;
+        eprintln!(
+            "interrupt-loading: timeout {timeout} ms, exit {:?}, {} ms, stderr {:?}",
+            ran.code,
+            started.elapsed().as_millis(),
+            ran.stderr
+        );
+        let interrupted =
+            ran.code == Some(6) && ran.stdout.is_empty() && ran.stderr == "swell: interrupted\n";
+        let finished = ran.code == Some(0) && ran.stdout == "end\n" && ran.stderr.is_empty();
+        assert!(
+            interrupted || finished,
+            "timeout {timeout}: exit {:?}, stdout {:?}, stderr {:?}",
+            ran.code,
+            ran.stdout,
+            ran.stderr
+        );
+    }
+    Ok(())
+}
+
+/// Runs `command` with its output piped and kills it after `limit`: the exit code (`None` for a
+/// signal or a kill), standard output and standard error, and whether it was killed.
+fn bounded(
+    command: &mut Command,
+    limit: std::time::Duration,
+) -> Result<(Ran, bool), Box<dyn Error>> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let started = std::time::Instant::now();
+    let mut killed = false;
+    while child.try_wait()?.is_none() {
+        if started.elapsed() > limit {
+            child.kill()?;
+            killed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let output = child.wait_with_output()?;
+    Ok((
+        Ran {
+            code: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        },
+        killed,
+    ))
+}
+
+#[test]
+fn an_import_of_a_fifo_is_refused_as_not_a_regular_file() -> TestResult {
+    // The loader opens no file that is not a regular one, so nothing waits for a writer.
+    // `--timeout` and the kill after 3 s are a second line of defence only: a run they end
+    // fails the test.
+    let dir = tree(
+        "fifo",
+        &[("root.mjs", "import \"./fifo.mjs\"; print(\"root\");\n")],
+    )?;
+    let fifo = dir.join("fifo.mjs");
+    let made = Command::new("mkfifo").arg(&fifo).status()?;
+    assert!(made.success(), "mkfifo: {made}");
+    let root = arg(&dir.join("root.mjs"))?;
+    let (ran, killed) = bounded(
+        Command::new(env!("CARGO_BIN_EXE_swell")).args(["--timeout", "100", "--module", &root]),
+        std::time::Duration::from_secs(3),
+    )?;
+    assert!(
+        !killed,
+        "still running 3 s after --timeout 100; stderr {:?}",
+        ran.stderr
+    );
+    expect_run(
+        &ran,
+        1,
+        "",
+        "swell: uncaught TypeError: cannot load \"./fifo.mjs\": not a regular file",
+    )
+}
+
+#[test]
+fn an_import_of_dev_zero_is_refused_as_not_a_regular_file() -> TestResult {
+    // A device is not read. `--memory`, `--timeout`, the address space bounded to about 400 MB
+    // and the kill after 5 s are a second line of defence only, so that no run of this test can
+    // fill the memory of the machine.
+    let specifier = format!("{}dev/zero", "../".repeat(40));
+    let text = format!("import \"{specifier}\"; print(\"root\");\n");
+    let dir = tree("dev-zero", &[("root.mjs", &text)])?;
+    let root = arg(&dir.join("root.mjs"))?;
+    let (ran, killed) = bounded(
+        Command::new("sh").args([
+            "-c",
+            "ulimit -v 400000 && exec \"$0\" \"$@\"",
+            env!("CARGO_BIN_EXE_swell"),
+            "--memory",
+            "8000000",
+            "--reentry",
+            "10",
+            "--nesting",
+            "100",
+            "--timeout",
+            "2000",
+            "--module",
+            &root,
+        ]),
+        std::time::Duration::from_secs(5),
+    )?;
+    assert!(!killed, "still running after 5 s; stderr {:?}", ran.stderr);
+    let stderr: String = ran.stderr.chars().take(300).collect();
+    assert_eq!(ran.code, Some(1), "stderr {stderr:?}");
+    assert_eq!(ran.stdout, "");
+    assert_eq!(
+        ran.stderr,
+        format!("swell: uncaught TypeError: cannot load \"{specifier}\": not a regular file\n")
+    );
+    Ok(())
+}
+
+#[test]
+fn an_import_longer_than_the_memory_budget_has_left_exits_4_unread() -> TestResult {
+    // 1 MiB of the byte 0xFF: read, it would be refused as not UTF-8 (exit 1); charged before
+    // it is read, it ends the run with the memory budget.
+    let dir = tree(
+        "too-long",
+        &[("root.mjs", "import \"./long.mjs\"; print(\"root\");\n")],
+    )?;
+    std::fs::write(dir.join("long.mjs"), vec![0xFF_u8; 1 << 20])?;
+    let ran = run_in(&dir, &["--memory", "1000000"], "root.mjs")?;
+    expect_run(&ran, 4, "", "swell: memory budget of 1000000 bytes reached")
+}
+
+#[test]
+fn an_uncaught_nesting_error_of_eval_in_a_script_file_exits_5() -> TestResult {
+    // The parse error of `parser_nesting` is a depth limit wherever it ends a run; a
+    // `SyntaxError` a script throws with other words is a throw.
+    let deep = format!(
+        "print(\"before\"); eval(\"{}1{}\");\n",
+        "(".repeat(50),
+        ")".repeat(50)
+    );
+    let dir = tree("eval-nesting", &[("deep.js", &deep)])?;
+    let ran = swell(&["--nesting", "20", &arg(&dir.join("deep.js"))?])?;
+    expect(&ran, 5)?;
+    assert_eq!(ran.stdout, "before\n");
+    assert!(
+        ran.stderr
+            .starts_with("swell: uncaught SyntaxError: nesting deeper than parser_nesting (20)"),
+        "stderr {:?}",
+        ran.stderr
+    );
+    assert_eq!(ran.stderr.lines().count(), 1, "stderr {:?}", ran.stderr);
+    let ran = swell(&["-e", "throw new SyntaxError('too deep')"])?;
+    expect(&ran, 1)
+}

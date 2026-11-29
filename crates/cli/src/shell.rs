@@ -4,7 +4,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::thread;
@@ -112,11 +112,18 @@ impl Host for ShellHost {
 /// The loader's answer to the static request `request` (`#sec-HostLoadImportedModule`): the
 /// module of the file its specifier names, a `./` or `../` specifier resolved against the
 /// directory of the referring module's file, parsed once a run; or a `TypeError` that names the
-/// specifier as written, for another specifier, a file that cannot be read and one that is not
-/// UTF-8. A file that does not parse answers its first `SyntaxError`. `None` when the engine
-/// answered neither (the run ended).
+/// specifier as written, for a specifier that is not well-formed Unicode, another specifier, a
+/// path that is not a regular file, a file that cannot be read and one that is not UTF-8. A
+/// file that does not parse answers its first `SyntaxError`. The bytes of a file are charged
+/// to the memory budget before it is read: a file longer than the budget has left ends the run
+/// in `Terminated(MemoryBudget)` unread. `None` when the engine answered neither (the run
+/// ended).
 fn load(cx: &mut HookCx<'_, ShellHost>, request: &LoadRequest) -> Option<Result<ModuleRef, Value>> {
-    let specifier = String::from_utf16_lossy(request.specifier());
+    // A lone surrogate names no file a path can spell; a lossy conversion would name another.
+    let Ok(specifier) = String::from_utf16(request.specifier()) else {
+        let lossy = String::from_utf16_lossy(request.specifier());
+        return cannot_load(cx, &lossy, "the specifier is not well-formed Unicode");
+    };
     // A static request's referrer is a module the shell parsed, with its path: only another
     // specifier leaves `resolve` without a file.
     let referrer = match request.referrer() {
@@ -134,21 +141,35 @@ fn load(cx: &mut HookCx<'_, ShellHost>, request: &LoadRequest) -> Option<Result<
     if let Some(module) = cx.host().modules.get(&path) {
         return Some(Ok(*module));
     }
-    let text = fs::read(&path)
+    // Only a regular file is opened: a FIFO, a device, a directory or a socket could block the
+    // run or have no end.
+    let length = fs::metadata(&path)
         .map_err(|error| error.to_string())
-        .and_then(|bytes| {
-            String::from_utf8(bytes).map_err(|_| "the file is not UTF-8".to_string())
+        .and_then(|metadata| {
+            if metadata.is_file() {
+                Ok(metadata.len())
+            } else {
+                Err("not a regular file".to_string())
+            }
         });
-    let text = match text {
+    let length = match length {
+        Ok(length) => length,
+        Err(reason) => return cannot_load(cx, &specifier, &reason),
+    };
+    // Over the budget the run ends (`Terminated(MemoryBudget)`) and the request is dropped.
+    let charge = cx.charge_host_bytes(length).ok()?;
+    let text = match read_text(&path, length) {
         Ok(text) => text,
         Err(reason) => return cannot_load(cx, &specifier, &reason),
     };
     let realm = realm(cx)?;
     let defined: HostDefined = Rc::new(ModulePath(path.clone()));
-    match cx
+    let parsed = cx
         .parse_module(realm, Source::Utf8(&text), Some(defined))
-        .ok()?
-    {
+        .ok()?;
+    drop(text);
+    drop(charge);
+    match parsed {
         Parsed::Parsed(module) => {
             cx.host_mut().modules.insert(path, module);
             Some(Ok(module))
@@ -156,6 +177,18 @@ fn load(cx: &mut HookCx<'_, ShellHost>, request: &LoadRequest) -> Option<Result<
         Parsed::Errors(errors) => cx.get(errors.first()?).ok().map(Err),
         Parsed::Terminated(_) => None,
     }
+}
+
+/// The text of the regular file `path`, at most its first `length` bytes, the length charged
+/// for it: a file that grew after its length was read is cut there, and one that shrank gives
+/// what it still holds. An error is its reason, for the loader's `TypeError`.
+fn read_text(path: &Path, length: u64) -> Result<String, String> {
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(length)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    String::from_utf8(bytes).map_err(|_| "the file is not UTF-8".to_string())
 }
 
 /// The path of the module file whose [[HostDefined]] is `host_defined`, when it is a
@@ -382,7 +415,8 @@ fn without_position(text: &str) -> &str {
 }
 
 /// Writes the uncaught throw `thrown`, with where it arose; a `RangeError` of `frame_depth` or
-/// `reentry_depth` is a depth limit, any other throw a throw.
+/// `reentry_depth` and the `SyntaxError` of `parser_nesting` are a depth limit, any other throw
+/// a throw.
 fn uncaught(agent: &mut Agent<ShellHost>, realm: &Realm, thrown: &Root) -> Result<u8, HostError> {
     let site = agent
         .last_entry_error_site()?
@@ -394,8 +428,16 @@ fn uncaught(agent: &mut Agent<ShellHost>, realm: &Realm, thrown: &Root) -> Resul
             .map(|m| String::from_utf16_lossy(&m))
             .unwrap_or_default();
         eprintln!("swell: uncaught {}: {message}{site}", summary.kind.name());
-        let depth =
-            summary.kind == ErrorKind::RangeError && DEPTH_MESSAGES.contains(&message.as_str());
+        // The parse error of `parser_nesting` is a depth limit wherever it ends the run: an
+        // imported file's, or one of `eval`.
+        let depth = match summary.kind {
+            ErrorKind::RangeError => DEPTH_MESSAGES.contains(&message.as_str()),
+            ErrorKind::SyntaxError => matches!(
+                message_kind(without_position(&message)),
+                MessageKind::Nesting { .. }
+            ),
+            _ => false,
+        };
         return Ok(if depth { DEPTH_LIMIT } else { THROW });
     }
     let text = agent.with_cx(realm, |cx| -> Option<String> {
