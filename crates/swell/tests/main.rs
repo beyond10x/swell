@@ -153,6 +153,8 @@ mod host_objects;
 mod host_overrides;
 #[cfg(any(not(test_modules), test_modules = "host_types"))]
 mod host_types;
+#[cfg(any(not(test_modules), test_modules = "import_meta"))]
+mod import_meta;
 #[cfg(any(not(test_modules), test_modules = "index_stores"))]
 mod index_stores;
 #[cfg(any(not(test_modules), test_modules = "interpreter_loop"))]

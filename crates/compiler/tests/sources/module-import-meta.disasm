@@ -1,0 +1,16 @@
+module locals 0 strict tla -
+  slot 0 var "m" plain
+  slot 1 function "f" plain
+  declare 0 slot 1
+  0000 2:9 ImportMeta
+  0001 2:5 SetEnv 0 0
+  0002 2:5 Pop
+  0003 0:0 Undefined
+  0004 0:0 Return
+
+function 0 declaration "f" length 0 locals 0 strict
+  0000 3:23 ImportMeta
+  0001 3:23 GetNamed "url"
+  0002 3:16 Return
+  0003 3:1 Undefined
+  0004 3:1 Return

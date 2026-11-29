@@ -1,7 +1,8 @@
 //! HOST-124: each provided hook of the `Host` trait, left as provided, gives the draft's default
 //! answer listed in the table of `docs/design/host-interface.md`, decision 16; one test per
-//! provided item, but `host_get_import_meta_properties` and `host_finalize_import_meta`
-//! (HOST-158, slice 11). The five required hooks have no default to test.
+//! provided item, but `host_get_import_meta_properties` and `host_finalize_import_meta`, whose
+//! one test (HOST-158) evaluates `import.meta` with them too. The five required hooks have no
+//! default to test.
 #![cfg(test)]
 
 use crate::support;
@@ -9,8 +10,8 @@ use crate::support;
 use support::host::{ProvidedHost, TestHost, agent, in_provided_hook, realm};
 use swell::{
     AgentState, Brand, CompilationType, CompileStrings, Completion, Cx, GlobalObjects, Handled,
-    HookCx, Host, HostCall, HostObjectSpec, IsoDateTime, ObjectRef, Outcome, Prototype, RealmRef,
-    RejectionOperation, TimeZoneIdentifier, Value,
+    HookCx, Host, HostCall, HostObjectSpec, IsoDateTime, ObjectRef, Outcome, Parsed, PromiseState,
+    Prototype, RealmRef, RejectionOperation, Source, TimeZoneIdentifier, Value,
 };
 
 /// Runs `f` inside the setup closure of a `create_realm`, the place a host meets a `HookCx`
@@ -248,4 +249,53 @@ fn host_124_available_named_time_zone_identifiers_default() {
             primary: "UTC".to_string(),
         }]
     );
+}
+
+/// HOST-158: `host_get_import_meta_properties` (`#sec-hostgetimportmetaproperties`, the default
+/// "Return a new empty List") answers `Ok(vec![])`, and `host_finalize_import_meta`
+/// (`#sec-hostfinalizeimportmeta`, the default "Return unused") does nothing. With both left as
+/// provided, `import.meta` in a module of `TestHost` is an object with a null prototype and no
+/// own property, and no required hook is called.
+#[test]
+fn host_158_import_meta_hooks_left_as_provided_give_the_defaults() {
+    let answer = in_hook(|cx, realm, global| {
+        let parsed = cx
+            .parse_module(realm, Source::Utf8("import.meta;"), None)
+            .unwrap();
+        let Parsed::Parsed(module) = parsed else {
+            panic!("the module answered {parsed:?}");
+        };
+        let properties = TestHost::host_get_import_meta_properties(cx, module);
+        TestHost::host_finalize_import_meta(cx, global, module);
+        properties.map(|properties| properties.len())
+    });
+    assert_eq!(answer, Ok(0));
+
+    let mut agent = agent().unwrap();
+    let realm = realm(&mut agent);
+    let source = Source::Utf8("globalThis.meta = import.meta;");
+    let module = match agent.parse_module(&realm, source, None).unwrap() {
+        Parsed::Parsed(module) => module,
+        other => panic!("the module answered {other:?}"),
+    };
+    let loaded = agent.load_requested_modules(&module, None).unwrap();
+    assert!(matches!(loaded, Outcome::Normal(_)), "{loaded:?}");
+    let linked = agent.link(&module).unwrap();
+    assert!(matches!(linked, Outcome::Normal(())), "{linked:?}");
+    let evaluated = agent.evaluate_module(&module).unwrap();
+    let Outcome::Normal(promise) = evaluated else {
+        panic!("evaluate_module answered {evaluated:?}");
+    };
+    let state = agent.promise_state(&promise).unwrap();
+    assert!(matches!(state, PromiseState::Fulfilled(_)), "{state:?}");
+    let read = support::script::eval_text(
+        &mut agent,
+        &realm,
+        "[typeof meta, Object.getPrototypeOf(meta), Reflect.ownKeys(meta).length].join()",
+    );
+    assert_eq!(
+        read,
+        support::script::Outcome::Normal("\"object,,0\"".to_string())
+    );
+    assert!(agent.host().calls.is_empty(), "{:?}", agent.host().calls);
 }

@@ -651,6 +651,8 @@ impl<H: Host> Agent<H> {
             // ---- `yield*` in an async generator (`interp/yield_star.rs`) ----
             I::AsyncDelegateStep(target) => self.async_delegate_step(target),
             I::AsyncDelegateYield(slot) => self.async_delegate_yield(slot),
+            // ---- `import.meta` (`module/import_meta.rs`) ----
+            I::ImportMeta => self.import_meta_instruction(),
         }
     }
 
