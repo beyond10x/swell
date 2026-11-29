@@ -3933,14 +3933,14 @@ The rule:
 | 9 | `collections-proxy-reflect` | 1,858 | 3,678 |
 | 10 | `promises-and-async` | 3,759 | 7,258 |
 | 11 | `modules` | 1,294 | 1,846 |
-| 12 | `bigint` | 381 | 760 |
+| 12 | `bigint` | 391 | 779 |
 | 13 | `binary-data` | 3,066 | 6,088 |
 | 14 | `shared-memory` | 598 | 1,192 |
-| 15 | `iterator-helpers-and-resources` | 1,094 | 2,170 |
+| 15 | `iterator-helpers-and-resources` | 1,093 | 2,168 |
 | 16 | `weak-references` | 82 | 164 |
 | 17 | `tail-calls` | 35 | 35 |
 | 18 | `annex-b` | 1,138 | 1,459 |
-| 19 | `staging` | 1,072 | 1,994 |
+| 19 | `staging` | 1,063 | 1,977 |
 | | slices 1 to 19 | 44,931 | 85,794 |
 | 20 | `temporal` (excluded at first) | 4,617 | 9,234 |
 | 21 | `intl402` (excluded at first) | 1,662 | 3,324 |
@@ -4065,6 +4065,18 @@ slice, `test262-slice 11 1294 1846 0 0 1294 1294 0 0`, every run passed, and wit
 (`awk -f slices.awk` over this block and the inventory's `meta.tsv`, counting slice `11`): `11
 1294 1846`. Every case that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases
 and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 12 had 381 cases and 760 runs by its rules (its `dir`, `feature` and `flag` lines, the
+lines of the closes of slices 2, 3, 4, 6, 9 and 10 that gave it 64 cases, and the order of
+delivery). 391 cases and 779 runs are what slice 12 counts after its close: no case needs a later
+slice (the paragraph "Slice 12's cases that need a later slice"), and 10 cases (19 runs) come
+into it, 1 from slice 15 and 9 from slice 19, by the lines of the same paragraph ("A case that
+comes into a slice from one delivered later" above). Measured on 2026-11-29 with the slice line of
+`task test262-expected` on the code of the slice, `test262-slice 12 391 779 0 0 391 391 0 0`,
+every run passed, and with the same check (`awk -f slices.awk` over this block and the
+inventory's `meta.tsv`, counting slice `12`): `12 391 779`. Every case that comes in leaves slice
+15 or 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to
+53,801 and 103,360.
 
 What each slice builds, and the directories it raises most (paths under `test/`, cases):
 
@@ -4952,6 +4964,51 @@ than the one it is written for: its run ends with `parse: SyntaxError: unexpecte
 (18:18)` in the head `for (await using x of [])`, since the parser reads no `using` declaration
 before slice 15, and not on the `var x` of the body that declares `x` again. Slice 19 passes 620
 cases on the base of this close and 607 after it: the 13 that come in leave it.
+
+**Slice 12's cases that need a later slice.** Measured at the close of slice 12 (2026-11-29,
+`story:slice-12-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+and the close of slice 11 were merged (`ce8b09cb`; the run before the close was made on `aa906455`,
+the same code): none of the 381 cases of slice 12 fails, in none of its 760 runs. At the start of
+the slice (`f962c324`, the last full run before its first story) 342 of the 381 failed, and none of
+the 71,670 runs of all slices that passed then fails now. No case of slice 12 needs a later slice:
+no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line, and
+`docs/plan/slice-12/close-later.tsv` stays empty. The five tokens of slice 12 in `later-parts.tsv`
+that name "BigInt literal is not supported before slice 12" (`42n`, `0n`, `4n`, `1n`, `2n`) stay,
+though the parser makes no such refusal any more: they are the evidence of 56 of the 64 cases that
+earlier closes moved into slice 12, which `test262-moves-check` finds in the cases, and it never
+compares their item (the third field) with a source. The 4 cases under
+`language/expressions/dynamic-import/import-attributes/` that call `import()` with a second
+argument (`docs/plan/slice-12/close-slice-11.cases.txt`) pass in both of their runs, 8 runs, on the
+code of slices 11 and 12.
+
+10 cases (19 runs) come into slice 12, by the rule "A case that comes into a slice from one
+delivered later" above. The run before the close shows 12 cases of other slices that did not pass
+in every run at the start and pass in every run now. Each of the 10 is counted by the block in
+slice 15 (1) or 19 (9), failed in every run at the start on the refusal "BigInt literal is not
+supported before slice 12" (the optional chain case on 8 such refusals), passes in every run on the
+code of the slice, has no `feature` or `flag` line of a slice delivered after 12 (`Symbol.iterator`
+is slice 6; the flag `noStrict` of `short-circuit-compound-assignment` has no line), and holds no
+token of a slice delivered after 12 of `conformance/test262/later-parts.tsv`, read as
+`test262-moves-check` reads a case; the only one that names a harness file in `includes` is
+`staging/sm/BigInt/property-name` (`compareArray.js`, which holds none). By directory: `staging/sm/BigInt/`
+5, `staging/sm/expressions/` 2, `staging/sm/fields/` 1, `staging/sm/syntax/` 1 and
+`built-ins/Iterator/` 1 (`prototype/Symbol.iterator/return-val`, which calls `@@iterator` of
+`%IteratorPrototype%` with a BigInt `this` value and needs nothing of slice 15). Every case of
+`test/staging/sm/BigInt/` comes in (its 5 files), and the directory gets one line `dir
+test/staging/sm/BigInt/ 12`; each of the other 5 gets a line `dir <file> 12`. All 10 are listed in
+`docs/plan/slice-12/close-into-12.tsv` with the slice they leave, the line that takes them, the
+runner's message of their failed run at the start and the part of slice 12 they failed on; each
+passes in every one of its runs (the close's check (4) over that file), and none has a line of
+`moves.tsv`. Two other cases of slices delivered after 12 failed at the start and pass in every
+run now, and stay in their slice with no line, each with a `feature` line of a slice delivered
+after 12. `staging/sm/Iterator/prototype/take-drop-throw-eagerly-on-non-integer` (`iterator-helpers`,
+slice 15; its directory line gives 19, which is delivered after 15, so the case stays in 19): it
+passes because its BigInt literal parses, and a line `dir <file> 12` would count it in 15, not in
+12. `language/statements/for-of/head-await-using-bound-names-in-stmt` (`explicit-resource-management`,
+slice 15) is a negative case that passes on another parse error than the one it is written for,
+as the paragraph "Slice 11's cases that need a later slice" says. Slice 15 passes 87 cases on the
+base of this close and 86 after it, slice 19 passes 617 and 608: the 10 that come in leave them.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21
@@ -7229,6 +7286,12 @@ dir test/staging/sm/fields/await-identifier-module-3.js 11
 dir test/staging/sm/misc/future-reserved-words.js 11
 dir test/staging/sm/module/ 11
 dir test/staging/top-level-await/tla-hang-entry.js 11
+dir test/built-ins/Iterator/prototype/Symbol.iterator/return-val.js 12
+dir test/staging/sm/BigInt/ 12
+dir test/staging/sm/expressions/optional-chain-first-expression.js 12
+dir test/staging/sm/expressions/short-circuit-compound-assignment.js 12
+dir test/staging/sm/fields/numeric-fields.js 12
+dir test/staging/sm/syntax/syntax-parsed-arrow-then-bigint.js 12
 dir test/built-ins/Number/ 4
 dir test/built-ins/Math/ 4
 dir test/built-ins/Date/ 4
@@ -7705,14 +7768,14 @@ Its output on this document:
 09 1858 3678
 10 3759 7258
 11 1294 1846
-12 381 760
+12 391 779
 13 3066 6088
 14 598 1192
-15 1094 2170
+15 1093 2168
 16 82 164
 17 35 35
 18 1138 1459
-19 1072 1994
+19 1063 1977
 20 4617 9234
 21 1662 3324
 x-stage3 2591 5008
