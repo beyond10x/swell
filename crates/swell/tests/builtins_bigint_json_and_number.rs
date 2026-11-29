@@ -1992,3 +1992,105 @@ fn wrapper_conversions_follow_the_prototype() {
     ];
     table(true, &rows);
 }
+
+/// `Number ( value )` entered every way: a call and `new`, `Reflect.construct` with another
+/// `newTarget`, a subclass, no argument, `undefined`, a Number (−0 kept), a BigInt, a BigInt
+/// object and an object whose `valueOf` answers a Number or a BigInt. With `new`, the
+/// `prototype` of `newTarget` is read after the conversion (step 4 after step 1), and not at all
+/// when the conversion throws. A collection changes none of these answers: with one at every
+/// safe point only the first row (the order of the conversion and of `prototype`) runs.
+#[test]
+fn number_entered_every_way() {
+    let t = || normal("true");
+    let rows: Vec<(&str, Outcome)> = vec![
+        (
+            "(function () { var log = []; \
+               var nt = new Proxy(function () {}, { get: function (t, k) { log.push('get ' + String(k)); return Reflect.get(t, k); } }); \
+               var o = { valueOf: function () { log.push('valueOf'); return 2n ** 64n; } }; \
+               var r = Reflect.construct(Number, [o], nt); \
+               var thrown = 'no throw'; \
+               try { Reflect.construct(Number, [{ valueOf: function () { throw 'v'; } }], nt); } catch (e) { thrown = e; } \
+               return [log.join(), Number.prototype.valueOf.call(r), Object.getPrototypeOf(r) === nt.prototype, thrown, log.length].join('|'); })()",
+            string("valueOf,get prototype|18446744073709552000|true|v|3"),
+        ),
+        (
+            "Object.is(Number(), 0) && Object.is(new Number().valueOf(), 0)",
+            t(),
+        ),
+        (
+            "isNaN(Number(undefined)) && isNaN(new Number(undefined).valueOf())",
+            t(),
+        ),
+        (
+            "Number(5) === 5 && Object.is(Number(-0), -0) && Object.is(new Number(-0).valueOf(), -0)",
+            t(),
+        ),
+        (
+            "Object.is(Number(Object(-0)), -0) && Object.is(Number({ valueOf: function () { return -0; } }), -0)",
+            t(),
+        ),
+        (
+            "Number(-5n) === -5 && new Number(-5n).valueOf() === -5 && Number.call(undefined, 3n) === 3",
+            t(),
+        ),
+        (
+            "Number(Object(-5n)) === -5 && new Number(Object(2n ** 53n + 1n)).valueOf() === 9007199254740992",
+            t(),
+        ),
+        (
+            "Number({ valueOf: function () { return 7; } }) === 7 && Number({ valueOf: function () { return 7n; } }) === 7",
+            t(),
+        ),
+        (
+            "(function () { class N extends Number {} var a = new N(), b = new N(-3n), c = new N(Object(4n)); \
+               return [a instanceof N, Object.is(a.valueOf(), 0), b.valueOf(), c.valueOf()].join(); })()",
+            string("true,true,-3,4"),
+        ),
+        (
+            "(function () { var r = Reflect.construct(Number, [-0], Array); \
+               return Object.getPrototypeOf(r) === Array.prototype && Object.is(Number.prototype.valueOf.call(r), -0); })()",
+            t(),
+        ),
+        (
+            "typeof Number(1n) + typeof new Number(1n)",
+            string("numberobject"),
+        ),
+    ];
+    table(false, &collect_subset(rows, usize::MAX));
+}
+
+/// The step charge of `Number` of a BigInt is one step per limb and no more: against `Number`
+/// of a Number, whose path charges nothing of a BigInt, 0n costs no step more, 1n one, and a
+/// BigInt of 3 limbs three. `number_steps_by_limbs_and_refused_one_short` holds the growth by
+/// limbs; this case holds the absolute count.
+/// No collection is involved: the case runs in the default mode only.
+#[test]
+fn number_charges_a_step_per_limb_and_no_more() {
+    if COLLECT {
+        return;
+    }
+    let (mut agent, realm) = agent_and_realm(limits());
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "var n = 5, z = 0n, b = 1n, c = 0x100000000000000000000000000000001n; 1"
+        ),
+        normal("1")
+    );
+    let (number, number_steps) = entry_steps(&mut agent, &realm, "Number(n)");
+    assert_eq!(number, normal("5"));
+    for (name, limbs, expected) in [
+        ("z", 0, "0"),
+        ("b", 1, "1"),
+        ("c", 3, "3.402823669209385e+38"),
+    ] {
+        let (outcome, steps) = entry_steps(&mut agent, &realm, &format!("Number({name})"));
+        assert_eq!(outcome, normal(expected), "Number({name})");
+        assert_eq!(
+            steps - number_steps,
+            to_f64_cost(limbs).limb_ops,
+            "Number({name}): {steps} steps against {number_steps} of Number(n)"
+        );
+    }
+}
