@@ -37,7 +37,9 @@
 //! reading through it (`env/mod.rs`, `Agent::through_import`).
 //!
 //! Termination (decision 10, HOST-75). A throw puts every module of the stack back to
-//! `Unlinked`, as Link's step 4 does; modules whose component was linked stay `Linked`. A
+//! `Unlinked`, as Link's step 4 does; modules whose component was linked stay `Linked`. A JSON
+//! module is a component of its own, so one this call made `Linked` stays `Linked` after a
+//! throw, and a second `link` throws the same error and leaves the same statuses. A
 //! termination puts back to `Unlinked` every module this call set to `Linking`, the linked ones
 //! too, and every JSON module this call made `Linked` (`json.rs`; it keeps its environment), so
 //! the graph is as it was before the call.

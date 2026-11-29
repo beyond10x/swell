@@ -25,7 +25,9 @@
 //! fixture, and a `resolution` negative that differs from it in the file, whose text is not
 //! JSON. `tests/fixtures/modules-json-kinds/` holds thirteen more: one file loaded by path and
 //! kind, a refused `type`, a named import, a `.json` file read as source text, and three value
-//! cases with a planted twin each.
+//! cases with a planted twin each. `tests/fixtures/modules-json-rejected/` holds six: a load
+//! rejected by a missing file, a text that is not JSON and `type: "css"`, each under the
+//! `resolution` negative that names its error and under one that names another.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -1232,5 +1234,51 @@ fn json_modules_load_by_path_and_kind() -> TestResult {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(lines.len(), 13, "{lines:?}");
+    Ok(())
+}
+
+/// `story:json-modules`: the cases of the fixture tree `modules-json-rejected`. With the cause
+/// the loader recorded gone, a rejected load of a module run is judged by the name of the error
+/// against a `resolution` negative, on both sides: a missing JSON file (`Error`), a JSON text
+/// that is not JSON (`SyntaxError`) and `type: "css"` (`TypeError`) each pass the negative that
+/// names their error and fail the one that names another.
+#[test]
+fn a_rejected_load_is_judged_by_the_error_name() -> TestResult {
+    let (_, lines) = counted_runs("modules-json-rejected", "modules-json-rejected", &[])?;
+    let missing = "loading rejected: Error: test/language/import/absent_FIXTURE.json: cannot be \
+                   read";
+    let invalid = "loading rejected: SyntaxError: JSON module: the text is not JSON at code unit 2";
+    let css = "loading rejected: TypeError: ";
+    let expected: [(&str, &str, &str); 6] = [
+        ("missing-error.js", "Passed", missing),
+        ("missing-wrong.js", "Failed", missing),
+        ("invalid-error.js", "Passed", invalid),
+        ("invalid-wrong.js", "Failed", invalid),
+        ("css-error.js", "Passed", css),
+        ("css-wrong.js", "Failed", css),
+    ];
+    let mut wrong = Vec::new();
+    for (name, outcome, detail) in expected {
+        let runs: Vec<(String, String, String)> =
+            runs_of(&lines, &format!("test/language/import/{name}"))
+                .iter()
+                .map(|l| {
+                    (
+                        field(l, 4).to_string(),
+                        field(l, 5).to_string(),
+                        field(l, 6).to_string(),
+                    )
+                })
+                .collect();
+        let right = matches!(
+            runs.as_slice(),
+            [(mode, got, text)] if mode == "module" && got == outcome && text.starts_with(detail)
+        );
+        if !right {
+            wrong.push(format!("{name}: {runs:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(lines.len(), 6, "{lines:?}");
     Ok(())
 }

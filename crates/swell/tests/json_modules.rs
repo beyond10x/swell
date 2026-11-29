@@ -657,41 +657,61 @@ const TEXTS: &[&str] = &[
     "1 2",
 ];
 
-/// `parse_json_module` answers what `JSON.parse` answers for the same text, through
-/// UTF-8 and (for a text with a lone surrogate) UTF-16: a `Throw` of a `SyntaxError` exactly
-/// where `JSON.parse` throws, whose message differs from `JSON.parse`'s in its first words only
-/// (`JSON module` for `JSON.parse`), and otherwise a value that is the same (compared by
-/// `JSON.stringify` and `Object.is(-0)`), and `__proto__` an own data property. A nesting at and
-/// past the parser's nesting limit of `limits()` is compared by its answer only (a script loop
-/// over a deep value collects at every instruction in the mode `collect-every-safe-point`).
-#[test]
-fn parse_json_module_answers_as_json_parse() {
-    let (mut agent, realm) = agent();
+/// The texts of the comparison with `JSON.parse`: `TEXTS`, with `deep` two arrays nested 1,000
+/// and 1,001 times (both parse: the parser keeps its open entries on a stack of its own and
+/// has no nesting limit), and two texts with a lone surrogate, read as UTF-16.
+fn comparison_texts(deep: bool) -> Vec<Vec<u16>> {
     let mut texts: Vec<Vec<u16>> = TEXTS
         .iter()
         .map(|text| text.encode_utf16().collect())
         .collect();
-    for depth in [1_000, 1_001] {
-        let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
-        texts.push(text.encode_utf16().collect());
+    if deep {
+        for depth in [1_000, 1_001] {
+            let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+            texts.push(text.encode_utf16().collect());
+        }
     }
     texts.push(vec![0x22, 0xd800, 0x61, 0xdc00, 0x22]);
     texts.push(vec![0x5b, 0xdc00, 0x5d]);
-    // A deep text's module is compared by its answer only and not kept, so that the script
-    // loops below do not carry its thousand arrays.
-    let mut answers: Vec<Result<Option<Rc<Module>>, String>> = Vec::new();
-    for units in &texts {
+    texts
+}
+
+/// `parse_json_module` of each text, through UTF-8 and, for a text with a lone surrogate,
+/// UTF-16: the module, or the message of the thrown error. With `keep` false no module is
+/// kept.
+fn parse_each(
+    agent: &mut Agent<JsonLoader>,
+    realm: &Realm,
+    texts: &[Vec<u16>],
+    keep: bool,
+) -> Vec<Result<Option<Rc<Module>>, String>> {
+    let mut answers = Vec::new();
+    for units in texts {
         let utf8 = String::from_utf16(units).ok();
         let source = match &utf8 {
             Some(text) => Source::Utf8(text),
             None => Source::Utf16(units),
         };
-        answers.push(match agent.parse_json_module(&realm, source).unwrap() {
-            Outcome::Normal(module) => Ok((units.len() < 1_000).then(|| Rc::new(module))),
-            Outcome::Throw(thrown) => Err(error(&agent, &thrown)),
+        answers.push(match agent.parse_json_module(realm, source).unwrap() {
+            Outcome::Normal(module) => Ok(keep.then(|| Rc::new(module))),
+            Outcome::Throw(thrown) => Err(error(agent, &thrown)),
             other => panic!("{units:?} answered {other:?}"),
         });
     }
+    answers
+}
+
+/// `parse_json_module` answers what `JSON.parse` answers for the same text
+/// (`comparison_texts`, the deep ones included): a `Throw` of a `SyntaxError` exactly where
+/// `JSON.parse` throws, whose message differs from `JSON.parse`'s in its first words only
+/// (`JSON module` for `JSON.parse`), and otherwise a module. No module is kept, and the values
+/// are compared in `parse_json_module_makes_the_values_of_json_parse`: a script loop that holds
+/// a deep value collects it at every instruction in the mode `collect-every-safe-point`.
+#[test]
+fn parse_json_module_answers_as_json_parse() {
+    let (mut agent, realm) = agent();
+    let texts = comparison_texts(true);
+    let answers = parse_each(&mut agent, &realm, &texts, false);
     let list: Vec<String> = texts.iter().map(|units| literal(units)).collect();
     script(
         &mut agent,
@@ -722,6 +742,19 @@ fn parse_json_module_answers_as_json_parse() {
             ));
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The module `parse_json_module` makes of a text of `comparison_texts` (the deep ones left to
+/// `parse_json_module_answers_as_json_parse`) has the value `JSON.parse` makes of it, imported
+/// as its default: the same by `JSON.stringify` and `Object.is(-0)`, `-0` kept, and
+/// `__proto__` an own data property.
+#[test]
+fn parse_json_module_makes_the_values_of_json_parse() {
+    let (mut agent, realm) = agent();
+    let texts = comparison_texts(false);
+    let answers = parse_each(&mut agent, &realm, &texts, true);
+    let list: Vec<String> = texts.iter().map(|units| literal(units)).collect();
     let made: Vec<(usize, Rc<Module>)> = answers
         .iter()
         .enumerate()
@@ -766,6 +799,7 @@ fn parse_json_module_answers_as_json_parse() {
     run_graph(&mut agent, &root);
     let body = body_notes(&mut agent);
     assert_eq!(body.len(), made.len() + 1, "{body:#?}");
+    let mut wrong = Vec::new();
     for line in &body[..made.len()] {
         let (index, rest) = line.split_once(':').unwrap();
         let parts: Vec<&str> = rest.split('|').collect();
@@ -1267,11 +1301,9 @@ fn assert_unlinked(agent: &mut Agent<JsonLoader>, modules: [&Module; 3], context
 /// `cx.link` in a host function, on the steps of the script that calls it): after a link a
 /// budget ended all three read `Unlinked`, and `evaluate_module` of the JSON module refuses it
 /// and evaluates nothing; at the least budget that links, all three read `Linked`. The same
-/// over the memory budget, every 4 bytes of room from none on one agent per order, through
-/// `Agent::link`: each terminated link leaves the three `Unlinked` (the JSON module keeps the
-/// environment an earlier link made, and the next link finds it).
+/// over the memory budget: `sweep_rooms`.
 #[test]
-fn host_75_a_link_ended_at_each_budget_leaves_the_json_module_unlinked() {
+fn host_75_a_link_ended_at_each_step_budget_leaves_the_json_module_unlinked() {
     for json_first in [true, false] {
         let mut ended = 0;
         let mut linked = false;
@@ -1310,39 +1342,93 @@ fn host_75_a_link_ended_at_each_budget_leaves_the_json_module_unlinked() {
             linked && ended > 5,
             "json first {json_first}: {ended} ended"
         );
-
-        let (mut agent, realm) = agent();
-        let (root, other, data) = sweep_graph(&mut agent, &realm, json_first);
-        let mut room = 0u64;
-        let mut ended = 0;
-        loop {
-            let context = format!("json first {json_first}, {room} bytes of room");
-            let eaten = leave_room(&mut agent, &realm, room);
-            let answer = agent.link(&root).unwrap();
-            drop(eaten);
-            match answer {
-                Outcome::Normal(()) => {
-                    let statuses: Vec<ModuleStatus> = [&root, &other, &data]
-                        .iter()
-                        .map(|m| status(&agent, m))
-                        .collect();
-                    assert_eq!(statuses, [ModuleStatus::Linked; 3], "{context}");
-                    break;
-                }
-                Outcome::Terminated(Termination::MemoryBudget) => {
-                    assert_unlinked(&mut agent, [&root, &other, &data], &context);
-                    ended += 1;
-                }
-                answer => panic!("{context}: {answer:?}"),
-            }
-            room += 4;
-            assert!(room < 1 << 16, "{context}: no room linked the graph");
-        }
-        assert!(
-            ended > 2,
-            "json first {json_first}: {ended} rooms ended the link"
-        );
     }
+}
+
+/// The rooms of a part of a sweep of the memory budget: the parts start at 0, `ROOM_PART` and
+/// twice `ROOM_PART`, each sweep its own test, so that together they read every room once at a
+/// stride of one byte and each test stays under its CPU bound (one collection per room). The
+/// graphs of the sweeps link at 892 and 1,064 bytes of room, both in the last part.
+const ROOM_PART: u64 = 360;
+
+/// The rooms of the part that starts at `from`, and whether it is the last: the last runs until
+/// a room links the graph.
+fn room_part(from: u64) -> (std::ops::Range<u64>, bool) {
+    if from >= 2 * ROOM_PART {
+        (from..1 << 16, true)
+    } else {
+        (from..from + ROOM_PART, false)
+    }
+}
+
+/// HOST-75 over the memory budget, the graph of `sweep_graph` (JSON import first or second),
+/// every room of the part that starts at `from` (`room_part`) at a stride of one byte, on one
+/// agent, through `Agent::link`: each terminated link leaves the three `Unlinked` and the JSON
+/// module refuses `evaluate_module` (the JSON module keeps the environment an earlier link
+/// made, and the next link finds it). In a part before the last every room ends the link; in
+/// the last the least room that links makes all three `Linked`.
+fn sweep_rooms(json_first: bool, from: u64) {
+    let (rooms, last) = room_part(from);
+    let (mut agent, realm) = agent();
+    let (root, other, data) = sweep_graph(&mut agent, &realm, json_first);
+    for room in rooms {
+        let context = format!("json first {json_first}, {room} bytes of room");
+        let eaten = leave_room(&mut agent, &realm, room);
+        let answer = agent.link(&root).unwrap();
+        drop(eaten);
+        match answer {
+            Outcome::Normal(()) => {
+                assert!(last, "{context}: linked before the last part");
+                let statuses: Vec<ModuleStatus> = [&root, &other, &data]
+                    .iter()
+                    .map(|m| status(&agent, m))
+                    .collect();
+                assert_eq!(statuses, [ModuleStatus::Linked; 3], "{context}");
+                return;
+            }
+            Outcome::Terminated(Termination::MemoryBudget) => {
+                assert_unlinked(&mut agent, [&root, &other, &data], &context);
+            }
+            answer => panic!("{context}: {answer:?}"),
+        }
+    }
+    assert!(!last, "json first {json_first}: no room linked the graph");
+}
+
+/// `sweep_rooms`, the JSON import first, the rooms from 0.
+#[test]
+fn host_75_a_link_ended_at_each_room_leaves_the_json_module_unlinked_json_first_from_0() {
+    sweep_rooms(true, 0);
+}
+
+/// `sweep_rooms`, the JSON import first, the rooms from `ROOM_PART`.
+#[test]
+fn host_75_a_link_ended_at_each_room_leaves_the_json_module_unlinked_json_first_from_360() {
+    sweep_rooms(true, ROOM_PART);
+}
+
+/// `sweep_rooms`, the JSON import first, the rooms from twice `ROOM_PART` until one links.
+#[test]
+fn host_75_a_link_ended_at_each_room_leaves_the_json_module_unlinked_json_first_from_720() {
+    sweep_rooms(true, 2 * ROOM_PART);
+}
+
+/// `sweep_rooms`, the JSON import second, the rooms from 0.
+#[test]
+fn host_75_a_link_ended_at_each_room_leaves_the_json_module_unlinked_json_second_from_0() {
+    sweep_rooms(false, 0);
+}
+
+/// `sweep_rooms`, the JSON import second, the rooms from `ROOM_PART`.
+#[test]
+fn host_75_a_link_ended_at_each_room_leaves_the_json_module_unlinked_json_second_from_360() {
+    sweep_rooms(false, ROOM_PART);
+}
+
+/// `sweep_rooms`, the JSON import second, the rooms from twice `ROOM_PART` until one links.
+#[test]
+fn host_75_a_link_ended_at_each_room_leaves_the_json_module_unlinked_json_second_from_720() {
+    sweep_rooms(false, 2 * ROOM_PART);
 }
 
 /// One specifier requested with and without `type: "json"` from one module is two
@@ -1442,5 +1528,453 @@ fn an_importer_linked_before_a_relink_reads_the_value() {
     assert_eq!(
         body_notes(&mut agent),
         ["second {\"n\":3}", "first {\"n\":3}"]
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The cases of the adversary's second pass (`story:json-modules`, correction 2).
+// ---------------------------------------------------------------------------------------------
+
+/// The graph of the second pass, loaded on `agent`: a root that imports the JSON module
+/// `./a.json`, the source text module `./m.js` and `./r.js`, which re-exports the JSON module's
+/// default as `j`, in the order of `order` (`j` the JSON import, `m`, `r`), so that the walk
+/// reaches the JSON module twice. With `before`, a module that imports the JSON module is loaded
+/// and linked first, so the JSON module is `Linked` before the root's link. Answers the root and
+/// `[m.js, r.js, a.json]`; the root notes the value, `x` and whether `j` is the value.
+fn twice_graph(
+    agent: &mut Agent<JsonLoader>,
+    realm: &Realm,
+    order: &str,
+    before: bool,
+) -> (Rc<Module>, [Rc<Module>; 3]) {
+    let data = Rc::new(json(agent, realm, "{\"k\": [1]}"));
+    let other = Rc::new(module(agent, realm, "export const x = 1;"));
+    let re = Rc::new(module(
+        agent,
+        realm,
+        "export { default as j } from './a.json' with { type: 'json' };",
+    ));
+    agent.host_mut().inside = true;
+    agent.host_mut().modules = vec![
+        ("./a.json", Rc::clone(&data)),
+        ("./m.js", Rc::clone(&other)),
+        ("./r.js", Rc::clone(&re)),
+    ];
+    if before {
+        let first = module(
+            agent,
+            realm,
+            "import v from './a.json' with { type: 'json' };",
+        );
+        let graph = load(agent, &first);
+        assert_eq!(settled(agent, &graph), "Fulfilled");
+        link(agent, &first);
+        assert_eq!(status(agent, &data), ModuleStatus::Linked);
+    }
+    let mut source = String::new();
+    for c in order.chars() {
+        source.push_str(match c {
+            'j' => "import v from './a.json' with { type: 'json' };\n",
+            'm' => "import { x } from './m.js';\n",
+            _ => "import { j } from './r.js';\n",
+        });
+    }
+    source.push_str("note([JSON.stringify(v), x, j === v].join());");
+    let root = Rc::new(module(agent, realm, &source));
+    let graph = load(agent, &root);
+    assert_eq!(settled(agent, &graph), "Fulfilled");
+    notes(agent);
+    agent.host_mut().root = Some(Rc::clone(&root));
+    (root, [other, re, data])
+}
+
+/// The statuses of `root` and `modules` after a `link` that ended: every one `Unlinked` but the
+/// JSON module (`modules[2]`) when it was linked `before`, which reads `Linked`; an `Unlinked`
+/// JSON module refuses `evaluate_module`.
+fn assert_twice_ended(
+    agent: &mut Agent<JsonLoader>,
+    root: &Module,
+    modules: &[Rc<Module>; 3],
+    before: bool,
+    context: &str,
+) {
+    let read: Vec<ModuleStatus> = [root, &modules[0], &modules[1], &modules[2]]
+        .iter()
+        .map(|m| status(agent, m))
+        .collect();
+    let json = if before {
+        ModuleStatus::Linked
+    } else {
+        ModuleStatus::Unlinked
+    };
+    let want = [
+        ModuleStatus::Unlinked,
+        ModuleStatus::Unlinked,
+        ModuleStatus::Unlinked,
+        json,
+    ];
+    assert_eq!(read, want, "{context}");
+    if !before {
+        let refused = agent.evaluate_module(&modules[2]).map(|_| ());
+        assert_eq!(
+            refused,
+            Err(swell::HostError::ModuleStatus {
+                found: ModuleStatus::Unlinked
+            }),
+            "{context}"
+        );
+    }
+}
+
+/// After the link that linked the graph: all four `Linked`, and the root evaluated reads the
+/// value through its default import and through the re-export.
+fn assert_twice_linked(
+    agent: &mut Agent<JsonLoader>,
+    root: &Module,
+    modules: &[Rc<Module>; 3],
+    context: &str,
+) {
+    let read: Vec<ModuleStatus> = [root, &modules[0], &modules[1], &modules[2]]
+        .iter()
+        .map(|m| status(agent, m))
+        .collect();
+    assert_eq!(read, [ModuleStatus::Linked; 4], "{context}");
+    assert_eq!(evaluate(agent, root), "Fulfilled", "{context}");
+    assert_eq!(body_notes(agent), ["{\"k\":[1]},1,true"], "{context}");
+}
+
+/// Every step budget left to `cx.link` of the graph of `order`, a fresh agent each, until it
+/// links; answers the number of links the budget ended.
+fn twice_by_steps(order: &str, before: bool) -> u64 {
+    for left in 0..600u64 {
+        let context = format!("{order}, before {before}, {left} steps left");
+        let (mut agent, realm) = agent_with(Limits {
+            steps_per_entry: SWEEP_STEPS,
+            ..limits()
+        });
+        define(&mut agent, &realm, "linkOn", link_on);
+        let (root, modules) = twice_graph(&mut agent, &realm, order, before);
+        let Parsed::Parsed(run) = agent
+            .parse_script(&realm, Source::Utf8(&format!("linkOn({left});")), None)
+            .unwrap()
+        else {
+            panic!("{context}: the script did not parse");
+        };
+        let answer = agent.evaluate_script(&run).unwrap();
+        if notes(&mut agent) == ["linked"] {
+            assert_twice_linked(&mut agent, &root, &modules, &context);
+            return left;
+        }
+        assert!(
+            matches!(answer, Outcome::Terminated(Termination::StepBudget)),
+            "{context}: {answer:?}"
+        );
+        assert_twice_ended(&mut agent, &root, &modules, before, &context);
+    }
+    panic!("{order}, before {before}: no step budget linked the graph");
+}
+
+/// Every room of the part that starts at `from` (`room_part`), one byte at a time, for
+/// `Agent::link` of the graph of `order` on one agent: each ended link as `assert_twice_ended`
+/// reads it; in a part before the last every room ends the link, in the last the least room
+/// that links leaves the graph as `assert_twice_linked` reads it.
+fn twice_by_room(order: &str, before: bool, from: u64) {
+    let (rooms, last) = room_part(from);
+    let (mut agent, realm) = agent();
+    let (root, modules) = twice_graph(&mut agent, &realm, order, before);
+    for room in rooms {
+        let context = format!("{order}, before {before}, {room} bytes of room");
+        let eaten = leave_room(&mut agent, &realm, room);
+        let answer = agent.link(&root).unwrap();
+        drop(eaten);
+        match answer {
+            Outcome::Normal(()) => {
+                assert!(last, "{context}: linked before the last part");
+                // A dropped `HostBytes` is credited after the next sweep (its documentation).
+                assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+                assert_twice_linked(&mut agent, &root, &modules, &context);
+                return;
+            }
+            Outcome::Terminated(Termination::MemoryBudget) => {
+                assert_twice_ended(&mut agent, &root, &modules, before, &context);
+            }
+            answer => panic!("{context}: {answer:?}"),
+        }
+    }
+    assert!(!last, "{order}, before {before}: no room linked the graph");
+}
+
+/// HOST-75: a graph that reaches the JSON module twice (a default import and a re-export, the
+/// re-export first), every step budget: each ended link leaves all four `Unlinked`, the JSON
+/// module refuses `evaluate_module`, and the link with enough links all four, and the root
+/// evaluated reads the value.
+#[test]
+fn host_75_a_json_module_reached_twice_by_steps() {
+    assert!(twice_by_steps("rjm", false) > 5);
+}
+
+/// HOST-75: the graph of `twice_graph`, the JSON import first, every room from 0 to
+/// `ROOM_PART` at a stride of one byte: as `host_75_a_json_module_reached_twice_by_steps`.
+#[test]
+fn host_75_a_json_module_reached_twice_by_room_json_first_from_0() {
+    twice_by_room("jmr", false, 0);
+}
+
+/// As `host_75_a_json_module_reached_twice_by_room_json_first_from_0`, the rooms from
+/// `ROOM_PART`.
+#[test]
+fn host_75_a_json_module_reached_twice_by_room_json_first_from_360() {
+    twice_by_room("jmr", false, ROOM_PART);
+}
+
+/// As `host_75_a_json_module_reached_twice_by_room_json_first_from_0`, the rooms from twice
+/// `ROOM_PART` until one links.
+#[test]
+fn host_75_a_json_module_reached_twice_by_room_json_first_from_720() {
+    twice_by_room("jmr", false, 2 * ROOM_PART);
+}
+
+/// HOST-75: the graph of `twice_graph`, the re-export first, every room from 0 to `ROOM_PART`
+/// at a stride of one byte: as `host_75_a_json_module_reached_twice_by_steps`.
+#[test]
+fn host_75_a_json_module_reached_twice_by_room_reexport_first_from_0() {
+    twice_by_room("rjm", false, 0);
+}
+
+/// As `host_75_a_json_module_reached_twice_by_room_reexport_first_from_0`, the rooms from
+/// `ROOM_PART`.
+#[test]
+fn host_75_a_json_module_reached_twice_by_room_reexport_first_from_360() {
+    twice_by_room("rjm", false, ROOM_PART);
+}
+
+/// As `host_75_a_json_module_reached_twice_by_room_reexport_first_from_0`, the rooms from
+/// twice `ROOM_PART` until one links.
+#[test]
+fn host_75_a_json_module_reached_twice_by_room_reexport_first_from_720() {
+    twice_by_room("rjm", false, 2 * ROOM_PART);
+}
+
+/// HOST-75: a JSON module that another graph linked before stays `Linked` through every link
+/// of a graph that reaches it twice (the JSON import first) that a step budget ended, the rest
+/// of that graph `Unlinked`; the link with enough links all and the root reads the value.
+#[test]
+fn a_json_module_linked_before_stays_linked_by_steps() {
+    assert!(twice_by_steps("jmr", true) > 5);
+}
+
+/// HOST-75: as `a_json_module_linked_before_stays_linked_by_steps`, the re-export first, over
+/// every room from 0 to `ROOM_PART` at a stride of one byte.
+#[test]
+fn a_json_module_linked_before_stays_linked_by_room_from_0() {
+    twice_by_room("rjm", true, 0);
+}
+
+/// As `a_json_module_linked_before_stays_linked_by_room_from_0`, the rooms from `ROOM_PART`.
+#[test]
+fn a_json_module_linked_before_stays_linked_by_room_from_360() {
+    twice_by_room("rjm", true, ROOM_PART);
+}
+
+/// As `a_json_module_linked_before_stays_linked_by_room_from_0`, the rooms from twice
+/// `ROOM_PART` until one links.
+#[test]
+fn a_json_module_linked_before_stays_linked_by_room_from_720() {
+    twice_by_room("rjm", true, 2 * ROOM_PART);
+}
+
+/// HOST-75, a termination inside the JSON module's own Link (`SyntheticState::link`, the
+/// charge of its environment): `link` of a loaded JSON module alone, every room from none, one
+/// byte at a time: each ended link leaves it `Unlinked` with the charged bytes after a
+/// collection those before the call; the first rooms end in the reserve on `changed`, the last
+/// 16 in the environment's charge (with the reserve removed, 16 rooms end the link, so more than
+/// 16 here). The link with enough makes it `Linked`. An interrupt set
+/// before `link` ends it before anything changes, and the next link links.
+#[test]
+fn a_link_ended_inside_the_json_module_leaves_nothing() {
+    let (mut agent, realm) = agent();
+    let data = json(&mut agent, &realm, "[1]");
+    let graph = load(&mut agent, &data);
+    assert_eq!(settled(&mut agent, &graph), "Fulfilled");
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    let before = agent.heap_bytes().unwrap();
+    let mut ended = 0u64;
+    for room in 0..1u64 << 16 {
+        let eaten = leave_room(&mut agent, &realm, room);
+        let answer = agent.link(&data).unwrap();
+        drop(eaten);
+        match answer {
+            Outcome::Normal(()) => break,
+            Outcome::Terminated(Termination::MemoryBudget) => {
+                assert_eq!(status(&agent, &data), ModuleStatus::Unlinked, "{room}");
+                // A dropped `HostBytes` is credited after the next sweep (its documentation).
+                assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+                assert_eq!(agent.heap_bytes().unwrap(), before, "{room} bytes of room");
+                ended += 1;
+            }
+            answer => panic!("{room}: {answer:?}"),
+        }
+    }
+    assert_eq!(status(&agent, &data), ModuleStatus::Linked);
+    assert!(ended > 16, "{ended} rooms ended the link");
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+
+    let again = json(&mut agent, &realm, "[2]");
+    let graph = load(&mut agent, &again);
+    assert_eq!(settled(&mut agent, &graph), "Fulfilled");
+    agent.interrupt_handle().interrupt();
+    let answer = agent.link(&again).unwrap();
+    assert!(
+        matches!(answer, Outcome::Terminated(Termination::Interrupted)),
+        "{answer:?}"
+    );
+    assert_eq!(status(&agent, &again), ModuleStatus::Unlinked);
+    link(&mut agent, &again);
+    assert_eq!(status(&agent, &again), ModuleStatus::Linked);
+}
+
+/// A link error is no termination: a missing export of the JSON module, imported by the root
+/// (JSON import first or second) or by the source text module, throws a `SyntaxError`; the
+/// modules of the stack go back to `Unlinked` (Link step 4), a module whose component was
+/// linked and the JSON module stay `Linked`. A second `link` throws the same error and leaves
+/// the same statuses, and the JSON module evaluates.
+#[test]
+fn a_link_error_leaves_the_json_module_linked() {
+    let missing = "import { nope } from './a.json' with { type: 'json' };";
+    let cases = [
+        (
+            format!("{missing} import {{ y }} from './m.js';"),
+            "export const y = 1;",
+            true,
+        ),
+        (
+            format!("import {{ y }} from './m.js'; {missing}"),
+            "export const y = 1;",
+            true,
+        ),
+        (
+            "import { y } from './m.js';".to_string(),
+            "import { nope } from './a.json' with { type: 'json' }; export const y = 1;",
+            false,
+        ),
+    ];
+    for (root_source, other_source, other_linked) in cases {
+        let (mut agent, realm) = agent();
+        let data = Rc::new(json(&mut agent, &realm, "{\"k\": 1}"));
+        let other = Rc::new(module(&mut agent, &realm, other_source));
+        agent.host_mut().inside = true;
+        agent.host_mut().modules = vec![
+            ("./a.json", Rc::clone(&data)),
+            ("./m.js", Rc::clone(&other)),
+        ];
+        let root = module(&mut agent, &realm, &root_source);
+        let graph = load(&mut agent, &root);
+        assert_eq!(settled(&mut agent, &graph), "Fulfilled");
+        let other_status = if other_linked {
+            ModuleStatus::Linked
+        } else {
+            ModuleStatus::Unlinked
+        };
+        for round in 0..2 {
+            let context = format!("{root_source} / {other_source}, link {round}");
+            match agent.link(&root).unwrap() {
+                Outcome::Throw(thrown) => assert_eq!(
+                    error(&agent, &thrown),
+                    "SyntaxError: the requested module has no export named nope",
+                    "{context}"
+                ),
+                answer => panic!("{context}: {answer:?}"),
+            }
+            assert_eq!(
+                [
+                    status(&agent, &root),
+                    status(&agent, &other),
+                    status(&agent, &data)
+                ],
+                [ModuleStatus::Unlinked, other_status, ModuleStatus::Linked],
+                "{context}"
+            );
+        }
+        assert_eq!(evaluate(&mut agent, &data), "Fulfilled");
+    }
+}
+
+/// The position of the message is the same for both callers on texts with a BOM,
+/// with surrogate pairs written raw, with a lone surrogate, and on the empty text and white
+/// space only; through UTF-8 and UTF-16 the module's message is `JSON.parse`'s with `JSON
+/// module` for `JSON.parse`, and the position counts code units.
+#[test]
+fn the_position_is_the_same_for_both_callers() {
+    let (mut agent, realm) = agent();
+    let mut texts: Vec<Vec<u16>> = [
+        "\u{feff}",
+        "1\u{feff}",
+        "[1,\u{feff}2]",
+        "\"\u{feff}\"x",
+        "\"\u{1f600}\"x",
+        "[\"\u{1f600}\u{1f600}\",\u{1f600}]",
+        "\u{1f600}",
+        "\"\u{1f600}",
+        "{\"\u{1f600}\":1,}",
+        "\"\u{1f600}\u{1f600}\" \u{2028}",
+        "",
+        "   ",
+        "\t\r\n",
+    ]
+    .iter()
+    .map(|text| text.encode_utf16().collect())
+    .collect();
+    texts.push(vec![0x22, 0xd800, 0x22, 0x78]);
+    texts.push(vec![0x5b, 0x22, 0xdc00, 0xd800, 0x22, 0x2c, 0x5d]);
+    let mut answers = Vec::new();
+    for units in &texts {
+        let mut got = Vec::new();
+        let utf8 = String::from_utf16(units).ok();
+        if let Some(text) = &utf8 {
+            got.push(agent.parse_json_module(&realm, Source::Utf8(text)).unwrap());
+        }
+        got.push(
+            agent
+                .parse_json_module(&realm, Source::Utf16(units))
+                .unwrap(),
+        );
+        let messages: Vec<String> = got
+            .iter()
+            .map(|answer| match answer {
+                Outcome::Throw(thrown) => error(&agent, thrown),
+                other => panic!("{units:?} answered {other:?}"),
+            })
+            .collect();
+        answers.push(messages);
+    }
+    let list: Vec<String> = texts.iter().map(|units| literal(units)).collect();
+    script(
+        &mut agent,
+        &realm,
+        &format!(
+            "const T = [{}];\nfor (const t of T) {{ try {{ JSON.parse(t); note('ok'); }} \
+             catch (e) {{ note(e.name + ': ' + e.message); }} }}",
+            list.join(",\n")
+        ),
+    );
+    let by_parse = notes(&mut agent);
+    let mut wrong = Vec::new();
+    for ((messages, parsed), text) in answers.iter().zip(&by_parse).zip(&list) {
+        let want = parsed.replacen("SyntaxError: JSON.parse: ", "SyntaxError: JSON module: ", 1);
+        if !parsed.starts_with("SyntaxError: JSON.parse: ") || messages.iter().any(|m| *m != want) {
+            wrong.push(format!("{text}: module {messages:?}, JSON.parse {parsed}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(
+        answers[4],
+        [
+            "SyntaxError: JSON module: the text is not JSON at code unit 4",
+            "SyntaxError: JSON module: the text is not JSON at code unit 4"
+        ]
+    );
+    assert_eq!(
+        answers[10][0],
+        "SyntaxError: JSON module: the text ends before its JSON value"
     );
 }
