@@ -869,7 +869,11 @@ mod tests {
     /// A loop whose body allocates through the dispatch while a collection becomes due, at
     /// several distances of the trigger, and stores into an Array that the plain loop makes and
     /// whose growth the dispatch makes: the plain loop runs nothing while one is due, so the
-    /// collections run where the dispatch alone runs them.
+    /// collections run where the dispatch alone runs them. Then the trigger at every 16th byte
+    /// of the first 2048 bytes a run allocates (its first iterations), so that the allocations
+    /// in turn make the collection due, among them the growth of `ts`, after which the loop's
+    /// update and test are a plain stretch and `{ v: i }` allocates: the safe point before the
+    /// stretch collects first, with the plain loop on as off.
     #[test]
     fn a_collection_due_inside_a_loop_at_every_step() {
         let source = "var adv = (function () {\n\
@@ -882,6 +886,28 @@ mod tests {
         for trigger in [0, 64, 256, 512, 1024, 2048, 4096, 8192, 16384] {
             let (on, off) = readings_of(&mut pair, source, limits().steps_per_entry, Some(trigger));
             assert_eq!(on, off, "a collection due {trigger} bytes after the parse");
+        }
+        let scripts = parse_both(&mut pair, source);
+        let before = pair[0].0.heap.accounting.since_collection();
+        run_both(
+            &mut pair,
+            &scripts,
+            limits().steps_per_entry,
+            Some(u64::MAX >> 1),
+        );
+        let made = pair[0]
+            .0
+            .heap
+            .accounting
+            .since_collection()
+            .saturating_sub(before);
+        assert!(made > 0);
+        for trigger in (0..made.min(2048)).step_by(16) {
+            let (on, off) = run_both(&mut pair, &scripts, limits().steps_per_entry, Some(trigger));
+            assert_eq!(
+                on, off,
+                "a collection due {trigger} bytes after the entry's start"
+            );
         }
         assert!(pair[0].0.heap.collections > 0);
         every_step(source, 100, Some(1024));
