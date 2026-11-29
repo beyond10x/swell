@@ -72,7 +72,8 @@ use crate::host::{self, EvalScriptMark, ModuleCase, ModulePath, RunnerHost, Setu
 /// so that they can be set from data. The third value, `string_length` of 2^26 code units, is
 /// chosen so that `memory_bytes` is at least 8 x `string_length` (HOST-20's premise): a String
 /// too long for the memory budget is refused with a `RangeError`, not ended by the memory
-/// budget (a String of 2^26 units is 128 MiB, 8 x 2^26 bytes are the 512 MiB). The depth limits
+/// budget (a String of 2^26 units is 128 MiB in the 16-bit form and 64 MiB in the Latin-1 form;
+/// the builder charges two bytes a unit, and 8 x 2^26 bytes are the 512 MiB). The depth limits
 /// are chosen as well; each of them is a recorded omission of the section whose algorithm has no
 /// limit (`conformance/test262/sections.txt`: `parser_nesting` in ParseScript, `frame_depth` in
 /// [[Call]] of ECMAScript functions, `string_length` in string concatenation).
