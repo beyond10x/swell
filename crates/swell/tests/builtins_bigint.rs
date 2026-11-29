@@ -70,7 +70,9 @@ fn steps_of(agent: &mut Agent<TestHost>, realm: &Realm, source: &str, expected: 
 /// roomy agent, whose `heap_bytes()` is read before and after `b = <operation>`, the result's
 /// record; a second agent whose budget is that reading, the record and half the temporary
 /// runs the same and ends in `MemoryBudget`. The filler takes the room the budget leaves above
-/// the setup's parse and compile.
+/// the setup's parse and compile. The refused agent is used again: with the filler dropped and
+/// collected the same assignment answers, and `b` reads as [`DIGEST`] read it in the roomy
+/// agent, which was never refused.
 fn a_temporary_is_held(setup: &str, operation: &str, temporary: u64) {
     let filler = "fill = []; for (var j = 0; j < 20; j++) fill.push('x'.repeat(50000)); 1";
     let assignment = format!("b = {operation}; 1");
@@ -87,6 +89,12 @@ fn a_temporary_is_held(setup: &str, operation: &str, temporary: u64) {
     println!(
         "{operation}: heap_bytes {before} before, the record {record}, the temporary {temporary}"
     );
+    let answer = eval_text(&mut agent, &realm, DIGEST);
+    println!("{operation}: {answer:?}");
+    assert!(
+        matches!(answer, Outcome::Normal(_)),
+        "{operation}: {answer:?}"
+    );
     let tight = Limits {
         memory_bytes: before + record + temporary / 2,
         ..roomy
@@ -99,7 +107,28 @@ fn a_temporary_is_held(setup: &str, operation: &str, temporary: u64) {
         Outcome::Terminated(Termination::MemoryBudget),
         "{operation}"
     );
+    assert_eq!(eval_text(&mut agent, &realm, "fill = null; 1"), normal("1"));
+    assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+    assert_eq!(
+        eval_text(&mut agent, &realm, &assignment),
+        normal("1"),
+        "{operation} after the refusal"
+    );
+    assert_eq!(
+        eval_text(&mut agent, &realm, DIGEST),
+        answer,
+        "{operation} after the refusal"
+    );
 }
+
+/// What [`a_temporary_is_held`] reads of `b`, cheaply: the length and both ends of a String;
+/// the low 64 bits of a BigInt, unsigned and signed, and whether it fits in 64, 4,096, 2^19
+/// and 2^19 + 1 bits unsigned.
+const DIGEST: &str = "typeof b === 'string' \
+    ? 'string ' + b.length + ' ' + b.slice(0, 32) + ' ' + b.slice(-32) \
+    : typeof b + ' ' + BigInt.asUintN(64, b).toString(16) + ' ' \
+      + BigInt.asIntN(64, b).toString(16) + ' ' \
+      + [64, 4096, 524288, 524289].map(function (n) { return BigInt.asUintN(n, b) === b; }).join()";
 
 /// The bytes `bigint_charge` holds for an operation of `cost`.
 fn held_bytes(cost: swell_num::bigint::Cost) -> u64 {
@@ -213,7 +242,12 @@ fn string_to_bigint_holds_its_temporary_until_the_record_is_made() {
     let (_, boolean_growth) = fresh_bigint_of(boolean, None);
     let (_, string_growth) = fresh_bigint_of(string, None);
     let (mut low, mut high) = (0u64, 1u64 << 13);
-    assert!(fresh_bigint_of(boolean, Some(high)).0);
+    assert!(
+        fresh_bigint_of(boolean, Some(high)).0,
+        "a premise of the test, not a defect of the conversion: the halving starts from {high} \
+         bytes of room, which must hold the run of BigInt(true) in a fresh agent; if the heap now \
+         grows by more there, raise the start to fit the test to it"
+    );
     assert!(!fresh_bigint_of(boolean, Some(low)).0);
     while low + 1 < high {
         let middle = (low + high) / 2;
@@ -229,7 +263,15 @@ fn string_to_bigint_holds_its_temporary_until_the_record_is_made() {
         "growth: true {boolean_growth}, the String {string_growth}; least room of true {high}; \
          the temporary {temporary}; the String's room {room}"
     );
-    assert!(string_growth > 2 * (256 + 2) + temporary);
+    let units = 2 * (256 + 2);
+    assert!(
+        string_growth > units + temporary,
+        "a premise of the test, not a defect of the conversion: the test needs the first BigInt \
+         record of a fresh agent to grow the heap by more than the copy of the code units and the \
+         temporary ({string_growth} bytes against {units} and {temporary}), so that the record, \
+         not the reading of the digits, is the most the run holds at once; a failure here is a \
+         change of the heap's growth to fit the test to"
+    );
     assert!(fresh_bigint_of(string, Some(room)).0, "{room}");
     assert!(
         !fresh_bigint_of(string, Some(room - 1)).0,
@@ -2233,4 +2275,201 @@ fn conversions_across_collections() {
         )),
     ];
     run_cases(roomy_limits(), "", &cases, false);
+}
+
+// Every way a function of the group is entered from part e of `run_builtin`, and the halving
+// of `least_room` against a scan of the rooms around its answer.
+
+/// Each function of the group through a call, `new`, `Reflect.construct` with another
+/// `newTarget`, `Function.prototype.call` and `apply`, `Reflect.apply`, a bound function, a
+/// getter, and a property read in another realm and called from this one: the answers of the
+/// specification.
+#[test]
+fn every_way_of_entering_a_function_of_the_group() {
+    let mut cases = Vec::new();
+    for expression in [
+        "BigInt(1) === 1n",
+        "BigInt.call(undefined, 2) === 2n",
+        "BigInt.call({}, '3') === 3n",
+        "BigInt.apply(null, [4]) === 4n",
+        "Reflect.apply(BigInt, null, [true]) === 1n",
+        "BigInt.bind(null, 5)() === 5n",
+        "BigInt.bind(null)(6) === 6n",
+        "Function.prototype.call.call(BigInt, null, 7) === 7n",
+        "Function.prototype.apply.call(BigInt, null, ['0x8']) === 8n",
+        "(function () { class C extends BigInt {} try { new C(1); return 'no throw'; } catch (e) { return e instanceof TypeError; } })()",
+        "(function () { var log = ''; try { new BigInt({ valueOf: function () { log += 'v'; return 1; } }); } catch (e) { log += e.name; } return log === 'TypeError'; })()",
+        "(function () { var touched = false; var p = new Proxy(function () {}, { get: function (t, k) { touched = true; return t[k]; } }); try { Reflect.construct(BigInt, [1], p); return 'no throw'; } catch (e) { return e instanceof TypeError && !touched; } })()",
+        "BigInt.asIntN(8, 255n) === -1n",
+        "BigInt.asIntN.call(null, 8, 255n) === -1n",
+        "BigInt.asIntN.apply(undefined, [8, 128n]) === -128n",
+        "Reflect.apply(BigInt.asIntN, 1n, [8, 128n]) === -128n",
+        "BigInt.asIntN.bind(null, 8)(255n) === -1n",
+        "BigInt.asIntN.bind(null, 8, 127n)() === 127n",
+        "Function.prototype.apply.call(BigInt.asIntN, null, [4, 15n]) === -1n",
+        "BigInt.asUintN(8, -1n) === 255n",
+        "BigInt.asUintN.call('x', 1, 3n) === 1n",
+        "BigInt.asUintN.apply(null, [8, -1n]) === 255n",
+        "Reflect.apply(BigInt.asUintN, undefined, [65, -1n]) === 36893488147419103231n",
+        "BigInt.asUintN.bind(null, 8)(-2n) === 254n",
+        "Function.prototype.call.call(BigInt.asUintN, null, 3, 9n) === 1n",
+        "BigInt.prototype.toString.call(255n, 16) === 'ff'",
+        "BigInt.prototype.toString.call(Object(255n), 2) === '11111111'",
+        "BigInt.prototype.toString.apply(255n, [36]) === '73'",
+        "BigInt.prototype.toString.apply(255n) === '255'",
+        "BigInt.prototype.toString.apply(255n, [undefined]) === '255'",
+        "BigInt.prototype.toString.call(255n, undefined) === '255'",
+        "255n.toString(undefined) === '255'",
+        "255n.toString(void 0, 16) === '255'",
+        "Reflect.apply(BigInt.prototype.toString, -255n, [16]) === '-ff'",
+        "BigInt.prototype.toString.bind(255n)(16) === 'ff'",
+        "BigInt.prototype.toString.bind(255n, 16)() === 'ff'",
+        "BigInt.prototype.toString.bind(Object(255n))() === '255'",
+        "Function.prototype.call.call(BigInt.prototype.toString, 10n, 2) === '1010'",
+        "BigInt.prototype.toLocaleString.call(255n) === '255'",
+        "BigInt.prototype.toLocaleString.apply(Object(-3n), ['en', {}]) === '-3'",
+        "BigInt.prototype.toLocaleString.bind(12n)() === '12'",
+        "Reflect.apply(BigInt.prototype.toLocaleString, 4n, []) === '4'",
+        "BigInt.prototype.valueOf.call(5n) === 5n",
+        "BigInt.prototype.valueOf.call(Object(5n)) === 5n",
+        "BigInt.prototype.valueOf.apply(Object(6n)) === 6n",
+        "Reflect.apply(BigInt.prototype.valueOf, 7n, []) === 7n",
+        "BigInt.prototype.valueOf.bind(Object(8n))() === 8n",
+        "(function () { var w = Object(9n); Object.defineProperty(w, 'v', { get: BigInt.prototype.valueOf }); return w.v === 9n; })()",
+        "(function () { Object.defineProperty(BigInt.prototype, 'asText', { get: BigInt.prototype.toString, configurable: true }); var r = 10n.asText; delete BigInt.prototype.asText; return r === '10'; })()",
+        "(function () { var o = Object.defineProperty({}, 'v', { get: BigInt.prototype.valueOf }); try { o.v; return 'no throw'; } catch (e) { return e instanceof TypeError; } })()",
+    ] {
+        cases.push(yes(expression));
+    }
+    for expression in [
+        "new BigInt(1)",
+        "new BigInt()",
+        "Reflect.construct(BigInt, [1], Object)",
+        "Reflect.construct(BigInt, [1])",
+        "Reflect.construct(BigInt, [1], function () {})",
+        "new (BigInt.bind(null))(1)",
+        "Reflect.construct(BigInt.bind(null, 1), [])",
+        "BigInt.apply(null, [])",
+        "new BigInt.asIntN(8, 1n)",
+        "Reflect.construct(BigInt.asIntN, [8, 1n], Object)",
+        "new (BigInt.asIntN.bind(null, 8))(1n)",
+        "new BigInt.asUintN(8, 1n)",
+        "Reflect.construct(BigInt.asUintN, [8, 1n], Object)",
+        "new BigInt.prototype.toString()",
+        "Reflect.construct(BigInt.prototype.toString, [], Object)",
+        "BigInt.prototype.toString.bind(1)()",
+        "BigInt.prototype.toString.call()",
+        "new BigInt.prototype.toLocaleString()",
+        "Reflect.construct(BigInt.prototype.toLocaleString, [], Object)",
+        "BigInt.prototype.toLocaleString.bind('1')()",
+        "new BigInt.prototype.valueOf()",
+        "Reflect.construct(BigInt.prototype.valueOf, [], Object)",
+        "BigInt.prototype.valueOf.bind({})()",
+        "BigInt.asIntN.apply(null, [8, 1])",
+    ] {
+        cases.push(throws(expression, "TypeError"));
+    }
+    cases.push(throws(
+        "BigInt.prototype.toString.call(255n, 1)",
+        "RangeError",
+    ));
+    cases.push(throws("BigInt.call(null, 1.5)", "RangeError"));
+    cases.push(throws("BigInt.bind(null, 0.5)()", "RangeError"));
+    let cases = thinned(cases, 2);
+    run_cases(
+        roomy_limits(),
+        "",
+        &cases,
+        !cfg!(feature = "collect-every-safe-point"),
+    );
+
+    // Each function read from realm B as a property and called from realm A.
+    let mut agent = agent_with(limits()).unwrap();
+    let a = support::host::realm(&mut agent);
+    let b = support::host::realm(&mut agent);
+    let global_b = support::host::global(&mut agent, &b);
+    let checks = [
+        "(function () { var f = gB.BigInt; return f(1) === 1n; })()",
+        "(function () { var f = gB.BigInt; return f.call(null, '0x10') === 16n && f.bind(null, 2)() === 2n; })()",
+        "(function () { var g = gB.BigInt.asIntN; return g(8, 255n) === -1n && g.apply(null, [8, 128n]) === -128n; })()",
+        "(function () { var g = gB.BigInt.asUintN; return g.call(null, 8, -1n) === 255n && g.bind(null, 1)(3n) === 1n; })()",
+        "(function () { var t = gB.BigInt.prototype.toString; return t.call(255n, 16) === 'ff' && t.call(Object(255n), 16) === 'ff' && t.call(255n, undefined) === '255'; })()",
+        "(function () { var v = gB.BigInt.prototype.valueOf; return v.call(Object(3n)) === 3n && v.call(3n) === 3n; })()",
+        "(function () { var l = gB.BigInt.prototype.toLocaleString; return l.call(Object(4n)) === '4' && l.bind(5n)() === '5'; })()",
+        "(function () { var w = gB.Object(5n); return Function.prototype.call.call(BigInt.prototype.valueOf, w) === 5n && BigInt.prototype.toString.apply(w, [2]) === '101'; })()",
+        "(function () { try { Reflect.construct(gB.BigInt, [1], Object); return 'no throw'; } catch (e) { return e instanceof gB.TypeError && !(e instanceof TypeError); } })()",
+        "(function () { try { new (gB.BigInt.bind(null))(1); return 'no throw'; } catch (e) { return e instanceof gB.TypeError; } })()",
+        "(function () { try { gB.Reflect.construct(BigInt, [1], gB.Object); return 'no throw'; } catch (e) { return e instanceof TypeError && !(e instanceof gB.TypeError); } })()",
+        "(function () { var t = gB.BigInt.prototype.toString; try { t.call(1); return 'no throw'; } catch (e) { return e instanceof gB.TypeError; } })()",
+        "(function () { var f = gB.BigInt; try { f.call(null, 1.5); return 'no throw'; } catch (e) { return e instanceof gB.RangeError; } })()",
+        "(function () { try { new gB.BigInt.asIntN(8, 1n); return 'no throw'; } catch (e) { return e.name === 'TypeError'; } })()",
+    ];
+    let source = format!(
+        "(function (gB) {{ return [{}].join(); }})",
+        checks.join(",\n")
+    );
+    let check = match support::script::eval(&mut agent, &a, &source) {
+        swell::Outcome::Normal(root) => root,
+        other => panic!("the check did not answer: {other:?}"),
+    };
+    let undefined = agent
+        .with_cx(&a, |cx| cx.root(swell::Value::Undefined).unwrap())
+        .unwrap();
+    let outcome = agent.call(&a, &check, &undefined, &[&global_b]).unwrap();
+    let outcome = support::script::describe(&mut agent, &a, outcome);
+    let expected = vec!["true"; checks.len()].join(",");
+    assert_eq!(outcome, normal(&format!("\"{expected}\"")));
+}
+
+/// `least_room` answers the least room only if a run answers in every room from it up and in
+/// none below it: the 16 rooms on either side of the least room of `BigInt(1)` and
+/// `BigInt(true)` and every 16th room below it, in one agent, and the 8 rooms on either side of
+/// the String's least room of `string_to_bigint_holds_its_temporary_until_the_record_is_made`
+/// and every 128th room below it, each in a fresh agent. (Read once with every room from 0 to
+/// 64 past the edge, and 64 rooms on either side for the String: the same answer.)
+#[test]
+fn least_room_is_a_threshold() {
+    let (mut agent, realm) = agent_and_realm(limits());
+    assert_eq!(
+        eval_text(&mut agent, &realm, "var n = 1, t = true, b = null; 1"),
+        normal("1")
+    );
+    let memory = limits().memory_bytes;
+    for text in ["b = BigInt(n); 1", "b = BigInt(t); 1"] {
+        let script = support::script::parse(&mut agent, &realm, text);
+        let least = least_room(&mut agent, &realm, memory, &script);
+        let mut wrong = Vec::new();
+        for room in (0..least)
+            .step_by(16)
+            .chain(least.saturating_sub(16)..=least + 16)
+        {
+            assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+            if answers_in(&mut agent, &realm, memory, &script, room) != (room >= least) {
+                wrong.push(room);
+            }
+        }
+        println!("{text}: least room {least}");
+        assert_eq!(wrong, Vec::<u64>::new(), "{text}: least room {least}");
+    }
+    // The fresh agents of the String with a collection at every safe point are over the time.
+    if cfg!(feature = "collect-every-safe-point") {
+        return;
+    }
+    let string = "var s = '0x' + 'f'.repeat(256), b = null; 1";
+    // Only the start of the halving: the scan below checks the answer it finds on both sides.
+    let (mut low, mut high) = (0u64, 1u64 << 13);
+    while low + 1 < high {
+        let middle = (low + high) / 2;
+        if fresh_bigint_of(string, Some(middle)).0 {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    let wrong: Vec<u64> = (high.saturating_sub(8)..=high + 8)
+        .chain((0..high).step_by(128))
+        .filter(|&room| fresh_bigint_of(string, Some(room)).0 != (room >= high))
+        .collect();
+    println!("the String: least room {high}");
+    assert_eq!(wrong, Vec::<u64>::new(), "the String: least room {high}");
 }
