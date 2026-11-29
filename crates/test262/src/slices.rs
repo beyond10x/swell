@@ -16,7 +16,10 @@
 //! - `exclude-slice <slice> <reason>`, `exclude-include <harness file> <reason>`: every case of
 //!   that slice, or whose `includes:` names that file, is excluded (decision 1, "Two exclusions no
 //!   feature name carries"). `slices.awk` ignores these two kinds; the slice of a case does not
-//!   change with them.
+//!   change with them;
+//! - `exclude-case <path> <reason>`: the one case at `<path>` (the whole path of one `.js` file,
+//!   starting `test/`) is excluded; it stays counted in its slice. `slices.awk` ignores this kind
+//!   too, and so do the two above.
 //!
 //! A blank line is skipped. A line of another kind, or of another shape, is a problem the run
 //! reports and fails on.
@@ -55,6 +58,14 @@ pub struct Rules {
     exclude_cases: BTreeMap<String, String>,
     /// The place of each slice the order line names: 1 for the slice delivered first.
     places: BTreeMap<u32, usize>,
+}
+
+/// Whether `path` is the whole path of one `.js` file under `test/`: no empty segment, no `.` or
+/// `..` segment and no trailing slash.
+fn is_case_path(path: &str) -> bool {
+    path.strip_prefix("test/").is_some_and(|rest| {
+        path.ends_with(".js") && rest.split('/').all(|s| !matches!(s, "" | "." | ".."))
+    })
 }
 
 /// The lines of the `swell-slices` block (or blocks) of `design`.
@@ -147,13 +158,13 @@ pub fn read(design: &str) -> (Rules, Vec<String>) {
                     .insert(first.to_string(), second.to_string());
             }
             "exclude-case" => {
-                if first.starts_with("test/") {
+                if is_case_path(first) {
                     rules
                         .exclude_cases
                         .insert(first.to_string(), second.to_string());
                 } else {
                     problems.push(format!(
-                        "swell-slices: an exclude-case line names a path under test/: {line}"
+                        "swell-slices: an exclude-case line names the whole path of one .js file under test/: {line}"
                     ));
                 }
             }
@@ -476,7 +487,7 @@ mod tests {
         assert_eq!(
             with("exclude-case built-ins/Date/x.js a"),
             [
-                "swell-slices: an exclude-case line names a path under test/: exclude-case built-ins/Date/x.js a"
+                "swell-slices: an exclude-case line names the whole path of one .js file under test/: exclude-case built-ins/Date/x.js a"
             ]
         );
         assert_eq!(

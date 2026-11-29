@@ -673,3 +673,198 @@ fn a_case_with_cr_line_ends_is_read() -> TestResult {
     }
     Ok(())
 }
+
+/// `design.md` with `lines` after its `exclude-include` line, written under the target directory
+/// as `<name>.md`; its path.
+fn exclude_case_design(name: &str, lines: &[&str]) -> Result<String, Box<dyn Error>> {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("exclude-case-designs");
+    std::fs::create_dir_all(&dir)?;
+    let base = std::fs::read_to_string(fixture("design.md"))?;
+    let anchor = "exclude-include agentHelper.js agents\n";
+    assert!(base.contains(anchor));
+    let extra: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let file = dir.join(format!("{name}.md"));
+    std::fs::write(&file, base.replacen(anchor, &format!("{anchor}{extra}"), 1))?;
+    Ok(file.to_string_lossy().into_owned())
+}
+
+fn exclude_case_count(design: &str, extra: &[&str]) -> std::io::Result<Printed> {
+    let (tree, features) = (fixture("tree"), fixture("features.txt"));
+    let mut args = vec![
+        "count",
+        "--test262",
+        &tree,
+        "--design",
+        design,
+        "--features",
+        &features,
+    ];
+    args.extend_from_slice(extra);
+    runner(&args)
+}
+
+#[test]
+fn an_exclude_case_line_counts_a_case_once_where_another_exclusion_reaches_it() -> TestResult {
+    let base = exclude_case_count(&fixture("design.md"), &[])?;
+    let total = |p: &Printed| {
+        p.stdout
+            .lines()
+            .find(|l| l.starts_with("test262 total "))
+            .map(String::from)
+    };
+    // decorated.js has an excluded feature, unterminated.js cannot be read: no change at all.
+    for (name, case) in [
+        ("feature", "test/built-ins/Object/decorated.js"),
+        (
+            "unreadable",
+            "test/language/statements/malformed/unterminated.js",
+        ),
+    ] {
+        let design = exclude_case_design(name, &[&format!("exclude-case {case} r")])?;
+        let printed = exclude_case_count(&design, &[])?;
+        assert_eq!(printed.stdout, base.stdout, "{name}");
+        assert_eq!(printed.code, base.code, "{name}");
+        assert_eq!(total(&printed), total(&base), "{name}");
+    }
+    // A case not applicable (can-block.js) moves to excluded and keeps its place in the total's
+    // cases; a passing case (block-lists.js) moves from run and passed to excluded and stays
+    // counted in its section, which is then incomplete.
+    let design = exclude_case_design(
+        "na-and-section",
+        &[
+            "exclude-case test/built-ins/Atomics/wait/can-block.js r",
+            "exclude-case test/language/expressions/yield/block-lists.js r",
+        ],
+    )?;
+    let sections = fixture("sections.txt");
+    let printed = exclude_case_count(&design, &["--sections", &sections])?;
+    let all = format!("{}{}", printed.stdout, printed.stderr);
+    assert!(printed.has("test262 total 22 7 0 15 5 10 0"), "{all}");
+    assert!(
+        all.lines()
+            .any(|l| l == "test262-section sec-fixture-language incomplete 4 3 0"),
+        "{all}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_exclude_case_line_prints_in_parts_what_the_whole_run_prints() -> TestResult {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("exclude-case-parts");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("old"))?;
+    std::fs::create_dir_all(dir.join("new"))?;
+    let case = "test/language/types/number/plain.js";
+    let new_design = fixture("design-exclude-case.md");
+    let (old, new) = (dir.join("old"), dir.join("new"));
+    for (design, out) in [(fixture("design.md"), &old), (new_design.clone(), &new)] {
+        for k in 1..=2 {
+            let (part, file) = (format!("{k}/2"), out.join(format!("p{k}.tsv")));
+            let printed = exclude_case_count(
+                &design,
+                &["--part", &part, "--runs", &file.to_string_lossy()],
+            )?;
+            assert_eq!(
+                printed.code,
+                Some(0),
+                "{}{}",
+                printed.stdout,
+                printed.stderr
+            );
+        }
+    }
+    let whole_runs = dir.join("whole.tsv").to_string_lossy().into_owned();
+    let whole = exclude_case_count(&new_design, &["--runs", &whole_runs])?;
+    let merged_runs = dir.join("merged.tsv").to_string_lossy().into_owned();
+    let merged = exclude_case_count(
+        &new_design,
+        &[
+            "--from-parts",
+            &new.to_string_lossy(),
+            "--runs",
+            &merged_runs,
+        ],
+    )?;
+    assert_eq!(merged.code, whole.code, "{}", merged.stderr);
+    assert_eq!(merged.stdout, whole.stdout);
+    assert_eq!(
+        std::fs::read_to_string(&merged_runs)?,
+        std::fs::read_to_string(&whole_runs)?
+    );
+    // Parts made before the line was written name runs the count no longer makes.
+    let stale = exclude_case_count(
+        &new_design,
+        &[
+            "--from-parts",
+            &old.to_string_lossy(),
+            "--runs",
+            &merged_runs,
+        ],
+    )?;
+    assert_ne!(stale.code, Some(0));
+    assert!(
+        stale.stderr.contains(case) && stale.stderr.contains("excluded"),
+        "{}",
+        stale.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn an_exclude_case_line_names_exactly_one_path() {
+    let (rules, problems) = slices::read(
+        "```swell-slices\norder delivery 1\nexclude-case test/a/b.js r\nexclude-case testing/c.js r\n```\n",
+    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(rules.excludes_case("test/a/b.js"), Some("r"));
+    for other in [
+        "test/a/b.js.js",
+        "test/a/b.jsx",
+        "test/a/b.js/c.js",
+        "test/A/b.js",
+    ] {
+        assert_eq!(rules.excludes_case(other), None, "{other}");
+    }
+    assert_eq!(rules.excludes_case("testing/c.js"), None);
+}
+
+#[test]
+fn an_exclude_case_line_reads_like_the_other_exclusions() {
+    let read = |lines: &[&str]| {
+        let text = format!(
+            "```swell-slices\norder delivery 1,2\n{}\n```\n",
+            lines.join("\n")
+        );
+        slices::read(&text)
+    };
+    // The same path twice: the last reason wins and no problem, as for `exclude`.
+    let (rules, problems) = read(&[
+        "exclude-case test/a/b.js first",
+        "exclude-case test/a/b.js second",
+    ]);
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(rules.excludes_case("test/a/b.js"), Some("second"));
+    assert_eq!(rules.excluded_cases().count(), 1);
+    // The story writes the path as the whole path of one `.js` file under `test/`: a path that
+    // can name no case is a problem line, not a line that does nothing.
+    for path in [
+        "test/a/",
+        "test/a/../b.js",
+        "test/a/./b.js",
+        "test/a/b",
+        "test/",
+        "test//b.js",
+        "test/a/b.js/",
+        "testing/b.js",
+    ] {
+        let line = format!("exclude-case {path} r");
+        let (rules, problems) = read(&[&line]);
+        assert_eq!(
+            problems,
+            [format!(
+                "swell-slices: an exclude-case line names the whole path of one .js file under test/: {line}"
+            )]
+        );
+        assert_eq!(rules.excluded_cases().count(), 0, "{path}");
+    }
+}
