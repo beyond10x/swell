@@ -476,6 +476,16 @@ that slice reads its entries first.
 - The gate, any wave: about 15 planted scripts end a failure message with a path under `.out/`,
   which the log of a run on the forge does not show; the self-test prints the last 20 lines of
   the script's own log only.
+- A later slice, decided at its decomposition: `import()` and JSON modules in the command-line
+  host (`story:cli-module-loader` runs a module file and its static imports). Today the
+  shell's load hook keeps every dynamic request and never finishes it: an `import()` without
+  an attribute, from a module, a script, eval code or a promise job, leaves its promise
+  pending, and the run ends with the status of the rest of the program. An `import()` with an
+  attribute the shell does not list (it lists none) rejects with a `TypeError` before the
+  hook. A static import with an attribute is refused by the engine before the hook with the
+  `SyntaxError` "an import attribute of the module request is not supported", and the run
+  exits 1. Answering a dynamic request needs the loader to resolve against a script's file or
+  the realm, and JSON modules need the shell to list `type`.
 
 ## After slice 4: bigger waves
 
@@ -549,12 +559,14 @@ The design text is a story of its own, written by the design author in order 1 (
 | 4 | `module-linking-and-evaluation` | `link`, ResolveExport, GetExportedNames, InitializeEnvironment, the import slot kind and synchronous `evaluate_module`; the runner judges `resolution` and `runtime`; HOST-38, 40, 42 to 44, 74, 75, 97, 98, 150, 157 (122 cases) |
 | 5 | `module-namespace-objects`, `top-level-await`, `import-meta`, `json-modules` | namespace objects and `export * as` (70 cases); the asynchronous evaluation of a graph, HOST-99 (240); `import.meta` and its hooks, HOST-68, 158 and 224 (6); `parse_json_module`, the synthetic record, the runner's `type: "json"`, HOST-64 (10) |
 | 6 | `dynamic-import`, `ess-target-module-commands`, `module-determinism-and-emulated-loading` | `import()` from a script, a module or a realm, HOST-55, 65, 66 (485 cases, `json-via-namespace.js` among them); the ESS target runs the seven module commands and four events of the model (no case); determinism over a corpus of modules, HOST-159, and the emulated host's loading from memory (no case) |
-| 7 | `cli-module-loader` | `swell --module <file>` with its static imports from disk; an `import()` and an import with an attribute stay pending in the shell (no case) |
-| 8 | `slice-11-conformance-close` | the close: cases that need a later slice moved (none found by the scan), passing cases of later slices come in; section 12, `expected.txt`; the two module comments of `Map` and `Set` that name slice 11 |
+| 7 | `cli-module-loader` | `swell --module <file>` with its static imports from disk; an `import()` without an attribute stays pending in the shell, and an import with an attribute is refused, since the shell lists no supported attribute (no case) |
+| 8 | `slice-11-conformance-close` | the close: cases that need a later slice moved (none found by the scan), passing cases of later slices come in; section 12, `expected.txt`; the two module comments of `Map` and `Set` that name slice 11 (13 cases, 13 runs, of `test/staging/` from slice 19; 1,294 cases and 1,846 runs, every run passed) |
+
+Delivered on 2026-11-29 in wave big-3 (`docs/plan/wave-big-3.md`, "The close of slice 11"): all 1,294 cases of the slice pass in all 1,846 runs (`test262-slice 11 1294 1846 0 0 1294 1294 0 0`); no case moved to a later slice, 13 cases (13 runs) of `test/staging/` came in from slice 19, and no host requirement is pending for slice 11.
 
 On `main` at `f962c324`: 23 of the 1,281 cases pass (`test262-slice 11 1281 1833 0 0 1281 23 1258 0`; the design table's row 11 states 1,281 cases and 1,833 runs, the epic still 1,277 and 1,825), and 32 host requirements are pending for the slice (`grep -c 'pending slice 11$' conformance/host/requirements.txt`); the design text adds HOST-224 and the stories move all 33. The ESS gate reads `60 scenarios: 18 passed, 0 failed, 0 error, 42 unsupported`, 34 of the scenarios using a module command. Slice 12 depends on this slice: 4 of its cases call `import()` with an options argument (`expressions/dynamic-import/import-attributes/2nd-param-*`). Of this slice's stories, `ess-target-module-commands` and `cli-module-loader` share no file with a story of slice 12; `module-determinism-and-emulated-loading` shares only `conformance/host/requirements.txt`; the others share the parser (`lexer.rs`, `ast.rs`, `parser/mod.rs`), the compiler (`bytecode.rs`, `disasm.rs`, `expression.rs`, `resolve.rs`, `lib.rs`), the interpreter's `dispatch.rs`, `object/builtin_function.rs` (`top-level-await`, `dynamic-import`), `object/ordinary.rs` (`module-namespace-objects`), `builtins/json/parse.rs` (`json-modules`), the heap (`heap/mod.rs`, `heap/collect.rs`), `value.rs`, `host/mod.rs`, `docs/design/engine.md` or the requirements list.
 
-What later slices take over (an entry the coordinator adds at the close): "A later slice, decided at its decomposition: `import()` and JSON modules in the command-line host (`story:cli-module-loader` runs a module file and its static imports; a dynamic request and a request with the attribute `type` are kept pending by the shell)". With it, the bullet of the epic's "Out of scope" on a real module resolver is rewritten (`story:slice-11-conformance-close`, "For the coordinator").
+What later slices take over: the entry on `import()` and JSON modules in the command-line host stands in "What later slices take over" above, as the shell delivers it (`story:cli-module-loader`, "As delivered"). With it, the bullet of the epic's "Out of scope" on a real module resolver is rewritten (`story:slice-11-conformance-close`, "For the coordinator").
 
 ## Slice 12, `bigint`
 

@@ -84,6 +84,24 @@ Every number below comes from the gate, `task check`, on the released commit.
   `typeof` guards of `harness/deepEqual.js`. The table of section 12 moves by them: slice 8
   9,339 cases and 18,529 runs, slice 9 1,858 and 3,678, slice 12 381 and 760, slice 19 1,233
   and 2,299; the sums do not move.
+- The close of slice 11, `modules` (`story:slice-11-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 11 1294 1846 0 0 1294 1294 0 0`, and `11` is in
+  `conformance/slices-delivered.txt` since the last story of the slice, the command-line
+  loader, is merged. No case of the slice needs a later slice, so no case moves and
+  `conformance/test262/moves.tsv` gains no line. 13 cases of `test/staging/` that failed at
+  the start of the slice and pass now come
+  into slice 11 from slice 19 by lines of the block (`docs/plan/slice-11/close-into-11.tsv`):
+  12 module cases (`sm/module/` 5, `sm/fields/` 3, `sm/async-functions/` 2, `sm/expressions/`
+  1, `top-level-await/` 1), which failed because no module run was made before the slice, and
+  `sm/misc/future-reserved-words`, which evaluates `import` and `export` as names. The table
+  of section 12 moves by them: slice 11 1,294 cases and 1,846 runs, slice 19 1,072 and 1,994;
+  the sums do not move. The comments of the Map and Set modules name slice 9, their slice.
+  The ESS conformance target has three tests of `import()` requests: a request of a script,
+  which the model does not state, stays recorded and pending while the await of a module load
+  answers the module's own request, also with one such request before and one after it; and
+  a request made by a module's body is answered with that module as its referrer. The whole
+  run reads `test262 total 53801 8982 7 44812 38370 6440 2`: 38,370 of the 44,812 cases that
+  run pass.
 - `Reflect`, the first story of the ninth slice (`#sec-reflect-object`): the global `Reflect`,
   an ordinary object of `%Object.prototype%` with its 13 functions in the order of their
   clauses (`apply`, `construct`, `defineProperty`, `deleteProperty`, `get`,
@@ -587,6 +605,35 @@ Every number below comes from the gate, `task check`, on the released commit.
   read after, so a case that waits for the clock ends and the lines the runner prints do
   not depend on when it runs. Not held by a test: the sorting of several attributes of
   one `import()`. The story's list has 485 cases.
+- `swell --module <file>`, a story of the eleventh slice (`story:cli-module-loader`): the
+  shell runs a module file and its static imports from disk. Its load hook resolves a `./`
+  or `../` specifier against the directory of the importing module's file, whose canonical
+  path is the module's [[HostDefined]], loads each file once a run (a cycle, two spellings
+  of one path and a symbolic link give one module) and finishes every static load inside
+  the hook; top-level `await` runs through the checkpoint after the evaluation, and an
+  evaluation still pending after it exits 1 with "swell: the module's evaluation did not
+  settle". An `import()` without an attribute stays pending; one with an attribute rejects
+  with a `TypeError`; a static import with an attribute is refused with a `SyntaxError`
+  (the shell lists no supported attribute). The loader opens only a regular file: a FIFO,
+  a device or a directory an import names is refused with the `TypeError` "cannot load
+  "<specifier>": not a regular file", and nothing of it is read. The length of an imported
+  file is charged to the memory budget before it is read: a file longer than the budget
+  has left ends the run with `Terminated(MemoryBudget)`, exit 4, unread. The read stops
+  one byte past that length, and a file that holds more than its length says (a file under
+  `/proc`, one that grew after its length was read) is refused with the `TypeError` "the
+  file is longer than its length says", nothing of it parsed. Exit statuses: a file an
+  import names that cannot be loaded (another specifier, a specifier that is not
+  well-formed Unicode, a missing or unreadable file, one that is not a regular file,
+  longer than its length says or not UTF-8) rejects with a `TypeError` and the run exits
+  1; one that does not parse rejects with its first `SyntaxError` and exits 1; a budget
+  that ends its load gives that budget's status. Status 5 is that of an uncaught
+  `RangeError` or `SyntaxError` that ends the run and whose message is a limit's:
+  `frame_depth` or `reentry_depth` exceeded, or the parse error of `parser_nesting`, now
+  also from an imported file or `eval` code (an uncaught nesting error of `eval` exited 1
+  before); the shell has no other mark of a limit's error, so a script that throws those
+  words gets 5 too. A promise job that throws ends no run and changes no status. Statuses
+  2 and 64 are of the file the command line names. `--module` with `-e` or a second file
+  is a usage error, exit 64. The page `website/docs/embedding.md` carries the statuses.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba

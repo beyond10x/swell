@@ -4,10 +4,10 @@ id: epic:slice-11-modules
 kind: epic
 status: draft
 title: 'Slice 11, modules: module records, loader hook, dynamic import'
-summary: 'Module records, the loader hook, dynamic import, import.meta and JSON modules: 1,277 cases and 1,825 runs.'
+summary: 'Module records, the loader hook, dynamic import, import.meta and JSON modules: 1,277 cases and 1,825 runs; 1,294 and 1,846 after the close.'
 relations:
 - depends_on: epic:slice-10-promises-and-async
-revision: 1
+revision: 2
 ---
 ## Context
 
@@ -45,12 +45,22 @@ ESS model of modules), 11 (the runner's loader), 3, 13.
   foundation).
 - How ESS states the asynchronous loading as a library interface: "Not checked: how well ESS states
   an in-process library interface" (decision 10).
-- Which of the 39 features with no `swell-slices` line fall inside this slice.
+- Which of the 39 features with no `swell-slices` line fall inside this slice. Answered at the
+  close by the block as it stands (`story:slice-11-conformance-close`): of the features the
+  slice's cases name, `globalThis` and `hashbang` have no `feature` line; every such case is
+  counted in slice 11 by another line of the block, so neither needs a line.
 
 ## Counts
 
 - Slice 11 (`modules`): 1,277 cases, 1,825 runs (section 12 table). The runs are fewer than twice
   the cases because a `module` case runs once (design, "Inventory of test262").
+- What the close changed (`story:slice-11-conformance-close`, `docs/plan/slice-11/`): slice 11
+  holds 1,294 cases and 1,846 runs after its close (section 12 table of
+  `docs/design/engine.md`; `test262-slice 11 1294 1846 0 0 1294 1294 0 0`). The slice had
+  1,281 cases and 1,833 runs when its first story started: the close of slice 2 had given it
+  4 cases (`conformance/test262/moves.tsv`) since this epic was written. No case moved to a
+  later slice, and 13 cases (13 runs) of `test/staging/` came in from slice 19
+  (`docs/plan/slice-11/close-into-11.tsv`): 1,281 + 13 cases and 1,833 + 13 runs.
 - Directories the design names for it (paths under `test/`, cases): `expressions/dynamic-import` 616,
   `module-code` 595. Inventory, in all slices: the flag `module` is carried by 843 cases,
   `dynamic-import` by 1,011; 34 cases are `resolution SyntaxError` negatives.
@@ -76,8 +86,10 @@ Source: `docs/design/engine.md`, section 12 and the output under 'How the counts
 - `source-phase-imports`, `source-phase-imports-module-source`, `import-defer`, `export-defer`,
   `import-text`, `import-bytes`: stage 3, excluded (the `exclude` lines). 385 cases under
   `expressions/dynamic-import` are among the stage 3 cases and are counted in `x`, not here.
-- A real module resolver (URLs, the network, files): the host's; the engine only calls the hook
-  (decision 9). The command-line host and the runner provide their own loaders.
+- A real module resolver (URLs, the network, packages): the host's; the engine only calls the
+  hook (decision 9). The runner and the command-line host provide their own loaders: the
+  command-line host reads module files beside the referring file (`story:cli-module-loader`);
+  `import()` and JSON modules in the command-line host are not in this slice.
 - The HTML Standard's module scripts and import maps: surf's.
 - `Temporal` (slice 20), ECMA-402 (slice 21), other stage 3 features, concurrent agents.
 
@@ -97,7 +109,7 @@ Source: `docs/design/engine.md`, section 12 and the output under 'How the counts
 
 `slot task check` exits 0 on `main`, and in that run:
 
-1. The conformance runner's line for slice 11 reads 1,277 cases and 1,825 runs that exist, and every run of the slice passes; no case of the slice is counted as failed or as ended by a budget.
+1. The conformance runner's line for slice 11 reads the cases and runs the design's table states after the close (1,294 cases and 1,846 runs at the close), and every run of the slice passes; no case of the slice is counted as failed or as ended by a budget.
 2. No pass count of an earlier slice or of any directory line in `conformance/test262/expected.txt` is lower than before the slice.
 3. `conformance/test262/expected.txt` is committed with the lines of that run, and `AGENTS.md` and `README.md` carry the gate's numbers.
 4. A case of this slice that is found to need a later slice is moved by a rule line in the `swell-slices` block of the design with its reason, in the same change that moves the counts of both slices; none is skipped silently.

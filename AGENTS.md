@@ -105,6 +105,16 @@ close, with 9 cases moved, 5 to slice 13 (binary data) and 4 to slice 18
 `test/staging/sm/` taken in from slice 19: all 9,478 cases of slice 8 pass in all 18,803
 runs (`test262-slice 08 9478 18803 0 0 9478 9478 0 0`), and no host requirement is pending
 for it.
+Slice 11, `modules` (`epic:slice-11-modules`), is delivered too (2026-11-29), in fifteen
+stories (`docs/plan/waves.md`, "Slice 11, `modules`"; `docs/plan/wave-big-3.md`): the design
+text, the parser's Module goal with its early errors, the syntax of `import()` and
+`import.meta`, the compiling of module code, module records and their loading, linking and
+evaluation, namespace objects, top-level `await`, `import.meta`, JSON modules, `import()`,
+the module commands of the ESS target, determinism over a corpus of module graphs with an
+emulated host, and `swell --module <file>` in the command-line host; and the close, with no
+case moved to a later slice and 13 cases of `test/staging/` taken in from slice 19: all
+1,294 cases of slice 11 pass in all 1,846 runs
+(`test262-slice 11 1294 1846 0 0 1294 1294 0 0`), and no host requirement is pending for it.
 The foundation is delivered in three waves (`docs/plan/wave-1.md`, `wave-2.md`, `wave-3.md`): the
 workspace, `task check`, test262 and the Unicode data pinned by checksum, both specifications
 of the host interface held by the gate, and `swell-test262`, which counts all 53,801 cases
@@ -754,56 +764,56 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
 
 ## The gate's numbers
 
-
-`slot --timeout 30m task check-runner` on 2026-11-28, on `wave/big-2` at `4b1ec2a4`, the
-head with the seventh unit of the lane merged (the commits after it change documents and
-the planning store), on the pool's build node, load 13 on 32 cores. Every check passed and
-the run exited 0: the test steps took 38.3 s of their 120 (283.6 CPU seconds, of them
-`test` 106.7 and `test-collect` 110.4; 32 cores have no entry in the table of CPU seconds,
-so the `gate-cpu` line prints no bound). The step `test` runs in two runs since
-`story:gate-test-steps-hold-the-budget-on-the-slower-runner`, 2,187 tests at opt-level 1
-and 345 at opt-level 0 since its item 5, and the build of the run at opt-level 1 is outside
-the clock of the test steps (the line `build-tests opt-level 1`). On the forge's runner of
+`slot --timeout 30m task check-runner` on 2026-11-29, on `wave/big-3` at `d00c5c89`, the
+head with slice 11 delivered (the commit after it changes this section only), on the pool's
+build node, load 11 on 32 cores. Every check passed and the run exited 0: the test steps
+took 46.8 s of their 120 (350.3 CPU seconds, of them `test` 127.7 and `test-collect` 135.4;
+32 cores have no entry in the table of CPU seconds, so the `gate-cpu` line prints no
+bound). The step `test` runs in two runs since
+`story:gate-test-steps-hold-the-budget-on-the-slower-runner`, 2,591 tests at opt-level 1
+and 499 at opt-level 0, and the build of the run at opt-level 1 is outside the clock of the
+test steps (the line `build-tests opt-level 1`). On the forge's runner of
 4 cores (`gate-runner: 4 cores, AMD EPYC 7763 64-Core Processor`) the first attempt of
-`check` on `5ab9f8e5`, before item 5, took 117.6 s of the 120 (407.6 CPU seconds, yardstick
-3.9 s; run 46069632845); a runner of the same yardstick took 147.6 s on the head of the
-wave's first pull request. With item 5 the first attempt of `check` on `f962c324` took
-84.8 s (284.1 CPU seconds, yardstick 3.2 s, 26.5 yardsticks against the bound of 29.5; run
-46091909500, `gate-runner: 4 cores, INTEL(R) XEON(R) PLATINUM 8573C`). The lane `slow` on
-that head read 1123.4 s of its 900 on an AMD EPYC 7763 and 843.8 s on an AMD EPYC 9V74 (run
-46091909506, attempts 1 and 2). With `story:slow-lane-holds-its-bound-on-the-slower-runner`
-the lane read 881.9 s of 900 on an AMD EPYC 7763 on `a748cd54`, its longest part
-`slow-test262` 581.6 s of 600 (run 46123152025, attempt 1), and `check` 89.4 s of 120 on an
-AMD EPYC 9V74 (run 46123152125). The lane is 18.1 s under its bound on that model: a change
-that adds seconds to the lane (a test at full count, a case of test262, a build) is read
-against that margin before it merges. On
+`check` on `5ab9f8e5`, before item 5 of that story, took 117.6 s of the 120 (407.6 CPU
+seconds, yardstick 3.9 s; run 46069632845); a runner of the same yardstick took 147.6 s on
+the head of the first pull request of wave big-2. With item 5 the first attempt of `check`
+on `f962c324` took 84.8 s (284.1 CPU seconds, yardstick 3.2 s, 26.5 yardsticks against the
+bound of 29.5; run 46091909500, `gate-runner: 4 cores, INTEL(R) XEON(R) PLATINUM 8573C`).
+The lane `slow` on that head read 1123.4 s of its 900 on an AMD EPYC 7763 and 843.8 s on an
+AMD EPYC 9V74 (run 46091909506, attempts 1 and 2). With
+`story:slow-lane-holds-its-bound-on-the-slower-runner` the lane read 881.9 s of 900 on an
+AMD EPYC 7763 on `a748cd54`, its longest part `slow-test262` 581.6 s of 600 (run
+46123152025, attempt 1), and `check` 89.4 s of 120 on an AMD EPYC 9V74 (run 46123152125).
+The lane is 18.1 s under its bound on that model: a change that adds seconds to the lane (a
+test at full count, a case of test262, a build) is read against that margin before it
+merges. On `wave/big-2` at `4b1ec2a4`, the head with the seventh unit of the lane merged,
+the node took 38.3 s at load 13 (283.6 CPU seconds, of them `test` 106.7). On
 `wave/big-2` at `5aaeb6e8`, the head with slice 8 delivered, the node took 46.9 s at load
 22 (360.5 CPU seconds, of them `test` 164.8). On
-`impl/lanefix` at `e3c97c4`, the head of the wave's first pull request but for the planning
-store, the node took 35.3 s at load 12 (429.5 CPU seconds, of them `test` 272.0). On
-`wave/big-2` at `b9adbe35`, the head of the second part of wave big-2, the node took 65.5 s
-at load 14 (315.0 CPU seconds). On `wave/big-2` at `8ab9456a`, the first part of that wave,
-the node took 56.4 s at load 26 (431.5 CPU seconds). On `wave/big-1` at `a4c1b2e7`, the
-close of slice 4, the node took 89.7 s at load 46 (304.4 CPU seconds). On `5ee604a`, the
-release commit of `0.9.0`, the node took 24.9 s at load 36 on 64 cores (166.7 CPU seconds).
-On the code of release `0.8.0` with the gate change of
+`impl/lanefix` at `e3c97c4`, the head of the first pull request of wave big-2 but for the
+planning store, the node took 35.3 s at load 12 (429.5 CPU seconds, of them `test` 272.0).
+On `wave/big-2` at `b9adbe35`, the head of the second part of wave big-2, the node took
+65.5 s at load 14 (315.0 CPU seconds). On `wave/big-2` at `8ab9456a`, the first part of
+that wave, the node took 56.4 s at load 26 (431.5 CPU seconds). On `wave/big-1` at
+`a4c1b2e7`, the close of slice 4, the node took 89.7 s at load 46 (304.4 CPU seconds). On
+`5ee604a`, the release commit of `0.9.0`, the node took 24.9 s at load 36 on 64 cores
+(166.7 CPU seconds). On the code of release `0.8.0` with the gate change of
 `story:gate-test-steps-fit-four-cores` (`756b8be`) the same node took 34.3 s at load 67
 (201.5 CPU seconds); before that change, on the code of `0.8.0`, a 16-core machine took
 94.3 s at load 34 (312.1 CPU seconds) and the forge's runner of 4 cores 127.9 s (448.5 CPU
 seconds). The planted scripts' single `ok` lines, the ten slowest tests of each step and the
-slice lines after slice 10 are left out (`conformance/test262/expected.txt` has every slice
-line). The fault step's line counts the 1,805 tests its filter leaves out as ignored:
-
+slice lines after slice 11 are left out (`conformance/test262/expected.txt` has every slice
+line). The fault step's line counts the 2,065 tests its filter leaves out as ignored:
 
 ```
 runner-env-check: check-runner sets CI=true GITHUB_ACTIONS=true CARGO_TERM_COLOR=always CARGO_INCREMENTAL=0: CI and GITHUB_ACTIONS as the runner sets them, and the 2 variable(s) .github/workflows/check.yml sets for task check
-python-check: no Python file among 3009 file(s)
-kill-check: no kill with two dashes after its signal operand in 152 file(s)
+python-check: no Python file among 3447 file(s)
+kill-check: no kill with two dashes after its signal operand in 159 file(s)
 forbid-unsafe-check: 10 crate root(s), each with #![forbid(unsafe_code)]
-libm-check: no forbidden call under 229 file(s)
-nostd-build: Finished `dev` profile [unoptimized] target(s) in 0.03s
+libm-check: no forbidden call under 249 file(s)
+nostd-build: Finished `dev` profile [unoptimized] target(s) in 0.02s
 nostd-build: 6 libraries for x86_64-unknown-none: swell swell_compiler swell_num swell_regexp swell_syntax swell_unicode
-nostd-symbols: 6 libraries, 58 object(s), 10315 undefined symbol(s): 10174 Rust's own, 54 memory functions, 87 compiler runtime routines; none from a C library or the system
+nostd-symbols: 6 libraries, 62 object(s), 12153 undefined symbol(s): 11983 Rust's own, 62 memory functions, 108 compiler runtime routines; none from a C library or the system
 Cargo.lock: 9 package(s), none from outside this repository
 toolchain-check: rustc 1.99.1, the channel rust-toolchain.toml pins; 6 workflow file(s), none names a compiler; .github/workflows/check.yml installs the 2 component(s) and 1 target(s) rust-toolchain.toml names
 release-targets-check: 7 target(s) in .github/workflows/release-build.yml, the release's targets; musl and Windows built with +crt-static and their linking checked; docs/releasing.md and website/docs/embedding.md name each archive and no other, and docs/releasing.md counts 7 archives and 8 assets
@@ -815,38 +825,38 @@ unicode-tables: 16 table(s) equal the generator output
 swell v1 — 2 file(s), 10 scenario(s), valid
 60 scenario(s) (10 authored), 41 refusal(s), written to .out/suite.json
   60 scenarios: 60 passed, 0 failed, 0 error, 0 unsupported
-host-requirements: 224 requirement(s), 224 line(s): 174 test, 50 pending, 0 omitted; 53 UNMAPPED marker(s), each naming a HOST-<n> or ESS limit
-host-requirements: pending by slice: 11:33 12:3 13:2 14:6 16:5 18:1
-host-surface: 20 change(s) since 0.12.0, each named
+host-requirements: 225 requirement(s), 225 line(s): 208 test, 17 pending, 0 omitted; 53 UNMAPPED marker(s), each naming a HOST-<n> or ESS limit
+host-requirements: pending by slice: 12:3 13:2 14:6 16:5 18:1
+host-surface: 58 change(s) since 0.12.0, each named
 site-data-check: website/data/status.json equals its regeneration from conformance/test262/expected.txt, conformance/slices-delivered.txt, conformance/host/requirements.txt, conformance/test262/moves.tsv, docs/design/engine.md, Cargo.toml, Cargo.lock and the crate roots under crates
 site-data-check: website/data/engines.json equals its regeneration from bench/engines.jsonl, bench/published/*.tsv (held by its SHA256SUMS), bench/results/*.json, conformance/test262/expected.txt, conformance/test262/PIN, Cargo.toml, conformance/host/requirements.txt, crates/swell/src/host/limits.rs, crates/swell/src/host/interrupt.rs and the status file
 test-main: 9 crate(s) with tests, each with one integration-test binary and its tests/main.rs as generated
 test-binaries-check: 19 test executables, 9 integration-test binaries in 9 packages, none with a .debug_ section
 build-tests: Finished `test` profile [unoptimized] target(s) in 0.01s
-build-tests opt-level 1: Finished `collect` profile [optimized] target(s) in 5m 12s
-build-collect: Finished `collect` profile [optimized] target(s) in 5m 26s
+build-tests opt-level 1: Finished `collect` profile [optimized] target(s) in 0.01s
+build-collect: Finished `collect` profile [optimized] target(s) in 0.01s
 build-collect: 10 test executables in target/collect/deps, none with a .debug_ section
-build-faults: Finished `test` profile [unoptimized] target(s) in 21.78s
-build-conform-engine: Finished `test` profile [unoptimized] target(s) in 0.10s
+build-faults: Finished `test` profile [unoptimized] target(s) in 0.01s
+build-conform-engine: Finished `test` profile [unoptimized] target(s) in 0.04s
 build-conform-engine: Finished `dev` profile [unoptimized] target(s) in 0.04s
-build-test262-runner: Finished `release` profile [optimized] target(s) in 0.01s
+build-test262-runner: Finished `release` profile [optimized] target(s) in 0.00s
 gate-runner: 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 64772604 kB, sh is bash
-test: swell::main 1699 at opt-level 1, 106 at opt-level 0
-test: 2222 tests at opt-level 1, 345 at opt-level 0
-19 test binaries: 2567 passed, 0 failed, 1 ignored
-gate-time test 8.6
-test-doc: 8 test suites: 19 passed, 0 failed, 0 ignored
-test-doc collect-every-safe-point: 2 test suites: 19 passed, 0 failed, 0 ignored
-gate-time test-doc 4.6
-test-collect: 2 test binaries: 2064 passed, 0 failed, 1 ignored
-gate-time test-collect 5.2
-test-faults: 1 test binaries: 1 passed, 0 failed, 1805 ignored
+test: swell::main 1954 at opt-level 1, 111 at opt-level 0
+test: 2591 tests at opt-level 1, 499 at opt-level 0
+19 test binaries: 3090 passed, 0 failed, 3 ignored
+gate-time test 9.3
+test-doc: 8 test suites: 23 passed, 0 failed, 0 ignored
+test-doc collect-every-safe-point: 2 test suites: 23 passed, 0 failed, 0 ignored
+gate-time test-doc 5.0
+test-collect: 2 test binaries: 2340 passed, 0 failed, 3 ignored
+gate-time test-collect 5.7
+test-faults: 1 test binaries: 3 passed, 0 failed, 2065 ignored
 gate-time test-faults 0.2
-conform-engine: 3 test binaries: 16 passed, 0 failed, 0 ignored
-  60 scenarios: 18 passed, 0 failed, 0 error, 42 unsupported
+conform-engine: 3 test binaries: 39 passed, 0 failed, 0 ignored
+  60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported
 gate-time conform-engine 1.7
-test262-refused 3237
-test262 total 53801 8982 7 44812 37097 7713 2
+test262-refused 2132
+test262 total 53801 8982 7 44812 38370 6440 2
 test262: 221 directory lines sum to the total
 test262-slice 01 31 62 0 0 31 31 0 0
 test262-slice 02 4259 7543 0 0 4259 4259 0 0
@@ -858,18 +868,19 @@ test262-slice 07 1472 2801 0 0 1472 1472 0 0
 test262-slice 08 9478 18803 0 0 9478 9478 0 0
 test262-slice 09 1858 3678 0 0 1858 1858 0 0
 test262-slice 10 3759 7258 0 0 3759 3759 0 0
+test262-slice 11 1294 1846 0 0 1294 1294 0 0
 test262: 22 slice lines equal the design
 test262-errors 0
-test262: 287 lines of conformance/test262/expected.txt; sources digest 0e48037b2a499061123b175285a79a9530326607607f625e35cc251e7fc956c1 equals conformance/test262/expected.digest
+test262: 287 lines of conformance/test262/expected.txt; sources digest 427ab58caa490747e3bfcf8f4c414c1bfa997a6aca32a122dcb3f018563ecb62 equals conformance/test262/expected.digest
 gate-time test262-check 0.1
 test262-moves: 2031 case(s) moved, 3:78 4:337 5:278 6:694 7:60 8:378 9:29 10:83 11:4 12:64 13:22 18:4; slices 1 to 19: 44931 85794
-gate-time test262-moves-check 2.0
+gate-time test262-moves-check 1.7
 gate-selftest: 119 passed, 0 failed
-gate-time gate-selftest 15.9
-gate-time test-steps 38.3 of 120, cpu 283.6, load 13.22 on 32 cores
-gate-time yardstick 3.7 s: conform-engine 1.7 and test262-moves-check 2.0
-gate-cpu test-steps 283.6, no bound for 32 cores: test 106.7, test-doc 5.4, test-collect 110.4, test-faults 0.2, conform-engine 2.5, test262-check 0.1, test262-moves-check 1.7, gate-selftest 56.6
-gate-time: no file of 417 under target/*/deps changed while the test steps ran
+gate-time gate-selftest 23.1
+gate-time test-steps 46.8 of 120, cpu 350.3, load 10.67 on 32 cores
+gate-time yardstick 3.4 s: conform-engine 1.7 and test262-moves-check 1.7
+gate-cpu test-steps 350.3, no bound for 32 cores: test 127.7, test-doc 5.9, test-collect 135.4, test-faults 0.2, conform-engine 4.0, test262-check 0.1, test262-moves-check 1.6, gate-selftest 75.5
+gate-time: no file of 380 under target/*/deps changed while the test steps ran
 ```
 
 The refusal ceiling is `SPEC_REFUSALS_MAX` in `taskfiles/spec.yml` (41); a change to `spec/`
