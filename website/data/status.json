@@ -20,13 +20,13 @@
     ]
   },
   "test262": {
-    "line": "test262 total 53801 8982 7 44812 37629 7181 2",
+    "line": "test262 total 53801 8982 7 44812 37634 7176 2",
     "exist": 53801,
     "excluded": 8982,
     "not_applicable": 7,
     "run": 44812,
-    "passed": 37629,
-    "failed": 7181,
+    "passed": 37634,
+    "failed": 7176,
     "budget": 2,
     "passed_percent": "83.9"
   },
@@ -199,16 +199,16 @@
       "name": "modules",
       "delivery": true,
       "delivered": false,
-      "line": "test262-slice 11 1281 1833 0 0 1281 543 738 0",
+      "line": "test262-slice 11 1281 1833 0 0 1281 548 733 0",
       "cases": 1281,
       "runs": 1833,
       "excluded": 0,
       "not_applicable": 0,
       "run": 1281,
-      "passed": 543,
-      "failed": 738,
+      "passed": 548,
+      "failed": 733,
       "budget": 0,
-      "passed_percent": "42.3"
+      "passed_percent": "42.7"
     },
     {
       "slice": "12",
@@ -389,11 +389,11 @@
   ],
   "host_requirements": {
     "total": 224,
-    "test": 198,
-    "pending": 26,
+    "test": 201,
+    "pending": 23,
     "omitted": 0,
     "pending_by_slice": [
-      {"slice": 11, "count": 9},
+      {"slice": 11, "count": 6},
       {"slice": 12, "count": 3},
       {"slice": 13, "count": 2},
       {"slice": 14, "count": 6},
