@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T02:16:12Z",
+  "actor": "human:operator",
+  "artifact": "story:import-meta",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at 6cbab877, exit 0 on its first run: 19 test binaries: 2883 passed, 0 failed, 3 ignored; test-collect: 2 test binaries: 2208 passed, 0 failed, 3 ignored; test-faults: 1 test binaries: 3 passed; gate-selftest: 119 passed, 0 failed; host-surface: 54 change(s) since 0.12.0, each named; host-requirements: 224 requirement(s), 224 line(s): 201 test, 23 pending, 0 omitted; gate-time test-steps 45.6 of 120, cpu 331.9, load 12.22 on 32 cores",
+    "reference": "wave/big-3 6cbab877"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T02:16:11Z",
+  "actor": "human:operator",
+  "artifact": "story:import-meta",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's runs on the head of its second correction b660d544: the filters import_meta, hooks, modules and misuse 135 passed in the default mode and 135 with a collection at every safe point, import_meta:: 15 in both, test-stack-profiles 7 passed in release and in stack-debug; the part run of the story's list: passed 6 bound 6 B 1 F 5 R 0; the mutant that charges the step before the finalize hook after the call fails a test by an assertion; the joined tree of this unit and the namespace unit, tested before the merge: 167 tests of both units' filters passed in both modes; the full run on wave/big-3 at 6cbab877, the head with this unit merged: test262 total 53801 8982 7 44812 37634 7176 2 and test262-slice 11 1281 1833 0 0 1281 548 733 0, against the run before the merge 5 runs pass anew (5 cases of the story's list, whose sixth passed before) and none fails anew",
+    "reference": "conformance/test262/expected.digest at 6cbab877"
+  }
+}
