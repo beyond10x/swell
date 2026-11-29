@@ -1,0 +1,7 @@
+test/built-ins/Atomics/wait/bigint/false-for-timeout.js
+test/built-ins/Atomics/wait/bigint/negative-timeout.js
+test/built-ins/Atomics/wait/false-for-timeout.js
+test/built-ins/Atomics/wait/negative-timeout.js
+test/built-ins/Atomics/wait/null-for-timeout.js
+test/built-ins/Atomics/wait/object-for-timeout.js
+test/built-ins/Atomics/wait/true-for-timeout.js
