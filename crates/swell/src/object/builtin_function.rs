@@ -355,6 +355,7 @@ pub(crate) struct BuiltinFunction {
 impl BuiltinFunction {
     /// Kind site of the collector: [[Realm]], [[InitialName]], what a host function's data
     /// lists, and the slots of a built-in function with slots.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/builtin_function.rs BuiltinFunction::trace");
         if let Some(realm) = self.realm {

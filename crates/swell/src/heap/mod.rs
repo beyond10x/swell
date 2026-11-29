@@ -60,6 +60,7 @@ pub(crate) struct SymbolRecord {
 
 impl SymbolRecord {
     /// Kind site of the collector: the description.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("heap/mod.rs SymbolRecord::trace");
         if let Some(description) = self.description {
@@ -95,6 +96,7 @@ pub(crate) struct PrivateNameRecord {
 
 impl PrivateNameRecord {
     /// Kind site of the collector: the description.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("heap/mod.rs PrivateNameRecord::trace");
         mark.value(Value::String(self.description));

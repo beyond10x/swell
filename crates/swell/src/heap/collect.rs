@@ -89,9 +89,18 @@ pub(crate) struct Mark {
     /// The slot of the object being traced plus one, 0 between objects: the link a weak table
     /// gives an entry it puts on a pending list ([`Mark::pend`]).
     tracing: u32,
-    /// The sites called, in order, in the counting build of the tests.
+    /// Whether a weak table put an entry on a pending list in this mark phase ([`Mark::pend`]).
+    /// Until one does, every pending list is empty, so a marked key has none to release.
+    pended: bool,
+    /// Whether the mark phase traced a Map or a Set (`story:map-and-set`) or a WeakMap or a
+    /// WeakSet (`story:weak-map-and-weak-set`), whose cursors and entries the collection
+    /// releases after marking. Without one, that pass would visit the marked objects for
+    /// nothing.
+    tables: bool,
+    /// The sites called, in order, in the counting build of the tests; `None` in the Mark of
+    /// a collection, whose sites no test reads.
     #[cfg(test)]
-    calls: Vec<&'static str>,
+    calls: Option<Vec<&'static str>>,
     /// The counting build: pushes a worklist had no room for.
     #[cfg(test)]
     allocations: u64,
@@ -117,8 +126,10 @@ impl Mark {
             modules: heap.modules.take_workspace(),
             stale: false,
             tracing: 0,
+            pended: false,
+            tables: false,
             #[cfg(test)]
-            calls: Vec::new(),
+            calls: Some(Vec::new()),
             #[cfg(test)]
             allocations: 0,
             #[cfg(test)]
@@ -142,6 +153,7 @@ impl Mark {
 
     /// Report `item`: mark it, and put it on its arena's worklist the first time. A report for
     /// a slot marked by another generation or of another agent is a stale handle.
+    #[inline]
     pub(crate) fn push(&mut self, item: Item) {
         let (workspace, handle) = match item {
             Item::String(handle) => (&mut self.strings, handle),
@@ -185,6 +197,7 @@ impl Mark {
     }
 
     /// Report the handle `value` holds, if any.
+    #[inline]
     pub(crate) fn value(&mut self, value: Value) {
         match value {
             Value::Undefined | Value::Null | Value::Boolean(_) | Value::Number(_) => {}
@@ -196,6 +209,7 @@ impl Mark {
     }
 
     /// Report an object.
+    #[inline]
     pub(crate) fn object(&mut self, object: ObjectRef) {
         self.push(Item::Object(object.handle));
     }
@@ -207,9 +221,12 @@ impl Mark {
     }
 
     /// Every site calls this first with its name; the counting build of the tests records it.
+    #[inline]
     pub(crate) fn count(&mut self, site: &'static str) {
         #[cfg(test)]
-        self.calls.push(site);
+        if let Some(calls) = &mut self.calls {
+            calls.push(site);
+        }
         #[cfg(not(test))]
         let _ = site;
     }
@@ -217,7 +234,7 @@ impl Mark {
     /// The sites called so far, in order.
     #[cfg(test)]
     pub(crate) fn calls(&self) -> &[&'static str] {
-        &self.calls
+        self.calls.as_deref().unwrap_or(&[])
     }
 
     /// Whether `item` is marked: a weak table reads it for the key of each entry.
@@ -257,6 +274,7 @@ impl Mark {
     /// key of no weak arena, of another agent or with no slot is a stale handle. Allocates
     /// nothing.
     pub(crate) fn pend(&mut self, key: Item) -> u32 {
+        self.pended = true;
         let link = self.tracing;
         let replaced = match self.weak_slot(key) {
             Some((workspace, index)) if link != 0 => workspace.pend(index, link),
@@ -286,6 +304,7 @@ impl Mark {
     }
 
     /// The next marked item to trace, as the handle it was marked by.
+    #[inline]
     fn pop(&mut self) -> Option<Item> {
         let key = self.key;
         let handle = |(index, generation): (u32, u32)| Handle {
@@ -344,7 +363,9 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
         if mark.stale {
             return Err(Stale);
         }
-        release_pending(heap, mark, item)?;
+        if mark.pended {
+            release_pending(heap, mark, item)?;
+        }
         match item {
             Item::String(handle) => heap.strings.get(handle).map_err(stale)?.trace(mark),
             Item::Symbol(handle) => heap.symbols.get(handle).map_err(stale)?.trace(mark),
@@ -353,6 +374,12 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
             }
             Item::Object(handle) => {
                 let record = heap.objects.get(handle).map_err(stale)?;
+                if matches!(
+                    record.kind,
+                    ObjectKind::Collection(_) | ObjectKind::WeakCollection(_)
+                ) {
+                    mark.tables = true;
+                }
                 mark.tracing = handle.index.saturating_add(1);
                 record.trace(mark);
                 mark.tracing = 0;
@@ -398,7 +425,12 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, St
     agent.heap.roots.drain();
     let heap_bytes_before = agent.heap.bytes();
     let mut mark = Mark::take(&mut agent.heap);
+    #[cfg(test)]
+    {
+        mark.calls = None;
+    }
     let marked = mark_phase(agent, &mut mark);
+    let tables = mark.tables;
     #[cfg(test)]
     let (allocations, peak) = (mark.allocations, mark.peak);
     mark.give_back(&mut agent.heap);
@@ -415,18 +447,22 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, St
     // credited with the sweep's. `story:weak-map-and-weak-set`: in the same pass, after
     // marking, every marked WeakMap and WeakSet drops its entries whose key is not marked, an
     // object key read by the pass's test and a Symbol key by the Symbols arena's.
+    // Without a marked table the pass has nothing to release.
     let symbols = &heap.symbols;
-    let released = heap
-        .objects
-        .visit_marked_mut(|record, is_marked| match &mut record.kind {
-            crate::object::ObjectKind::Collection(collection) => {
-                collection.release_cursors(is_marked)
-            }
-            crate::object::ObjectKind::WeakCollection(table) => {
-                table.clear_unmarked(is_marked, &|symbol| symbols.is_marked(symbol))
-            }
-            _ => 0,
-        });
+    let released = if tables {
+        heap.objects
+            .visit_marked_mut(|record, is_marked| match &mut record.kind {
+                crate::object::ObjectKind::Collection(collection) => {
+                    collection.release_cursors(is_marked)
+                }
+                crate::object::ObjectKind::WeakCollection(table) => {
+                    table.clear_unmarked(is_marked, &|symbol| symbols.is_marked(symbol))
+                }
+                _ => 0,
+            })
+    } else {
+        0
+    };
     let mut credited = heap.objects.sweep().saturating_add(released);
     credited = credited.saturating_add(heap.strings.sweep());
     credited = credited.saturating_add(heap.symbols.sweep());

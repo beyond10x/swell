@@ -288,6 +288,7 @@ impl ObjectRecord {
 
     /// Kind site of the collector: [[Prototype]], the property keys and values, the private
     /// elements (each one's Private Name and its values), then the slots of the object's kind.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/mod.rs ObjectRecord::trace");
         if let Some(prototype) = self.prototype {
