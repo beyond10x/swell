@@ -7,6 +7,7 @@ title: SharedArrayBuffer, its growth through the host hook and its shared flag o
 summary: builtins/shared_array_buffer.rs, HostGrowSharedArrayBuffer, IsSharedArrayBuffer sites of slice 13, three tests; HOST-123; order 1; 218 cases.
 relations:
 - decomposes: epic:slice-14-shared-memory
+- depends_on: story:slice-13-conformance-close
 scope:
 - confidence: cited
   path: crates/swell/src/builtins/mod.rs

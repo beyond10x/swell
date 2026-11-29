@@ -18,6 +18,7 @@ relations:
 - depends_on: story:using-declarations-run
 - depends_on: story:await-using-declarations-run
 - depends_on: story:slice-12-conformance-close
+- depends_on: story:slice-13-conformance-close
 scope:
 - confidence: cited
   path: conformance/test262/expected.digest

@@ -8,6 +8,7 @@ summary: builtins/atomics/rmw.rs replaced, seven realm places; no test; order 3;
 relations:
 - decomposes: epic:slice-14-shared-memory
 - depends_on: story:atomics-object-and-element-access
+- depends_on: story:slice-13-conformance-close
 scope:
 - confidence: inferred
   path: crates/swell/src/builtins/atomics/rmw.rs

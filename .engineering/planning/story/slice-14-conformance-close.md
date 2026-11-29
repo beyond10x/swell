@@ -13,6 +13,7 @@ relations:
 - depends_on: story:atomics-read-modify-write
 - depends_on: story:atomics-wait-notify-and-wait-async
 - depends_on: story:ess-target-job-commands
+- depends_on: story:slice-13-conformance-close
 scope:
 - confidence: cited
   path: conformance/test262/expected.digest

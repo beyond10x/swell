@@ -12,6 +12,7 @@ relations:
 - depends_on: story:string-length-limit-before-the-memory-budget
 - depends_on: story:a-script-of-millions-of-statements-fits-the-memory-budget
 - depends_on: story:exclude-case-rule-line
+- depends_on: story:slice-13-conformance-close
 scope:
 - confidence: inferred
   path: docs/plan/slice-19/guard-reread-18.cases.txt
