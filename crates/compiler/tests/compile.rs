@@ -2105,3 +2105,52 @@ fn import_meta_is_one_operandless_instruction_at_every_site() {
     let errors = refused.err().unwrap();
     assert_eq!(errors[0].message, "import.meta outside a module");
 }
+
+/// [[HasTLA]], `ModuleCode::async_slot`, is `Some` exactly for an
+/// `await` or `for await` of the module's top level (inside a block, `try`, `if`, a computed
+/// class element name or a default export it is top level; inside a function, an arrow, a
+/// method it is not), the module's code then starts with `AsyncStart` of that slot, a local
+/// slot of the code, and the disassembly's first line ends `tla <slot>`, else `tla -`.
+#[test]
+fn async_slot_is_set_exactly_for_a_top_level_await() {
+    for (text, has) in [
+        ("await 0;", true),
+        ("{ await 0; }", true),
+        ("try { await 0; } finally { }", true),
+        ("if (x) { for await (y of z); }", true),
+        ("class C { [await 0]() {} }", true),
+        ("export default await 0;", true),
+        ("async function f() { await 0; }", false),
+        ("const f = async () => { await 0; };", false),
+        ("async function g() { for await (y of z); }", false),
+        ("class C { async m() { await 0; } }", false),
+        ("let x = 1;", false),
+    ] {
+        let code = compile_module_text(text).unwrap();
+        let slot = code.module.as_ref().unwrap().async_slot;
+        assert_eq!(slot.is_some(), has, "{text:?}");
+        let text_form = disassemble(&code);
+        let first = text_form.lines().next().unwrap_or_default();
+        let starts = code
+            .instructions
+            .iter()
+            .filter(|i| matches!(i, Instruction::AsyncStart(_)))
+            .count();
+        match slot {
+            Some(slot) => {
+                assert_eq!(
+                    code.instructions.first(),
+                    Some(&Instruction::AsyncStart(slot)),
+                    "{text:?}"
+                );
+                assert_eq!(starts, 1, "{text:?}");
+                assert!(slot < code.locals, "{text:?}: {first}");
+                assert!(first.ends_with(&format!(" tla {slot}")), "{first}");
+            }
+            None => {
+                assert_eq!(starts, 0, "{text:?}");
+                assert!(first.ends_with(" tla -"), "{first}");
+            }
+        }
+    }
+}

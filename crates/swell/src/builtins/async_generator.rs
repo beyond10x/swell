@@ -709,7 +709,8 @@ impl<H: Host> Agent<H> {
             Slots::Resolving { .. }
             | Slots::Executor { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => {
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. } => {
                 return Err(self.fault());
             }
         };

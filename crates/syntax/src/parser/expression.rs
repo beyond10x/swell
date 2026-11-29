@@ -23,8 +23,7 @@
 //! AsyncFunctionExpression, the AsyncArrowFunction (`async` and an identifier before `=>`, or a
 //! call of `async` read again as its parameters, `parser/function.rs`) and the AwaitExpression
 //! (`#sec-async-function-definitions`), a prefix operator where [Await] is set (and at the top
-//! level of a module, whose goal sets it: held as `top-level await` until slice 11's
-//! `story:top-level-await`); elsewhere
+//! level of a module, whose goal sets it: [[HasTLA]], `story:top-level-await`); elsewhere
 //! `await` is an identifier, and `async` is one wherever no `async` function or arrow function
 //! starts; and the `async` methods of object literals (AsyncMethod). An `async function*` is an
 //! AsyncGeneratorExpression (`#sec-async-generator-function-definitions`), `yield*` in it

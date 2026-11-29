@@ -713,6 +713,8 @@ the `Ok` or `Abrupt::Throw` value of an override (decision 15), is HOST-222.
 
 **HOST-44** (ecma262:sec-moduleevaluation) A host function called by module code during `evaluate_module` that calls `cx.evaluate_module` of any module answers `Err(HostError::EvaluationInProgress)`, and the outer evaluation continues. [slice 11]
 
+**HOST-225** (swell:D11) A host function called by module code during `evaluate_module` that calls `cx.perform_microtask_checkpoint` gets `Normal` with both counts 0 at once: no job runs, the outer evaluation continues, and the checkpoint the host makes after `evaluate_module` returned runs the queued jobs in their order. [slice 11]
+
 **HOST-45** (swell:D6) A `Realm` of agent A given to `parse_script` of agent B answers `Err(HostError::ForeignHandle)`; so does a `Root` or `Script` of A given to any call of B. [slice 1]
 
 **HOST-153** (swell:D6) A `Module` or `LoadRequest` of agent A given to any call of agent B answers `Err(HostError::ForeignHandle)`. [slice 11]
@@ -1045,7 +1047,14 @@ step of the draft meets a state its assertions exclude.
   (`ecma262:sec-innermoduleevaluation`) and run against uninitialised bindings. Setting it to
   `evaluated` would need an [[EvaluationError]], a thrown value the engine does not have. A
   module in `evaluating-async` whose execution was cut keeps its status and its promise stays
-  pending.
+  pending. So does a module that the job of AsyncModuleExecutionFulfilled had gathered and
+  not yet run when a termination cut that job, whichever graph it belongs to, and a module
+  whose resumption a depth bound refused (`engine.md` decision 3, "`async` functions on
+  suspended frames", item 4): nothing runs them later, as nothing settles the requests a
+  cut drain left. A checkpoint that a host function makes while an `evaluate_module` runs
+  takes no job (HOST-225): a settling job would meet modules that are still `evaluating`,
+  which AsyncModuleExecutionFulfilled asserts it never does ("Assert:
+  module.[[Status]] is evaluating-async.", `ecma262:sec-async-module-execution-fulfilled`).
 - **Linking** runs no ECMAScript code, so a termination during Link (steps or memory) resets
   the stack's modules to `unlinked` as Link does for an abrupt completion: "For each Cyclic
   Module Record requiredModule of stack, do ... Set requiredModule.[[Status]] to unlinked."

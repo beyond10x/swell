@@ -96,7 +96,7 @@ HOST-95 test swell::interrupt::host_95_interrupt_on_a_faulted_agent_returns
 HOST-96 test swell::interrupt::host_96_interrupt_set_in_a_host_function_ends_the_run_after_it
 HOST-97 test swell::modules::host_97_status_through_parse_load_link_and_evaluate
 HOST-98 test swell::modules::host_98_a_host_function_in_the_body_reads_evaluating
-HOST-99 pending slice 11
+HOST-99 test swell::top_level_await::host_99_a_module_with_top_level_await_reads_evaluating_async_then_evaluated
 HOST-100 test swell::promise_reads::host_100_promise_state_and_is_handled_follow_the_promise
 HOST-101 test swell::promise_reads::host_101_a_promise_marked_as_handled_is_not_tracked_again
 HOST-102 test swell::misuse::host_102_reads_change_nothing_and_call_no_hook
@@ -222,3 +222,4 @@ HOST-221 test swell::interrupt::host_221_an_interrupt_set_in_a_host_function_rea
 HOST-222 test swell::host_overrides::host_222_an_override_result_with_a_stale_handle_faults_the_agent
 HOST-223 test swell::private_element_hook::host_223_a_stale_handle_in_the_throw_faults_the_agent
 HOST-224 test swell::import_meta::host_224_a_stale_or_foreign_handle_from_import_meta_properties_faults_the_agent
+HOST-225 test swell::top_level_await::host_225_a_checkpoint_inside_evaluate_module_takes_no_job

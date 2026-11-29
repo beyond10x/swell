@@ -9,10 +9,11 @@
 //! `export { a as b }` with or without a FromClause, `export *` and `export * as ns`), and
 //! StatementListItems, which `parser/statement.rs` reads as it reads those of a script.
 //!
-//! One construct is parsed whole and held ([`Parser::hold`], `HOLDS`): top-level `await`
-//! (`parser/mod.rs`, [`Parser::await_at_top_level`], `story:top-level-await`). A namespace
-//! import, `import * as` and `export * as ns from`, was held until
-//! `story:module-namespace-objects`.
+//! No construct of this file is held ([`Parser::hold`], `HOLDS`) any more: a namespace import,
+//! `import * as` and `export * as ns from`, was held until `story:module-namespace-objects`,
+//! and top-level `await`, which sets [[HasTLA]] (`parser/mod.rs`,
+//! [`Parser::await_at_top_level`]), until `story:top-level-await`. An ImportCall in a module is
+//! held as in a script (`parser/expression.rs`) until `story:dynamic-import`.
 //!
 //! After the early errors (`early.rs`, `check_module`), [`module_entries`] computes the lists of
 //! ParseModule (`#sec-parsemodule`) from the items once: ModuleRequests
@@ -809,9 +810,8 @@ mod tests {
     use crate::ledger::{Meter, Unlimited};
 
     /// [[HasTLA]] of ParseModule (`#sec-parsemodule`: the body Contains `await`): the parser sets
-    /// the flag where it meets an AwaitExpression or a `for await` at the module's top level, the
-    /// places of the hold `top-level await`, and not inside an `async` function. Read from the
-    /// parser's tree, before the held refusal is answered.
+    /// the flag where it meets an AwaitExpression or a `for await` at the module's top level, and
+    /// not inside an `async` function; nothing is held (`story:top-level-await`).
     #[test]
     fn the_top_level_await_flag_is_set_at_await_and_for_await() {
         for (text, expected) in [
@@ -827,7 +827,7 @@ mod tests {
                 panic!("{text:?} did not parse");
             };
             assert_eq!(parsed.top_level_await, expected, "{text:?}");
-            assert_eq!(parsed.held.is_some(), expected, "{text:?}");
+            assert!(parsed.held.is_none(), "{text:?}");
         }
     }
 
@@ -917,16 +917,18 @@ mod tests {
 
     /// The module `text` as the parse answers it once its holds are lifted: the stories that
     /// lift them delete the hold calls only, so the tree and the flag are the parser's, and the
-    /// entry analyses it as a module with nothing held.
+    /// entry analyses it as a module with nothing held. Both holds of this file are lifted (the
+    /// namespace forms by `story:module-namespace-objects`, top-level `await` by
+    /// `story:top-level-await`), so the parse holds nothing.
     fn lifted(text: &str) -> crate::Module {
         let source: Vec<u16> = text.encode_utf16().collect();
         let mut ledger = Unlimited;
         let meter = Meter::new(&mut ledger);
-        let Ok(mut parsed) = super::super::parse_module(&source, 100, &meter) else {
+        let Ok(parsed) = super::super::parse_module(&source, 100, &meter) else {
             panic!("{text:?} did not parse");
         };
-        assert!(parsed.held.is_some(), "{text:?} holds nothing");
-        parsed.held = None;
+        let held = parsed.held.as_ref().map(|error| error.message.as_str());
+        assert_eq!(held, None, "{text:?}");
         match crate::analyse_parsed_module(parsed, 100, &meter) {
             Ok(module) => module,
             Err(failure) => panic!("{text:?}: {failure:?}"),
@@ -1057,20 +1059,32 @@ mod tests {
         assert!(m.local_export_entries.is_empty());
     }
 
-    /// A held construct is refused at its first token: the `await` of an AwaitExpression or of
-    /// `for await`.
+    /// A held construct is refused at its first token: the `import` of an ImportCall, the one
+    /// hold left in a module. Top-level `await` is no longer held (`story:top-level-await`): its
+    /// sources parse, with [[HasTLA]]; a namespace import is no longer held either
+    /// (`story:module-namespace-objects`).
     #[test]
     fn held_refusals_stand_at_the_first_token() {
+        for text in [
+            "x;\n  await 0;",
+            "for await (x of y);",
+            "if (x) {\n  for await (y of z);\n}",
+            "x = 1 + await 0;",
+        ] {
+            let source: Vec<u16> = text.encode_utf16().collect();
+            let module = crate::parse_module(&source, crate::ParseOptions { max_nesting: 100 })
+                .unwrap_or_else(|errors| panic!("{text:?}: {errors:?}"));
+            assert!(module.top_level_await, "{text:?}");
+        }
         for (text, construct, line, column) in [
-            ("x;\n  await 0;", "top-level await", 2, 3),
-            ("for await (x of y);", "top-level await", 1, 5),
+            ("x;\n  import(\"a\");", "dynamic import", 2, 3),
             (
-                "if (x) {\n  for await (y of z);\n}",
-                "top-level await",
+                "import * as ns from \"m\";\nx = 1 + import(\"a\");",
+                "dynamic import",
                 2,
-                7,
+                9,
             ),
-            ("x = 1 + await 0;", "top-level await", 1, 9),
+            ("await import(\"a\");", "dynamic import", 1, 7),
         ] {
             let source: Vec<u16> = text.encode_utf16().collect();
             let errors = crate::parse_module(&source, crate::ParseOptions { max_nesting: 100 })

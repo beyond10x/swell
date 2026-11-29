@@ -27,7 +27,7 @@ use swell::{
 
 /// The state of the host of these tests.
 #[derive(Default)]
-struct Loader {
+pub(crate) struct Loader {
     /// The specifier of each request the hook was handed, in order.
     calls: Vec<String>,
     /// The requests kept for the test to finish.
@@ -44,12 +44,12 @@ struct Loader {
     /// names it.
     root: Option<(String, ModuleRef)>,
     /// The modules the hook parsed in the running entry, by specifier.
-    parsed: Vec<(String, ModuleRef)>,
+    pub(crate) parsed: Vec<(String, ModuleRef)>,
     /// What the hook did, in order: `load <specifier>` when it starts, `done <specifier>` when
     /// its finish returned.
     events: Vec<String>,
     /// What the host function `note` and the host microtasks of the tests recorded.
-    notes: Vec<String>,
+    pub(crate) notes: Vec<String>,
     /// A function a host microtask of the tests calls.
     churn: Option<Root>,
     /// A module a host microtask of the tests parsed.
@@ -99,7 +99,7 @@ fn module_for(cx: &mut HookCx<'_, Scripted>, specifier: &str) -> Option<ModuleRe
     }
 }
 
-fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
+pub(crate) fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
     let specifier = String::from_utf16(request.specifier()).unwrap();
     let state = cx.host_mut().state_mut::<Loader>();
     state.calls.push(specifier.clone());
@@ -132,12 +132,12 @@ impl HostData for Name {
 }
 
 /// An agent of the host of these tests with `limits`, and a realm.
-fn agent_with(limits: Limits) -> (Agent<Scripted>, Realm) {
+pub(crate) fn agent_with(limits: Limits) -> (Agent<Scripted>, Realm) {
     agent_with_hooks(HOOKS, limits)
 }
 
 /// An agent of the host of these tests with the hooks `hooks` and `limits`, and a realm.
-fn agent_with_hooks(hooks: Hooks, limits: Limits) -> (Agent<Scripted>, Realm) {
+pub(crate) fn agent_with_hooks(hooks: Hooks, limits: Limits) -> (Agent<Scripted>, Realm) {
     let mut agent = Agent::new(Scripted::new(Loader::default(), hooks), limits, seeds()).unwrap();
     let realm = match support::host::create_realm(&mut agent, None, None).unwrap() {
         Outcome::Normal(realm) => realm,
@@ -148,16 +148,16 @@ fn agent_with_hooks(hooks: Hooks, limits: Limits) -> (Agent<Scripted>, Realm) {
     (agent, realm)
 }
 
-fn agent() -> (Agent<Scripted>, Realm) {
+pub(crate) fn agent() -> (Agent<Scripted>, Realm) {
     agent_with(limits())
 }
 
-fn loader(agent: &mut Agent<Scripted>) -> &mut Loader {
+pub(crate) fn loader(agent: &mut Agent<Scripted>) -> &mut Loader {
     agent.host_mut().state_mut::<Loader>()
 }
 
 /// `parse_module` of `source`, which must parse.
-fn module(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) -> Module {
+pub(crate) fn module(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) -> Module {
     match agent
         .parse_module(realm, Source::Utf8(source), None)
         .unwrap()
@@ -168,7 +168,11 @@ fn module(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) -> Module {
 }
 
 /// `load_requested_modules` of `module`, which must answer `Normal` with the promise.
-fn load(agent: &mut Agent<Scripted>, module: &Module, host_defined: Option<HostDefined>) -> Root {
+pub(crate) fn load(
+    agent: &mut Agent<Scripted>,
+    module: &Module,
+    host_defined: Option<HostDefined>,
+) -> Root {
     match agent.load_requested_modules(module, host_defined).unwrap() {
         Outcome::Normal(promise) => promise,
         other => panic!("load_requested_modules answered {other:?}"),
@@ -192,7 +196,7 @@ fn calls(agent: &mut Agent<Scripted>) -> Vec<String> {
 }
 
 /// What `root` holds: the kind of an error object, or the value.
-fn shown(agent: &mut Agent<Scripted>, realm: &Realm, root: &Root) -> String {
+pub(crate) fn shown(agent: &mut Agent<Scripted>, realm: &Realm, root: &Root) -> String {
     agent
         .with_cx(realm, |cx| {
             let value = cx.get(root).unwrap();
@@ -205,7 +209,7 @@ fn shown(agent: &mut Agent<Scripted>, realm: &Realm, root: &Root) -> String {
 }
 
 /// The state of the promise `promise` holds, with what it settled with.
-fn promise(agent: &mut Agent<Scripted>, realm: &Realm, promise: &Root) -> String {
+pub(crate) fn promise(agent: &mut Agent<Scripted>, realm: &Realm, promise: &Root) -> String {
     match agent.promise_state(promise).unwrap() {
         PromiseState::Pending => "Pending".to_string(),
         PromiseState::Fulfilled(result) => format!("Fulfilled({})", shown(agent, realm, &result)),
@@ -213,7 +217,7 @@ fn promise(agent: &mut Agent<Scripted>, realm: &Realm, promise: &Root) -> String
     }
 }
 
-fn status(agent: &Agent<Scripted>, module: &Module) -> ModuleStatus {
+pub(crate) fn status(agent: &Agent<Scripted>, module: &Module) -> ModuleStatus {
     agent.module_status(module).unwrap()
 }
 
@@ -652,7 +656,11 @@ fn long_import(units: usize) -> String {
 }
 
 /// Charge host bytes until `room` bytes of the budget are left, after a collection.
-fn leave_room(agent: &mut Agent<Scripted>, realm: &Realm, room: u64) -> swell::HostBytes {
+pub(crate) fn leave_room(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    room: u64,
+) -> swell::HostBytes {
     assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
     let used = agent.heap_bytes().unwrap();
     let budget = limits().memory_bytes;
@@ -1355,7 +1363,7 @@ fn set_global(agent: &mut Agent<Scripted>, realm: &Realm, name: &str, value: &Ro
 }
 
 /// Make the host function [`note`] the global `note` of `realm`.
-fn define_note(agent: &mut Agent<Scripted>, realm: &Realm) {
+pub(crate) fn define_note(agent: &mut Agent<Scripted>, realm: &Realm) {
     let function = agent
         .with_cx(realm, |cx| {
             let home = cx.realm_ref(realm).unwrap();
@@ -1370,7 +1378,7 @@ fn define_note(agent: &mut Agent<Scripted>, realm: &Realm) {
 }
 
 /// The script `source`, which must complete normally.
-fn run(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) {
+pub(crate) fn run(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) {
     let script = match agent
         .parse_script(realm, Source::Utf8(source), None)
         .unwrap()
@@ -1415,7 +1423,7 @@ enum Swept {
 }
 
 /// The steps per entry of the agents of the sweeps.
-const SWEEP_STEPS: u64 = 100_000;
+pub(crate) const SWEEP_STEPS: u64 = 100_000;
 
 /// One run of a sweep (`module/loading.rs`, "Termination"). The first module imports `./a.js`,
 /// which the host keeps; `./a.js` imports `./b.js`, which the hook finishes inside with a
@@ -2387,7 +2395,7 @@ fn finishes_inside_another_hook_and_inside_a_job_load_their_graphs() {
 /// The first module `source` of a graph whose other modules are the table `sources`, every load
 /// finished inside the hook, with the first module under the specifier `./root.js`: loaded,
 /// its promise fulfilled.
-fn loaded(
+pub(crate) fn loaded(
     agent: &mut Agent<Scripted>,
     realm: &Realm,
     sources: &[(&str, &str)],
@@ -2412,13 +2420,13 @@ fn loaded(
 }
 
 /// `link` of `module`, which must answer `Normal(())`.
-fn link(agent: &mut Agent<Scripted>, module: &Module) {
+pub(crate) fn link(agent: &mut Agent<Scripted>, module: &Module) {
     let linked = agent.link(module).unwrap();
     assert!(matches!(linked, Outcome::Normal(())), "{linked:?}");
 }
 
 /// `evaluate_module` of `module`, which must answer `Normal` with the promise.
-fn evaluate(agent: &mut Agent<Scripted>, module: &Module) -> Root {
+pub(crate) fn evaluate(agent: &mut Agent<Scripted>, module: &Module) -> Root {
     match agent.evaluate_module(module).unwrap() {
         Outcome::Normal(promise) => promise,
         other => panic!("evaluate_module answered {other:?}"),
@@ -2439,7 +2447,12 @@ fn parsed_statuses(agent: &mut Agent<Scripted>, realm: &Realm) -> Vec<(String, M
 }
 
 /// Make the host function `steps` the global `name` of `realm`.
-fn define(agent: &mut Agent<Scripted>, realm: &Realm, name: &str, steps: swell::HostFn<Scripted>) {
+pub(crate) fn define(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    name: &str,
+    steps: swell::HostFn<Scripted>,
+) {
     let function = agent
         .with_cx(realm, |cx| {
             let home = cx.realm_ref(realm).unwrap();
@@ -3070,7 +3083,7 @@ fn a_closure_made_in_module_code_runs_after_the_evaluation_ended() {
 // ---------------------------------------------------------------------------------------------
 
 /// The handle of the module the hook parsed for `specifier`.
-fn parsed(agent: &mut Agent<Scripted>, specifier: &str) -> ModuleRef {
+pub(crate) fn parsed(agent: &mut Agent<Scripted>, specifier: &str) -> ModuleRef {
     loader(agent)
         .parsed
         .iter()
@@ -3095,7 +3108,7 @@ fn evaluate_ref(
 }
 
 /// Whether the roots `a` and `b` hold one object.
-fn same(agent: &mut Agent<Scripted>, realm: &Realm, a: &Root, b: &Root) -> bool {
+pub(crate) fn same(agent: &mut Agent<Scripted>, realm: &Realm, a: &Root, b: &Root) -> bool {
     agent
         .with_cx(realm, |cx| {
             let (a, b) = (cx.get(a).unwrap(), cx.get(b).unwrap());
@@ -3126,7 +3139,10 @@ fn outcome(sources: &[(&str, &str)], source: &str) -> String {
 /// The host function `ev(left)`: it spends the steps of the entry but `left`, then calls
 /// `cx.evaluate_module` of the first module of the graph, on the steps of the running script,
 /// and notes `ev ok` when that answered the promise.
-fn evaluate_on_steps(cx: &mut Cx<'_, Scripted>, call: HostCall<'_>) -> Completion<Value> {
+pub(crate) fn evaluate_on_steps(
+    cx: &mut Cx<'_, Scripted>,
+    call: HostCall<'_>,
+) -> Completion<Value> {
     let left = match call.args.first().copied() {
         Some(Value::Number(n)) => n as u64,
         _ => 0,
@@ -3459,7 +3475,7 @@ fn sweep_linked(steps: u64) -> Option<(Agent<Scripted>, Realm, Module)> {
 /// and 1.7 CPU seconds at 7, so at 1 they would pass the bound of 2 several times over. They
 /// stay at 7, and the next change of `module/evaluate.rs` repeats the run at 1 by hand (set
 /// this to 1, run both sweeps alone in the default mode, set it back).
-const SWEEP_STRIDE: u64 = 7;
+pub(crate) const SWEEP_STRIDE: u64 = 7;
 
 /// The least `steps_per_entry` with which an agent defines `note`, and parses, loads and links
 /// the sweep graph: the most steps one of those entries spends, read with a large budget.
@@ -4373,7 +4389,7 @@ fn link_spends_the_steps_its_module_documentation_names() {
 // ---------------------------------------------------------------------------------------------
 
 /// Every module the hook parsed, by specifier, then the first module.
-fn graph_modules(
+pub(crate) fn graph_modules(
     agent: &mut Agent<Scripted>,
     realm: &Realm,
     root: &Module,
@@ -4389,7 +4405,11 @@ fn graph_modules(
 }
 
 /// The status of `module` and its `module_terminated`, read through a `Cx`.
-fn state_of(agent: &mut Agent<Scripted>, realm: &Realm, module: ModuleRef) -> (ModuleStatus, bool) {
+pub(crate) fn state_of(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    module: ModuleRef,
+) -> (ModuleStatus, bool) {
     agent
         .with_cx(realm, |cx| {
             (

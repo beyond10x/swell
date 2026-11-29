@@ -80,7 +80,7 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// `AsyncStart(s)`.
+    /// `AsyncStart(s)`; in the body of a module, also steps 3 to 8 of ExecuteAsyncModule.
     #[inline(never)]
     pub(super) fn async_start(&mut self, slot: u32) -> Completion<Flow> {
         let prototype = self.current_intrinsic(Intrinsic::PromisePrototype)?;
@@ -106,6 +106,18 @@ impl<H: Host> Agent<H> {
             .map(|binding| *binding = SlotValue::Value(Value::Object(activation)));
         if stored.is_none() {
             return Err(self.fault());
+        }
+        // The body of a module with top-level await (`#sec-execute-async-module`, steps 3 to 8):
+        // its reactions are attached before the body runs (`module/async_eval.rs`).
+        let (template, script) = {
+            let frame = self.top_frame()?;
+            (frame.template, frame.script)
+        };
+        if template.is_none() {
+            let Some(module) = script.module_handle(self.heap.key) else {
+                return Err(self.fault());
+            };
+            self.async_module_reactions(module, promise)?;
         }
         Ok(Flow::Next)
     }
@@ -234,7 +246,8 @@ impl<H: Host> Agent<H> {
             Slots::Resolving { .. }
             | Slots::Executor { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => {
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. } => {
                 return Err(self.fault());
             }
         };

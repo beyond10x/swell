@@ -1591,8 +1591,8 @@ pub struct ModuleCode {
     /// declarations of the top level, a nameless `export default function` among them.
     pub function_declarations: Vec<ModuleFunction>,
     /// [[HasTLA]]: `Some` with the local slot of the body's activation when the module has
-    /// top-level `await`. `None` for every module until top-level `await` is compiled; a source
-    /// with one is held by the parser until then.
+    /// top-level `await` (`story:top-level-await`), the local slot after those of its code; `None`
+    /// for a module without one.
     pub async_slot: Option<u32>,
 }
 

@@ -215,7 +215,7 @@ impl ModuleRecord {
             visited_by: 0,
             link: LinkState::default(),
             namespace: NamespaceState::default(),
-            async_eval: AsyncState,
+            async_eval: AsyncState::default(),
             import_meta: ImportMetaState::default(),
             synthetic: None,
         }
@@ -316,7 +316,7 @@ impl<H: Host> Agent<H> {
             visited_by: 0,
             link: LinkState::default(),
             namespace: NamespaceState::default(),
-            async_eval: AsyncState,
+            async_eval: AsyncState::default(),
             import_meta: ImportMetaState::default(),
             synthetic: None,
         };
@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(
             sizes,
             [
-                224, 96, 32, 168, 208, 160, 12, 12, 224, 12, 16, 168, 168, 80
+                224, 96, 32, 168, 208, 160, 12, 12, 280, 12, 16, 168, 168, 80
             ]
         );
     }
@@ -487,15 +487,16 @@ mod tests {
 /// The record and its link state at the sizes `story:module-linking-and-evaluation` reported.
 #[cfg(test)]
 mod sizes {
-    /// `ModuleRecord` 224 bytes and `LinkState` 80, with the field sizes the report names:
+    /// `ModuleRecord` 280 bytes and `LinkState` 80, with the field sizes the report names:
     /// `environment` and `cycle_root` 16 each, `evaluation_error` 16, `top_level_capability` 16.
     /// The record was 192 bytes until `story:module-namespace-objects` gave it [[Namespace]] and
     /// `story:import-meta` gave `ImportMetaState` its object, each an `Option<ObjectRef>` of 16
-    /// bytes; the object is the whole of `ImportMetaState`.
+    /// bytes (the object is the whole of `ImportMetaState`), and `story:top-level-await` gave it
+    /// the 56 bytes of `AsyncState`.
     #[test]
     fn module_record_and_link_state_keep_the_reported_sizes() {
         use core::mem::size_of;
-        assert_eq!(size_of::<super::ModuleRecord>(), 224);
+        assert_eq!(size_of::<super::ModuleRecord>(), 280);
         assert_eq!(size_of::<super::import_meta::ImportMetaState>(), 16);
         assert_eq!(size_of::<crate::module::link::LinkState>(), 80);
         assert_eq!(size_of::<Option<crate::heap::arena::Handle>>(), 16);
