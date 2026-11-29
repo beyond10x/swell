@@ -97,6 +97,8 @@ mod builtins_symbol_values;
 mod builtins_uri;
 #[cfg(any(not(test_modules), test_modules = "builtins_weak_collections"))]
 mod builtins_weak_collections;
+#[cfg(any(not(test_modules), test_modules = "builtins_weak_ref"))]
+mod builtins_weak_ref;
 #[cfg(any(not(test_modules), test_modules = "calls"))]
 mod calls;
 #[cfg(any(not(test_modules), test_modules = "class_field_eval"))]

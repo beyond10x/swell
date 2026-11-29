@@ -1371,6 +1371,16 @@ impl<H: Host> Cx<'_, H> {
         agent.checkpoint()
     }
 
+    /// Ask for a full collection (`$262.gc` of the test262 host, `docs/design/host-interface.md`,
+    /// section 18). The collection runs at the next safe point of the running entry, or at the
+    /// end of the outermost entry when no safe point comes first: a collection inside this
+    /// call would free what the host function's own caller still holds unrooted. It spends no
+    /// step, runs no code and calls no hook; several requests before that point make one
+    /// collection.
+    pub fn request_collection(&mut self) {
+        self.agent.collect_requested = true;
+    }
+
     /// NewPromiseCapability(%Promise%) (`#sec-newpromisecapability`) of the current realm of
     /// this `Cx`: a pending promise and its resolve and reject functions, the three handed out,
     /// which the host roots to settle the promise later. It takes no handle, so a faulted agent

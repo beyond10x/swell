@@ -1332,3 +1332,50 @@ fn the_clock_moves_a_millisecond_at_every_read() -> TestResult {
     assert_eq!(lines.len(), 2, "{lines:?}");
     Ok(())
 }
+
+/// `$262.gc` (HOST-131): the case `asks-for-a-collection.js` of the fixture tree `gc` finds it a
+/// function named `gc` of length 0 that answers `undefined`, and a `WeakRef` target dropped by the
+/// case is still answered by `deref()` after it, because the kept list is cleared only at the
+/// checkpoint after the script. It passes in both runs.
+#[test]
+fn the_gc_member_of_262_asks_for_a_collection() -> TestResult {
+    let (_, lines) = counted_runs("gc", "gc-member", &[])?;
+    let runs: Vec<(String, String, String)> =
+        runs_of(&lines, "test/language/gc/asks-for-a-collection.js")
+            .iter()
+            .map(|l| {
+                (
+                    field(l, 4).to_string(),
+                    field(l, 5).to_string(),
+                    field(l, 6).to_string(),
+                )
+            })
+            .collect();
+    assert_eq!(runs, both_runs("Passed", ""));
+    Ok(())
+}
+
+/// A case with `WeakRef`, `$262.gc` and (behind a `typeof` guard) `FinalizationRegistry` ends by
+/// throwing the transcript of its `deref()` answers; counted with one worker and with two, the
+/// runs files are the same bytes, and the transcript is in them.
+#[test]
+fn a_script_with_262_gc_prints_the_same_bytes_in_two_runs() -> TestResult {
+    let one = runs_path("gc-one-worker")?;
+    let two = runs_path("gc-two-workers")?;
+    for (path, workers) in [(&one, "1"), (&two, "2")] {
+        let printed = count_tree("gc", &["--runs", path, "--workers", workers])?;
+        assert_eq!(printed.code, Some(0), "{}", printed.all());
+    }
+    let (one, two) = (std::fs::read(&one)?, std::fs::read(&two)?);
+    assert_eq!(one, two, "the runs files differ between the worker counts");
+    let text = String::from_utf8(one)?;
+    let transcripts = text
+        .lines()
+        .filter(|l| l.contains("transcript-of-derefs.js"))
+        .collect::<Vec<_>>();
+    assert_eq!(transcripts.len(), 2, "{text}");
+    for line in transcripts {
+        assert!(line.contains("object,object,symbol,kept"), "{line}");
+    }
+    Ok(())
+}

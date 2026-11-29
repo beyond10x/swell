@@ -86,7 +86,7 @@ HOST-85 pending slice 14
 HOST-86 pending slice 14
 HOST-87 pending slice 16
 HOST-88 pending slice 14
-HOST-89 pending slice 16
+HOST-89 test swell::builtins_weak_ref::host_89_a_target_dereferenced_in_a_job_survives_until_that_checkpoint_returns
 HOST-90 test swell::interrupt::host_90_interrupt_from_another_thread_ends_the_loop
 HOST-91 test swell::interrupt::host_91_interrupted_entry_clears_the_flag
 HOST-92 test swell::interrupt::host_92_interrupt_before_an_entry_ends_it_at_zero_steps
@@ -128,7 +128,7 @@ HOST-127 test swell::date_text::host_127_with_the_provided_zone_methods_get_time
 HOST-128 test swell::date_zone::host_128_an_offset_of_one_hour_makes_get_hours_answer_one
 HOST-129 test swell::misuse::host_129_collect_runs_no_code_and_calls_no_hook
 HOST-130 pending slice 16
-HOST-131 pending slice 16
+HOST-131 test swell::builtins_weak_ref::host_131_a_dereferenced_target_survives_every_collect_until_a_checkpoint_returns
 HOST-132 test swell::collect::host_132_report_matches_heap_bytes
 HOST-133 test swell::determinism::host_133_same_calls_same_hooks_same_outcomes
 HOST-134 pending slice 16

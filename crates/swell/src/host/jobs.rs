@@ -338,7 +338,11 @@ impl<H: Host> Agent<H> {
             }
         }
         // ClearKeptObjects (`#sec-clear-kept-objects`, `html:perform-a-microtask-checkpoint`):
-        // the agent keeps no object for a WeakRef before slice 16, so there is nothing to clear.
+        // the queue is empty and the loop left normally, so the agent's [[KeptAlive]] list is
+        // emptied and its room credited. A termination left through `?` above, and a checkpoint
+        // asked for inside a running checkpoint or evaluation returned before the loop
+        // (`Cx::perform_microtask_checkpoint`): neither reaches this line, so neither clears.
+        self.clear_kept_objects();
         if self.microtasks.capacity() > SPARE_ENTRIES {
             self.microtasks.shrink_to(SPARE_ENTRIES);
             self.release_queue_room();
