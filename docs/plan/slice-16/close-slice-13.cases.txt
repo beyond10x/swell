@@ -1,0 +1,2 @@
+test/built-ins/Map/valid-keys.js
+test/built-ins/Set/valid-values.js
