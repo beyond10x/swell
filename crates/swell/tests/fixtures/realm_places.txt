@@ -78,6 +78,7 @@ global.Math.ceil
 global.Math.clz32
 global.Math.floor
 global.Math.fround
+global.Math.f16round
 global.Math.imul
 global.Math.min
 global.Math.round
