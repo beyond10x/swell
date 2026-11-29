@@ -359,7 +359,7 @@ tasks:
         ' .out/gate-time/steps
 
   slow-yardstick-check:
-    desc: Internal, the last step of slow-test262. Print the test262 run's CPU seconds in runs of the yardstick beside it, and fail when they are over SLOW_YARDSTICK_BOUND.
+    desc: Internal, the last step of slow-test262. Print the test262 run's CPU seconds in runs of the yardstick beside it, and fail when they are over SLOW_YARDSTICK_BOUND on the CPU model the bound was read on (SLOW_YARDSTICK_MODEL).
     summary: |
       Internal, the last step of slow-test262 (story
       slow-test262-keeps-room-under-its-bound-on-the-slower-runner). The forge read the part
@@ -409,20 +409,41 @@ tasks:
       while the count ran, a count that is no whole run) prints "slow-yardstick slow-test262:
       not read (<reason>); no bound decides" and passes, as gate-cpu does with no entry for its
       core count. No file, a line of no such form (a reading of other than 6 fields), or a bound
-      that is not a number fails. The planted script
+      that is not a number fails, on every machine.
+
+      The bound decides only on the CPU model it was read on, SLOW_YARDSTICK_MODEL (default
+      "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz", the build node's). The ratio sets the
+      engine's code against integer mixing over a table of 1 MiB, and how those two kinds of
+      work compare moves from one CPU model to another (the sizes of its caches, what two
+      hardware threads of a core share), so a ratio read on one model says nothing on another;
+      nobody has read it on the forge's models. The check reads this machine's model as task
+      slow-runner does, the first "model name" line of YARDSTICK_CPUINFO (default
+      /proc/cpuinfo). On another model, or when no model can be read, it prints the reading
+      line, then "slow-yardstick slow-test262: the bound <bound> was read on <bound's model>;
+      this machine is <model, or cpu not read>; no bound decides", and passes: there the
+      part's seconds decide (slow-time-sum), and the forge's log carries the ratio of each of
+      its models, from which a bound for them would be read. The planted script
       tests/gate/slow-yardstick-refuses-a-test262-run-over-its-bound.sh holds the refusal with
-      planted readings, no case run.
+      planted readings, no case run, and gives the model through a cpuinfo file of its own
+      (YARDSTICK_CPUINFO).
     silent: true
     vars:
       SLOW_YARDSTICK_BOUND: '{{.SLOW_YARDSTICK_BOUND | default "1839.5"}}'
       YARDSTICK_FILE: '{{.YARDSTICK_FILE | default ".out/test262/yardstick"}}'
+      SLOW_YARDSTICK_MODEL: '{{.SLOW_YARDSTICK_MODEL | default "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz"}}'
+      YARDSTICK_CPUINFO: '{{.YARDSTICK_CPUINFO | default "/proc/cpuinfo"}}'
     cmds:
       - |
         file={{shellQuote .YARDSTICK_FILE}}
         bound={{shellQuote .SLOW_YARDSTICK_BOUND}}
+        model={{shellQuote .SLOW_YARDSTICK_MODEL}}
+        cpuinfo={{shellQuote .YARDSTICK_CPUINFO}}
         printf '%s\n' "$bound" | grep -Eqx '[0-9]+(\.[0-9]+)?' || { echo "slow-yardstick: SLOW_YARDSTICK_BOUND $bound is not a number"; exit 1; }
         [ -f "$file" ] || { echo "slow-yardstick: no reading $file; task test262 with TEST262_YARDSTICK=1 writes it"; exit 1; }
-        awk -v bound="$bound" -v file="$file" '
+        cpu=$(awk -F ':[ \t]*' '/^model name[ \t]*:/ { print $2; exit }' "$cpuinfo" 2>/dev/null) || cpu=
+        decides=0
+        if [ -z "$cpu" ]; then cpu="cpu not read"; elif [ "$cpu" = "$model" ]; then decides=1; fi
+        awk -v bound="$bound" -v file="$file" -v model="$model" -v cpu="$cpu" -v decides="$decides" '
           NR == 1 && /^slow-yardstick not read: / {
             sub(/^slow-yardstick not read: /, "")
             printf "slow-yardstick slow-test262: not read (%s); no bound decides\n", $0
@@ -439,6 +460,10 @@ tasks:
             r = $2 / $4
             printf "slow-yardstick slow-test262 %.1f of %s: test262 %.1f cpu s over %.4f cpu s per run of swell-test262 yardstick (%d runs, %.4f to %.4f)\n", r, bound, $2, $4, $3, $5, $6
             done = 1
+            if (decides != 1) {
+              printf "slow-yardstick slow-test262: the bound %s was read on %s; this machine is %s; no bound decides\n", bound, model, cpu
+              exit 0
+            }
             if (sprintf("%.1f", r) + 0 > bound + 0) {
               printf "slow-yardstick: the test262 run took %.1f runs of the yardstick'\''s CPU seconds, over the bound of %s\n", r, bound
               exit 1
