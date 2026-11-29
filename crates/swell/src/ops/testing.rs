@@ -10,7 +10,8 @@
 //! unit is read (`docs/design/engine.md`, "The step budget"). An order of two BigInts, or of a
 //! BigInt and a Number, charges a step per limb read past the first, before the limbs are read.
 //! StringToBigInt charges a step per code unit before it reads them, limits its value by
-//! `bigint_bits` and charges its conversion before it computes it, and holds the value as a
+//! `bigint_bits` (the lower bound of its length before it computes, the exact length after)
+//! and charges its conversion before it computes it, and holds the value as a
 //! temporary of `swell-num`, not a record of the heap, until its comparison returns.
 
 use core::cmp::Ordering;
@@ -309,7 +310,11 @@ impl<H: Host> Agent<H> {
     /// leading zeros, is checked against `bigint_bits` (a RangeError, which the clause does not
     /// word: the limit of `docs/design/host-interface.md`, decision 3, governs); then the steps,
     /// the scratch and the result of `from_radix_digits_cost` are charged, before the value is
-    /// computed.
+    /// computed. After the value is computed its exact bit length is checked against
+    /// `bigint_bits` too, with the same RangeError, as `docs/design/engine.md`, decision 6,
+    /// orders ("compares the exact length after"): the lower bound can be below it by a few bits
+    /// a chunk of digits. On that path, as on every path out, the temporary's charge is credited
+    /// when it drops.
     fn string_to_bigint(&mut self, string: StringRef) -> Completion<Option<(BigInt, Charge)>> {
         let units = self.charged_units(string)?;
         let Some(scanned) = scan_string(&units) else {
@@ -318,10 +323,11 @@ impl<H: Host> Agent<H> {
         let (lower, _) = from_radix_digits_bits(scanned.digits, scanned.radix);
         self.bigint_check_bits(lower)?;
         let charge = self.bigint_charge(from_radix_digits_cost(scanned.digits, scanned.radix))?;
-        match scanned_value(scanned, &units[..], &mut Counter::new()) {
-            Ok(value) => Ok(Some((value, charge))),
-            Err(_) => Err(self.terminate(Termination::MemoryBudget)),
-        }
+        let Ok(value) = scanned_value(scanned, &units[..], &mut Counter::new()) else {
+            return Err(self.terminate(Termination::MemoryBudget));
+        };
+        self.bigint_check_bits(value.bit_len())?;
+        Ok(Some((value, charge)))
     }
 
     /// The steps of an order of two BigInts of the signs and limb counts `x` and `y`, before
@@ -366,7 +372,9 @@ impl<H: Host> Agent<H> {
     /// The order of the value of the record `x` and the Number `y`, exactly (`cmp_f64`): `None`
     /// for NaN. For a finite Number a step per limb `cmp_f64_cost` reads past the first is
     /// charged before the limbs are read (at most 15: a value of more than 16 limbs is above
-    /// every finite Number by its length); NaN and ±∞ read none.
+    /// every finite Number by its length); NaN and ±∞ read none. The charge is the upper bound of
+    /// the cost, as the design precharges: it is made also when the signs or the bit lengths
+    /// decide the order and no limb past the first is read.
     fn bigint_number_order(&mut self, x: BigIntRef, y: f64) -> Completion<Option<Ordering>> {
         if y.is_finite() {
             let (_, _, limbs) = self.bigint_shape(x)?;
@@ -387,7 +395,7 @@ mod tests {
     use crate::object::string::copies;
     use crate::value::Value;
     use alloc::vec;
-    use swell_num::bigint::{BigInt, from_radix_digits_cost};
+    use swell_num::bigint::{BigInt, from_radix_digits_bits, from_radix_digits_cost};
 
     /// SameValue, SameValueZero and IsStrictlyEqual differ on NaN and the signed zeros
     /// (`#sec-samevalue`, `#sec-samevaluezero`, `#sec-isstrictlyequal`); two Strings of the
@@ -509,5 +517,210 @@ mod tests {
             Err(Abrupt::Terminated(Termination::StepBudget))
         );
         assert_eq!(copies::longest(), 0);
+    }
+
+    /// The steps of one call, measured with no budget; then the same call with one
+    /// step less ends in `Terminated(StepBudget)` and holds no byte after, and with exactly
+    /// those steps answers again.
+    macro_rules! refused_one_short {
+        ($agent:ident, $call:expr, $answer:expr, $least:expr) => {{
+            $agent.limits.steps_per_entry = u64::MAX;
+            let before = $agent.steps;
+            assert_eq!($call, Ok($answer), "the call with no budget");
+            let n = $agent.steps - before;
+            assert!(n >= $least, "{} steps, at least {}", n, $least);
+            let used = $agent.heap.accounting.used();
+            $agent.limits.steps_per_entry = $agent.steps + n - 1;
+            assert_eq!(
+                $call,
+                Err(Abrupt::Terminated(Termination::StepBudget)),
+                "{} steps less one",
+                n
+            );
+            assert_eq!(
+                $agent.heap.accounting.used(),
+                used,
+                "bytes after the refusal"
+            );
+            $agent.limits.steps_per_entry = $agent.steps + n;
+            assert_eq!($call, Ok($answer), "{} steps", n);
+            $agent.limits.steps_per_entry = u64::MAX;
+            n
+        }};
+    }
+
+    /// Each comparison of a value of 10,000 limbs passes with its own steps and is
+    /// refused one step short: two BigInts of one value, a BigInt and a finite Number by `<`
+    /// and by `==`, a BigInt and a String's temporary by `<` and by `==`. An order the signs or
+    /// the lengths decide charges no step ("none otherwise").
+    #[test]
+    fn each_order_is_refused_one_step_short() {
+        const LIMBS: usize = 10_000;
+        let (mut agent, realm) = agent_with_realm_and(Limits {
+            bigint_bits: 1 << 20,
+            memory_bytes: 1 << 26,
+            ..limits()
+        });
+        enter(&mut agent, &realm);
+        let limbs = vec![u64::MAX; LIMBS];
+        let a = Value::BigInt(
+            agent
+                .new_bigint(BigInt::from_limbs(&limbs, false).unwrap(), false)
+                .unwrap(),
+        );
+        agent.keep(a);
+        let b = Value::BigInt(
+            agent
+                .new_bigint(BigInt::from_limbs(&limbs, false).unwrap(), false)
+                .unwrap(),
+        );
+        agent.keep(b);
+        let n = Value::BigInt(
+            agent
+                .new_bigint(BigInt::from_limbs(&limbs, true).unwrap(), false)
+                .unwrap(),
+        );
+        agent.keep(n);
+        let c = Value::BigInt(
+            agent
+                .new_bigint(BigInt::from_u64(1).unwrap(), false)
+                .unwrap(),
+        );
+        agent.keep(c);
+        let m = Value::BigInt(
+            agent
+                .new_bigint(BigInt::from_limbs(&limbs[..1_000], false).unwrap(), false)
+                .unwrap(),
+        );
+        agent.keep(m);
+        let mut text = vec![0x30, 0x78];
+        text.extend_from_slice(&vec![0x66; 16_000]);
+        let s = Value::String(agent.new_string_value(&text).unwrap());
+        agent.keep(s);
+        let half = Value::Number(1.5);
+        let units = 16_002;
+        let both = refused_one_short!(agent, agent.is_less_than(a, b, true), Some(false), 9_999);
+        let number = refused_one_short!(agent, agent.is_less_than(a, half, true), Some(false), 15);
+        let equal_number = refused_one_short!(
+            agent,
+            agent.is_loosely_equal(a, half).map(Some),
+            Some(false),
+            15
+        );
+        let string = refused_one_short!(
+            agent,
+            agent.is_less_than(s, m, true),
+            Some(false),
+            units + 999
+        );
+        let equal_string = refused_one_short!(
+            agent,
+            agent.is_loosely_equal(m, s).map(Some),
+            Some(true),
+            units + 999
+        );
+        let short_string =
+            refused_one_short!(agent, agent.is_less_than(c, s, false), Some(true), units);
+        assert_eq!(
+            string - short_string,
+            999,
+            "the limbs of the temporary: steps {both} {number} {equal_number} {string} {equal_string} {short_string}"
+        );
+        let before = agent.steps;
+        assert_eq!(agent.is_less_than(n, a, true), Ok(Some(true)));
+        let signs = agent.steps - before;
+        let before = agent.steps;
+        assert_eq!(agent.is_less_than(c, a, true), Ok(Some(true)));
+        let lengths = agent.steps - before;
+        assert_eq!(signs, lengths, "an order the signs decide");
+    }
+
+    /// The temporary of StringToBigInt is given back on every path out: a refused
+    /// memory charge of the temporary (the String's copy fits, the temporary does not, and with
+    /// exactly its bytes it fits), a refused step charge after the code units, an interrupt; the
+    /// bytes charged after each are those before, and the next comparison answers.
+    #[test]
+    fn the_temporary_is_given_back_on_every_path_out() {
+        const DIGITS: usize = 40_000;
+        let (mut agent, realm) = agent_with_realm_and(Limits {
+            bigint_bits: 1 << 20,
+            memory_bytes: 1 << 26,
+            ..limits()
+        });
+        enter(&mut agent, &realm);
+        let t = Value::String(agent.new_string_value(&vec![0x31; DIGITS]).unwrap());
+        agent.keep(t);
+        let one = Value::BigInt(
+            agent
+                .new_bigint(BigInt::from_u64(1).unwrap(), false)
+                .unwrap(),
+        );
+        agent.keep(one);
+        agent.limits.steps_per_entry = u64::MAX;
+        let before = agent.heap.accounting.used();
+        let cost = from_radix_digits_cost(DIGITS as u64, 10);
+        let temporary = (cost.scratch_limbs + cost.result_limbs) * 8;
+        let copy = 2 * DIGITS as u64;
+        agent
+            .heap
+            .accounting
+            .set_limit(before + copy + temporary - 1);
+        assert_eq!(
+            agent.is_less_than(t, one, true),
+            Err(Abrupt::Terminated(Termination::MemoryBudget))
+        );
+        assert_eq!(
+            agent.heap.accounting.used(),
+            before,
+            "after the memory refusal"
+        );
+        agent.heap.accounting.set_limit(before + copy + temporary);
+        assert_eq!(agent.is_loosely_equal(one, t), Ok(false));
+        assert_eq!(agent.heap.accounting.used(), before, "after the answer");
+        agent.heap.accounting.set_limit(1 << 26);
+        agent.limits.steps_per_entry = agent.steps + DIGITS as u64;
+        assert_eq!(
+            agent.is_less_than(one, t, true),
+            Err(Abrupt::Terminated(Termination::StepBudget))
+        );
+        assert_eq!(
+            agent.heap.accounting.used(),
+            before,
+            "after the step refusal"
+        );
+        agent.limits.steps_per_entry = u64::MAX;
+        agent.interrupt_handle().interrupt();
+        assert_eq!(
+            agent.is_loosely_equal(t, one),
+            Err(Abrupt::Terminated(Termination::Interrupted))
+        );
+        assert_eq!(agent.heap.accounting.used(), before, "after the interrupt");
+        assert_eq!(agent.is_less_than(one, t, true), Ok(Some(true)));
+        assert_eq!(
+            agent.heap.accounting.used(),
+            before,
+            "after the last answer"
+        );
+        // The RangeError of `bigint_bits`: one bit under the lower bound it is thrown before
+        // the temporary is charged, at the lower bound after the value is computed, since the
+        // exact length is above it. Each keeps only its error charged; the first throw makes
+        // whatever the realm makes once for an error.
+        let (lower, _) = from_radix_digits_bits(DIGITS as u64, 10);
+        let mut thrown = |bits: u64| -> u64 {
+            agent.limits.bigint_bits = bits;
+            let start = agent.heap.accounting.used();
+            assert!(matches!(
+                agent.is_less_than(t, one, true),
+                Err(Abrupt::Throw(_))
+            ));
+            agent.heap.accounting.used() - start
+        };
+        thrown(lower - 1);
+        let before_the_charge = thrown(lower - 1);
+        let after_the_value = thrown(lower);
+        assert_eq!(
+            after_the_value, before_the_charge,
+            "the bytes kept after the RangeError of the exact length"
+        );
     }
 }

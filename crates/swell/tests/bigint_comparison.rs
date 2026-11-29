@@ -314,3 +314,480 @@ fn a_string_compared_with_a_bigint_charges_per_code_unit() {
     assert_eq!(zeros - one, 9_999);
     assert_eq!(digits - zeros, ops(10_000) - ops(1));
 }
+
+/// BigInt::lessThan at the edges of a limb (2^63, 2^64 - 1, 2^64, 2^64 + 1, 2^128,
+/// 2^128 + 1 and their negatives), across signs and lengths, and -0n.
+#[test]
+fn bigint_orders_at_limb_edges() {
+    table(&[
+        ("9223372036854775808n > 9223372036854775807n", true),
+        ("-9223372036854775808n < -9223372036854775807n", true),
+        ("18446744073709551615n < 18446744073709551616n", true),
+        ("18446744073709551617n > 18446744073709551616n", true),
+        ("18446744073709551616n >= 18446744073709551616n", true),
+        ("18446744073709551616n <= 18446744073709551616n", true),
+        ("18446744073709551616n < 18446744073709551616n", false),
+        ("18446744073709551616n > 18446744073709551616n", false),
+        ("-18446744073709551616n < 1n", true),
+        ("-1n < 18446744073709551616n", true),
+        ("0n > -18446744073709551616n", true),
+        ("-18446744073709551616n > -18446744073709551617n", true),
+        (
+            "340282366920938463463374607431768211456n > 340282366920938463463374607431768211455n",
+            true,
+        ),
+        (
+            "-340282366920938463463374607431768211456n < -340282366920938463463374607431768211455n",
+            true,
+        ),
+        (
+            "340282366920938463463374607431768211457n > 340282366920938463463374607431768211456n",
+            true,
+        ),
+        (
+            "-340282366920938463463374607431768211457n < -340282366920938463463374607431768211456n",
+            true,
+        ),
+        (
+            "340282366920938463463374607431768211456n > 18446744073709551617n",
+            true,
+        ),
+        (
+            "-340282366920938463463374607431768211456n < -18446744073709551617n",
+            true,
+        ),
+        ("0n <= -0n", true),
+        ("-0n >= 0n", true),
+        ("0n < -0n", false),
+        ("-0n < 0n", false),
+    ]);
+}
+
+/// A BigInt against a Number exactly, in every operator and both orders: the
+/// integers a Number cannot hold around 2^53, 2^63, 2^64 and 2^128, fractions on both sides,
+/// the signed zeros, `Number.MIN_VALUE` and `Number.MAX_VALUE` against its exact BigInt and
+/// 2^1024.
+#[test]
+fn bigint_against_numbers_exactly() {
+    let max = "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368";
+    let above = "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858369";
+    let below = "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858367";
+    let two_1024 = "179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216";
+    let rows: Vec<(String, bool)> =
+        vec![
+        ("9007199254740993n < 9007199254740994".into(), true),
+        ("9007199254740993n > 9007199254740992".into(), true),
+        ("9007199254740993n <= 9007199254740992".into(), false),
+        ("9007199254740993n >= 9007199254740994".into(), false),
+        ("9007199254740993n == 9007199254740992".into(), false),
+        ("9007199254740993n == 9007199254740994".into(), false),
+        ("9007199254740994 > 9007199254740993n".into(), true),
+        ("-9007199254740993n < -9007199254740992".into(), true),
+        ("-9007199254740993n > -9007199254740994".into(), true),
+        ("-9007199254740993n == -9007199254740992".into(), false),
+        ("-9007199254740992 > -9007199254740993n".into(), true),
+        ("9223372036854775807n < 9223372036854775807".into(), true),
+        ("9223372036854775808n == 9223372036854775808".into(), true),
+        ("9223372036854775807n == 9223372036854775807".into(), false),
+        ("18446744073709551615n < 18446744073709551616".into(), true),
+        ("18446744073709551615n == 18446744073709551615".into(), false),
+        ("18446744073709551617n > 18446744073709551616".into(), true),
+        ("18446744073709551617n == 18446744073709551616".into(), false),
+        ("18446744073709551615n > 18446744073709549568".into(), true),
+        ("-18446744073709551617n < -18446744073709551616".into(), true),
+        ("-18446744073709551616 == -18446744073709551616n".into(), true),
+        (
+            "340282366920938463463374607431768211456n == 340282366920938463463374607431768211456"
+                .into(),
+            true,
+        ),
+        (
+            "340282366920938463463374607431768211455n < 340282366920938463463374607431768211456"
+                .into(),
+            true,
+        ),
+        (
+            "340282366920938463463374607431768211455n == 340282366920938463463374607431768211456"
+                .into(),
+            false,
+        ),
+        ("4503599627370495n < 4503599627370495.5".into(), true),
+        ("4503599627370496n > 4503599627370495.5".into(), true),
+        ("4503599627370495n == 4503599627370495.5".into(), false),
+        ("-4503599627370495n > -4503599627370495.5".into(), true),
+        ("-4503599627370496n < -4503599627370495.5".into(), true),
+        ("-1n < -0.5".into(), true),
+        ("-1n > -1.5".into(), true),
+        ("-2n < -1.5".into(), true),
+        ("2n > 1.5".into(), true),
+        ("0n > -0.5".into(), true),
+        ("0n < 0.5".into(), true),
+        ("-0.5 < 0n".into(), true),
+        ("0.5 > 0n".into(), true),
+        ("1n > 0.9999999999999999".into(), true),
+        ("1n < 1.0000000000000002".into(), true),
+        ("0n == -0".into(), true),
+        ("-0 == 0n".into(), true),
+        ("-0 <= 0n".into(), true),
+        ("-0 >= 0n".into(), true),
+        ("-0 < 0n".into(), false),
+        ("0n > -0".into(), false),
+        ("-0n == 0".into(), true),
+        ("0n < Number.MIN_VALUE".into(), true),
+        ("0n > -Number.MIN_VALUE".into(), true),
+        ("1n > Number.MIN_VALUE".into(), true),
+        ("-1n < -Number.MIN_VALUE".into(), true),
+        ("-1n > -Number.MIN_VALUE".into(), false),
+        ("0n == Number.MIN_VALUE".into(), false),
+        (format!("{max}n == Number.MAX_VALUE"), true),
+        (format!("Number.MAX_VALUE == {max}n"), true),
+        (format!("-{max}n == -Number.MAX_VALUE"), true),
+        (format!("{max}n <= Number.MAX_VALUE"), true),
+        (format!("{max}n < Number.MAX_VALUE"), false),
+        (format!("{above}n > Number.MAX_VALUE"), true),
+        (format!("{above}n == Number.MAX_VALUE"), false),
+        (format!("{below}n < Number.MAX_VALUE"), true),
+        (format!("-{below}n > -Number.MAX_VALUE"), true),
+        (format!("{two_1024}n > Number.MAX_VALUE"), true),
+        (format!("-{two_1024}n < -Number.MAX_VALUE"), true),
+        (format!("{two_1024}n < Infinity"), true),
+        (format!("{two_1024}n == Infinity"), false),
+    ];
+    let rows: Vec<(&str, bool)> = rows.iter().map(|(s, a)| (s.as_str(), *a)).collect();
+    table(&rows);
+}
+
+/// NaN and both infinities in every relational operator and in `==` and `!=`.
+#[test]
+fn nan_and_infinities_in_every_operator() {
+    table(&[
+        ("1n >= Infinity", false),
+        ("1n <= Infinity", true),
+        ("Infinity >= 1n", true),
+        ("Infinity <= 1n", false),
+        ("-Infinity <= -1n", true),
+        ("-Infinity >= -1n", false),
+        ("-Infinity < 0n", true),
+        ("0n < Infinity", true),
+        ("1n != Infinity", true),
+        ("1n == -Infinity", false),
+        ("Infinity == 1n", false),
+        ("1n != NaN", true),
+        ("NaN != 1n", true),
+        ("0n == NaN", false),
+        ("0n < NaN", false),
+        ("0n >= NaN", false),
+        ("NaN <= 0n", false),
+        ("NaN >= 0n", false),
+    ]);
+}
+
+/// A BigInt against Booleans, `null`, `undefined`, a Symbol and objects through
+/// ToPrimitive, both ways.
+#[test]
+fn bigint_against_other_types() {
+    let threw = |source: &str, error: &str| {
+        format!(
+            "(function () {{ try {{ {source}; return false; }} catch (e) {{ return e instanceof {error}; }} }})()"
+        )
+    };
+    let rows: Vec<(String, bool)> = vec![
+        ("1n < true".into(), false),
+        ("1n <= true".into(), true),
+        ("0n < true".into(), true),
+        ("false < 1n".into(), true),
+        ("true >= 1n".into(), true),
+        ("2n > true".into(), true),
+        ("false == 0n".into(), true),
+        ("null < 1n".into(), true),
+        ("null >= 0n".into(), true),
+        ("null <= 0n".into(), true),
+        ("-1n < null".into(), true),
+        ("null == 0n".into(), false),
+        ("0n == null".into(), false),
+        ("0n != null".into(), true),
+        ("undefined < 1n".into(), false),
+        ("undefined >= 1n".into(), false),
+        ("1n <= undefined".into(), false),
+        ("1n > undefined".into(), false),
+        ("undefined == 0n".into(), false),
+        ("1n == Symbol()".into(), false),
+        ("Symbol.iterator != 0n".into(), true),
+        (threw("1n < Symbol()", "TypeError"), true),
+        (threw("Symbol() >= 1n", "TypeError"), true),
+        (threw("1n > Symbol.iterator", "TypeError"), true),
+        ("({ valueOf() { return 2n; } }) > 1n".into(), true),
+        (
+            "({ [Symbol.toPrimitive]() { return 2n; } }) > \"1\"".into(),
+            true,
+        ),
+        (
+            "\"3\" > { [Symbol.toPrimitive]() { return 2n; } }".into(),
+            true,
+        ),
+        ("({ valueOf() { return \"2\"; } }) > 1n".into(), true),
+        ("1n < { valueOf() { return 1.5; } }".into(), true),
+        (
+            "({ valueOf() { return 1n; }, toString() { return \"5\"; } }) < 2n".into(),
+            true,
+        ),
+        (
+            "1n == { valueOf() { return 1n; }, toString() { return \"5\"; } }".into(),
+            true,
+        ),
+        ("1n == { valueOf() { return \"0x1\"; } }".into(), true),
+        ("({ valueOf() { return \"0x1\"; } }) == 1n".into(), true),
+        ("1n == { valueOf() { return Symbol(); } }".into(), false),
+        ("0n == []".into(), true),
+        ("[] == 0n".into(), true),
+        ("0n == [0]".into(), true),
+        ("1n == [1]".into(), true),
+        ("1n == [2]".into(), false),
+        (
+            threw(
+                "1n == { valueOf() { return {}; }, toString() { return {}; } }",
+                "TypeError",
+            ),
+            true,
+        ),
+        (
+            threw(
+                "({ valueOf() { throw new RangeError(); } }) < 1n",
+                "RangeError",
+            ),
+            true,
+        ),
+    ];
+    let rows: Vec<(&str, bool)> = rows.iter().map(|(s, a)| (s.as_str(), *a)).collect();
+    table(&rows);
+}
+
+/// The order of the two ToPrimitive calls of IsLessThan (LeftFirst) with a BigInt
+/// from `valueOf`, observed by its side effects, and a throw in the second stopping the rest.
+#[test]
+fn left_first_with_bigints() {
+    both(
+        "var log = \"\"; \
+         function v(n, r) { return { valueOf() { log += n; return r; } }; } \
+         var a = v(\"a\", 1n), b = v(\"b\", \"2\"); \
+         [a < b, a > b, a <= b, a >= b, a == b].join() + \":\" + log",
+        normal("\"true,false,true,false,false:abababab\""),
+    );
+    both(
+        "var log = \"\"; \
+         var a = { valueOf() { log += \"a\"; return 1n; } }; \
+         var b = { valueOf() { log += \"b\"; throw 7; } }; \
+         try { a < b; } catch (e) { log += e; } \
+         try { b < a; } catch (e) { log += e; } \
+         try { a > b; } catch (e) { log += e; } \
+         try { b >= a; } catch (e) { log += e; } \
+         log",
+        normal("\"ab7b7ab7b7\""),
+    );
+}
+
+/// StringToBigInt (`#sec-stringtobigint`, StringIntegerLiteral) through `==` and
+/// `<` in both orders: every white space and line terminator the grammar lists at either end,
+/// the radix prefixes in both cases, the signs, and every form that is no literal.
+#[test]
+fn string_to_bigint_grammar() {
+    let rows: &[(&str, bool)] = &[
+        (
+            r#"0n == "\t\n\v\f\r \u00a0\ufeff\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000""#,
+            true,
+        ),
+        (r#""  " == 0n"#, true),
+        (r#"1n == "\ufeff\u00a01\u2028\u2029""#, true),
+        (r#"1n == "\u180e1""#, false),
+        (r#"1n == "1\u200b""#, false),
+        (r#""0x10" == 16n"#, true),
+        (r#""0X10" == 16n"#, true),
+        (r#""0o7" == 7n"#, true),
+        (r#""0O7" == 7n"#, true),
+        (r#""0b1" == 1n"#, true),
+        (r#""0B1" == 1n"#, true),
+        (r#""0xAbC" == 2748n"#, true),
+        (r#""0x" == 0n"#, false),
+        (r#""0X" == 0n"#, false),
+        (r#""0b" == 0n"#, false),
+        (r#""0o" == 0n"#, false),
+        (r#""-0x1" == -1n"#, false),
+        (r#""+0x1" == 1n"#, false),
+        (r#""-1" == -1n"#, true),
+        (r#""+1" == 1n"#, true),
+        (r#""-0" == 0n"#, true),
+        (r#""+0" == 0n"#, true),
+        (r#""-" == 0n"#, false),
+        (r#""+" == 0n"#, false),
+        (r#""1_0" == 10n"#, false),
+        (r#""1n" == 1n"#, false),
+        (r#""1.0" == 1n"#, false),
+        (r#""1." == 1n"#, false),
+        (r#"".1" == 0n"#, false),
+        (r#""1e3" == 1000n"#, false),
+        (r#""Infinity" == 1n"#, false),
+        (r#""-Infinity" == -1n"#, false),
+        (r#""0x1g" == 1n"#, false),
+        (r#""0b2" == 2n"#, false),
+        (r#""0o8" == 8n"#, false),
+        (r#""00" == 0n"#, true),
+        (r#""007" == 7n"#, true),
+        (r#""0x007" == 7n"#, true),
+        (r#""- 1" == -1n"#, false),
+        (r#""1 1" == 11n"#, false),
+        (r#""\ud800" == 0n"#, false),
+        (r#""1\udc00" == 1n"#, false),
+        (r#""\uff10" == 0n"#, false),
+        (r#""0b-1" == -1n"#, false),
+        (r#""--1" == 1n"#, false),
+        (r#""+-1" == -1n"#, false),
+        (r#""0x+1" == 1n"#, false),
+        (r#"" 0x1 " == 1n"#, true),
+        (r#""\n-12\n" == -12n"#, true),
+        (r#""0xffffffffffffffff" == 18446744073709551615n"#, true),
+        (r#""0x10000000000000000" == 18446744073709551616n"#, true),
+        (r#""-18446744073709551617" == -18446744073709551617n"#, true),
+        (r#""-18446744073709551617" < -18446744073709551616n"#, true),
+        (r#"-18446744073709551616n > "-18446744073709551617""#, true),
+        (r#"16n == "0x10""#, true),
+        (r#"0n == "-0""#, true),
+        (r#""0x" < 1n"#, false),
+        (r#""0x" >= 1n"#, false),
+        (r#""1_0" > 1n"#, false),
+        (r#""1_0" <= 1n"#, false),
+        (r#"1n < "\ud800""#, false),
+        (r#"1n >= "\ud800""#, false),
+        (r#""-" <= 0n"#, false),
+        (r#""-" > 0n"#, false),
+        (r#""0".repeat(100000) + "1" == 1n"#, true),
+        (r#"1n < "0".repeat(100000) + "2""#, true),
+        (r#""\u3000-7\u3000" < -6n"#, true),
+    ];
+    table(rows);
+}
+
+/// A BigInt that only an operand holds survives the `valueOf` call of the other
+/// operand, which allocates (a collection at every safe point in the collect mode).
+#[test]
+fn a_fresh_bigint_operand_survives_value_of() {
+    both(
+        "var o = { valueOf() { var g = []; \
+           for (var i = 0; i < 2; i++) { g.push({ i: i }); } return -(-1n); } }; \
+         [o < -5n, o > -5n, o == -5n, -5n < o, o <= -18446744073709551616n, \
+          o >= \"-1\" + \"0\", o < \"1\" + \"8446744073709551616\"].join()",
+        normal("\"false,true,false,true,false,true,true\""),
+    );
+}
+
+/// A `valueOf` that ends the run by the step budget in the middle of `x < y`, and
+/// one that recurses through a comparison to the frame limit: neither faults, and the agent
+/// runs a second script after each.
+#[test]
+fn a_comparison_ended_from_value_of_leaves_the_agent_usable() {
+    let mut agent = agent_with(Limits {
+        steps_per_entry: 300,
+        reentry_depth: 16,
+        ..limits()
+    })
+    .unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "var o = { valueOf() { for (;;) {} } }; o < 1n"
+        ),
+        Outcome::Terminated(swell::Termination::StepBudget)
+    );
+    assert_eq!(eval_text(&mut agent, &realm, "\"1\" < 2n"), normal("true"));
+    let deep = eval_text(
+        &mut agent,
+        &realm,
+        "var p = { valueOf() { return p < \"1\" ? 0n : 2n; } }; p < 1n",
+    );
+    assert!(
+        !matches!(deep, Outcome::Terminated(swell::Termination::EngineFault)),
+        "{deep:?}"
+    );
+    assert_eq!(eval_text(&mut agent, &realm, "1n == \"1\""), normal("true"));
+}
+
+/// The entries of `rows` in one agent with `bigint_bits` `bits`, each answering as the row says;
+/// `over(source)` answers `true` when `source` throws the RangeError that names `bigint_bits`.
+fn bits_rows(bits: u64, rows: &[(String, &str)]) {
+    let mut agent = agent_with(Limits {
+        bigint_bits: bits,
+        ..limits()
+    })
+    .unwrap();
+    let realm = realm(&mut agent);
+    for (source, answer) in rows {
+        assert_eq!(
+            eval_text(&mut agent, &realm, source),
+            normal(answer),
+            "bigint_bits {bits}: {source}"
+        );
+    }
+}
+
+/// A source that answers `true` when `source` throws the RangeError naming `bigint_bits`, and
+/// `"no throw"` when it does not throw.
+fn over(source: &str) -> String {
+    let named = "e instanceof RangeError && e.message.indexOf(\"bigint_bits\") >= 0";
+    format!("try {{ {source}; \"no throw\"; }} catch (e) {{ {named}; }}")
+}
+
+/// `bigint_bits` over the temporary of StringToBigInt, the lower bound in every
+/// radix. With 1,000: 2^996 (997 bits), 2^1000 - 1 and 10^300 (997 bits, whose upper bound is
+/// 1,024) answer; 2^1000 (1,001 bits) throws in radix 2 and 16, where the lower bound is
+/// exact. With 0, only 0n converts and a String that is no literal still answers first.
+#[test]
+fn bigint_bits_lower_bound_in_every_radix() {
+    bits_rows(
+        1_000,
+        &[
+            ("\"0x1\" + \"0\".repeat(249) > 1n".to_string(), "true"),
+            ("\"0x\" + \"f\".repeat(250) > 1n".to_string(), "true"),
+            ("\"0b1\" + \"0\".repeat(996) > 1n".to_string(), "true"),
+            ("\"0o1\" + \"0\".repeat(332) > 1n".to_string(), "true"),
+            ("\"1\" + \"0\".repeat(300) > 1n".to_string(), "true"),
+            (over("\"0x1\" + \"0\".repeat(250) > 1n"), "true"),
+            (over("\"0b1\" + \"0\".repeat(1000) > 1n"), "true"),
+            ("\"1\".repeat(400) + \"x\" == 1n".to_string(), "false"),
+        ],
+    );
+    bits_rows(
+        0,
+        &[
+            ("\"0\" == 0n".to_string(), "true"),
+            ("\"\" == 0n".to_string(), "true"),
+            ("\"-0\" == 0n".to_string(), "true"),
+            ("\"0x000\" < 1n".to_string(), "true"),
+            ("\"x\" == 0n".to_string(), "false"),
+            (over("\"1\" == 0n"), "true"),
+            (over("\"0b1\" < 0n"), "true"),
+        ],
+    );
+}
+
+/// The limit `bigint_bits` is the bit length of a BigInt converted at run time
+/// (`docs/design/host-interface.md`, the table of limits); the engine compares the lower bound
+/// of an operation's result before it computes "and compares the exact length after"
+/// (`docs/design/engine.md`, decision 6). With 1,000, 10^302 (1,004 bits, lower bound 997),
+/// 10^302 - 1 (1,004 bits) and 2 * 8^333 (1,001 bits, lower bound 1,000) are over the limit,
+/// so each conversion throws the RangeError, as a record of the same value would; 10^301 and
+/// 10^301 - 1 (1,000 bits each) and 8^333 (2^999, 1,000 bits) are at the limit and answer.
+#[test]
+fn the_converted_temporary_is_limited_by_its_exact_length() {
+    bits_rows(
+        1_000,
+        &[
+            (over("\"1\" + \"0\".repeat(302) > 1n"), "true"),
+            (over("1n == \"9\".repeat(302)"), "true"),
+            (over("\"0o2\" + \"0\".repeat(333) > 1n"), "true"),
+            ("\"1\" + \"0\".repeat(301) > 1n".to_string(), "true"),
+            ("1n == \"9\".repeat(301)".to_string(), "false"),
+            ("\"0o1\" + \"0\".repeat(333) > 1n".to_string(), "true"),
+        ],
+    );
+}
