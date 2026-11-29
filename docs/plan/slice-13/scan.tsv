@@ -3,7 +3,7 @@ test/built-ins/Array/fromAsync/asyncitems-arraybuffer.js	typed-arrays-in-other-b
 test/built-ins/Array/prototype/at/coerced-index-resize.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Array/prototype/at/typed-array-resizable-buffer.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Array/prototype/concat/Array.prototype.concat_large-typed-array.js	typed-arrays-in-other-builtins	other dir;ta typed array name;	-	other,ta	failed
-test/built-ins/Array/prototype/concat/Array.prototype.concat_small-typed-array.js	joint	other dir;ta typed array name;callbacks call .forEach(;	-	other,callbacks,ta	failed
+test/built-ins/Array/prototype/concat/Array.prototype.concat_small-typed-array.js	typed-arrays-in-other-builtins	other dir;ta typed array name;	-	other,ta	failed
 test/built-ins/Array/prototype/copyWithin/resizable-buffer.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Array/prototype/entries/resizable-buffer-grow-mid-iteration.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;	-	other,ta	failed
 test/built-ins/Array/prototype/entries/resizable-buffer-shrink-mid-iteration.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;	-	other,ta	failed
@@ -67,7 +67,7 @@ test/built-ins/Array/prototype/reduce/resizable-buffer.js	typed-arrays-in-other-
 test/built-ins/Array/prototype/reduceRight/callbackfn-resize-arraybuffer.js	typed-arrays-in-other-builtins	ta include testTypedArray.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Array/prototype/reduceRight/resizable-buffer-grow-mid-iteration.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;	-	other,ta	failed
 test/built-ins/Array/prototype/reduceRight/resizable-buffer-shrink-mid-iteration.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;	-	other,ta	failed
-test/built-ins/Array/prototype/reduceRight/resizable-buffer.js	joint	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;fillcopy call .reverse(;	-	ab,other,ta,fillcopy	failed
+test/built-ins/Array/prototype/reduceRight/resizable-buffer.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Array/prototype/reverse/resizable-buffer.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Array/prototype/slice/coerced-start-end-grow.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Array/prototype/slice/coerced-start-end-shrink.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
@@ -572,7 +572,7 @@ test/built-ins/DataView/prototype/setBigInt64/return-abrupt-from-tobigint-value.
 test/built-ins/DataView/prototype/setBigInt64/return-abrupt-from-tonumber-byteoffset-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setBigInt64/return-abrupt-from-tonumber-byteoffset.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setBigInt64/set-values-little-endian-order.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setBigInt64/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setBigInt64/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setBigInt64/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setBigInt64/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setBigInt64/to-boolean-littleendian.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -597,7 +597,7 @@ test/built-ins/DataView/prototype/setFloat16/return-abrupt-from-tonumber-byteoff
 test/built-ins/DataView/prototype/setFloat16/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat16/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat16/set-values-little-endian-order.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setFloat16/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setFloat16/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat16/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setFloat16/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat16/to-boolean-littleendian.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -620,7 +620,7 @@ test/built-ins/DataView/prototype/setFloat32/return-abrupt-from-tonumber-byteoff
 test/built-ins/DataView/prototype/setFloat32/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat32/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat32/set-values-little-endian-order.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setFloat32/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setFloat32/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat32/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setFloat32/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat32/to-boolean-littleendian.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -643,7 +643,7 @@ test/built-ins/DataView/prototype/setFloat64/return-abrupt-from-tonumber-byteoff
 test/built-ins/DataView/prototype/setFloat64/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat64/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat64/set-values-little-endian-order.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setFloat64/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setFloat64/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat64/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setFloat64/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setFloat64/to-boolean-littleendian.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -666,7 +666,7 @@ test/built-ins/DataView/prototype/setInt16/return-abrupt-from-tonumber-byteoffse
 test/built-ins/DataView/prototype/setInt16/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt16/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt16/set-values-little-endian-order.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setInt16/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setInt16/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt16/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setInt16/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt16/to-boolean-littleendian.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -689,7 +689,7 @@ test/built-ins/DataView/prototype/setInt32/return-abrupt-from-tonumber-byteoffse
 test/built-ins/DataView/prototype/setInt32/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt32/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt32/set-values-little-endian-order.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setInt32/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setInt32/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt32/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setInt32/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt32/to-boolean-littleendian.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -711,7 +711,7 @@ test/built-ins/DataView/prototype/setInt8/return-abrupt-from-tonumber-byteoffset
 test/built-ins/DataView/prototype/setInt8/return-abrupt-from-tonumber-byteoffset.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt8/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt8/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setInt8/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setInt8/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt8/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setInt8/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setInt8/toindex-byteoffset.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -733,7 +733,7 @@ test/built-ins/DataView/prototype/setUint16/return-abrupt-from-tonumber-byteoffs
 test/built-ins/DataView/prototype/setUint16/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint16/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint16/set-values-little-endian-order.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setUint16/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setUint16/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint16/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setUint16/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint16/to-boolean-littleendian.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -756,7 +756,7 @@ test/built-ins/DataView/prototype/setUint32/return-abrupt-from-tonumber-byteoffs
 test/built-ins/DataView/prototype/setUint32/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint32/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint32/set-values-little-endian-order.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setUint32/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,dv	failed
+test/built-ins/DataView/prototype/setUint32/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint32/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setUint32/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint32/to-boolean-littleendian.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
@@ -778,7 +778,7 @@ test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-byteoffse
 test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-byteoffset.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-value-symbol.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-value.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;dv DataView;	-	ab,dvgs,dv	failed
-test/built-ins/DataView/prototype/setUint8/set-values-return-undefined.js	joint	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;callbacks call .forEach(;	-	ab,dvgs,callbacks,ta,dv	failed
+test/built-ins/DataView/prototype/setUint8/set-values-return-undefined.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setUint8/this-has-no-dataview-internal.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
 test/built-ins/DataView/prototype/setUint8/this-is-not-object.js	data-view-get-and-set	dvgs dir;dv DataView;	-	dvgs,dv	failed
 test/built-ins/DataView/prototype/setUint8/toindex-byteoffset.js	data-view-get-and-set	dvgs dir;ab ArrayBuffer;ta typed array name;dv DataView;	-	ab,dvgs,ta,dv	failed
@@ -794,7 +794,7 @@ test/built-ins/Math/f16round/length.js	float16-and-element-codecs	f16 dir;	-	f16
 test/built-ins/Math/f16round/name.js	float16-and-element-codecs	f16 dir;	-	f16	failed
 test/built-ins/Math/f16round/not-a-constructor.js	float16-and-element-codecs	f16 dir;	-	f16	failed
 test/built-ins/Math/f16round/prop-desc.js	float16-and-element-codecs	f16 dir;	-	f16	failed
-test/built-ins/Math/f16round/value-conversion.js	typed-array-callback-methods	f16 dir;callbacks call .forEach(;	-	callbacks,f16	failed
+test/built-ins/Math/f16round/value-conversion.js	float16-and-element-codecs	f16 dir;	-	f16	failed
 test/built-ins/Object/defineProperties/typedarray-backed-by-resizable-buffer.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Object/defineProperty/coerced-P-grow.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
 test/built-ins/Object/defineProperty/coerced-P-shrink.js	typed-arrays-in-other-builtins	ta include resizableArrayBufferUtils.js;other dir;ab ArrayBuffer;	-	ab,other,ta	failed
@@ -959,7 +959,7 @@ test/built-ins/TypedArray/prototype/copyWithin/BigInt/return-abrupt-from-target.
 test/built-ins/TypedArray/prototype/copyWithin/BigInt/return-abrupt-from-this-out-of-bounds.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;ab ArrayBuffer;	-	ab,ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/copyWithin/BigInt/return-this.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;	-	ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/copyWithin/BigInt/undefined-end.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;	-	ta,fillcopy	failed
-test/built-ins/TypedArray/prototype/copyWithin/bit-precision.js	joint	ta include testTypedArray.js;fillcopy dir copyWithin;callbacks call .forEach(;	-	callbacks,ta,fillcopy	failed
+test/built-ins/TypedArray/prototype/copyWithin/bit-precision.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;	-	ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/copyWithin/byteoffset.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;	-	ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/copyWithin/coerced-target-start-end-shrink.js	typed-array-fill-copywithin-reverse	ta include resizableArrayBufferUtils.js;fillcopy dir copyWithin;ab ArrayBuffer;	-	ab,ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/copyWithin/coerced-target-start-grow.js	typed-array-fill-copywithin-reverse	ta include resizableArrayBufferUtils.js;fillcopy dir copyWithin;ab ArrayBuffer;	-	ab,ta,fillcopy	failed
@@ -997,7 +997,7 @@ test/built-ins/TypedArray/prototype/copyWithin/return-abrupt-from-target.js	type
 test/built-ins/TypedArray/prototype/copyWithin/return-abrupt-from-this-out-of-bounds.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;ab ArrayBuffer;	-	ab,ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/copyWithin/return-this.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;	-	ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/copyWithin/this-is-not-object.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;	-	ta,fillcopy	failed
-test/built-ins/TypedArray/prototype/copyWithin/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;fillcopy dir copyWithin;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,fillcopy	failed
+test/built-ins/TypedArray/prototype/copyWithin/this-is-not-typedarray-instance.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,fillcopy	failed
 test/built-ins/TypedArray/prototype/copyWithin/undefined-end.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir copyWithin;	-	ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/entries/BigInt/detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
 test/built-ins/TypedArray/prototype/entries/BigInt/iter-prototype.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -1060,7 +1060,7 @@ test/built-ins/TypedArray/prototype/every/return-abrupt-from-this-out-of-bounds.
 test/built-ins/TypedArray/prototype/every/returns-false-if-any-cb-returns-false.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir every;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/every/returns-true-if-every-cb-returns-true.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir every;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/every/this-is-not-object.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir every;	-	callbacks,ta	failed
-test/built-ins/TypedArray/prototype/every/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;callbacks dir every;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
+test/built-ins/TypedArray/prototype/every/this-is-not-typedarray-instance.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir every;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
 test/built-ins/TypedArray/prototype/every/values-are-not-cached.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir every;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/fill/BigInt/coerced-indexes.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir fill;	-	ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/fill/BigInt/detached-buffer.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;ab include detachArrayBuffer.js;fillcopy dir fill;	-	ab,ta,fillcopy	failed
@@ -1112,7 +1112,7 @@ test/built-ins/TypedArray/prototype/fill/return-abrupt-from-start.js	typed-array
 test/built-ins/TypedArray/prototype/fill/return-abrupt-from-this-out-of-bounds.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir fill;ab ArrayBuffer;	-	ab,ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/fill/return-this.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir fill;	-	ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/fill/this-is-not-object.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir fill;	-	ta,fillcopy	failed
-test/built-ins/TypedArray/prototype/fill/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;fillcopy dir fill;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,fillcopy	failed
+test/built-ins/TypedArray/prototype/fill/this-is-not-typedarray-instance.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir fill;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,fillcopy	failed
 test/built-ins/TypedArray/prototype/filter/BigInt/arraylength-internal.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;	-	mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/filter/BigInt/callbackfn-arguments-with-thisarg.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;	-	mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/filter/BigInt/callbackfn-arguments-without-thisarg.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;	-	mapfilter,ta	failed
@@ -1196,7 +1196,7 @@ test/built-ins/TypedArray/prototype/filter/speciesctor-get-species-returns-throw
 test/built-ins/TypedArray/prototype/filter/speciesctor-get-species-use-default-ctor.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;	-	mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/filter/speciesctor-get-species.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;	-	mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/filter/this-is-not-object.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;	-	mapfilter,ta	failed
-test/built-ins/TypedArray/prototype/filter/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;mapfilter dir filter;ab ArrayBuffer;dv DataView;	-	ab,mapfilter,ta,dv	failed
+test/built-ins/TypedArray/prototype/filter/this-is-not-typedarray-instance.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;ab ArrayBuffer;dv DataView;	-	ab,mapfilter,ta,dv	failed
 test/built-ins/TypedArray/prototype/filter/values-are-not-cached.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;	-	mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/filter/values-are-set.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir filter;	-	mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/find/BigInt/detached-buffer.js	typed-array-find-methods	ta include testTypedArray.js;ab include detachArrayBuffer.js;finders dir find;	-	ab,finders,ta	failed
@@ -1236,7 +1236,7 @@ test/built-ins/TypedArray/prototype/find/return-abrupt-from-this-out-of-bounds.j
 test/built-ins/TypedArray/prototype/find/return-found-value-predicate-result-is-true.js	typed-array-find-methods	ta include testTypedArray.js;finders dir find;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/find/return-undefined-if-predicate-returns-false-value.js	typed-array-find-methods	ta include testTypedArray.js;finders dir find;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/find/this-is-not-object.js	typed-array-find-methods	ta include testTypedArray.js;finders dir find;	-	finders,ta	failed
-test/built-ins/TypedArray/prototype/find/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;finders dir find;ab ArrayBuffer;dv DataView;	-	ab,finders,ta,dv	failed
+test/built-ins/TypedArray/prototype/find/this-is-not-typedarray-instance.js	typed-array-find-methods	ta include testTypedArray.js;finders dir find;ab ArrayBuffer;dv DataView;	-	ab,finders,ta,dv	failed
 test/built-ins/TypedArray/prototype/findIndex/BigInt/detached-buffer.js	typed-array-find-methods	ta include testTypedArray.js;ab include detachArrayBuffer.js;finders dir findIndex;	-	ab,finders,ta	failed
 test/built-ins/TypedArray/prototype/findIndex/BigInt/get-length-ignores-length-prop.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findIndex;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findIndex/BigInt/predicate-call-changes-value.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findIndex;	-	finders,ta	failed
@@ -1274,7 +1274,7 @@ test/built-ins/TypedArray/prototype/findIndex/return-abrupt-from-this-out-of-bou
 test/built-ins/TypedArray/prototype/findIndex/return-index-predicate-result-is-true.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findIndex;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findIndex/return-negative-one-if-predicate-returns-false-value.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findIndex;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findIndex/this-is-not-object.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findIndex;	-	finders,ta	failed
-test/built-ins/TypedArray/prototype/findIndex/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;finders dir findIndex;ab ArrayBuffer;dv DataView;	-	ab,finders,ta,dv	failed
+test/built-ins/TypedArray/prototype/findIndex/this-is-not-typedarray-instance.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findIndex;ab ArrayBuffer;dv DataView;	-	ab,finders,ta,dv	failed
 test/built-ins/TypedArray/prototype/findLast/BigInt/detached-buffer.js	typed-array-find-methods	ta include testTypedArray.js;ab include detachArrayBuffer.js;finders dir findLast;	-	ab,finders,ta	failed
 test/built-ins/TypedArray/prototype/findLast/BigInt/get-length-ignores-length-prop.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLast;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findLast/BigInt/predicate-call-changes-value.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLast;	-	finders,ta	failed
@@ -1312,7 +1312,7 @@ test/built-ins/TypedArray/prototype/findLast/return-abrupt-from-this-out-of-boun
 test/built-ins/TypedArray/prototype/findLast/return-found-value-predicate-result-is-true.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLast;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findLast/return-undefined-if-predicate-returns-false-value.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLast;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findLast/this-is-not-object.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLast;	-	finders,ta	failed
-test/built-ins/TypedArray/prototype/findLast/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;finders dir findLast;ab ArrayBuffer;dv DataView;	-	ab,finders,ta,dv	failed
+test/built-ins/TypedArray/prototype/findLast/this-is-not-typedarray-instance.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLast;ab ArrayBuffer;dv DataView;	-	ab,finders,ta,dv	failed
 test/built-ins/TypedArray/prototype/findLastIndex/BigInt/detached-buffer.js	typed-array-find-methods	ta include testTypedArray.js;ab include detachArrayBuffer.js;finders dir findLastIndex;	-	ab,finders,ta	failed
 test/built-ins/TypedArray/prototype/findLastIndex/BigInt/get-length-ignores-length-prop.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLastIndex;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findLastIndex/BigInt/predicate-call-changes-value.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLastIndex;	-	finders,ta	failed
@@ -1350,7 +1350,7 @@ test/built-ins/TypedArray/prototype/findLastIndex/return-abrupt-from-this-out-of
 test/built-ins/TypedArray/prototype/findLastIndex/return-index-predicate-result-is-true.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLastIndex;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findLastIndex/return-negative-one-if-predicate-returns-false-value.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLastIndex;	-	finders,ta	failed
 test/built-ins/TypedArray/prototype/findLastIndex/this-is-not-object.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLastIndex;	-	finders,ta	failed
-test/built-ins/TypedArray/prototype/findLastIndex/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;finders dir findLastIndex;ab ArrayBuffer;dv DataView;	-	ab,finders,ta,dv	failed
+test/built-ins/TypedArray/prototype/findLastIndex/this-is-not-typedarray-instance.js	typed-array-find-methods	ta include testTypedArray.js;finders dir findLastIndex;ab ArrayBuffer;dv DataView;	-	ab,finders,ta,dv	failed
 test/built-ins/TypedArray/prototype/forEach/BigInt/arraylength-internal.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir forEach;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/forEach/BigInt/callbackfn-arguments-with-thisarg.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir forEach;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/forEach/BigInt/callbackfn-arguments-without-thisarg.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir forEach;	-	callbacks,ta	failed
@@ -1391,7 +1391,7 @@ test/built-ins/TypedArray/prototype/forEach/resizable-buffer.js	typed-array-call
 test/built-ins/TypedArray/prototype/forEach/return-abrupt-from-this-out-of-bounds.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir forEach;ab ArrayBuffer;	-	ab,callbacks,ta	failed
 test/built-ins/TypedArray/prototype/forEach/returns-undefined.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir forEach;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/forEach/this-is-not-object.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir forEach;	-	callbacks,ta	failed
-test/built-ins/TypedArray/prototype/forEach/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;callbacks dir forEach;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
+test/built-ins/TypedArray/prototype/forEach/this-is-not-typedarray-instance.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir forEach;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
 test/built-ins/TypedArray/prototype/forEach/values-are-not-cached.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir forEach;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/includes/BigInt/detached-buffer-during-fromIndex-returns-false-for-zero.js	typed-array-search-and-join	ta include testTypedArray.js;ab include detachArrayBuffer.js;search dir includes;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/includes/BigInt/detached-buffer-during-fromIndex-returns-true-for-undefined.js	typed-array-search-and-join	ta include testTypedArray.js;ab include detachArrayBuffer.js;search dir includes;	-	ab,ta,search	failed
@@ -1436,7 +1436,7 @@ test/built-ins/TypedArray/prototype/includes/search-undefined-after-shrinking-bu
 test/built-ins/TypedArray/prototype/includes/search-undefined-after-shrinking-buffer.js	typed-array-search-and-join	ta include testTypedArray.js;search dir includes;ab ArrayBuffer;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/includes/searchelement-not-integer.js	typed-array-search-and-join	ta include testTypedArray.js;search dir includes;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/includes/this-is-not-object.js	typed-array-search-and-join	ta include testTypedArray.js;search dir includes;	-	ta,search	failed
-test/built-ins/TypedArray/prototype/includes/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;search dir includes;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
+test/built-ins/TypedArray/prototype/includes/this-is-not-typedarray-instance.js	typed-array-search-and-join	ta include testTypedArray.js;search dir includes;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
 test/built-ins/TypedArray/prototype/includes/tointeger-fromindex.js	typed-array-search-and-join	ta include testTypedArray.js;search dir includes;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/indexOf/BigInt/detached-buffer-during-fromIndex-returns-minus-one-for-undefined.js	typed-array-search-and-join	ta include testTypedArray.js;ab include detachArrayBuffer.js;search dir indexOf;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/indexOf/BigInt/detached-buffer-during-fromIndex-returns-minus-one-for-zero.js	typed-array-search-and-join	ta include testTypedArray.js;ab include detachArrayBuffer.js;search dir indexOf;	-	ab,ta,search	failed
@@ -1479,7 +1479,7 @@ test/built-ins/TypedArray/prototype/indexOf/search-found-returns-index.js	typed-
 test/built-ins/TypedArray/prototype/indexOf/search-not-found-returns-minus-one.js	typed-array-search-and-join	ta include testTypedArray.js;search dir indexOf;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/indexOf/strict-comparison.js	typed-array-search-and-join	ta include testTypedArray.js;search dir indexOf;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/indexOf/this-is-not-object.js	typed-array-search-and-join	ta include testTypedArray.js;search dir indexOf;	-	ta,search	failed
-test/built-ins/TypedArray/prototype/indexOf/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;search dir indexOf;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
+test/built-ins/TypedArray/prototype/indexOf/this-is-not-typedarray-instance.js	typed-array-search-and-join	ta include testTypedArray.js;search dir indexOf;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
 test/built-ins/TypedArray/prototype/indexOf/tointeger-fromindex.js	typed-array-search-and-join	ta include testTypedArray.js;search dir indexOf;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/join/BigInt/custom-separator-result-from-tostring-on-each-simple-value.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/join/BigInt/detached-buffer-during-fromIndex-returns-single-comma.js	typed-array-search-and-join	ta include testTypedArray.js;ab include detachArrayBuffer.js;search dir join;	-	ab,ta,search	failed
@@ -1493,7 +1493,7 @@ test/built-ins/TypedArray/prototype/join/BigInt/return-abrupt-from-this-out-of-b
 test/built-ins/TypedArray/prototype/join/coerced-separator-grow.js	typed-array-search-and-join	ta include resizableArrayBufferUtils.js;search dir join;ab ArrayBuffer;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/join/coerced-separator-shrink.js	typed-array-search-and-join	ta include resizableArrayBufferUtils.js;search dir join;ab ArrayBuffer;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/join/custom-separator-result-from-tostring-on-each-simple-value.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
-test/built-ins/TypedArray/prototype/join/custom-separator-result-from-tostring-on-each-value.js	joint	ta include testTypedArray.js;search dir join;mapfilter call .map(;	-	mapfilter,ta,search	failed
+test/built-ins/TypedArray/prototype/join/custom-separator-result-from-tostring-on-each-value.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/join/detached-buffer-during-fromIndex-returns-single-comma.js	typed-array-search-and-join	ta include testTypedArray.js;ab include detachArrayBuffer.js;search dir join;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/join/detached-buffer.js	typed-array-search-and-join	ta include testTypedArray.js;ab include detachArrayBuffer.js;search dir join;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/join/empty-instance-empty-string.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
@@ -1506,13 +1506,13 @@ test/built-ins/TypedArray/prototype/join/not-a-constructor.js	typed-array-search
 test/built-ins/TypedArray/prototype/join/prop-desc.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/join/resizable-buffer.js	typed-array-search-and-join	ta include resizableArrayBufferUtils.js;search dir join;ab ArrayBuffer;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/join/result-from-tostring-on-each-simple-value.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
-test/built-ins/TypedArray/prototype/join/result-from-tostring-on-each-value.js	joint	ta include testTypedArray.js;search dir join;mapfilter call .map(;	-	mapfilter,ta,search	failed
+test/built-ins/TypedArray/prototype/join/result-from-tostring-on-each-value.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/join/return-abrupt-from-separator-symbol.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/join/return-abrupt-from-separator.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/join/return-abrupt-from-this-out-of-bounds.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;ab ArrayBuffer;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/join/separator-tostring-once-after-resized.js	typed-array-search-and-join	search dir join;ab ArrayBuffer;ta typed array name;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/join/this-is-not-object.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;	-	ta,search	failed
-test/built-ins/TypedArray/prototype/join/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;search dir join;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
+test/built-ins/TypedArray/prototype/join/this-is-not-typedarray-instance.js	typed-array-search-and-join	ta include testTypedArray.js;search dir join;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
 test/built-ins/TypedArray/prototype/keys/BigInt/detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
 test/built-ins/TypedArray/prototype/keys/BigInt/iter-prototype.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArray/prototype/keys/BigInt/return-abrupt-from-this-out-of-bounds.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
@@ -1572,7 +1572,7 @@ test/built-ins/TypedArray/prototype/lastIndexOf/search-found-returns-index.js	ty
 test/built-ins/TypedArray/prototype/lastIndexOf/search-not-found-returns-minus-one.js	typed-array-search-and-join	ta include testTypedArray.js;search dir lastIndexOf;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/lastIndexOf/strict-comparison.js	typed-array-search-and-join	ta include testTypedArray.js;search dir lastIndexOf;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/lastIndexOf/this-is-not-object.js	typed-array-search-and-join	ta include testTypedArray.js;search dir lastIndexOf;	-	ta,search	failed
-test/built-ins/TypedArray/prototype/lastIndexOf/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;search dir lastIndexOf;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
+test/built-ins/TypedArray/prototype/lastIndexOf/this-is-not-typedarray-instance.js	typed-array-search-and-join	ta include testTypedArray.js;search dir lastIndexOf;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
 test/built-ins/TypedArray/prototype/lastIndexOf/tointeger-fromindex.js	typed-array-search-and-join	ta include testTypedArray.js;search dir lastIndexOf;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/length/BigInt/detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
 test/built-ins/TypedArray/prototype/length/BigInt/resizable-array-buffer-auto.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
@@ -1674,7 +1674,7 @@ test/built-ins/TypedArray/prototype/map/speciesctor-get-species.js	typed-array-m
 test/built-ins/TypedArray/prototype/map/speciesctor-resizable-buffer-grow.js	typed-array-map-and-filter	ta include resizableArrayBufferUtils.js;mapfilter dir map;ab ArrayBuffer;	-	ab,mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/map/speciesctor-resizable-buffer-shrink.js	typed-array-map-and-filter	ta include resizableArrayBufferUtils.js;mapfilter dir map;ab ArrayBuffer;	-	ab,mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/map/this-is-not-object.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir map;	-	mapfilter,ta	failed
-test/built-ins/TypedArray/prototype/map/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;mapfilter dir map;ab ArrayBuffer;dv DataView;	-	ab,mapfilter,ta,dv	failed
+test/built-ins/TypedArray/prototype/map/this-is-not-typedarray-instance.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir map;ab ArrayBuffer;dv DataView;	-	ab,mapfilter,ta,dv	failed
 test/built-ins/TypedArray/prototype/map/values-are-not-cached.js	typed-array-map-and-filter	ta include testTypedArray.js;mapfilter dir map;	-	mapfilter,ta	failed
 test/built-ins/TypedArray/prototype/reduce/BigInt/callbackfn-arguments-custom-accumulator.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduce;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduce/BigInt/callbackfn-arguments-default-accumulator.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduce;	-	callbacks,ta	failed
@@ -1724,7 +1724,7 @@ test/built-ins/TypedArray/prototype/reduce/result-of-any-type.js	typed-array-cal
 test/built-ins/TypedArray/prototype/reduce/return-abrupt-from-this-out-of-bounds.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduce;ab ArrayBuffer;	-	ab,callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduce/return-first-value-without-callbackfn.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduce;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduce/this-is-not-object.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduce;	-	callbacks,ta	failed
-test/built-ins/TypedArray/prototype/reduce/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;callbacks dir reduce;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
+test/built-ins/TypedArray/prototype/reduce/this-is-not-typedarray-instance.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduce;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
 test/built-ins/TypedArray/prototype/reduce/values-are-not-cached.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduce;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/BigInt/callbackfn-arguments-custom-accumulator.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/BigInt/callbackfn-arguments-default-accumulator.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;	-	callbacks,ta	failed
@@ -1768,13 +1768,13 @@ test/built-ins/TypedArray/prototype/reduceRight/not-a-constructor.js	typed-array
 test/built-ins/TypedArray/prototype/reduceRight/prop-desc.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/resizable-buffer-grow-mid-iteration.js	typed-array-callback-methods	ta include resizableArrayBufferUtils.js;callbacks dir reduceRight;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/resizable-buffer-shrink-mid-iteration.js	typed-array-callback-methods	ta include resizableArrayBufferUtils.js;callbacks dir reduceRight;	-	callbacks,ta	failed
-test/built-ins/TypedArray/prototype/reduceRight/resizable-buffer.js	joint	ta include resizableArrayBufferUtils.js;callbacks dir reduceRight;ab ArrayBuffer;fillcopy call .reverse(;	-	ab,callbacks,ta,fillcopy	failed
+test/built-ins/TypedArray/prototype/reduceRight/resizable-buffer.js	typed-array-callback-methods	ta include resizableArrayBufferUtils.js;callbacks dir reduceRight;ab ArrayBuffer;	-	ab,callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/result-is-last-callbackfn-return.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/result-of-any-type.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/return-abrupt-from-this-out-of-bounds.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;ab ArrayBuffer;	-	ab,callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/return-first-value-without-callbackfn.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/reduceRight/this-is-not-object.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;	-	callbacks,ta	failed
-test/built-ins/TypedArray/prototype/reduceRight/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;callbacks dir reduceRight;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
+test/built-ins/TypedArray/prototype/reduceRight/this-is-not-typedarray-instance.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
 test/built-ins/TypedArray/prototype/reduceRight/values-are-not-cached.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir reduceRight;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/resizable-and-fixed-have-same-prototype.js	typed-array-ground	ta include resizableArrayBufferUtils.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArray/prototype/reverse/BigInt/detached-buffer.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;ab include detachArrayBuffer.js;fillcopy dir reverse;	-	ab,ta,fillcopy	failed
@@ -1797,7 +1797,7 @@ test/built-ins/TypedArray/prototype/reverse/return-abrupt-from-this-out-of-bound
 test/built-ins/TypedArray/prototype/reverse/returns-original-object.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir reverse;ab ArrayBuffer;	-	ab,ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/reverse/reverts.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir reverse;ab ArrayBuffer;	-	ab,ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/reverse/this-is-not-object.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir reverse;	-	ta,fillcopy	failed
-test/built-ins/TypedArray/prototype/reverse/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;fillcopy dir reverse;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,fillcopy	failed
+test/built-ins/TypedArray/prototype/reverse/this-is-not-typedarray-instance.js	typed-array-fill-copywithin-reverse	ta include testTypedArray.js;fillcopy dir reverse;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,fillcopy	failed
 test/built-ins/TypedArray/prototype/set/BigInt/array-arg-negative-integer-offset-throws.js	typed-array-set	ta include testTypedArray.js;set dir set;	-	ta,set	failed
 test/built-ins/TypedArray/prototype/set/BigInt/array-arg-offset-tointeger.js	typed-array-set	ta include testTypedArray.js;set dir set;	-	ta,set	failed
 test/built-ins/TypedArray/prototype/set/BigInt/array-arg-primitive-toobject.js	typed-array-set	ta include testTypedArray.js;set dir set;	-	ta,set	failed
@@ -1880,7 +1880,7 @@ test/built-ins/TypedArray/prototype/set/target-shrink-mid-iteration.js	typed-arr
 test/built-ins/TypedArray/prototype/set/target-shrink-source-length-getter.js	typed-array-set	ta include resizableArrayBufferUtils.js;set dir set;	-	ta,set	failed
 test/built-ins/TypedArray/prototype/set/this-backed-by-resizable-buffer.js	typed-array-set	ta include resizableArrayBufferUtils.js;set dir set;ab ArrayBuffer;	-	ab,ta,set	failed
 test/built-ins/TypedArray/prototype/set/this-is-not-object.js	typed-array-set	ta include testTypedArray.js;set dir set;	-	ta,set	failed
-test/built-ins/TypedArray/prototype/set/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;set dir set;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,set	failed
+test/built-ins/TypedArray/prototype/set/this-is-not-typedarray-instance.js	typed-array-set	ta include testTypedArray.js;set dir set;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,set	failed
 test/built-ins/TypedArray/prototype/set/typedarray-arg-negative-integer-offset-throws.js	typed-array-set	ta include testTypedArray.js;set dir set;	-	ta,set	failed
 test/built-ins/TypedArray/prototype/set/typedarray-arg-offset-tointeger.js	typed-array-set	ta include testTypedArray.js;set dir set;	-	ta,set	failed
 test/built-ins/TypedArray/prototype/set/typedarray-arg-return-abrupt-from-tointeger-offset-symbol.js	typed-array-set	ta include testTypedArray.js;set dir set;	-	ta,set	failed
@@ -1988,7 +1988,7 @@ test/built-ins/TypedArray/prototype/slice/speciesctor-get-species.js	typed-array
 test/built-ins/TypedArray/prototype/slice/speciesctor-resize.js	typed-array-slice-and-subarray	ta include resizableArrayBufferUtils.js;slicesub dir slice;ab ArrayBuffer;	-	ab,ta,slicesub	failed
 test/built-ins/TypedArray/prototype/slice/speciesctor-return-same-buffer-with-offset.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir slice;	-	ta,slicesub	failed
 test/built-ins/TypedArray/prototype/slice/this-is-not-object.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir slice;	-	ta,slicesub	failed
-test/built-ins/TypedArray/prototype/slice/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;slicesub dir slice;ab ArrayBuffer;dv DataView;	-	ab,ta,slicesub,dv	failed
+test/built-ins/TypedArray/prototype/slice/this-is-not-typedarray-instance.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir slice;ab ArrayBuffer;dv DataView;	-	ab,ta,slicesub,dv	failed
 test/built-ins/TypedArray/prototype/slice/tointeger-end.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir slice;	-	ta,slicesub	failed
 test/built-ins/TypedArray/prototype/slice/tointeger-start.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir slice;	-	ta,slicesub	failed
 test/built-ins/TypedArray/prototype/some/BigInt/callbackfn-arguments-with-thisarg.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir some;	-	callbacks,ta	failed
@@ -2033,11 +2033,11 @@ test/built-ins/TypedArray/prototype/some/return-abrupt-from-this-out-of-bounds.j
 test/built-ins/TypedArray/prototype/some/returns-false-if-every-cb-returns-false.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir some;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/some/returns-true-if-any-cb-returns-true.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir some;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/some/this-is-not-object.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir some;	-	callbacks,ta	failed
-test/built-ins/TypedArray/prototype/some/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;callbacks dir some;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
+test/built-ins/TypedArray/prototype/some/this-is-not-typedarray-instance.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir some;ab ArrayBuffer;dv DataView;	-	ab,callbacks,ta,dv	failed
 test/built-ins/TypedArray/prototype/some/values-are-not-cached.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks dir some;	-	callbacks,ta	failed
 test/built-ins/TypedArray/prototype/sort/BigInt/arraylength-internal.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/BigInt/comparefn-call-throws.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
-test/built-ins/TypedArray/prototype/sort/BigInt/comparefn-calls.js	joint	ta include testTypedArray.js;sortcopy dir sort;callbacks call .forEach(;	-	callbacks,sortcopy,ta	failed
+test/built-ins/TypedArray/prototype/sort/BigInt/comparefn-calls.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/BigInt/comparefn-is-undefined.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/BigInt/comparefn-nonfunction-call-throws.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/BigInt/detached-buffer.js	typed-array-sort-and-copies	ta include testTypedArray.js;ab include detachArrayBuffer.js;sortcopy dir sort;	-	ab,sortcopy,ta	failed
@@ -2047,7 +2047,7 @@ test/built-ins/TypedArray/prototype/sort/BigInt/sortcompare-with-no-tostring.js	
 test/built-ins/TypedArray/prototype/sort/BigInt/sorted-values.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/arraylength-internal.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/comparefn-call-throws.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
-test/built-ins/TypedArray/prototype/sort/comparefn-calls.js	joint	ta include testTypedArray.js;sortcopy dir sort;callbacks call .forEach(;	-	callbacks,sortcopy,ta	failed
+test/built-ins/TypedArray/prototype/sort/comparefn-calls.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/comparefn-grow.js	typed-array-sort-and-copies	ta include resizableArrayBufferUtils.js;sortcopy dir sort;ab ArrayBuffer;	-	ab,sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/comparefn-is-undefined.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/comparefn-nonfunction-call-throws.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
@@ -2069,7 +2069,7 @@ test/built-ins/TypedArray/prototype/sort/sorted-values-nan.js	typed-array-sort-a
 test/built-ins/TypedArray/prototype/sort/sorted-values.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
 test/built-ins/TypedArray/prototype/sort/stability.js	joint	ta include testTypedArray.js;sortcopy dir sort;fillcopy call .reverse(;	-	sortcopy,ta,fillcopy	failed
 test/built-ins/TypedArray/prototype/sort/this-is-not-object.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;	-	sortcopy,ta	failed
-test/built-ins/TypedArray/prototype/sort/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;sortcopy dir sort;ab ArrayBuffer;dv DataView;	-	ab,sortcopy,ta,dv	failed
+test/built-ins/TypedArray/prototype/sort/this-is-not-typedarray-instance.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir sort;ab ArrayBuffer;dv DataView;	-	ab,sortcopy,ta,dv	failed
 test/built-ins/TypedArray/prototype/subarray/BigInt/detached-buffer.js	typed-array-slice-and-subarray	ta include testTypedArray.js;ab include detachArrayBuffer.js;slicesub dir subarray;	-	ab,ta,slicesub	failed
 test/built-ins/TypedArray/prototype/subarray/BigInt/infinity.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir subarray;	-	ta,slicesub	failed
 test/built-ins/TypedArray/prototype/subarray/BigInt/minus-zero.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir subarray;	-	ta,slicesub	failed
@@ -2134,7 +2134,7 @@ test/built-ins/TypedArray/prototype/subarray/speciesctor-get-species-returns-thr
 test/built-ins/TypedArray/prototype/subarray/speciesctor-get-species-use-default-ctor.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir subarray;	-	ta,slicesub	failed
 test/built-ins/TypedArray/prototype/subarray/speciesctor-get-species.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir subarray;	-	ta,slicesub	failed
 test/built-ins/TypedArray/prototype/subarray/this-is-not-object.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir subarray;	-	ta,slicesub	failed
-test/built-ins/TypedArray/prototype/subarray/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;slicesub dir subarray;ab ArrayBuffer;dv DataView;	-	ab,ta,slicesub,dv	failed
+test/built-ins/TypedArray/prototype/subarray/this-is-not-typedarray-instance.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir subarray;ab ArrayBuffer;dv DataView;	-	ab,ta,slicesub,dv	failed
 test/built-ins/TypedArray/prototype/subarray/tointeger-begin.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir subarray;	-	ta,slicesub	failed
 test/built-ins/TypedArray/prototype/subarray/tointeger-end.js	typed-array-slice-and-subarray	ta include testTypedArray.js;slicesub dir subarray;	-	ta,slicesub	failed
 test/built-ins/TypedArray/prototype/toLocaleString/BigInt/calls-tolocalestring-from-each-value.js	typed-array-search-and-join	ta include testTypedArray.js;search dir toLocaleString;	-	ta,search	failed
@@ -2173,7 +2173,7 @@ test/built-ins/TypedArray/prototype/toLocaleString/return-abrupt-from-nextelemen
 test/built-ins/TypedArray/prototype/toLocaleString/return-abrupt-from-this-out-of-bounds.js	typed-array-search-and-join	ta include testTypedArray.js;search dir toLocaleString;ab ArrayBuffer;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/toLocaleString/return-result.js	typed-array-search-and-join	ta include testTypedArray.js;search dir toLocaleString;	-	ta,search	failed
 test/built-ins/TypedArray/prototype/toLocaleString/this-is-not-object.js	typed-array-search-and-join	ta include testTypedArray.js;search dir toLocaleString;	-	ta,search	failed
-test/built-ins/TypedArray/prototype/toLocaleString/this-is-not-typedarray-instance.js	joint	ta include testTypedArray.js;search dir toLocaleString;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
+test/built-ins/TypedArray/prototype/toLocaleString/this-is-not-typedarray-instance.js	typed-array-search-and-join	ta include testTypedArray.js;search dir toLocaleString;ab ArrayBuffer;dv DataView;	-	ab,ta,dv,search	failed
 test/built-ins/TypedArray/prototype/toLocaleString/user-provided-tolocalestring-grow.js	typed-array-search-and-join	ta include resizableArrayBufferUtils.js;search dir toLocaleString;ab ArrayBuffer;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/toLocaleString/user-provided-tolocalestring-shrink.js	typed-array-search-and-join	ta include resizableArrayBufferUtils.js;search dir toLocaleString;ab ArrayBuffer;	-	ab,ta,search	failed
 test/built-ins/TypedArray/prototype/toReversed/ignores-species.js	typed-array-sort-and-copies	ta include testTypedArray.js;sortcopy dir toReversed;	-	sortcopy,ta	failed
@@ -2397,8 +2397,8 @@ test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/length-to-number-d
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/new-instance-extensibility.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/proto-from-ctor-realm.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/returns-new-instance.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
-test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/toindex-bytelength.js	typed-array-callback-methods	ta include testTypedArray.js;ab ArrayBuffer;callbacks call .forEach(;	-	ab,callbacks,ta	failed
-test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/toindex-byteoffset.js	typed-array-callback-methods	ta include testTypedArray.js;ab ArrayBuffer;callbacks call .forEach(;	-	ab,callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/toindex-bytelength.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
+test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/toindex-byteoffset.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/use-custom-proto-if-object.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/use-default-proto-if-custom-proto-is-not-object.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/custom-proto-access-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2409,7 +2409,7 @@ test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/is-symbol-throws.j
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/new-instance-extensibility.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/proto-from-ctor-realm.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/returns-object.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/toindex-length.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/toindex-length.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/undefined-newtarget-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/use-custom-proto-if-object.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/use-default-proto-if-custom-proto-is-not-object.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2487,8 +2487,8 @@ test/built-ins/TypedArrayConstructors/ctors/buffer-arg/new-instance-extensibilit
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/proto-from-ctor-realm.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/resizable-out-of-bounds.js	typed-array-ground	ta include resizableArrayBufferUtils.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/returns-new-instance.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
-test/built-ins/TypedArrayConstructors/ctors/buffer-arg/toindex-bytelength.js	typed-array-callback-methods	ta include testTypedArray.js;ab ArrayBuffer;callbacks call .forEach(;	-	ab,callbacks,ta	failed
-test/built-ins/TypedArrayConstructors/ctors/buffer-arg/toindex-byteoffset.js	typed-array-callback-methods	ta include testTypedArray.js;ab ArrayBuffer;callbacks call .forEach(;	-	ab,callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/ctors/buffer-arg/toindex-bytelength.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
+test/built-ins/TypedArrayConstructors/ctors/buffer-arg/toindex-byteoffset.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/use-custom-proto-if-object.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/use-default-proto-if-custom-proto-is-not-object.js	typed-array-ground	ta include testTypedArray.js;ab ArrayBuffer;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/ctors/length-arg/custom-proto-access-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2499,7 +2499,7 @@ test/built-ins/TypedArrayConstructors/ctors/length-arg/is-symbol-throws.js	typed
 test/built-ins/TypedArrayConstructors/ctors/length-arg/new-instance-extensibility.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors/length-arg/proto-from-ctor-realm.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors/length-arg/returns-object.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/ctors/length-arg/toindex-length.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/ctors/length-arg/toindex-length.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors/length-arg/undefined-newtarget-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors/length-arg/use-custom-proto-if-object.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/ctors/length-arg/use-default-proto-if-custom-proto-is-not-object.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2618,7 +2618,7 @@ test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detache
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-greater-than-last-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-lower-than-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-numeric-index-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-numeric-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2646,7 +2646,7 @@ test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/detached-buffe
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-greater-than-last-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-lower-than-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-numeric-index-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-numeric-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2672,8 +2672,8 @@ test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/detached-buffer.js
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/indexed-value-ab-non-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/indexed-value-ab-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/infinity-detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
-test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-canonical-index-non-strict.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
-test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-canonical-index-strict.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-canonical-index-non-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
+test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-canonical-index-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-minus-zero-non-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-minus-zero-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-numeric-index-get-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2689,8 +2689,8 @@ test/built-ins/TypedArrayConstructors/internals/Delete/detached-buffer.js	typed-
 test/built-ins/TypedArrayConstructors/internals/Delete/indexed-value-ab-non-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/indexed-value-ab-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/infinity-detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
-test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-canonical-index-non-strict.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
-test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-canonical-index-strict.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-canonical-index-non-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
+test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-canonical-index-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-minus-zero-non-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-minus-zero-strict.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2706,7 +2706,7 @@ test/built-ins/TypedArrayConstructors/internals/Get/BigInt/detached-buffer-realm
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/indexed-value.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/infinity-detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
-test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-numeric-index-get-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2719,7 +2719,7 @@ test/built-ins/TypedArrayConstructors/internals/Get/detached-buffer-realm.js	typ
 test/built-ins/TypedArrayConstructors/internals/Get/detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/indexed-value.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/infinity-detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
-test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-numeric-index-get-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2733,7 +2733,7 @@ test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/detached-b
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/enumerate-detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/index-prop-desc.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-not-numeric-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-out-of-bounds.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2745,7 +2745,7 @@ test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/detached-buffer.j
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/enumerate-detached-buffer.js	typed-array-ground	ta include testTypedArray.js;ab include detachArrayBuffer.js;	-	ab,ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/index-prop-desc.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-not-numeric-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-out-of-bounds.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2761,7 +2761,7 @@ test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/inherited-pro
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-greater-than-last-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-lower-than-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-not-numeric-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-symbol.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2776,7 +2776,7 @@ test/built-ins/TypedArrayConstructors/internals/HasProperty/inherited-property.j
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-greater-than-last-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-lower-than-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-numeric-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-symbol.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2803,7 +2803,7 @@ test/built-ins/TypedArrayConstructors/internals/Set/BigInt/indexed-value.js	type
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-canonical-invalid-index-prototype-chain-set.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-canonical-invalid-index-reflect-set.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-numeric-index-set-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-numeric-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2831,7 +2831,7 @@ test/built-ins/TypedArrayConstructors/internals/Set/key-is-canonical-invalid-ind
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-canonical-invalid-index-reflect-set.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-in-bounds-receiver-is-not-typed-array.js	typed-array-ground	ta dir;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-minus-zero.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
-test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-canonical-index.js	typed-array-callback-methods	ta include testTypedArray.js;callbacks call .forEach(;	-	callbacks,ta	failed
+test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-canonical-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-integer.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-numeric-index-set-throws.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-numeric-index.js	typed-array-ground	ta include testTypedArray.js;	-	ta	failed
@@ -2934,54 +2934,54 @@ test/built-ins/TypedArrayConstructors/prototype/values/inherited.js	typed-array-
 test/built-ins/Uint8Array/fromBase64/alphabet.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromBase64/descriptor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromBase64/ignores-receiver.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/fromBase64/illegal-characters.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/fromBase64/illegal-characters.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromBase64/last-chunk-handling.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/fromBase64/last-chunk-invalid.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/fromBase64/last-chunk-invalid.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromBase64/length.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromBase64/name.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromBase64/nonconstructor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromBase64/option-coercion.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/fromBase64/results.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/fromBase64/results.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromBase64/string-coercion.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/fromBase64/whitespace.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/fromBase64/whitespace.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromHex/descriptor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromHex/ignores-receiver.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/fromHex/illegal-characters.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/fromHex/illegal-characters.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromHex/length.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromHex/name.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromHex/nonconstructor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromHex/odd-length-input.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/fromHex/results.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/fromHex/results.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/fromHex/string-coercion.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/alphabet.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/descriptor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/detached-buffer.js	uint8-array-base64-and-hex	ab include detachArrayBuffer.js;b64 dir;ta typed array name;	-	ab,ta,b64	failed
-test/built-ins/Uint8Array/prototype/setFromBase64/illegal-characters.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/prototype/setFromBase64/illegal-characters.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/last-chunk-handling.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/length.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/name.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/nonconstructor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/option-coercion.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/prototype/setFromBase64/results.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;slicesub call .slice(;	-	callbacks,ta,slicesub,b64	failed
+test/built-ins/Uint8Array/prototype/setFromBase64/results.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/string-coercion.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/subarray.js	joint	b64 dir;ta typed array name;slicesub call .subarray(;	-	ta,slicesub,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/target-size.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/trailing-garbage-empty.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/trailing-garbage.js	joint	b64 dir;ta typed array name;fillcopy call .fill(;	-	ta,fillcopy,b64	failed
-test/built-ins/Uint8Array/prototype/setFromBase64/whitespace.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/prototype/setFromBase64/whitespace.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromBase64/writes-up-to-error.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/descriptor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/detached-buffer.js	uint8-array-base64-and-hex	ab include detachArrayBuffer.js;b64 dir;ta typed array name;	-	ab,ta,b64	failed
-test/built-ins/Uint8Array/prototype/setFromHex/illegal-characters.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/prototype/setFromHex/illegal-characters.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/length.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/name.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/nonconstructor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/prototype/setFromHex/results.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;slicesub call .slice(;	-	callbacks,ta,slicesub,b64	failed
+test/built-ins/Uint8Array/prototype/setFromHex/results.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/string-coercion.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/subarray.js	joint	b64 dir;ta typed array name;slicesub call .subarray(;	-	ta,slicesub,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/target-size.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/setFromHex/throws-when-string-length-is-odd.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
-test/built-ins/Uint8Array/prototype/setFromHex/writes-up-to-error.js	joint	b64 dir;ta typed array name;callbacks call .forEach(;	-	callbacks,ta,b64	failed
+test/built-ins/Uint8Array/prototype/setFromHex/writes-up-to-error.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/toBase64/alphabet.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/toBase64/descriptor.js	uint8-array-base64-and-hex	b64 dir;ta typed array name;	-	ta,b64	failed
 test/built-ins/Uint8Array/prototype/toBase64/detached-buffer.js	uint8-array-base64-and-hex	ab include detachArrayBuffer.js;b64 dir;ta typed array name;	-	ab,ta,b64	failed
@@ -3031,7 +3031,7 @@ test/language/statements/class/subclass-builtins/subclass-Uint16Array.js	typed-a
 test/language/statements/class/subclass-builtins/subclass-Uint32Array.js	typed-arrays-in-other-builtins	other dir;ta typed array name;	-	other,ta	failed
 test/language/statements/class/subclass-builtins/subclass-Uint8Array.js	typed-arrays-in-other-builtins	other dir;ta typed array name;	-	other,ta	failed
 test/language/statements/class/subclass-builtins/subclass-Uint8ClampedArray.js	typed-arrays-in-other-builtins	other dir;ta typed array name;	-	other,ta	failed
-test/language/statements/class/subclass/builtin-objects/ArrayBuffer/regular-subclassing.js	joint	other dir;ab ArrayBuffer;slicesub call .slice(;	-	ab,other,slicesub	failed
+test/language/statements/class/subclass/builtin-objects/ArrayBuffer/regular-subclassing.js	typed-arrays-in-other-builtins	other dir;ab ArrayBuffer;	-	ab,other	failed
 test/language/statements/class/subclass/builtin-objects/ArrayBuffer/super-must-be-called.js	typed-arrays-in-other-builtins	other dir;ab ArrayBuffer;	-	ab,other	failed
 test/language/statements/class/subclass/builtin-objects/DataView/regular-subclassing.js	typed-arrays-in-other-builtins	other dir;ab ArrayBuffer;dv DataView;	-	ab,other,dv	failed
 test/language/statements/class/subclass/builtin-objects/DataView/super-must-be-called.js	typed-arrays-in-other-builtins	other dir;ab ArrayBuffer;dv DataView;	-	ab,other,dv	failed

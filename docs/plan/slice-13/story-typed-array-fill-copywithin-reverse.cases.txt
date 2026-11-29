@@ -22,6 +22,7 @@ test/built-ins/TypedArray/prototype/copyWithin/BigInt/return-abrupt-from-target.
 test/built-ins/TypedArray/prototype/copyWithin/BigInt/return-abrupt-from-this-out-of-bounds.js
 test/built-ins/TypedArray/prototype/copyWithin/BigInt/return-this.js
 test/built-ins/TypedArray/prototype/copyWithin/BigInt/undefined-end.js
+test/built-ins/TypedArray/prototype/copyWithin/bit-precision.js
 test/built-ins/TypedArray/prototype/copyWithin/byteoffset.js
 test/built-ins/TypedArray/prototype/copyWithin/coerced-target-start-end-shrink.js
 test/built-ins/TypedArray/prototype/copyWithin/coerced-target-start-grow.js
@@ -59,6 +60,7 @@ test/built-ins/TypedArray/prototype/copyWithin/return-abrupt-from-target.js
 test/built-ins/TypedArray/prototype/copyWithin/return-abrupt-from-this-out-of-bounds.js
 test/built-ins/TypedArray/prototype/copyWithin/return-this.js
 test/built-ins/TypedArray/prototype/copyWithin/this-is-not-object.js
+test/built-ins/TypedArray/prototype/copyWithin/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/copyWithin/undefined-end.js
 test/built-ins/TypedArray/prototype/fill/BigInt/coerced-indexes.js
 test/built-ins/TypedArray/prototype/fill/BigInt/detached-buffer.js
@@ -110,6 +112,7 @@ test/built-ins/TypedArray/prototype/fill/return-abrupt-from-start.js
 test/built-ins/TypedArray/prototype/fill/return-abrupt-from-this-out-of-bounds.js
 test/built-ins/TypedArray/prototype/fill/return-this.js
 test/built-ins/TypedArray/prototype/fill/this-is-not-object.js
+test/built-ins/TypedArray/prototype/fill/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/reverse/BigInt/detached-buffer.js
 test/built-ins/TypedArray/prototype/reverse/BigInt/get-length-uses-internal-arraylength.js
 test/built-ins/TypedArray/prototype/reverse/BigInt/preserves-non-numeric-properties.js
@@ -130,6 +133,7 @@ test/built-ins/TypedArray/prototype/reverse/return-abrupt-from-this-out-of-bound
 test/built-ins/TypedArray/prototype/reverse/returns-original-object.js
 test/built-ins/TypedArray/prototype/reverse/reverts.js
 test/built-ins/TypedArray/prototype/reverse/this-is-not-object.js
+test/built-ins/TypedArray/prototype/reverse/this-is-not-typedarray-instance.js
 test/built-ins/TypedArrayConstructors/prototype/copyWithin/bigint-inherited.js
 test/built-ins/TypedArrayConstructors/prototype/copyWithin/inherited.js
 test/built-ins/TypedArrayConstructors/prototype/fill/bigint-inherited.js

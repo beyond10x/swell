@@ -3,6 +3,7 @@ test/built-ins/Array/fromAsync/asyncitems-arraybuffer.js
 test/built-ins/Array/prototype/at/coerced-index-resize.js
 test/built-ins/Array/prototype/at/typed-array-resizable-buffer.js
 test/built-ins/Array/prototype/concat/Array.prototype.concat_large-typed-array.js
+test/built-ins/Array/prototype/concat/Array.prototype.concat_small-typed-array.js
 test/built-ins/Array/prototype/copyWithin/resizable-buffer.js
 test/built-ins/Array/prototype/entries/resizable-buffer-grow-mid-iteration.js
 test/built-ins/Array/prototype/entries/resizable-buffer-shrink-mid-iteration.js
@@ -66,6 +67,7 @@ test/built-ins/Array/prototype/reduce/resizable-buffer.js
 test/built-ins/Array/prototype/reduceRight/callbackfn-resize-arraybuffer.js
 test/built-ins/Array/prototype/reduceRight/resizable-buffer-grow-mid-iteration.js
 test/built-ins/Array/prototype/reduceRight/resizable-buffer-shrink-mid-iteration.js
+test/built-ins/Array/prototype/reduceRight/resizable-buffer.js
 test/built-ins/Array/prototype/reverse/resizable-buffer.js
 test/built-ins/Array/prototype/slice/coerced-start-end-grow.js
 test/built-ins/Array/prototype/slice/coerced-start-end-shrink.js
@@ -139,6 +141,7 @@ test/language/statements/class/subclass-builtins/subclass-Uint16Array.js
 test/language/statements/class/subclass-builtins/subclass-Uint32Array.js
 test/language/statements/class/subclass-builtins/subclass-Uint8Array.js
 test/language/statements/class/subclass-builtins/subclass-Uint8ClampedArray.js
+test/language/statements/class/subclass/builtin-objects/ArrayBuffer/regular-subclassing.js
 test/language/statements/class/subclass/builtin-objects/ArrayBuffer/super-must-be-called.js
 test/language/statements/class/subclass/builtin-objects/DataView/regular-subclassing.js
 test/language/statements/class/subclass/builtin-objects/DataView/super-must-be-called.js

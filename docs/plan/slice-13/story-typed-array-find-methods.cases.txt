@@ -35,6 +35,7 @@ test/built-ins/TypedArray/prototype/find/return-abrupt-from-this-out-of-bounds.j
 test/built-ins/TypedArray/prototype/find/return-found-value-predicate-result-is-true.js
 test/built-ins/TypedArray/prototype/find/return-undefined-if-predicate-returns-false-value.js
 test/built-ins/TypedArray/prototype/find/this-is-not-object.js
+test/built-ins/TypedArray/prototype/find/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/findIndex/BigInt/detached-buffer.js
 test/built-ins/TypedArray/prototype/findIndex/BigInt/get-length-ignores-length-prop.js
 test/built-ins/TypedArray/prototype/findIndex/BigInt/predicate-call-changes-value.js
@@ -72,6 +73,7 @@ test/built-ins/TypedArray/prototype/findIndex/return-abrupt-from-this-out-of-bou
 test/built-ins/TypedArray/prototype/findIndex/return-index-predicate-result-is-true.js
 test/built-ins/TypedArray/prototype/findIndex/return-negative-one-if-predicate-returns-false-value.js
 test/built-ins/TypedArray/prototype/findIndex/this-is-not-object.js
+test/built-ins/TypedArray/prototype/findIndex/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/findLast/BigInt/detached-buffer.js
 test/built-ins/TypedArray/prototype/findLast/BigInt/get-length-ignores-length-prop.js
 test/built-ins/TypedArray/prototype/findLast/BigInt/predicate-call-changes-value.js
@@ -109,6 +111,7 @@ test/built-ins/TypedArray/prototype/findLast/return-abrupt-from-this-out-of-boun
 test/built-ins/TypedArray/prototype/findLast/return-found-value-predicate-result-is-true.js
 test/built-ins/TypedArray/prototype/findLast/return-undefined-if-predicate-returns-false-value.js
 test/built-ins/TypedArray/prototype/findLast/this-is-not-object.js
+test/built-ins/TypedArray/prototype/findLast/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/findLastIndex/BigInt/detached-buffer.js
 test/built-ins/TypedArray/prototype/findLastIndex/BigInt/get-length-ignores-length-prop.js
 test/built-ins/TypedArray/prototype/findLastIndex/BigInt/predicate-call-changes-value.js
@@ -146,6 +149,7 @@ test/built-ins/TypedArray/prototype/findLastIndex/return-abrupt-from-this-out-of
 test/built-ins/TypedArray/prototype/findLastIndex/return-index-predicate-result-is-true.js
 test/built-ins/TypedArray/prototype/findLastIndex/return-negative-one-if-predicate-returns-false-value.js
 test/built-ins/TypedArray/prototype/findLastIndex/this-is-not-object.js
+test/built-ins/TypedArray/prototype/findLastIndex/this-is-not-typedarray-instance.js
 test/built-ins/TypedArrayConstructors/prototype/find/bigint-inherited.js
 test/built-ins/TypedArrayConstructors/prototype/find/inherited.js
 test/built-ins/TypedArrayConstructors/prototype/findIndex/bigint-inherited.js

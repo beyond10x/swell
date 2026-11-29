@@ -321,6 +321,8 @@ test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/length-to-number-d
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/new-instance-extensibility.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/proto-from-ctor-realm.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/returns-new-instance.js
+test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/toindex-bytelength.js
+test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/toindex-byteoffset.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/use-custom-proto-if-object.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/use-default-proto-if-custom-proto-is-not-object.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/custom-proto-access-throws.js
@@ -331,6 +333,7 @@ test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/is-symbol-throws.j
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/new-instance-extensibility.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/proto-from-ctor-realm.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/returns-object.js
+test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/toindex-length.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/undefined-newtarget-throws.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/use-custom-proto-if-object.js
 test/built-ins/TypedArrayConstructors/ctors-bigint/length-arg/use-default-proto-if-custom-proto-is-not-object.js
@@ -408,6 +411,8 @@ test/built-ins/TypedArrayConstructors/ctors/buffer-arg/new-instance-extensibilit
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/proto-from-ctor-realm.js
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/resizable-out-of-bounds.js
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/returns-new-instance.js
+test/built-ins/TypedArrayConstructors/ctors/buffer-arg/toindex-bytelength.js
+test/built-ins/TypedArrayConstructors/ctors/buffer-arg/toindex-byteoffset.js
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/use-custom-proto-if-object.js
 test/built-ins/TypedArrayConstructors/ctors/buffer-arg/use-default-proto-if-custom-proto-is-not-object.js
 test/built-ins/TypedArrayConstructors/ctors/length-arg/custom-proto-access-throws.js
@@ -418,6 +423,7 @@ test/built-ins/TypedArrayConstructors/ctors/length-arg/is-symbol-throws.js
 test/built-ins/TypedArrayConstructors/ctors/length-arg/new-instance-extensibility.js
 test/built-ins/TypedArrayConstructors/ctors/length-arg/proto-from-ctor-realm.js
 test/built-ins/TypedArrayConstructors/ctors/length-arg/returns-object.js
+test/built-ins/TypedArrayConstructors/ctors/length-arg/toindex-length.js
 test/built-ins/TypedArrayConstructors/ctors/length-arg/undefined-newtarget-throws.js
 test/built-ins/TypedArrayConstructors/ctors/length-arg/use-custom-proto-if-object.js
 test/built-ins/TypedArrayConstructors/ctors/length-arg/use-default-proto-if-custom-proto-is-not-object.js
@@ -478,6 +484,7 @@ test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detache
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-greater-than-last-index.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-lower-than-zero.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-minus-zero.js
+test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-numeric-index-throws.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-numeric-index.js
@@ -505,6 +512,7 @@ test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/detached-buffe
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-greater-than-last-index.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-lower-than-zero.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-minus-zero.js
+test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-numeric-index-throws.js
 test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-numeric-index.js
@@ -530,6 +538,8 @@ test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/detached-buffer.js
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/indexed-value-ab-non-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/indexed-value-ab-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/infinity-detached-buffer.js
+test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-canonical-index-non-strict.js
+test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-canonical-index-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-minus-zero-non-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-minus-zero-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/key-is-not-numeric-index-get-throws.js
@@ -545,6 +555,8 @@ test/built-ins/TypedArrayConstructors/internals/Delete/detached-buffer.js
 test/built-ins/TypedArrayConstructors/internals/Delete/indexed-value-ab-non-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/indexed-value-ab-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/infinity-detached-buffer.js
+test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-canonical-index-non-strict.js
+test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-canonical-index-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-minus-zero-non-strict.js
 test/built-ins/TypedArrayConstructors/internals/Delete/key-is-not-minus-zero-strict.js
@@ -560,6 +572,7 @@ test/built-ins/TypedArrayConstructors/internals/Get/BigInt/detached-buffer-realm
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/detached-buffer.js
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/indexed-value.js
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/infinity-detached-buffer.js
+test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-minus-zero.js
 test/built-ins/TypedArrayConstructors/internals/Get/BigInt/key-is-not-numeric-index-get-throws.js
@@ -572,6 +585,7 @@ test/built-ins/TypedArrayConstructors/internals/Get/detached-buffer-realm.js
 test/built-ins/TypedArrayConstructors/internals/Get/detached-buffer.js
 test/built-ins/TypedArrayConstructors/internals/Get/indexed-value.js
 test/built-ins/TypedArrayConstructors/internals/Get/infinity-detached-buffer.js
+test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-minus-zero.js
 test/built-ins/TypedArrayConstructors/internals/Get/key-is-not-numeric-index-get-throws.js
@@ -585,6 +599,7 @@ test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/detached-b
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/enumerate-detached-buffer.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/index-prop-desc.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-minus-zero.js
+test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-not-numeric-index.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-out-of-bounds.js
@@ -596,6 +611,7 @@ test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/detached-buffer.j
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/enumerate-detached-buffer.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/index-prop-desc.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-minus-zero.js
+test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-not-numeric-index.js
 test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/key-is-out-of-bounds.js
@@ -611,6 +627,7 @@ test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/inherited-pro
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-greater-than-last-index.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-lower-than-zero.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-minus-zero.js
+test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-not-numeric-index.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/key-is-symbol.js
@@ -625,6 +642,7 @@ test/built-ins/TypedArrayConstructors/internals/HasProperty/inherited-property.j
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-greater-than-last-index.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-lower-than-zero.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-minus-zero.js
+test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-numeric-index.js
 test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-symbol.js
@@ -643,6 +661,7 @@ test/built-ins/TypedArrayConstructors/internals/Set/BigInt/indexed-value.js
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-canonical-invalid-index-prototype-chain-set.js
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-canonical-invalid-index-reflect-set.js
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-minus-zero.js
+test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-numeric-index-set-throws.js
 test/built-ins/TypedArrayConstructors/internals/Set/BigInt/key-is-not-numeric-index.js
@@ -670,6 +689,7 @@ test/built-ins/TypedArrayConstructors/internals/Set/key-is-canonical-invalid-ind
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-canonical-invalid-index-reflect-set.js
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-in-bounds-receiver-is-not-typed-array.js
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-minus-zero.js
+test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-canonical-index.js
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-integer.js
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-numeric-index-set-throws.js
 test/built-ins/TypedArrayConstructors/internals/Set/key-is-not-numeric-index.js

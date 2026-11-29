@@ -78,6 +78,7 @@ test/built-ins/TypedArray/prototype/set/target-shrink-mid-iteration.js
 test/built-ins/TypedArray/prototype/set/target-shrink-source-length-getter.js
 test/built-ins/TypedArray/prototype/set/this-backed-by-resizable-buffer.js
 test/built-ins/TypedArray/prototype/set/this-is-not-object.js
+test/built-ins/TypedArray/prototype/set/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/set/typedarray-arg-negative-integer-offset-throws.js
 test/built-ins/TypedArray/prototype/set/typedarray-arg-offset-tointeger.js
 test/built-ins/TypedArray/prototype/set/typedarray-arg-return-abrupt-from-tointeger-offset-symbol.js

@@ -237,6 +237,7 @@ test/built-ins/DataView/prototype/setBigInt64/return-abrupt-from-tobigint-value.
 test/built-ins/DataView/prototype/setBigInt64/return-abrupt-from-tonumber-byteoffset-symbol.js
 test/built-ins/DataView/prototype/setBigInt64/return-abrupt-from-tonumber-byteoffset.js
 test/built-ins/DataView/prototype/setBigInt64/set-values-little-endian-order.js
+test/built-ins/DataView/prototype/setBigInt64/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setBigInt64/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setBigInt64/this-is-not-object.js
 test/built-ins/DataView/prototype/setBigInt64/to-boolean-littleendian.js
@@ -261,6 +262,7 @@ test/built-ins/DataView/prototype/setFloat16/return-abrupt-from-tonumber-byteoff
 test/built-ins/DataView/prototype/setFloat16/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setFloat16/return-abrupt-from-tonumber-value.js
 test/built-ins/DataView/prototype/setFloat16/set-values-little-endian-order.js
+test/built-ins/DataView/prototype/setFloat16/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setFloat16/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setFloat16/this-is-not-object.js
 test/built-ins/DataView/prototype/setFloat16/to-boolean-littleendian.js
@@ -283,6 +285,7 @@ test/built-ins/DataView/prototype/setFloat32/return-abrupt-from-tonumber-byteoff
 test/built-ins/DataView/prototype/setFloat32/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setFloat32/return-abrupt-from-tonumber-value.js
 test/built-ins/DataView/prototype/setFloat32/set-values-little-endian-order.js
+test/built-ins/DataView/prototype/setFloat32/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setFloat32/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setFloat32/this-is-not-object.js
 test/built-ins/DataView/prototype/setFloat32/to-boolean-littleendian.js
@@ -305,6 +308,7 @@ test/built-ins/DataView/prototype/setFloat64/return-abrupt-from-tonumber-byteoff
 test/built-ins/DataView/prototype/setFloat64/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setFloat64/return-abrupt-from-tonumber-value.js
 test/built-ins/DataView/prototype/setFloat64/set-values-little-endian-order.js
+test/built-ins/DataView/prototype/setFloat64/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setFloat64/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setFloat64/this-is-not-object.js
 test/built-ins/DataView/prototype/setFloat64/to-boolean-littleendian.js
@@ -327,6 +331,7 @@ test/built-ins/DataView/prototype/setInt16/return-abrupt-from-tonumber-byteoffse
 test/built-ins/DataView/prototype/setInt16/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setInt16/return-abrupt-from-tonumber-value.js
 test/built-ins/DataView/prototype/setInt16/set-values-little-endian-order.js
+test/built-ins/DataView/prototype/setInt16/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setInt16/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setInt16/this-is-not-object.js
 test/built-ins/DataView/prototype/setInt16/to-boolean-littleendian.js
@@ -349,6 +354,7 @@ test/built-ins/DataView/prototype/setInt32/return-abrupt-from-tonumber-byteoffse
 test/built-ins/DataView/prototype/setInt32/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setInt32/return-abrupt-from-tonumber-value.js
 test/built-ins/DataView/prototype/setInt32/set-values-little-endian-order.js
+test/built-ins/DataView/prototype/setInt32/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setInt32/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setInt32/this-is-not-object.js
 test/built-ins/DataView/prototype/setInt32/to-boolean-littleendian.js
@@ -370,6 +376,7 @@ test/built-ins/DataView/prototype/setInt8/return-abrupt-from-tonumber-byteoffset
 test/built-ins/DataView/prototype/setInt8/return-abrupt-from-tonumber-byteoffset.js
 test/built-ins/DataView/prototype/setInt8/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setInt8/return-abrupt-from-tonumber-value.js
+test/built-ins/DataView/prototype/setInt8/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setInt8/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setInt8/this-is-not-object.js
 test/built-ins/DataView/prototype/setInt8/toindex-byteoffset.js
@@ -391,6 +398,7 @@ test/built-ins/DataView/prototype/setUint16/return-abrupt-from-tonumber-byteoffs
 test/built-ins/DataView/prototype/setUint16/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setUint16/return-abrupt-from-tonumber-value.js
 test/built-ins/DataView/prototype/setUint16/set-values-little-endian-order.js
+test/built-ins/DataView/prototype/setUint16/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setUint16/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setUint16/this-is-not-object.js
 test/built-ins/DataView/prototype/setUint16/to-boolean-littleendian.js
@@ -413,6 +421,7 @@ test/built-ins/DataView/prototype/setUint32/return-abrupt-from-tonumber-byteoffs
 test/built-ins/DataView/prototype/setUint32/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setUint32/return-abrupt-from-tonumber-value.js
 test/built-ins/DataView/prototype/setUint32/set-values-little-endian-order.js
+test/built-ins/DataView/prototype/setUint32/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setUint32/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setUint32/this-is-not-object.js
 test/built-ins/DataView/prototype/setUint32/to-boolean-littleendian.js
@@ -434,6 +443,7 @@ test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-byteoffse
 test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-byteoffset.js
 test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-value-symbol.js
 test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-value.js
+test/built-ins/DataView/prototype/setUint8/set-values-return-undefined.js
 test/built-ins/DataView/prototype/setUint8/this-has-no-dataview-internal.js
 test/built-ins/DataView/prototype/setUint8/this-is-not-object.js
 test/built-ins/DataView/prototype/setUint8/toindex-byteoffset.js

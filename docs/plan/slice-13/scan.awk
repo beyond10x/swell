@@ -44,23 +44,28 @@
 # A call .slice( in a case of built-ins/ArrayBuffer/ is the ArrayBuffer's own (part ab) and names no part. A call on
 # Array, Reflect, Object, Map, Set, WeakMap, WeakSet, Math, JSON, Promise or Symbol (Array.from(, Reflect.set( ...) and
 # a call on an array literal or an indexed value ([...].forEach(, a[0].at() name no part: no typed array is their
-# receiver. Strings and template literals are emptied before the calls are read.
+# receiver. A call whose receiver is a plain identifier that the case binds to an array (var, let or const X = [ ...),
+# to byteConversionValues.values, or that is the NaNs of nans.js, names no part either (values.forEach(, keys.forEach(,
+# illegal.forEach(); a .slice( on an identifier bound to new ArrayBuffer( or to a class that extends ArrayBuffer is the
+# ArrayBuffer's own. Strings and template literals are emptied before the calls are read.
+# The ten method stories hold dv: the cases that call a method on a DataView (this-is-not-typedarray-instance) go to
+# the story of the method.
 # Keys, the stories in the order of their edges; a story holds the parts of the stories it depends on:
 #   array-buffer                          holds ab
 #   float16-and-element-codecs            holds f16
 #   typed-array-ground                    holds ab, f16, ta
 #   data-view-ground                      holds ab, f16, dv
 #   data-view-get-and-set                 holds ab, f16, ta, dv, dvgs
-#   typed-array-from-and-of               holds ab, f16, ta, from
-#   typed-array-search-and-join           holds ab, f16, ta, search
-#   typed-array-callback-methods          holds ab, f16, ta, callbacks
-#   typed-array-find-methods              holds ab, f16, ta, finders
-#   typed-array-map-and-filter            holds ab, f16, ta, mapfilter
-#   typed-array-slice-and-subarray        holds ab, f16, ta, slicesub
-#   typed-array-set                       holds ab, f16, ta, set
-#   typed-array-fill-copywithin-reverse   holds ab, f16, ta, fillcopy
-#   typed-array-sort-and-copies           holds ab, f16, ta, sortcopy
-#   uint8-array-base64-and-hex            holds ab, f16, ta, b64
+#   typed-array-from-and-of               holds ab, f16, ta, dv, from
+#   typed-array-search-and-join           holds ab, f16, ta, dv, search
+#   typed-array-callback-methods          holds ab, f16, ta, dv, callbacks
+#   typed-array-find-methods              holds ab, f16, ta, dv, finders
+#   typed-array-map-and-filter            holds ab, f16, ta, dv, mapfilter
+#   typed-array-slice-and-subarray        holds ab, f16, ta, dv, slicesub
+#   typed-array-set                       holds ab, f16, ta, dv, set
+#   typed-array-fill-copywithin-reverse   holds ab, f16, ta, dv, fillcopy
+#   typed-array-sort-and-copies           holds ab, f16, ta, dv, sortcopy
+#   uint8-array-base64-and-hex            holds ab, f16, ta, dv, b64
 #   typed-arrays-in-other-builtins        holds ab, f16, ta, dv, other
 # A case takes the first story of this list whose parts hold every part of the case; "joint" when none does.
 # Later parts, "later <n>": SharedArrayBuffer or Atomics (14), Iterator helpers or DisposableStack (15), WeakRef,
@@ -93,16 +98,16 @@ BEGIN { FS = "\t"; OFS = "\t"
   hold["typed-array-ground"] = " ab f16 ta "
   hold["data-view-ground"] = " ab f16 dv "
   hold["data-view-get-and-set"] = " ab f16 ta dv dvgs "
-  hold["typed-array-from-and-of"] = " ab f16 ta from "
-  hold["typed-array-search-and-join"] = " ab f16 ta search "
-  hold["typed-array-callback-methods"] = " ab f16 ta callbacks "
-  hold["typed-array-find-methods"] = " ab f16 ta finders "
-  hold["typed-array-map-and-filter"] = " ab f16 ta mapfilter "
-  hold["typed-array-slice-and-subarray"] = " ab f16 ta slicesub "
-  hold["typed-array-set"] = " ab f16 ta set "
-  hold["typed-array-fill-copywithin-reverse"] = " ab f16 ta fillcopy "
-  hold["typed-array-sort-and-copies"] = " ab f16 ta sortcopy "
-  hold["uint8-array-base64-and-hex"] = " ab f16 ta b64 "
+  hold["typed-array-from-and-of"] = " ab f16 ta dv from "
+  hold["typed-array-search-and-join"] = " ab f16 ta dv search "
+  hold["typed-array-callback-methods"] = " ab f16 ta dv callbacks "
+  hold["typed-array-find-methods"] = " ab f16 ta dv finders "
+  hold["typed-array-map-and-filter"] = " ab f16 ta dv mapfilter "
+  hold["typed-array-slice-and-subarray"] = " ab f16 ta dv slicesub "
+  hold["typed-array-set"] = " ab f16 ta dv set "
+  hold["typed-array-fill-copywithin-reverse"] = " ab f16 ta dv fillcopy "
+  hold["typed-array-sort-and-copies"] = " ab f16 ta dv sortcopy "
+  hold["uint8-array-base64-and-hex"] = " ab f16 ta dv b64 "
   hold["typed-arrays-in-other-builtins"] = " ab f16 ta dv other "
   split("at includes indexOf lastIndexOf join", a, " "); for (i in a) mp[a[i]] = "search"
   split("every some forEach reduce reduceRight", a, " "); for (i in a) mp[a[i]] = "callbacks"
@@ -153,10 +158,20 @@ BEGIN { FS = "\t"; OFS = "\t"
   if (c ~ /DataView/) note("dv", "DataView")
   if (c ~ /f16round/) note("f16", "f16round")
   if (s ~ /\.(getInt8|getUint8|getInt16|getUint16|getInt32|getUint32|getFloat16|getFloat32|getFloat64|getBigInt64|getBigUint64|setInt8|setUint8|setInt16|setUint16|setInt32|setUint32|setFloat16|setFloat32|setFloat64|setBigInt64|setBigUint64)\(/) note("dvgs", "call")
+  abcls = ""
+  if (match(c, /class[ \t]+[A-Za-z0-9_$]+[ \t]+extends[ \t]+ArrayBuffer/)) { abcls = substr(c, RSTART, RLENGTH); sub(/^class[ \t]+/, "", abcls); sub(/[ \t]+extends.*$/, "", abcls) }
   tmp = s
   while (match(tmp, /\.[A-Za-z0-9]+[ \t]*\(/)) {
-    nm = substr(tmp, RSTART + 1, RLENGTH - 2); sub(/[ \t]+$/, "", nm); tmp = substr(tmp, RSTART + RLENGTH)
+    nm = substr(tmp, RSTART + 1, RLENGTH - 2); sub(/[ \t]+$/, "", nm)
+    pre = substr(tmp, 1, RSTART - 1); tmp = substr(tmp, RSTART + RLENGTH)
     if (nm == "slice" && p ~ /^test\/built-ins\/ArrayBuffer\//) continue
+    # a receiver that is a plain identifier bound to an array in the file, to byteConversionValues.values or to
+    # the NaNs of nans.js is no typed array
+    if (match(pre, /(^|[^A-Za-z0-9_$.])[A-Za-z_$][A-Za-z0-9_$]*[ \t]*$/)) {
+      rv = substr(pre, RSTART, RLENGTH); sub(/^[^A-Za-z_$]/, "", rv); sub(/[ \t]+$/, "", rv)
+      if (nm == "slice" && rv !~ /\$/ && c ~ ("(var|let|const)[ \t]+" rv "[ \t]*=[ \t]*new[ \t]+(ArrayBuffer" (abcls == "" ? "" : "|" abcls) ")[ \t]*\\(")) continue
+      if (rv !~ /\$/ && (c ~ ("(var|let|const)[ \t]+" rv "[ \t]*=[ \t]*\\[") || c ~ ("(var|let|const)[ \t]+" rv "[ \t]*=[ \t]*byteConversionValues\\.values") || (rv == "NaNs" && inc[p] ~ /nans\.js/))) continue
+    }
     if (nm in mp) { split(mp[nm], pp, " "); mine = 0
       for (i in pp) if (pp[i] in has) mine = 1
       if (!mine) for (i in pp) note(pp[i], "call ." nm "(") }

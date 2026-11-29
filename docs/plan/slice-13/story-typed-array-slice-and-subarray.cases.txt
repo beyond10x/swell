@@ -85,6 +85,7 @@ test/built-ins/TypedArray/prototype/slice/speciesctor-get-species.js
 test/built-ins/TypedArray/prototype/slice/speciesctor-resize.js
 test/built-ins/TypedArray/prototype/slice/speciesctor-return-same-buffer-with-offset.js
 test/built-ins/TypedArray/prototype/slice/this-is-not-object.js
+test/built-ins/TypedArray/prototype/slice/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/slice/tointeger-end.js
 test/built-ins/TypedArray/prototype/slice/tointeger-start.js
 test/built-ins/TypedArray/prototype/subarray/BigInt/detached-buffer.js
@@ -151,6 +152,7 @@ test/built-ins/TypedArray/prototype/subarray/speciesctor-get-species-returns-thr
 test/built-ins/TypedArray/prototype/subarray/speciesctor-get-species-use-default-ctor.js
 test/built-ins/TypedArray/prototype/subarray/speciesctor-get-species.js
 test/built-ins/TypedArray/prototype/subarray/this-is-not-object.js
+test/built-ins/TypedArray/prototype/subarray/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/subarray/tointeger-begin.js
 test/built-ins/TypedArray/prototype/subarray/tointeger-end.js
 test/built-ins/TypedArrayConstructors/internals/OwnPropertyKeys/BigInt/integer-indexes-and-string-and-symbol-keys-.js

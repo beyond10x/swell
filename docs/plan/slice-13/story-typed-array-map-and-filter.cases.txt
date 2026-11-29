@@ -81,6 +81,7 @@ test/built-ins/TypedArray/prototype/filter/speciesctor-get-species-returns-throw
 test/built-ins/TypedArray/prototype/filter/speciesctor-get-species-use-default-ctor.js
 test/built-ins/TypedArray/prototype/filter/speciesctor-get-species.js
 test/built-ins/TypedArray/prototype/filter/this-is-not-object.js
+test/built-ins/TypedArray/prototype/filter/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/filter/values-are-not-cached.js
 test/built-ins/TypedArray/prototype/filter/values-are-set.js
 test/built-ins/TypedArray/prototype/map/BigInt/arraylength-internal.js
@@ -165,6 +166,7 @@ test/built-ins/TypedArray/prototype/map/speciesctor-get-species.js
 test/built-ins/TypedArray/prototype/map/speciesctor-resizable-buffer-grow.js
 test/built-ins/TypedArray/prototype/map/speciesctor-resizable-buffer-shrink.js
 test/built-ins/TypedArray/prototype/map/this-is-not-object.js
+test/built-ins/TypedArray/prototype/map/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/map/values-are-not-cached.js
 test/built-ins/TypedArrayConstructors/prototype/filter/bigint-inherited.js
 test/built-ins/TypedArrayConstructors/prototype/filter/inherited.js

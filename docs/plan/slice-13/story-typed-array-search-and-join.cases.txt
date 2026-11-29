@@ -56,6 +56,7 @@ test/built-ins/TypedArray/prototype/includes/search-undefined-after-shrinking-bu
 test/built-ins/TypedArray/prototype/includes/search-undefined-after-shrinking-buffer.js
 test/built-ins/TypedArray/prototype/includes/searchelement-not-integer.js
 test/built-ins/TypedArray/prototype/includes/this-is-not-object.js
+test/built-ins/TypedArray/prototype/includes/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/includes/tointeger-fromindex.js
 test/built-ins/TypedArray/prototype/indexOf/BigInt/detached-buffer-during-fromIndex-returns-minus-one-for-undefined.js
 test/built-ins/TypedArray/prototype/indexOf/BigInt/detached-buffer-during-fromIndex-returns-minus-one-for-zero.js
@@ -98,6 +99,7 @@ test/built-ins/TypedArray/prototype/indexOf/search-found-returns-index.js
 test/built-ins/TypedArray/prototype/indexOf/search-not-found-returns-minus-one.js
 test/built-ins/TypedArray/prototype/indexOf/strict-comparison.js
 test/built-ins/TypedArray/prototype/indexOf/this-is-not-object.js
+test/built-ins/TypedArray/prototype/indexOf/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/indexOf/tointeger-fromindex.js
 test/built-ins/TypedArray/prototype/join/BigInt/custom-separator-result-from-tostring-on-each-simple-value.js
 test/built-ins/TypedArray/prototype/join/BigInt/detached-buffer-during-fromIndex-returns-single-comma.js
@@ -111,6 +113,7 @@ test/built-ins/TypedArray/prototype/join/BigInt/return-abrupt-from-this-out-of-b
 test/built-ins/TypedArray/prototype/join/coerced-separator-grow.js
 test/built-ins/TypedArray/prototype/join/coerced-separator-shrink.js
 test/built-ins/TypedArray/prototype/join/custom-separator-result-from-tostring-on-each-simple-value.js
+test/built-ins/TypedArray/prototype/join/custom-separator-result-from-tostring-on-each-value.js
 test/built-ins/TypedArray/prototype/join/detached-buffer-during-fromIndex-returns-single-comma.js
 test/built-ins/TypedArray/prototype/join/detached-buffer.js
 test/built-ins/TypedArray/prototype/join/empty-instance-empty-string.js
@@ -123,11 +126,13 @@ test/built-ins/TypedArray/prototype/join/not-a-constructor.js
 test/built-ins/TypedArray/prototype/join/prop-desc.js
 test/built-ins/TypedArray/prototype/join/resizable-buffer.js
 test/built-ins/TypedArray/prototype/join/result-from-tostring-on-each-simple-value.js
+test/built-ins/TypedArray/prototype/join/result-from-tostring-on-each-value.js
 test/built-ins/TypedArray/prototype/join/return-abrupt-from-separator-symbol.js
 test/built-ins/TypedArray/prototype/join/return-abrupt-from-separator.js
 test/built-ins/TypedArray/prototype/join/return-abrupt-from-this-out-of-bounds.js
 test/built-ins/TypedArray/prototype/join/separator-tostring-once-after-resized.js
 test/built-ins/TypedArray/prototype/join/this-is-not-object.js
+test/built-ins/TypedArray/prototype/join/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/lastIndexOf/BigInt/detached-buffer-during-fromIndex-returns-minus-one-for-undefined.js
 test/built-ins/TypedArray/prototype/lastIndexOf/BigInt/detached-buffer-during-fromIndex-returns-minus-one-for-zero.js
 test/built-ins/TypedArray/prototype/lastIndexOf/BigInt/detached-buffer.js
@@ -167,6 +172,7 @@ test/built-ins/TypedArray/prototype/lastIndexOf/search-found-returns-index.js
 test/built-ins/TypedArray/prototype/lastIndexOf/search-not-found-returns-minus-one.js
 test/built-ins/TypedArray/prototype/lastIndexOf/strict-comparison.js
 test/built-ins/TypedArray/prototype/lastIndexOf/this-is-not-object.js
+test/built-ins/TypedArray/prototype/lastIndexOf/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/lastIndexOf/tointeger-fromindex.js
 test/built-ins/TypedArray/prototype/toLocaleString/BigInt/calls-tolocalestring-from-each-value.js
 test/built-ins/TypedArray/prototype/toLocaleString/BigInt/calls-tostring-from-each-value.js
@@ -204,6 +210,7 @@ test/built-ins/TypedArray/prototype/toLocaleString/return-abrupt-from-nextelemen
 test/built-ins/TypedArray/prototype/toLocaleString/return-abrupt-from-this-out-of-bounds.js
 test/built-ins/TypedArray/prototype/toLocaleString/return-result.js
 test/built-ins/TypedArray/prototype/toLocaleString/this-is-not-object.js
+test/built-ins/TypedArray/prototype/toLocaleString/this-is-not-typedarray-instance.js
 test/built-ins/TypedArray/prototype/toLocaleString/user-provided-tolocalestring-grow.js
 test/built-ins/TypedArray/prototype/toLocaleString/user-provided-tolocalestring-shrink.js
 test/built-ins/TypedArray/prototype/toString.js
