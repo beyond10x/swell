@@ -592,6 +592,10 @@ macro_rules! scoped_answers {
             shape($cx.parse_module(bad.realm, Source::Utf8("export let made = 1;"), None)),
         ));
         $out.push((
+            "parse_json_module(realm)",
+            shape($cx.parse_json_module(bad.realm, Source::Utf8("[1]"))),
+        ));
+        $out.push((
             "module_host_defined",
             shape($cx.module_host_defined(bad.module)),
         ));
@@ -786,7 +790,7 @@ fn misuse_changes_nothing(
         support::host::create_realm(agent, Some(&mut setup), None),
         Ok(Outcome::Normal(_))
     ));
-    assert_eq!(answers.len(), 16);
+    assert_eq!(answers.len(), 17);
     for (name, answer) in &answers {
         assert_eq!(*answer, Err(expected), "HookCx {name}");
     }
@@ -1005,6 +1009,10 @@ fn agent_entries_refuse_foreign(
         (
             "parse_module(realm)",
             shape(agent.parse_module(other_realm, Source::Utf8("export let made = 1;"), None)),
+        ),
+        (
+            "parse_json_module(realm)",
+            shape(agent.parse_json_module(other_realm, Source::Utf8("[1]"))),
         ),
         (
             "load_requested_modules",
@@ -1342,6 +1350,10 @@ fn host_48_a_faulted_agent_answers_faulted_everywhere() {
         (
             "parse_module",
             shape(agent.parse_module(&realm, Source::Utf8("export {};"), None)),
+        ),
+        (
+            "parse_json_module",
+            shape(agent.parse_json_module(&realm, Source::Utf8("{}"))),
         ),
         (
             "load_requested_modules",

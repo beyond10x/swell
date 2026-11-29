@@ -268,6 +268,32 @@ impl<H: Host> Agent<H> {
         result
     }
 
+    /// ParseJSON ( text ) (`#sec-ParseJSON`) of the code units `units` for ParseJSONModule
+    /// (`#sec-parse-json-module`, `module/json.rs`): the value `JSON.parse` without a reviver
+    /// makes of them, charged as it charges them (a step per code unit before the parse, a step
+    /// per value, each open entry and each value to the memory budget), and its `SyntaxError`,
+    /// of the current realm, for a text that is not JSON. The parse runs in a room of the kept
+    /// stack, ended here on every way out, as in `json_parse`.
+    pub(crate) fn json_parse_module_text(&mut self, units: &[u16]) -> Completion<Value> {
+        let mark = self.kept.len();
+        let room = self.kept_room();
+        let mut parser = Parser {
+            text: units,
+            position: 0,
+            unpaid: 0,
+            stack: Vec::new(),
+            records: None,
+            charged: 0,
+        };
+        let parsed = self
+            .charge_steps(u64::try_from(units.len()).unwrap_or(u64::MAX))
+            .and_then(|()| self.json_parse_text(&mut parser));
+        parser.stack = Vec::new();
+        self.end_kept_room(mark, &room);
+        self.heap.accounting.credit(parser.charged);
+        parsed.map(|parsed| parsed.value)
+    }
+
     /// The code units of `string`, held charged to the memory budget while the parse and the
     /// walk read them, and a step per code unit, the step of reading it, charged before they
     /// are copied ([`Agent::charged_units`]): a parse that reads the text to its end costs what

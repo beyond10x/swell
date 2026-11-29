@@ -21,6 +21,9 @@
 //! each judgement of a module run (a negative met at the wrong phase or with the wrong name, an
 //! `async` module case, an assertion of the body), and under `planted/` three cases of the
 //! story's list with one expected value changed, beside two unchanged under `control/`.
+//! `tests/fixtures/modules-json/` holds two JSON module cases: one that reads the value of its
+//! fixture, and a `resolution` negative that differs from it in the file, whose text is not
+//! JSON.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -961,7 +964,8 @@ fn the_module_cases_of_the_fixture_tree_have_their_outcomes() -> TestResult {
         ),
         ("absolute.js", "Failed", names_no_file("/two_FIXTURE.js")),
         ("bare.js", "Failed", names_no_file("two_FIXTURE.js")),
-        ("json.js", "Failed", String::new()),
+        // `story:json-modules`: the loader makes the JSON module, and the graph runs.
+        ("json.js", "Passed", String::new()),
     ];
     let mut wrong = Vec::new();
     for (name, outcome, detail) in &expected {
@@ -1037,6 +1041,53 @@ fn a_resolution_negative_passes_on_the_link_error() -> TestResult {
         ),
         "{runs:?}"
     );
+    Ok(())
+}
+
+/// `story:json-modules`: the cases of the fixture tree `modules-json`. The loader finishes a
+/// request with `type: "json"` with `parse_json_module` of the file: `json.js` imports the
+/// value of its fixture as its default and passes, which holds that a graph with the attribute
+/// is not refused (HOST-58) and that a default import of a JSON module links;
+/// `json-invalid.js` differs from it in the file, whose text is not JSON, and passes its
+/// `resolution` negative on the `SyntaxError` of that parse, which its detail names. No
+/// `_FIXTURE` file runs.
+#[test]
+fn a_json_module_loads_its_value() -> TestResult {
+    let (printed, lines) = counted_runs("modules-json", "modules-json", &[])?;
+    assert_line(&printed, "test262 language/import 2 0 0 2 2 0 0");
+    let runs = |name: &str| -> Vec<(String, String, String)> {
+        runs_of(&lines, &format!("test/language/import/{name}"))
+            .iter()
+            .map(|l| {
+                (
+                    field(l, 4).to_string(),
+                    field(l, 5).to_string(),
+                    field(l, 6).to_string(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        runs("json.js"),
+        [("module".to_string(), "Passed".to_string(), String::new())]
+    );
+    let invalid = runs("json-invalid.js");
+    let detail = "loading rejected: SyntaxError: JSON.parse: the text is not JSON at code unit 2";
+    assert!(
+        matches!(
+            invalid.as_slice(),
+            [(mode, outcome, text)]
+                if mode == "module" && outcome == "Passed" && text.starts_with(detail)
+        ),
+        "{invalid:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| !field(line, 3).contains("_FIXTURE")),
+        "{lines:?}"
+    );
+    assert_eq!(lines.len(), 2, "{lines:?}");
     Ok(())
 }
 

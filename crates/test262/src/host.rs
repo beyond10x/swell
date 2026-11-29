@@ -34,9 +34,12 @@
 //! against the directory of the referring module's file, which the module's [[HostDefined]]
 //! names ([`ModulePath`]), within the directory of the case; it reads and parses each file once
 //! a run (one module per resolved path, so a cycle loads each file once) and finishes every load
-//! inside the hook. A `.json` file is finished with a thrown `SyntaxError` and the run's cause
-//! `a JSON module is not loaded before story:json-modules`; a file that cannot be read with a
-//! thrown `Error` naming its path.
+//! inside the hook. The host supports the import attribute `type` (`SUPPORTED_IMPORT_ATTRIBUTES`):
+//! a request with `type` `"json"` is finished with `parse_json_module` of the file, a request
+//! whose `type` is another value with a thrown `TypeError`, and a request without `type` with
+//! the file parsed as source text, a `.json` file too, whose parse fails as any invalid
+//! module's (`story:json-modules`). A file that cannot be read is finished with a thrown
+//! `Error` naming its path.
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -97,9 +100,11 @@ pub(crate) struct RunnerHost {
     /// The case of a module run, for the loader.
     pub(crate) module_case: Option<ModuleCase>,
     /// The modules the loader parsed during the run's `load_requested_modules`, one per
-    /// resolved path: scoped handles, valid until that call ends, which `run.rs` empties.
-    pub(crate) loaded: Vec<(String, ModuleRef)>,
-    /// The cause the loader recorded for a load it does not make yet (a JSON module).
+    /// resolved path and kind (`true` for a JSON module): scoped handles, valid until that call
+    /// ends, which `run.rs` empties.
+    pub(crate) loaded: Vec<(String, bool, ModuleRef)>,
+    /// The cause the loader recorded for a load it does not make; since `story:json-modules`
+    /// the loader makes every load it is asked for and records none.
     pub(crate) load_cause: Option<String>,
 }
 
@@ -117,9 +122,6 @@ pub(crate) struct ModuleCase {
     pub(crate) path: String,
     pub(crate) module: Rc<Module>,
 }
-
-/// The cause of a run that loaded a JSON module, until `story:json-modules` loads one.
-const JSON_CAUSE: &str = "a JSON module is not loaded before story:json-modules";
 
 /// The path of the module whose [[HostDefined]] is `host_defined`, when it is a [`ModulePath`].
 pub(crate) fn module_path(host_defined: Option<HostDefined>) -> Option<String> {
@@ -157,17 +159,35 @@ fn directory(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(directory, _)| directory)
 }
 
+/// The value of the attribute `type` of `request`, when it has one.
+fn type_attribute(request: &LoadRequest) -> Option<String> {
+    request
+        .attributes()
+        .iter()
+        .find(|attribute| attribute.key.iter().copied().eq("type".encode_utf16()))
+        .map(|attribute| String::from_utf16_lossy(&attribute.value))
+}
+
 /// The answer of the loader to `request` (design, decision 11): the module of the resolved
-/// path (the case's own, one the run loaded, or the file parsed now), or a value to throw: a
-/// `SyntaxError` for a JSON module, recorded as the run's cause, an `Error` naming a file that
-/// cannot be read or a specifier that names no file within the case's directory, the first
-/// parse error of the file. `None` when the agent ended the parse or the error could not be
-/// made: the request is dropped and the graph's promise stays pending.
+/// path and kind (the case's own, one the run loaded, or the file parsed now: a JSON module
+/// for `type` `"json"`, else a source text module), or a value to throw: a `TypeError` for
+/// another `type`, an `Error` naming a file that cannot be read or a specifier that names no
+/// file within the case's directory, the first parse error of the file, or the `SyntaxError`
+/// of a JSON text that is not JSON. `None` when the agent ended the parse or the error could
+/// not be made: the request is dropped and the graph's promise stays pending.
 fn load(
     cx: &mut HookCx<'_, RunnerHost>,
     request: &LoadRequest,
 ) -> Option<Result<ModuleRef, Value>> {
     let specifier = String::from_utf16_lossy(request.specifier());
+    let json = match type_attribute(request) {
+        None => false,
+        Some(kind) if kind == "json" => true,
+        Some(kind) => {
+            let message = format!("{specifier}: the module type {kind:?} is not supported");
+            return throw(cx, ErrorKind::TypeError, &message);
+        }
+    };
     let referrer = match request.referrer() {
         Referrer::Module(module) => module_path(cx.module_host_defined(module).ok().flatten()),
         Referrer::Script(_) | Referrer::Realm(_) => None,
@@ -184,17 +204,16 @@ fn load(
         let message = format!("{specifier}: names no file within the case's directory");
         return throw(cx, ErrorKind::Error, &message);
     };
-    if path == case_path {
+    if path == case_path && !json {
         return cx.module_ref(&case_module).ok().map(Ok);
     }
-    if let Some((_, module)) = cx.host().loaded.iter().find(|(p, _)| *p == path) {
+    let found = cx
+        .host()
+        .loaded
+        .iter()
+        .find(|(p, j, _)| *p == path && *j == json);
+    if let Some((_, _, module)) = found {
         return Some(Ok(*module));
-    }
-    if path.ends_with(".json") {
-        cx.host_mut()
-            .load_cause
-            .get_or_insert_with(|| JSON_CAUSE.to_string());
-        return throw(cx, ErrorKind::SyntaxError, JSON_CAUSE);
     }
     let text = match fs::read_to_string(checkout.join(&path)) {
         Ok(text) => text,
@@ -204,13 +223,23 @@ fn load(
         }
     };
     let realm = first_realm(cx)?;
+    if json {
+        return match cx.parse_json_module(realm, Source::Utf8(&text)).ok()? {
+            Ok(module) => {
+                cx.host_mut().loaded.push((path, true, module));
+                Some(Ok(module))
+            }
+            Err(Abrupt::Throw(thrown)) => Some(Err(thrown)),
+            Err(Abrupt::Terminated(_)) => None,
+        };
+    }
     let defined: HostDefined = Rc::new(ModulePath(path.clone()));
     match cx
         .parse_module(realm, Source::Utf8(&text), Some(defined))
         .ok()?
     {
         Parsed::Parsed(module) => {
-            cx.host_mut().loaded.push((path, module));
+            cx.host_mut().loaded.push((path, false, module));
             Some(Ok(module))
         }
         Parsed::Errors(errors) => cx.get(errors.first()?).ok().map(Err),
@@ -238,6 +267,10 @@ fn throw(
 }
 
 impl Host for RunnerHost {
+    /// The key of the attribute that names a module's type, the one key this host supports
+    /// (`story:json-modules`).
+    const SUPPORTED_IMPORT_ATTRIBUTES: &'static [&'static str] = &["type"];
+
     fn host_enqueue_generic_job(cx: &mut HookCx<'_, Self>, job: Job) {
         cx.host_mut().jobs.push(job);
     }

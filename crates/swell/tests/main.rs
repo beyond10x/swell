@@ -161,6 +161,8 @@ mod interpreter_loop;
 mod interrupt;
 #[cfg(any(not(test_modules), test_modules = "jobs"))]
 mod jobs;
+#[cfg(any(not(test_modules), test_modules = "json_modules"))]
+mod json_modules;
 #[cfg(any(not(test_modules), test_modules = "language"))]
 mod language;
 #[cfg(any(not(test_modules), test_modules = "lexical_declarations"))]
