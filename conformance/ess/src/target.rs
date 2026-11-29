@@ -360,6 +360,8 @@ struct Scenario {
     modules: BTreeMap<String, Held<Module>>,
     /// The requests an await of `HostLoadImportedModule` answered and no finish took yet.
     loads: BTreeMap<String, Held<LoadRequest>>,
+    /// The loads a finish took, which the model keeps as rows in state `Finished` or `Failed`.
+    finished: BTreeSet<String>,
     /// The modules `EvaluateModule` answered `waiting` for and no await of
     /// `AsyncModuleExecutionSettled` answered yet.
     settling: BTreeSet<String>,
@@ -1221,7 +1223,10 @@ enum Call<'s> {
 /// agent's state (`Agent::state`, the one read a faulted agent answers); on an agent that is
 /// alive, or one the scenario does not hold, the scenario's commands gave the engine no means
 /// to reach it. Then a module the scenario does not hold is `no-module`, without a call. A
-/// module it holds, named with an agent it does not hold or with another agent than the one
+/// module it holds, named with a faulted agent, is `faulted` before whose module it is is read,
+/// as the engine checks the agent first (HOST-48); the model states `faulted` only as forced,
+/// and no scenario arranges a faulted agent with a module. A module it holds, named with an
+/// alive agent it does not hold or with another agent than the one
 /// that made it, is unsupported: `swell.host.Module` has no agent, so the model answers by the
 /// module's state, and the interface answers `Err(ForeignHandle)` (HOST-153), which the model
 /// has no outcome for, as for a script of another agent (HOST-45).
@@ -1250,6 +1255,9 @@ fn module_call<'s>(
         return Answer::not_held("no-module").map(Call::Answered);
     };
     match agent {
+        Some(agent) if agent.state() == AgentState::Faulted => {
+            Answer::faulted(agent_id).map(Call::Answered)
+        }
         Some(agent) if held.agent == agent_id => Ok(Call::Made(agent, &held.value)),
         _ => Err(foreign(
             command.name(),
@@ -1438,9 +1446,11 @@ fn awaited_load(scenario: &mut Scenario, agent_id: &str) -> Result<Option<Step>,
 /// under `load_id`, with the module `module_id` (`finished`) or, with no module, a thrown
 /// `TypeError` of a realm of the agent (`failed`; the error value is `UNMAPPED:`, HOST-61). No
 /// walk of the loader runs below the call, so the graph goes on loading before it returns
-/// (HOST-59). In the model's order: a load the scenario does not hold (never requested, or
-/// finished before: the interface took its request) is `no-load`, an agent it does not hold
-/// `no-agent`, a faulted agent `faulted`, each without a call and the request kept. A load it
+/// (HOST-59). In the model's order, each without a call and the request kept: a load id the
+/// scenario never held is `no-load`, an agent it does not hold `no-agent`, a faulted agent
+/// `faulted`, for a held load and for one finished before (the model keeps it as a row); then,
+/// on an alive agent, a load finished before (the interface took its request) is `no-load`,
+/// which the model has no branch for. A load it
 /// holds, finished on another agent than the one whose hook asked for it, is unsupported
 /// (HOST-153): `swell.host.ModuleLoad` has no agent. A request the interface hands back stays
 /// held.
@@ -1456,15 +1466,19 @@ fn finish_loading_imported_module(
     } else {
         None
     };
-    let Some(load) = scenario.loads.get(&load_id) else {
+    let held = scenario.loads.get(&load_id);
+    if held.is_none() && !scenario.finished.contains(&load_id) {
         return Answer::not_held("no-load");
-    };
+    }
     let Some(agent) = scenario.agents.get_mut(&agent_id) else {
         return Answer::not_held("no-agent");
     };
     if agent.state() == AgentState::Faulted {
         return Answer::faulted(&agent_id);
     }
+    let Some(load) = held else {
+        return Answer::not_held("no-load");
+    };
     if load.agent != agent_id {
         return Err(foreign(FINISH, ("load", &load_id), &load.agent, &agent_id));
     }
@@ -1500,7 +1514,11 @@ fn finish_loading_imported_module(
         Some(_) => ("finished", "Finished"),
         None => ("failed", "Failed"),
     };
-    match agent.finish_loading_imported_module(load.value, result) {
+    let ended = agent.finish_loading_imported_module(load.value, result);
+    if ended.is_ok() {
+        scenario.finished.insert(load_id.clone());
+    }
+    match ended {
         Ok(Outcome::Normal(())) => Ok(Answer::took(
             outcome,
             vec![(
@@ -3293,5 +3311,253 @@ mod tests {
                 "{command} after a cut evaluation: {answer:?}"
             );
         }
+    }
+
+    /// A finished load stays a row of the model in state `Finished`, so its
+    /// `unknown_instance` branch `no-load` does not hold; on a faulted agent the model's
+    /// `faulted` (`when_related` on the agent, after `no-load` and `no-agent`) answers.
+    #[test]
+    fn a_finished_load_finished_again_on_a_faulted_agent_is_faulted() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        let (_, load_id) = requested_load(&mut scenario, &target);
+        let dependency = module(&mut scenario, "export default 1;");
+        let finish = fields(&[
+            ("agent_id", AGENT),
+            ("load_id", load_id.as_str()),
+            ("module_id", dependency.as_str()),
+        ]);
+        let name = "FinishLoadingImportedModule";
+        assert_eq!(
+            answer_of(&target, &mut scenario, name, &finish),
+            Ok("finished ModuleLoadEnded(Finished)".to_owned())
+        );
+        fault(&mut scenario);
+        assert_eq!(
+            answer_of(&target, &mut scenario, name, &finish),
+            Ok("faulted swell.host.Faulted".to_owned())
+        );
+    }
+
+    /// A load id nobody holds on a faulted agent is `no-load`, the model's
+    /// first branch, before `faulted`.
+    #[test]
+    fn an_unknown_load_on_a_faulted_agent_is_no_load() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        fault(&mut scenario);
+        let finish = fields(&[
+            ("agent_id", AGENT),
+            ("load_id", "00000006-0000-4000-8000-0000000000ff"),
+        ]);
+        assert_eq!(
+            answer_of(
+                &target,
+                &mut scenario,
+                "FinishLoadingImportedModule",
+                &finish
+            ),
+            Ok("no-load swell.host.NotHeld".to_owned())
+        );
+    }
+
+    /// The commands refused for another agent leave the module as it was, and
+    /// its own agent then loads, links and evaluates it.
+    #[test]
+    fn a_module_refused_for_another_agent_is_run_by_its_own() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        let other = create_agent_input(limits());
+        let made = create_agent(&mut scenario, &mut Input::new("CreateAgent", &other));
+        assert!(made.is_ok_and(|answer| created(&answer)));
+        let other = "00000001-0000-4000-8000-000000000003";
+        let module_id = module(&mut scenario, "export default 1;");
+        for command in ["LoadRequestedModules", "LinkModule", "EvaluateModule"] {
+            let input = fields(&[("agent_id", other), ("module_id", module_id.as_str())]);
+            let answer = answer_of(&target, &mut scenario, command, &input);
+            assert!(matches!(answer, Err((true, _))), "{command}: {answer:?}");
+        }
+        let own = [("agent_id", AGENT), ("module_id", module_id.as_str())];
+        let mut run = |command: &str| issue(&target, &mut scenario, command, &own);
+        assert_eq!(
+            run("LoadRequestedModules").as_deref(),
+            Ok("loaded ModuleStatusChanged(Unlinked)")
+        );
+        assert_eq!(
+            run("LinkModule").as_deref(),
+            Ok("linked ModuleStatusChanged(Linked)")
+        );
+        assert_eq!(
+            run("EvaluateModule").as_deref(),
+            Ok("evaluated ModuleStatusChanged(Evaluated)")
+        );
+    }
+
+    /// The attribute as the model's `ImportAttribute` (`key`, `value`, both
+    /// String), read through escapes; a JSON request and a plain one are awaited in source
+    /// order under rising ids; a JSON request handed back with `NotJsonModule` is then failed
+    /// by a finish with no module, and is gone after.
+    #[test]
+    fn json_requests_are_awaited_in_order_and_failed_after_a_hand_back() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        let attribute = |key: &str, value: &str| {
+            let map: BTreeMap<String, Node> = [
+                ("key".to_owned(), values::text(key)),
+                ("value".to_owned(), values::text(value)),
+            ]
+            .into_iter()
+            .collect();
+            Node::Map(map)
+        };
+        let importer = module(
+            &mut scenario,
+            "import d from './d.json' with { \"t\\u0079pe\": 'js\\u006fn' }; import './p.mjs';",
+        );
+        let load = [("agent_id", AGENT), ("module_id", importer.as_str())];
+        assert_eq!(
+            issue(&target, &mut scenario, "LoadRequestedModules", &load).as_deref(),
+            Ok("loading")
+        );
+        let mut loads = Vec::new();
+        for (specifier, attributes) in [
+            ("./d.json", vec![attribute("type", "json")]),
+            ("./p.mjs", Vec::new()),
+        ] {
+            let (answer, input) = awaited_load(&mut scenario, AGENT)
+                .expect("the await answers")
+                .expect("the hook was called");
+            assert_eq!(input.get("specifier"), Some(&values::text(specifier)));
+            assert_eq!(
+                input.get("attributes"),
+                Some(&Node::Seq(attributes.clone()))
+            );
+            let payload = answer
+                .events
+                .first()
+                .map(|(_, payload)| payload.clone())
+                .unwrap_or_default();
+            assert!(
+                payload.iter().any(|(field, value)| *field == "attributes"
+                    && *value == Node::Seq(attributes.clone())),
+                "{specifier}"
+            );
+            loads.push(format!("00000006-0000-4000-8000-{:012x}", scenario.made));
+        }
+        let [json, plain] = loads.as_slice() else {
+            panic!("two loads: {loads:?}");
+        };
+        assert!(json < plain);
+        let source_text = module(&mut scenario, "export default 1;");
+        let name = "FinishLoadingImportedModule";
+        let finish = fields(&[
+            ("agent_id", AGENT),
+            ("load_id", json.as_str()),
+            ("module_id", source_text.as_str()),
+        ]);
+        let handed_back = answer_of(&target, &mut scenario, name, &finish);
+        assert!(matches!(handed_back, Err((true, _))), "{handed_back:?}");
+        let mut fail = fields(&[("agent_id", AGENT), ("load_id", json.as_str())]);
+        fail.insert("module_id".to_owned(), Node::Null);
+        assert_eq!(
+            answer_of(&target, &mut scenario, name, &fail),
+            Ok("failed ModuleLoadEnded(Failed)".to_owned())
+        );
+        assert_eq!(
+            answer_of(&target, &mut scenario, name, &fail),
+            Ok("no-load swell.host.NotHeld".to_owned())
+        );
+    }
+
+    /// Two modules parsed from one source get two identities, and each
+    /// request names its own referrer, in the order of the loads.
+    #[test]
+    fn a_source_parsed_twice_names_each_referrer() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        let first = module(&mut scenario, "import './a.mjs';");
+        let second = module(&mut scenario, "import './a.mjs';");
+        assert_ne!(first, second);
+        for importer in [&second, &first] {
+            let load = [("agent_id", AGENT), ("module_id", importer.as_str())];
+            assert_eq!(
+                issue(&target, &mut scenario, "LoadRequestedModules", &load).as_deref(),
+                Ok("loading")
+            );
+        }
+        for importer in [&second, &first] {
+            let (_, input) = awaited_load(&mut scenario, AGENT)
+                .expect("the await answers")
+                .expect("the hook was called");
+            assert_eq!(input.get("referrer"), Some(&values::text(importer)));
+        }
+    }
+
+    /// An await refused for a request the model cannot state (a specifier
+    /// with a lone surrogate, HOST-35) keeps the request first in the host's record, so the
+    /// next await answers the same request, and no request is lost.
+    #[test]
+    fn a_refused_await_keeps_its_request_first() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        let lone = module(&mut scenario, "import '\\uD800';");
+        let plain = module(&mut scenario, "import './b.mjs';");
+        for importer in [&lone, &plain] {
+            let load = [("agent_id", AGENT), ("module_id", importer.as_str())];
+            assert_eq!(
+                issue(&target, &mut scenario, "LoadRequestedModules", &load).as_deref(),
+                Ok("loading")
+            );
+        }
+        let recorded = |scenario: &mut Scenario| {
+            scenario
+                .agents
+                .get_mut(AGENT)
+                .map(|agent| agent.host_mut().loads.len())
+        };
+        for _ in 0..2 {
+            let awaited = awaited_load(&mut scenario, AGENT);
+            assert!(
+                awaited.as_ref().is_err_and(|error| error.is_unsupported()),
+                "{:?}",
+                awaited.map(|step| step.map(|(answer, _)| line(&answer)))
+            );
+            assert_eq!(recorded(&mut scenario), Some(2));
+        }
+    }
+
+    /// A module command on a faulted agent answers `faulted` before it looks at whose module it
+    /// names, as the engine checks the agent first (HOST-48), so a module of another agent is
+    /// `faulted` there and not unsupported; an id nobody holds stays `no-module`.
+    #[test]
+    fn a_module_of_another_agent_on_a_faulted_agent_is_faulted() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        let other = create_agent_input(limits());
+        let made = create_agent(&mut scenario, &mut Input::new("CreateAgent", &other));
+        assert!(made.is_ok_and(|answer| created(&answer)));
+        let other = "00000001-0000-4000-8000-000000000003";
+        let module_id = module(&mut scenario, "export default 1;");
+        let agent = scenario
+            .agents
+            .get_mut(other)
+            .expect("the other agent is held");
+        agent.inject_fault(FaultPoint::Collect);
+        assert!(agent.collect().is_ok());
+        let unknown = "00000005-0000-4000-8000-0000000000ff";
+        for command in ["LoadRequestedModules", "LinkModule", "EvaluateModule"] {
+            for (module, outcome) in [
+                (module_id.as_str(), "faulted swell.host.Faulted"),
+                (unknown, "no-module swell.host.NotHeld"),
+            ] {
+                let input = fields(&[("agent_id", other), ("module_id", module)]);
+                assert_eq!(
+                    answer_of(&target, &mut scenario, command, &input),
+                    Ok(outcome.to_owned()),
+                    "{command} with {module}"
+                );
+            }
+        }
+        assert_eq!(status(&mut scenario, &module_id), Some(ModuleStatus::New));
     }
 }
