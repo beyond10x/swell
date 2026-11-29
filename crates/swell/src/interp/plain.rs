@@ -19,7 +19,11 @@
 //!   and drops no root, so neither changes from one plain instruction to the next: the loop runs
 //!   right after the safe point of the dispatch, which released the roots and made the
 //!   collection that was due or pending, and its own instructions' safe points would do
-//!   nothing. With a collection asked at every safe point (the feature
+//!   nothing. That safe point stays before the stretch, not behind it: a stretch can drop the
+//!   last reference to an object (a local written over, an element stored over in place), so a
+//!   collection made after it frees what the dispatch's collection at that boundary keeps
+//!   (`a_collection_due_before_a_stretch_that_drops_an_object`). With a collection asked at
+//!   every safe point (the feature
 //!   `collect-every-safe-point`) it runs nothing, so the lib tests that compare the plain loop
 //!   on and off are compiled only without that feature: with it they would compare the
 //!   dispatch with itself, and one test of that mode reads that the loop runs nothing.
@@ -136,8 +140,10 @@ impl<H: Host> Agent<H> {
     /// its operands are not of the kind the plain loop handles, the step budget is spent or the
     /// interrupt is set; that instruction is left for the dispatch, unrun and uncharged, and
     /// answered as [`Agent::next_instruction`] answers it, with the index moved past it. Called
-    /// right after a safe point. Out of line, so that the frame of [`Agent::run`], which every
-    /// re-entry of the engine pays, holds none of its locals.
+    /// right after a safe point, which stays before it: a stretch can drop the last reference
+    /// to an object, and a collection behind it would free what one before it keeps. Out of
+    /// line, so that the frame of [`Agent::run`], which every re-entry of the engine pays, holds
+    /// none of its locals.
     #[inline(never)]
     pub(super) fn run_plain(&mut self) -> Option<(Instruction, bool)> {
         let limit = self.limits.steps_per_entry;
@@ -1152,6 +1158,288 @@ mod tests {
                 assert_eq!(on.plain_puts, 1);
                 assert!(on.plain_handed > 0 && on.plain_lone > 0);
             }
+        }
+    }
+
+    // The plain `PutIndex` on receivers and keys of every kind, and the entry by kind.
+
+    /// Receivers and keys of the plain `PutIndex`, each script run whole, then ended by the
+    /// step budget at every step, each run followed by a probe entry: frozen, sealed and
+    /// non-extensible Arrays (a hole and the end) in sloppy and strict code; a `"length"` that
+    /// is not writable; an accessor element and a non-writable one; an index setter and a
+    /// non-writable index on `Array.prototype` and `Object.prototype` added during the loop and
+    /// an element of `Array.prototype`; a Proxy, an Array with elements, `null` and an empty
+    /// Array in the chain; a subclass of Array, an `arguments` object, `Reflect.set` with
+    /// another receiver and `super[i] = v`; the keys -0, "1", 1.5, 2^32-2, 2^32-1, NaN, a
+    /// Symbol, "01", -1 and Infinity; `a[a.length++] = v`, `a[i] = a` and a store inside a
+    /// `for-in` over the same Array; chains of 1, 2 and 5 objects.
+    const RECEIVERS_AND_KEYS: [&str; 11] = [
+        "var adv = (function () {\n\
+               var f = Object.freeze([1, , 3]), s = Object.seal([1, , 3]);\n\
+               var n = Object.preventExtensions([1, , 3]), out = [];\n\
+               for (var i = 0; i < 4; i++) { f[i] = 9; s[i] = 9; n[i] = 9; out[i] = i; }\n\
+               return [f.join(), s.join(), n.join(), f.length, s.length, n.length, out.length].join('/');\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               'use strict';\n\
+               var f = Object.freeze([1, , 3]), s = Object.seal([1, , 3]);\n\
+               var n = Object.preventExtensions([1, , 3]), out = [], e = 0;\n\
+               for (var i = 0; i < 4; i++) {\n\
+                 try { f[i] = 9; } catch (x) { e++; }\n\
+                 try { s[i] = 9; } catch (x) { e++; }\n\
+                 try { n[i] = 9; } catch (x) { e++; }\n\
+                 out[i] = e;\n\
+               }\n\
+               return [f.join(), s.join(), n.join(), out.join()].join('/');\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               var a = [1, , 3], out = [];\n\
+               Object.defineProperty(a, 'length', { writable: false });\n\
+               for (var i = 0; i < 5; i++) { a[i] = 7; out[i] = a.length; }\n\
+               var r = (function () {\n\
+                 'use strict'; var b = [1, 2], k = 0;\n\
+                 Object.defineProperty(b, 'length', { writable: false });\n\
+                 for (var j = 0; j < 4; j++) { try { b[j] = 5; } catch (x) { k++; } }\n\
+                 return k + ':' + b.join();\n\
+               })();\n\
+               return a.join() + '/' + out.join() + '/' + r;\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               var log = [], a = [0, 1, 2, 3];\n\
+               Object.defineProperty(a, 1, { get: function () { return 'g'; },\n\
+                 set: function (v) { log.push('s' + v); }, configurable: true });\n\
+               Object.defineProperty(a, 2, { value: 2, writable: false });\n\
+               for (var i = 0; i < 5; i++) { a[i] = i * 10; }\n\
+               return a.join() + '/' + log.join();\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               var log = [], a = [], b = [], c = [];\n\
+               for (var i = 0; i < 6; i++) {\n\
+                 if (i === 2) Object.defineProperty(Array.prototype, 4,\n\
+                   { set: function (v) { log.push('A' + v); }, configurable: true });\n\
+                 if (i === 3) Object.defineProperty(Object.prototype, 5,\n\
+                   { value: 'ro', writable: false, configurable: true });\n\
+                 a[i] = i; b[b.length] = i;\n\
+               }\n\
+               delete Array.prototype[4]; delete Object.prototype[5];\n\
+               c[0] = 1; c[1] = 2;\n\
+               return a.join() + '/' + b.join() + '/' + c.join() + '/' + log.join() + '/' + a.length;\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               var a = [], b = [];\n\
+               for (var i = 0; i < 4; i++) { if (i === 2) Array.prototype[3] = 'p'; a[i] = i; }\n\
+               Array.prototype.length = 0;\n\
+               for (var j = 0; j < 3; j++) b[j] = j;\n\
+               return a.join() + '/' + b.join();\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               var log = [];\n\
+               var px = new Proxy({}, { set: function (t, k, v, r) { log.push('P' + String(k));\n\
+                 return Reflect.set(t, k, v, r); } });\n\
+               var a = []; Object.setPrototypeOf(a, px);\n\
+               var b = []; Object.setPrototypeOf(b, [ , , 'x']);\n\
+               var c = []; Object.setPrototypeOf(c, null);\n\
+               var d = []; Object.setPrototypeOf(d, []);\n\
+               for (var i = 0; i < 4; i++) { a[i] = i; b[i] = i; c[i] = i; d[i] = i; }\n\
+               var j = Array.prototype.join;\n\
+               return log.join() + '/' + j.call(a) + '/' + j.call(b) + '/' + j.call(c) + '/' + j.call(d);\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               class Sub extends Array {}\n\
+               var s = new Sub(), args = (function () { return arguments; })(1, 2);\n\
+               var o = [], other = [];\n\
+               class B { put(i, v) { super[i] = v; } }\n\
+               var bb = new B();\n\
+               for (var i = 0; i < 4; i++) {\n\
+                 s[i] = i; args[i] = i; Reflect.set(o, i, i, other); bb.put(i, i); o[i + 4] = i;\n\
+               }\n\
+               var j = Array.prototype.join;\n\
+               return [s.length, j.call(s), args.length, j.call(args), o.join(), other.join(), bb[2]].join('/');\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               var a = [0, 1, 2], b = [], sym = Symbol('s');\n\
+               var keys = [-0, '1', 1.5, 4294967295, NaN, sym, '01', 3, -1, Infinity, 4];\n\
+               for (var i = 0; i < keys.length; i++) { var k = keys[i]; a[k] = i; }\n\
+               b[4294967294] = 1; b[0] = 2;\n\
+               return [a.length, a.join(), a[1.5], a[4294967295], a.NaN, a[sym], a['01'], a[-1],\n\
+                 a.Infinity, Object.keys(a).length, b.length, b[0], 1 / Object.keys(a).indexOf('0')].join('/');\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               var a = [], b = [1, 2, 3], seen = [], c = [1, 2, 3];\n\
+               for (var i = 0; i < 6; i++) { a[a.length++] = i; }\n\
+               for (var j = 0; j < 3; j++) { b[j] = b; }\n\
+               for (var k in c) { c[c.length] = k; seen[seen.length] = k; if (seen.length > 5) break; c[k] = 0; }\n\
+               return [a.length, a.join(), b[0] === b, b.length, c.join(), seen.join()].join('/');\n\
+             })(); adv;",
+        "var adv = (function () {\n\
+               var p1 = Object.create(null), a1 = []; Object.setPrototypeOf(a1, p1);\n\
+               var a2 = [];\n\
+               var q = Object.create(Object.create(Object.create(Array.prototype)));\n\
+               var a5 = []; Object.setPrototypeOf(a5, q);\n\
+               for (var i = 0; i < 3; i++) { a1[i] = i; a2[i] = i; a5[i] = i; }\n\
+               return [a1.length, a2.length, a5.length, a5[2], a1[1]].join();\n\
+             })(); adv;",
+    ];
+
+    /// [`RECEIVERS_AND_KEYS`]: frozen, sealed, non-extensible and a `"length"` not writable.
+    #[test]
+    fn puts_on_frozen_sealed_and_fixed_arrays_at_every_step() {
+        for source in &RECEIVERS_AND_KEYS[0..3] {
+            every_step(source, 100, None);
+        }
+    }
+
+    /// [`RECEIVERS_AND_KEYS`]: accessor and read-only elements, indices on the prototypes.
+    #[test]
+    fn puts_past_accessors_and_indices_of_the_prototypes_at_every_step() {
+        for source in &RECEIVERS_AND_KEYS[3..6] {
+            every_step(source, 100, None);
+        }
+    }
+
+    /// [`RECEIVERS_AND_KEYS`]: exotic chains, receivers that are not Arrays or not the target.
+    #[test]
+    fn puts_on_exotic_chains_and_receivers_at_every_step() {
+        for source in &RECEIVERS_AND_KEYS[6..8] {
+            every_step(source, 100, None);
+        }
+    }
+
+    /// [`RECEIVERS_AND_KEYS`]: the keys, the stores into the Array being read and the chains of 1,
+    /// 2 and 5 objects.
+    #[test]
+    fn puts_at_keys_and_chains_at_every_step() {
+        for source in &RECEIVERS_AND_KEYS[8..11] {
+            every_step(source, 100, None);
+        }
+    }
+
+    /// A store into an Array at its end at every fill of its storage, up to and past three
+    /// growths, of Numbers, fresh Strings and objects held by nothing else: run whole, then with
+    /// a collection due at every 32nd byte the run makes, then ended by the memory budget one
+    /// byte short of every 8th byte the run grows the heap by. The outcome, the steps, the
+    /// heap's reading, its high water, the live reading, the collections and the kept stack's
+    /// room are the same with the plain loop on and off, and the values stored are read back.
+    #[test]
+    fn stores_at_the_end_at_every_fill_byte_and_collection() {
+        let source = "var adv = (function () {\n\
+               var a = [], s = [], t = [];\n\
+               for (var i = 0; i < 12; i++) { a[i] = i; s[s.length] = 'k' + i; t[i] = { v: i }; }\n\
+               var sum = 0; for (var j = 0; j < 12; j++) sum = sum + t[j].v + a[j];\n\
+               return sum + ':' + s.join('').length + ':' + a.length;\n\
+             })(); adv;";
+        let mut pair = agent_pair(100);
+        let scripts = parse_both(&mut pair, source);
+        let before = pair[0].0.heap.accounting.since_collection();
+        let (on, off) = run_both(&mut pair, &scripts, limits().steps_per_entry, None);
+        assert_eq!(on, off, "the whole run");
+        assert!(on.starts_with("normal Ok(String(\"132:"), "{on}");
+        every_path(&pair, source);
+        let made = pair[0]
+            .0
+            .heap
+            .accounting
+            .since_collection()
+            .saturating_sub(before);
+        assert!(made > 0);
+        for trigger in (0..made).step_by(32) {
+            let (on, off) = run_both(&mut pair, &scripts, limits().steps_per_entry, Some(trigger));
+            assert_eq!(on, off, "a collection due {trigger} bytes on");
+            assert!(on.starts_with("normal Ok(String(\"132:"), "{trigger}: {on}");
+        }
+        let used = pair[0].0.heap.accounting.used();
+        let (on, off) = run_both(&mut pair, &scripts, limits().steps_per_entry, None);
+        assert_eq!(on, off);
+        let grown = pair[0].0.heap.accounting.used().saturating_sub(used);
+        assert!(grown > 0);
+        for extra in (7..grown).step_by(8) {
+            let used = pair[0].0.heap.accounting.used();
+            assert_eq!(used, pair[1].0.heap.accounting.used(), "{extra}");
+            for (agent, _) in &mut pair {
+                agent.heap.accounting.set_limit(used + extra);
+            }
+            let (on, off) = run_both(&mut pair, &scripts, limits().steps_per_entry, None);
+            assert_eq!(on, off, "{extra} bytes of room");
+        }
+    }
+
+    /// A collection made due by an allocation right before a plain stretch that drops the
+    /// last references to an object (a local written over and an element stored over in
+    /// place), at every 8th byte the run makes: the safe point before the stretch collects
+    /// while the object is still held, with the plain loop on as off, so the live reading and
+    /// the heap's reading after the entry are the same. A safe point moved behind the stretch
+    /// would collect after the object was dropped and free it.
+    #[test]
+    fn a_collection_due_before_a_stretch_that_drops_an_object() {
+        let source = "var adv = (function () {\n\
+               var p = { a: [1, 2, 3] }, q = 0, t = 0, keep = [0, 0];\n\
+               for (var i = 0; i < 3; i++) { q = { b: [i, i] }; p = q; keep[0] = q; keep[1] = 0; q = 0; t = t + 1; }\n\
+               return t + p.b[0];\n\
+             })(); adv;";
+        let mut pair = agent_pair(100);
+        let scripts = parse_both(&mut pair, source);
+        let before = pair[0].0.heap.accounting.since_collection();
+        let (on, off) = run_both(&mut pair, &scripts, limits().steps_per_entry, None);
+        assert_eq!(on, off, "the whole run");
+        assert!(on.starts_with("normal Ok(Number(5"), "{on}");
+        assert!(pair[0].0.plain_puts > 0 && pair[0].0.plain_steps > 0);
+        let made = pair[0]
+            .0
+            .heap
+            .accounting
+            .since_collection()
+            .saturating_sub(before);
+        let collections = pair[0].0.heap.collections;
+        for trigger in (0..made).step_by(8) {
+            let (on, off) = run_both(&mut pair, &scripts, limits().steps_per_entry, Some(trigger));
+            assert_eq!(on, off, "a collection due {trigger} bytes on");
+        }
+        assert!(pair[0].0.heap.collections > collections);
+    }
+
+    /// The entry by kind: a `catch` and a `finally` whose first instructions are plain, a
+    /// `finally` entered by a `return`, a generator resumed where a plain stretch starts,
+    /// stretches of exactly one and two plain instructions between calls of a global function,
+    /// a conditional and `continue` that jump into the middle of a stretch, and a `switch` that
+    /// falls through: each run whole and ended by the step budget at every step, with the plain
+    /// loop on and off.
+    #[test]
+    fn the_entry_by_kind_at_every_step() {
+        let scripts = [
+            "var adv = (function () {\n\
+               var t = 0, a = [], e = 0;\n\
+               for (var i = 0; i < 3; i++) {\n\
+                 try { if (i === 1) throw i; t = t + 1; } catch (x) { e = x; e++; a[i] = e; }\n\
+                 finally { t = t + 10; a[i] = t; }\n\
+               }\n\
+               function f() { try { return t; } finally { t++; t = t + 1; a[3] = t; } }\n\
+               return [f(), t, e, a.join()].join('/');\n\
+             })(); adv;",
+            "var adv = (function () {\n\
+               function* g() { var s = 0, o = []; for (;;) { var v = yield s; s = s + v; s++; o[o.length] = s;\n\
+                 if (s > 20) return o.join(); } }\n\
+               var it = g(), r; it.next();\n\
+               for (var k = 0; k < 6; k++) r = it.next(k);\n\
+               return String(r.value) + ':' + r.done;\n\
+             })(); adv;",
+            "function id(v) { return v; }\n\
+             var adv = (function () {\n\
+               var x = 0, y = 1, a = [];\n\
+               for (var i = 0; i < 3; i++) { x = id(x) + 1; y = id(x, y); a[i] = id(i); id(a[i]); }\n\
+               return x + ':' + y + ':' + a.join();\n\
+             })(); adv;",
+            "var adv = (function () {\n\
+               var r = 0, a = [];\n\
+               for (var i = 0; i < 8; i++) {\n\
+                 r = r + (i < 4 ? 1 : 2);\n\
+                 if (i === 5) continue;\n\
+                 switch (i) { case 1: r++; case 2: r = r + 2; break; default: a[a.length] = i; }\n\
+               }\n\
+               return r + ':' + a.join();\n\
+             })(); adv;",
+        ];
+        for source in scripts {
+            every_step(source, 100, None);
         }
     }
 }
