@@ -85,9 +85,11 @@ Every number below comes from the gate, `task check`, on the released commit.
   9,339 cases and 18,529 runs, slice 9 1,858 and 3,678, slice 12 381 and 760, slice 19 1,233
   and 2,299; the sums do not move.
 - The close of slice 11, `modules` (`story:slice-11-conformance-close`): every case of the
-  slice passes in every run, `test262-slice 11 1294 1846 0 0 1294 1294 0 0`. No case of the
-  slice needs a later slice, so no case moves and `conformance/test262/moves.tsv` gains no
-  line. 13 cases of `test/staging/` that failed at the start of the slice and pass now come
+  slice passes in every run, `test262-slice 11 1294 1846 0 0 1294 1294 0 0`, and `11` is in
+  `conformance/slices-delivered.txt` since the last story of the slice, the command-line
+  loader, is merged. No case of the slice needs a later slice, so no case moves and
+  `conformance/test262/moves.tsv` gains no line. 13 cases of `test/staging/` that failed at
+  the start of the slice and pass now come
   into slice 11 from slice 19 by lines of the block (`docs/plan/slice-11/close-into-11.tsv`):
   12 module cases (`sm/module/` 5, `sm/fields/` 3, `sm/async-functions/` 2, `sm/expressions/`
   1, `top-level-await/` 1), which failed because no module run was made before the slice, and

@@ -152,3 +152,38 @@ no wave takes them before this one is delivered:
 `ess-target-module-commands`), `story:promise-closure-boxes-are-charged-in-a-library-test`,
 `story:charge-comes-before-the-reservation`, `story:unsigned-binaries-documented`,
 `story:binaries-signed` and `story:stack-tests-hold-in-the-stack-debug-profile`.
+
+## The close of slice 11
+
+`story:slice-11-conformance-close`, the unit `close11`, and `story:cli-module-loader`, the
+unit `cliloader` and the last story of the slice, on `wave/big-3` after the merge of every
+other story of the slice. The full run of the head with both merged (`db586d13`, `task
+test262-expected`, exit 0) prints:
+
+```
+test262 total 53801 8982 7 44812 38370 6440 2
+test262-slice 11 1294 1846 0 0 1294 1294 0 0
+test262-slice 12 381 760 0 0 381 40 341 0
+test262-slice 19 1072 1994 0 0 1072 607 463 2
+```
+
+Every case of slice 11 passes in every run. At the start of the wave (`16e5e396`) the slice
+read `test262-slice 11 1281 1833 0 0 1281 23 1258 0`; on the base of the close (`5f09f906`)
+every one of its 1,281 cases passed. No case of the slice needs a later slice, so none
+moves. 13 cases of `test/staging/` that failed at the start and pass now come in from slice
+19 (`docs/plan/slice-11/close-into-11.tsv`). Neither of the two units changes the outcome
+of a run against the run before its merge. With `11` in `conformance/slices-delivered.txt`,
+`host-requirements-check` exits 0 (`pending by slice: 12:3 13:2 14:6 16:5 18:1`). The
+paragraph "Slice 11's cases that need a later slice" of section 12 of
+`docs/design/engine.md` gives the reasons.
+
+The whole run: 38,370 of the 44,812 cases that run pass; 37,097 passed at the start of the
+wave.
+
+What a later slice takes over is an entry of [the plan page](waves.md), "What later slices
+take over": `import()` and JSON modules in the command-line host. Filed from the passes on
+the two units, in the backlog: `story:the-shell-budget-tests-end-in-the-collect-mode`,
+`story:the-shell-refuses-a-root-file-that-is-no-regular-file`,
+`story:the-host-model-states-the-module-referrer-of-an-import-call`,
+`story:a-close-check-compares-the-incoming-lines-with-the-block` and
+`story:the-shell-tells-a-limit-error-from-a-script-error-with-its-words`.

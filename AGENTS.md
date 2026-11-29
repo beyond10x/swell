@@ -105,6 +105,16 @@ close, with 9 cases moved, 5 to slice 13 (binary data) and 4 to slice 18
 `test/staging/sm/` taken in from slice 19: all 9,478 cases of slice 8 pass in all 18,803
 runs (`test262-slice 08 9478 18803 0 0 9478 9478 0 0`), and no host requirement is pending
 for it.
+Slice 11, `modules` (`epic:slice-11-modules`), is delivered too (2026-11-29), in fifteen
+stories (`docs/plan/waves.md`, "Slice 11, `modules`"; `docs/plan/wave-big-3.md`): the design
+text, the parser's Module goal with its early errors, the syntax of `import()` and
+`import.meta`, the compiling of module code, module records and their loading, linking and
+evaluation, namespace objects, top-level `await`, `import.meta`, JSON modules, `import()`,
+the module commands of the ESS target, determinism over a corpus of module graphs with an
+emulated host, and `swell --module <file>` in the command-line host; and the close, with no
+case moved to a later slice and 13 cases of `test/staging/` taken in from slice 19: all
+1,294 cases of slice 11 pass in all 1,846 runs
+(`test262-slice 11 1294 1846 0 0 1294 1294 0 0`), and no host requirement is pending for it.
 The foundation is delivered in three waves (`docs/plan/wave-1.md`, `wave-2.md`, `wave-3.md`): the
 workspace, `task check`, test262 and the Unicode data pinned by checksum, both specifications
 of the host interface held by the gate, and `swell-test262`, which counts all 53,801 cases

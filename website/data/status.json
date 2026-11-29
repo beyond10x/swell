@@ -31,8 +31,8 @@
     "passed_percent": "85.6"
   },
   "delivery_slices": 19,
-  "delivered": [1, 2, 3, 6, 5, 7, 10, 4, 9, 8],
-  "delivered_count": 10,
+  "delivered": [1, 2, 3, 6, 5, 7, 10, 4, 9, 8, 11],
+  "delivered_count": 11,
   "slices": [
     {
       "slice": "01",
@@ -198,7 +198,7 @@
       "slice": "11",
       "name": "modules",
       "delivery": true,
-      "delivered": false,
+      "delivered": true,
       "line": "test262-slice 11 1294 1846 0 0 1294 1294 0 0",
       "cases": 1294,
       "runs": 1846,

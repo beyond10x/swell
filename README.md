@@ -18,8 +18,8 @@ can use it.
 
 swell runs scripts of the ES5 grammar and of the bindings and iteration of ES2015 in both
 modes, with regular expressions, under a step budget and a memory budget.
-Its gate holds the test262 counts: 37,097 of the 44,812 cases that run pass (82.8 %), measured on 2026-11-27.
-Ten of nineteen delivery slices are delivered:
+Its gate holds the test262 counts: 38,370 of the 44,812 cases that run pass (85.6 %), measured on 2026-11-29.
+Eleven of nineteen delivery slices are delivered:
 
 | slice | what it holds | cases |
 |---|---|---|
@@ -33,6 +33,7 @@ Ten of nineteen delivery slices are delivered:
 | 8 | classes: class declarations and expressions, `extends` and `super`, `new.target`, public and private fields, methods and accessors, `#x in`, static blocks | 9,478, every one passes |
 | 9 | collections, proxies and reflection: `Map`, `Set` with the set methods, `WeakMap`, `WeakSet`, `Proxy`, `Reflect`, and the host's overrides of the internal methods | 1,858, every one passes |
 | 10 | promises and `async`: `Promise` with its statics, `async` functions and methods, `await`, `for await`, async generators and `Array.fromAsync` | 3,759, every one passes |
+| 11 | modules: `import` and `export` declarations, module records with loading, linking and evaluation through the host's load hook, namespace objects, top-level `await`, `import.meta`, JSON modules and `import()` | 1,294, every one passes |
 
 A delivered slice passes the test262 cases it holds, but for an exception the design states.
 The slices are not delivered in the order of their numbers, and a case is counted in the slice
