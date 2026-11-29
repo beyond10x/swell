@@ -1,4 +1,4 @@
-//! The Set objects of slice 11 (ECMA-262 24.2, `#sec-set-objects`), written by
+//! The Set objects of slice 9 (ECMA-262 24.2, `#sec-set-objects`), written by
 //! `story:map-and-set`: `%Set%` (`Set ( [ iterable ] )`, `#sec-set-iterable`) and `get Set [
 //! %Symbol.species% ]` (`#sec-get-set-%symbol.species%`); `%Set.prototype%`
 //! (`#sec-properties-of-the-set-prototype-object`) with `add`, `clear`, `constructor`, `delete`,

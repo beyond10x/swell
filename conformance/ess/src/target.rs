@@ -2091,8 +2091,9 @@ mod tests {
     use swell::{Agent, CheckpointReport, HostError, InterruptHandle, Outcome};
 
     use super::{
-        Answer, ConformanceHost, Forced, Hook, Interrupter, ModuleCommand, STACK_BYTES, Scenario,
-        SwellTarget, awaited_load, create_agent, create_realm, parse_script, sets_the_flag, values,
+        Answer, ConformanceHost, Forced, Hook, Interrupter, ModuleCommand, Referrer, STACK_BYTES,
+        Scenario, SwellTarget, awaited_load, create_agent, create_realm, parse_script,
+        sets_the_flag, values,
     };
     use crate::values::Input;
     use swell::{FaultPoint, ModuleStatus};
@@ -3227,6 +3228,75 @@ mod tests {
             issue(&target, &mut scenario, "LoadRequestedModules", &load).as_deref(),
             Ok("already-loaded")
         );
+    }
+
+    /// Each request the host of `AGENT` recorded and no await answered, oldest first: the
+    /// `module_id` of its referrer, whether that referrer is a script, whether the request is
+    /// of `import()`, and its specifier.
+    fn recorded(scenario: &mut Scenario) -> Vec<(Option<String>, bool, bool, String)> {
+        let Some(agent) = scenario.agents.get_mut(AGENT) else {
+            return Vec::new();
+        };
+        agent
+            .host_mut()
+            .loads
+            .iter()
+            .map(|recorded| {
+                (
+                    recorded.referrer.clone(),
+                    matches!(recorded.request.referrer(), Referrer::Script(_)),
+                    recorded.request.is_dynamic(),
+                    String::from_utf16_lossy(recorded.request.specifier()),
+                )
+            })
+            .collect()
+    }
+
+    /// A request of `import()`, whose referrer is a script, the model does not state
+    /// (`swell.host.ModuleLoad`, `UNMAPPED:`, HOST-65, HOST-66). Made by a script before a
+    /// module load is awaited, it is recorded with no referrer identity; the await of the module
+    /// load answers the module's request and not the older `import()` one, a second await
+    /// answers none, and the `import()` request stays recorded with its promise pending, after
+    /// a checkpoint too.
+    #[test]
+    fn an_import_call_request_stays_recorded_while_a_module_load_is_awaited() {
+        let target = target();
+        let mut scenario = agent_and_realm();
+        let source = "var state = 'pending'; import('./dynamic.mjs').then(\
+                      function () { state = 'fulfilled'; }, function () { state = 'rejected'; });";
+        assert_eq!(run(&mut scenario, source), Ok("completed"));
+        let dynamic = (None, true, true, "./dynamic.mjs".to_owned());
+        assert_eq!(recorded(&mut scenario), [dynamic.clone()]);
+        assert!(matches!(awaited_load(&mut scenario, AGENT), Ok(None)));
+
+        let importer = module(&mut scenario, "import './a.mjs';");
+        let load = [("agent_id", AGENT), ("module_id", importer.as_str())];
+        assert_eq!(
+            issue(&target, &mut scenario, "LoadRequestedModules", &load).as_deref(),
+            Ok("loading")
+        );
+        let static_load = (Some(importer.clone()), false, false, "./a.mjs".to_owned());
+        assert_eq!(recorded(&mut scenario), [dynamic.clone(), static_load]);
+        let awaited = awaited_load(&mut scenario, AGENT);
+        let Ok(Some((answer, input))) = awaited else {
+            panic!(
+                "{:?}",
+                awaited.map(|step| step.map(|(answer, _)| line(&answer)))
+            );
+        };
+        assert_eq!(line(&answer), "requested ModuleLoadRequested");
+        assert_eq!(input.get("referrer"), Some(&values::text(&importer)));
+        assert_eq!(input.get("specifier"), Some(&values::text("./a.mjs")));
+        assert!(matches!(awaited_load(&mut scenario, AGENT), Ok(None)));
+        assert_eq!(recorded(&mut scenario), [dynamic.clone()]);
+
+        assert_eq!(checkpoint(&target, &mut scenario), Ok("drained"));
+        assert_eq!(
+            run(&mut scenario, "if (state !== 'pending') { throw state; }"),
+            Ok("completed")
+        );
+        assert_eq!(recorded(&mut scenario), [dynamic]);
+        assert!(matches!(awaited_load(&mut scenario, AGENT), Ok(None)));
     }
 
     /// The settle of modules whose job never comes, whose job throws, and whose job a budget

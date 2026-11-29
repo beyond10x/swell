@@ -3872,7 +3872,7 @@ The rule:
 | 8 | `classes` | 9,478 | 18,803 |
 | 9 | `collections-proxy-reflect` | 1,858 | 3,678 |
 | 10 | `promises-and-async` | 3,759 | 7,258 |
-| 11 | `modules` | 1,281 | 1,833 |
+| 11 | `modules` | 1,294 | 1,846 |
 | 12 | `bigint` | 381 | 760 |
 | 13 | `binary-data` | 3,066 | 6,088 |
 | 14 | `shared-memory` | 598 | 1,192 |
@@ -3880,7 +3880,7 @@ The rule:
 | 16 | `weak-references` | 82 | 164 |
 | 17 | `tail-calls` | 35 | 35 |
 | 18 | `annex-b` | 1,138 | 1,459 |
-| 19 | `staging` | 1,085 | 2,007 |
+| 19 | `staging` | 1,072 | 1,994 |
 | | slices 1 to 19 | 44,931 | 85,794 |
 | 20 | `temporal` (excluded at first) | 4,617 | 9,234 |
 | 21 | `intl402` (excluded at first) | 1,662 | 3,324 |
@@ -3994,6 +3994,17 @@ every run passed, and with this block read over the front matter of the pinned c
 5 from 8 to 13 and 4 from 8 to 18, and no other case changes its slice. Every moved case goes to
 slice 13 or 18 and every case that comes in leaves slice 19, so slices 1 to 19 still hold 44,931
 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 11 had 1,281 cases and 1,833 runs by its rules (its `dir`, `feature` and `flag` lines, the
+lines of the close of slice 2 that gave it 4 cases, and the order of delivery). 1,294 cases and
+1,846 runs are what slice 11 counts after its close: no case needs a later slice (the paragraph
+"Slice 11's cases that need a later slice"), and 13 cases (13 runs) come into it from slice 19 by
+the lines of the same paragraph ("A case that comes into a slice from one delivered later"
+above). Measured on 2026-11-29 with the slice line of `task test262-expected` on the code of the
+slice, `test262-slice 11 1294 1846 0 0 1294 1294 0 0`, every run passed, and with the same check
+(`awk -f slices.awk` over this block and the inventory's `meta.tsv`, counting slice `11`): `11
+1294 1846`. Every case that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases
+and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
 
 What each slice builds, and the directories it raises most (paths under `test/`, cases):
 
@@ -4836,6 +4847,48 @@ after 8 (`built-ins/Proxy/revocable/tco-fn-realm`, `tail-call-optimization`, sli
 slice 15; `staging/sm/Reflect/defineProperty`, `IsHTMLDDA`, slice 18), and
 `staging/sm/Array/for_of_1`, which holds the token `.__proto__` of slice 18. Slice 19 passes 755
 cases on the base of this close and 607 after it: the 148 that come in leave it.
+
+**Slice 11's cases that need a later slice.** Measured at the close of slice 11 (2026-11-29,
+`story:slice-11-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the stories of the slice that
+change a file the runner builds were merged (`640c105b`): none of the 1,281 cases of slice 11
+fails, in none of its 1,833 runs. No case of slice 11 needs a later slice: no case moves,
+`conformance/test262/moves.tsv` and `later-parts.tsv` gain no line, and
+`docs/plan/slice-11/close-later.tsv` stays empty. The three tokens of slice 11 in
+`later-parts.tsv` (`import.meta`, `import` and `export`, whose items name refusals the parser no
+longer makes) stay: they are the evidence of the 4 cases the close of slice 2 moved here, which
+`test262-moves-check` finds in the cases. The 4 cases of slice 12 under
+`language/expressions/dynamic-import/import-attributes/` that call `import()` with a second
+argument (`docs/plan/slice-12/close-slice-11.cases.txt`) carry the feature `BigInt` and stay in
+slice 12: on the code of slice 11, the 3 that pass a BigInt literal fail in both runs on its
+refusal, and `2nd-param-with-undefined`, which has none, passes in both.
+
+13 cases (13 runs) come into slice 11, by the rule "A case that comes into a slice from one
+delivered later" above. Each is counted by the block in slice 19 (`dir test/staging/ 19`), failed
+at the start of the slice (`f962c324`, the last full run before the first story of the slice),
+passes in every run on the code of the slice, has no `feature` or `flag` line of a slice delivered
+after 11 (11 have only the flag `module`, slice 11; `staging/top-level-await/tla-hang-entry` has
+the feature `top-level-await`, slice 11, and the flags `module` and `async`, slice 10;
+`sm/misc/future-reserved-words` has only the flag `noStrict`, which has no line), and holds no
+token of a slice delivered after 11 of `conformance/test262/later-parts.tsv`, read as
+`test262-moves-check` reads a case; none names a harness file in `includes`. By directory under
+`test/staging/`: `sm/module/` 5, `sm/fields/` 3, `sm/async-functions/` 2, and 1 each of
+`sm/expressions/`, `sm/misc/` and `top-level-await/`. Every case of `test/staging/sm/module/`
+comes in (its 5 files that are not `_FIXTURE` files), and the directory gets one line `dir
+test/staging/sm/module/ 11`; each of the other 8 gets a line `dir <file> 11`. All 13 are listed
+in `docs/plan/slice-11/close-into-11.tsv` with the slice they leave, the line that takes them, the
+runner's message of their failed run at the start and the part of slice 11 they failed on; each
+passes in every one of its runs (the close's check (4) over that file), and none has a line of
+`moves.tsv`. The 12 module cases failed with `a module run is not made before slice 11`;
+`sm/misc/future-reserved-words` failed with `counted refusal: 8 refusal(s)`: it evaluates code
+that uses `import` and `export` as names and must be a `SyntaxError`, which the parser refused
+before the slice. Two other cases of slices delivered after 11 failed at the start and pass in
+every run now, and stay in their slice with no line, each with a `feature` line of a slice
+delivered after 11: `language/statements/for-of/head-await-using-bound-names-in-stmt`
+(`explicit-resource-management`, slice 15) and
+`language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined` (`BigInt`, slice
+12). Slice 19 passes 620 cases on the base of this close and 607 after it: the 13 that come in
+leave it.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21
@@ -7104,6 +7157,15 @@ dir test/staging/sm/fields/init-order.js 8
 dir test/staging/sm/fields/scopes.js 8
 dir test/staging/sm/syntax/class-error.js 8
 dir test/staging/sm/syntax/keyword-unescaped-requirement.js 8
+dir test/staging/sm/async-functions/async-contains-unicode-escape-module.js 11
+dir test/staging/sm/async-functions/async-function-declaration-in-modules.js 11
+dir test/staging/sm/expressions/optional-chain-first-expression-module.js 11
+dir test/staging/sm/fields/await-identifier-module-1.js 11
+dir test/staging/sm/fields/await-identifier-module-2.js 11
+dir test/staging/sm/fields/await-identifier-module-3.js 11
+dir test/staging/sm/misc/future-reserved-words.js 11
+dir test/staging/sm/module/ 11
+dir test/staging/top-level-await/tla-hang-entry.js 11
 dir test/built-ins/Number/ 4
 dir test/built-ins/Math/ 4
 dir test/built-ins/Date/ 4
@@ -7579,7 +7641,7 @@ Its output on this document:
 08 9478 18803
 09 1858 3678
 10 3759 7258
-11 1281 1833
+11 1294 1846
 12 381 760
 13 3066 6088
 14 598 1192
@@ -7587,7 +7649,7 @@ Its output on this document:
 16 82 164
 17 35 35
 18 1138 1459
-19 1085 2007
+19 1072 1994
 20 4617 9234
 21 1662 3324
 x-stage3 2591 5008

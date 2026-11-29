@@ -1,0 +1,13 @@
+test/staging/sm/async-functions/async-contains-unicode-escape-module.js	19	dir test/staging/sm/async-functions/async-contains-unicode-escape-module.js 11	a module run is not made before slice 11	module run
+test/staging/sm/async-functions/async-function-declaration-in-modules.js	19	dir test/staging/sm/async-functions/async-function-declaration-in-modules.js 11	a module run is not made before slice 11	module run
+test/staging/sm/expressions/optional-chain-first-expression-module.js	19	dir test/staging/sm/expressions/optional-chain-first-expression-module.js 11	a module run is not made before slice 11	module run
+test/staging/sm/fields/await-identifier-module-1.js	19	dir test/staging/sm/fields/await-identifier-module-1.js 11	a module run is not made before slice 11	module run
+test/staging/sm/fields/await-identifier-module-2.js	19	dir test/staging/sm/fields/await-identifier-module-2.js 11	a module run is not made before slice 11	module run
+test/staging/sm/fields/await-identifier-module-3.js	19	dir test/staging/sm/fields/await-identifier-module-3.js 11	a module run is not made before slice 11	module run
+test/staging/sm/misc/future-reserved-words.js	19	dir test/staging/sm/misc/future-reserved-words.js 11	counted refusal: 8 refusal(s)	import and export in code it evaluates
+test/staging/sm/module/await-restricted-nested.js	19	dir test/staging/sm/module/ 11	a module run is not made before slice 11	module run
+test/staging/sm/module/bug1488117.js	19	dir test/staging/sm/module/ 11	a module run is not made before slice 11	module run
+test/staging/sm/module/duplicate-exported-names-in-single-export-declaration.js	19	dir test/staging/sm/module/ 11	a module run is not made before slice 11	module run
+test/staging/sm/module/duplicate-exported-names-in-single-export-var-declaration.js	19	dir test/staging/sm/module/ 11	a module run is not made before slice 11	module run
+test/staging/sm/module/module-export-name-star.js	19	dir test/staging/sm/module/ 11	a module run is not made before slice 11	module run
+test/staging/top-level-await/tla-hang-entry.js	19	dir test/staging/top-level-await/tla-hang-entry.js 11	a module run is not made before slice 11	module run
