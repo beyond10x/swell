@@ -1395,6 +1395,12 @@ by the flag answers `Parsed::Terminated(Interrupted)` from `parse_script` and `c
 `SyntaxError` object is made and `refusals()` does not move. For `eval` and `Function` the read
 at the start comes after HostEnsureCanCompileStrings has answered.
 
+Added on 2026-11-29 for slice 12: one BigInt operation is charged once, before it computes,
+and reads no interrupt while it computes. Its charge is what bounds it: the lower bound of
+the result's bit length against `bigint_bits`, then its limb operations as steps, then its
+result and scratch as bytes of the memory budget. An interrupt set while it computes ends the
+run at the next place the step budget is checked.
+
 Rejected: clearing the flag at the start of every entry; an interrupt that faults the agent.
 
 ```rust

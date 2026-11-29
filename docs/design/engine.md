@@ -2233,6 +2233,38 @@ run with `Terminated(EngineFault)` rather than a panic. Because handles are indi
 no handle can reach memory outside the heap at all; the generation check is what stops a logic
 error from reading the wrong object.
 
+**BigInt values in the heap.** Added on 2026-11-29 for slice 12. A BigInt record holds the
+`swell-num` `BigInt` (sign and limbs). It owns the room of its limbs, 8 bytes per limb, which
+is charged with its slot before it is stored and credited by the sweep. `Map` and `Set` key a
+BigInt by value, through a heap-wide table of key BigInts next to the atom table: one key
+BigInt per value, the first one a table took. An entry of that table owns a copy of the limbs
+(8 bytes per limb, credited when the sweep drops the entry) and holds the key's handle weakly;
+the table's growth is charged as its room doubles and stays charged; a keyed table's trace
+lists its keys, which keeps the key BigInt alive, and the sweep drops the entries whose BigInt
+died; insert and lookup charge one step per limb before hashing. A literal's value is made
+once per compilation (`Code::bigints`, keyed by limbs only, since a literal is never
+negative), and each evaluation makes a new record of those limbs, charged one step per limb
+past the first and by its bytes. The conversion of a BigInt literal at compile time, and the
+decimal text of a BigInt property name, are charged before their limb work: first their limb
+operations as steps (`from_radix_digits_cost`, `to_radix_cost`) through the frontend's ledger
+(`Ledger::steps`, `Stop::StepBudget`), then their scratch and result as bytes. The steps go to
+the running entry's budget when the compile step runs inside an entry (`eval`, the `Function`
+constructors), and a refusal ends the run in `Terminated(StepBudget)`; ParseScript and
+ParseModule spend no step, and outside an entry the conversion is bounded by the source's
+length, which the memory budget bounds. A method named by a BigInt literal (`{ 0x10n() {} }`)
+is converted twice today, once for the function's name and once for the key, and both are
+charged. A literal is not limited by `bigint_bits`, also in eval code: it is bounded by its
+source text, which the memory budget and `string_length` bound, and its conversion is paid in
+steps; every BigInt computed or converted at run time is limited. An operation at run time
+(an operator, `BigInt()`, `asIntN`, `asUintN`, StringToBigInt, `toString`) follows one order:
+the lower bound of the result's bit length against `bigint_bits` (a `RangeError` above it),
+its limb operations as steps, its result and scratch as one temporary of the memory budget,
+the computation, and the exact bit length against `bigint_bits` again; the temporary is given
+back when the record is made. One operation is charged once, before it computes, and reads no
+interrupt while it computes: its charge is what bounds it. A comparison's StringToBigInt
+value is a temporary of `swell-num`, not a record of the heap, held charged until the
+comparison returns. `Number` of a BigInt charges a step per limb read before it reads them.
+
 **Objects.** Plain property maps first: per object an ordered list of (key, attributes, value)
 with an index map above a small size, and dense element storage for arrays with a sparse
 fallback, kept in the order 10.1.11.1 `OrdinaryOwnPropertyKeys` requires. Shapes (hidden classes)

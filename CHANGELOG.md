@@ -661,6 +661,89 @@ Every number below comes from the gate, `task check`, on the released commit.
   bound with its limit before it calls. A power multiplies untrimmed operands so that its
   count of limb operations equals its cost; for a base of 2 that is about twice the limbs of
   the value. The engine does not use these operations yet, and no case of test262 moves.
+- BigInt values and literals, a story of the twelfth slice
+  (`story:bigint-values-and-literals`). The lexer reads `1n`, `0x1Fn`, `0o17n`, `0b101n` and
+  `1_000n`. The compiler keeps each literal's value once in a new constant pool
+  (`Code::bigints`, `Instruction::BigInt`). When `eval` or a `Function` constructor compiles
+  a literal at run time, the steps of its conversion are charged before it runs. The heap
+  has a BigInt arena, which the collector traces and sweeps. These work on BigInts:
+  `typeof`, `!`, `String()` and template literals; property keys (`{ 0x10n: 1 }` names
+  `"16"`); `===`, `Object.is`, `switch` and unary `-`; `Map` and `Set` keys. A negation over
+  `bigint_bits` throws a `RangeError`, and so does a decimal text over `string_length`. A
+  literal is not limited by `bigint_bits`: its source text bounds it, and its conversion is
+  paid in steps. HOST-219 has its test.
+- BigInts in the relational operators and in loose equality
+  (`story:bigint-comparison-and-loose-equality`): IsLessThan (`#sec-islessthan`) compares a
+  BigInt with a BigInt, with a Number exactly (NaN answers undefined, so every relational
+  operator answers false; -∞ and +∞ lie below and above every BigInt) and with a String
+  through StringToBigInt (a String that is no `StringIntegerLiteral` answers undefined);
+  IsLooselyEqual (`#sec-islooselyequal`) compares a BigInt with a String through
+  StringToBigInt, with a Number by its mathematical value (NaN and ±∞ are not equal) and with
+  a Boolean through ToNumber, and an Object through ToPrimitive as before. An order of two
+  BigInts, or of a BigInt and a finite Number, charges a step per limb read past the first
+  (against a Number the upper bound of `cmp_f64_cost`, at most 15, also when the signs or
+  the bit lengths decide) before it reads them. StringToBigInt charges a step per code unit
+  before it reads them, reads the form first, then checks the lower bound of the value's bit
+  length against `bigint_bits` (a RangeError whose message names `bigint_bits`; the clause
+  words none, decision 3 of the host interface governs), then charges the steps and the
+  bytes of `from_radix_digits_cost` before it computes the value, and after it checks the
+  value's exact bit length against `bigint_bits` with the same RangeError, crediting the
+  temporary's charge (with `bigint_bits` 1,000 the String of 10^302, 1,004 bits, throws;
+  10^301, 1,000 bits, compares). The value is a temporary of `swell-num`, not a record of
+  the heap, held charged until the comparison returns. `1n == 1`, `1n == '1'` and
+  `1n == true` answer true, and `1n < 2n` and `1n <= 2` no longer throw a TypeError.
+- The BigInt operators (`story:bigint-arithmetic-and-bitwise-operators`): the twelve binary
+  operators (`+`, `-`, `*`, `/`, `%`, `**`, `<<`, `>>`, `>>>`, `&`, `|`, `^`) through
+  ApplyStringOrNumericBinaryOperator (`#sec-applystringornumericbinaryoperator`), `~`, `++`
+  and `--` and the compound assignments on BigInts. A BigInt beside a Number is a TypeError
+  ("Cannot mix BigInt and other types, use explicit conversions"); `+` with a String
+  concatenates through ToString; `>>>` of two BigInts is a TypeError; a zero divisor and a
+  negative exponent are RangeErrors. Each operation is the one of `swell_num::bigint`, and
+  before it computes the engine compares the lower bound of its result's bit length with the
+  host's `bigint_bits` (a RangeError above it), then charges its limb operations as steps,
+  then its result and its scratch as one temporary of the memory budget, which is given back
+  when the record is made; the record's exact length is compared with `bigint_bits` again, so
+  with `bigint_bits` 64 `2n ** 63n + 2n ** 63n` throws and `2n ** 63n + 1n` does not. A
+  reservation the allocator refuses ends the run in `Terminated(MemoryBudget)`. HOST-23 and
+  HOST-24 have their tests
+  (`limits_scripts::host_23_a_power_too_large_is_refused_before_computing`,
+  `limits_scripts::host_24_bigint_bits_zero_allows_only_zero`); no public name of the host
+  interface changes.
+- `BigInt`, `BigInt.asIntN`, `BigInt.asUintN` and `BigInt.prototype` with `toLocaleString`,
+  `toString`, `valueOf`, `constructor` and `@@toStringTag` (`#sec-bigint-objects`), and the
+  BigInt object (`story:bigint-constructor-and-prototype`): ToObject of a BigInt makes an
+  ordinary object whose [[BigIntData]] is the BigInt and whose prototype is
+  `%BigInt.prototype%`, so a method called on a BigInt primitive in sloppy code,
+  `Object(1n)` and a property read of a BigInt work. The constructor converts by
+  ToPrimitive with hint number, then NumberToBigInt (a RangeError for a Number that is not
+  integral) or ToBigInt (a TypeError for undefined, null, a Number and a Symbol, 0n or 1n
+  for a Boolean, StringToBigInt for a String, a SyntaxError for a String that is no
+  `StringIntegerLiteral`); called with a NewTarget it throws a TypeError, and IsConstructor
+  of it is true. NumberToBigInt, StringToBigInt, `asIntN` and `asUintN` are limited by
+  `bigint_bits` before they compute where the lower bound of the result's bit length is
+  above it (a RangeError that names `bigint_bits`), and charge their steps and temporaries
+  by the cost functions of `swell-num` before the work; StringToBigInt charges a step per
+  code unit before it reads the String and reads its form first, so a String that is no
+  `StringIntegerLiteral` is a SyntaxError whatever its length. `toString` takes its radix by
+  SnapToInteger(radix, truncate, 2, 36) and converts in every radix in the order of
+  ToString of a BigInt; `toLocaleString` is `toString` with radix 10. Six places of the
+  realm (`global.BigInt`, `global.BigInt.asIntN`, `global.BigInt.asUintN`,
+  `global.BigInt.prototype.toLocaleString`, `global.BigInt.prototype.toString`,
+  `global.BigInt.prototype.valueOf`) are in `crates/swell/tests/fixtures/realm_places.txt`.
+- `JSON.stringify` and `Number` of a BigInt (`#sec-serializejsonproperty`,
+  `#sec-number-constructor-number-value`; `story:bigint-json-number-and-joined-cases`).
+  SerializeJSONProperty reads the `toJSON` of a BigInt through GetV, which looks it up from
+  a wrapper of the running realm and passes the BigInt as the receiver, and calls it with
+  the BigInt itself as `this` (step 2); a BigInt object of any realm gives its
+  [[BigIntData]] after the replacer, without calling `valueOf` or `toString` (step 4); a
+  BigInt that reaches step 10 is the TypeError "Do not know how to serialize a BigInt" of
+  the realm of the `JSON.stringify` that runs, thrown before a later member is read.
+  `Number ( value )` gives the Number nearest to a BigInt, ties to even, and ±Infinity from
+  ±(2^1024 − 2^970) on (`swell_num::bigint::BigInt::to_f64`), a step per limb read charged
+  before the limbs are read; `new Number(1n)` keeps that Number. The joined cases of slice
+  12, a BigInt object or an object whose `valueOf` answers a BigInt given to an operator,
+  are held by tests. With this story no script with a BigInt ends in
+  `Terminated(EngineFault)` for a part of the slice that is not built.
 
 ### Changed
 
