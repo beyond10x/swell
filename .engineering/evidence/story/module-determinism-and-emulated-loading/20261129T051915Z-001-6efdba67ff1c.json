@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T05:19:15Z",
+  "actor": "human:operator",
+  "artifact": "story:module-determinism-and-emulated-loading",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at 378d971a, exit 0 on its first run: 19 test binaries: 2980 passed, 0 failed, 3 ignored; test-collect: 2 test binaries: 2301 passed, 0 failed, 3 ignored; test-faults: 1 test binaries: 3 passed; conform-engine: 3 test binaries: 36 passed, 0 failed, 0 ignored with 60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported; gate-selftest: 119 passed, 0 failed; host-surface: 58 change(s) since 0.12.0, each named; host-requirements: 225 requirement(s), 225 line(s): 205 test, 20 pending, 0 omitted; gate-time test-steps 72.0 of 120, cpu 334.0, load 32.97 on 32 cores",
+    "reference": "wave/big-3 378d971a"
+  }
+}
