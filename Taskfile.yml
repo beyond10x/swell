@@ -1455,7 +1455,7 @@ tasks:
       - task: build-test262-runner
 
   build-test262-runner:
-    desc: Build the release runner of test262 as the task test262 runs it, before the clock; the planted scripts of gate-selftest run it.
+    desc: Build the release runner of test262 as the task test262 runs it; in the gate before gate-time-start, for the planted scripts of gate-selftest, and in the lane slow inside the clock of slow-test262, before the background builds.
     summary: |
       Build the release runner of test262, "cargo build --locked --release -p swell-test262",
       into .out/build-test262-runner.log, and print "build-test262-runner: <cargo's Finished

@@ -24,7 +24,8 @@
 #    process group (.out/slow-collect/pid) is gone when task returns, and the output holds
 #    exactly one line "slow-runner: <n> cores, ..." (task slow-runner); the stub saw the release
 #    runner's build without RUSTFLAGS (build-test262-runner) before the first background
-#    build; (b) task
+#    build, and that build once: a second one, after slow-collect-start, would share the
+#    cores the first one was moved to keep; (b) task
 #    slow-collect-start alone (its task process ends at once, as an interrupted lane does):
 #    the builds' process group is gone within 5 s.
 # 4. task slow-tests alone, with no .out/slow-collect: it exits 0, builds opt1 and lib itself,
@@ -163,6 +164,9 @@ grep -qF 'slow-collect-stop: ended the builds at opt-level 1' "$dir/hang.out" ||
   fail "task slow did not print exactly one line \"slow-runner: <n> cores, ...\" that names the machine it runs on ($dir/hang.out)"
 awk '/^runner build rustflags=\[\] / && !r { r = NR } /^build start / && !b { b = NR } END { exit !(r && b && r < b) }' "$dir/run-hang/stub/log" ||
   fail "task slow did not build the release runner of test262, without RUSTFLAGS, before the background builds ($dir/run-hang/stub/log)"
+runner_builds=$(grep -c '^runner build ' "$dir/run-hang/stub/log")
+[ "$runner_builds" = 1 ] ||
+  fail "task slow built the release runner of test262 $runner_builds times up to slow-test262's fetch, not once ($dir/run-hang/stub/log)"
 
 # 3b. The task process that started the builds is gone: the watcher ends them.
 plant alone

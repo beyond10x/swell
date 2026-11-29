@@ -8,7 +8,8 @@
 # core at most), one run, then 12 seconds of sleep, until the command ends; the loop also ends
 # when this script's process is gone. The sleep was 4 s until the forge's 4 cores read 72 runs
 # of 1.08 CPU s beside a count of 1118: each run took a core from the count, and the reading
-# is a mean, which some 30 runs make as well. Then it writes one line to <reading file>:
+# is a mean, which some 30 runs make as well; a reading of fewer runs than the floor of
+# slow-yardstick-check (taskfiles/gate-time.yml) is refused there. Then it writes one line to <reading file>:
 # "slow-yardstick <command cpu> <runs> <mean cpu of a run> <lowest> <highest>", the CPU
 # seconds (user and system, fields cutime and cstime of /proc/<pid>/stat over getconf CLK_TCK)
 # of the command with every process it waited for, and of each run of the yardstick; or

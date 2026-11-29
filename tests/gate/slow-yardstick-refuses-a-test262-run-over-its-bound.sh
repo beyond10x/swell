@@ -10,7 +10,7 @@
 # (.out/gate-tests/<name>/run) whose Taskfile.yml includes taskfiles/gate-time.yml, and the
 # machine's CPU model as a cpuinfo file of its own (YARDSTICK_CPUINFO). The bound and its model
 # are read from the defaults of slow-yardstick-check, the one place that holds them; none is
-# copied here. Cases 1 to 9 run on the bound's model.
+# copied here. Cases 1 to 9, 13 and 14 run on the bound's model.
 # 1. A reading at the bound (the count's CPU seconds the bound times a run's): exits 0 and
 #    prints "slow-yardstick slow-test262 <ratio> of <bound>: ...".
 # 2. A reading 0.2 over the bound on the bound's model: exits non-zero and prints
@@ -33,6 +33,12 @@
 # 11. The same reading with no model read (no cpuinfo file): exits 0 and prints that line with
 #    "cpu not read".
 # 12. The failed run of case 9 on another model: exits non-zero, as on the bound's model.
+# 13. A reading at the bound of 7 runs, one under the floor of 8, on the bound's model: exits
+#    non-zero and prints "slow-yardstick: 7 runs of the yardstick ended while the test262 run
+#    ran, under the floor of 8; a mean of fewer runs is no reading".
+# 14. The same reading of 8 runs: exits 0 and prints the reading line.
+# 15. The reading of case 13 on another model: exits non-zero with the same line; the floor
+#    holds on every machine.
 # Run from the repository root: sh tests/gate/slow-yardstick-refuses-a-test262-run-over-its-bound.sh
 # The same output from task on any machine: no colour, and no "::error" line that go-task adds
 # under GITHUB_ACTIONS (gate-selftest-is-colour-proof.sh checks this).
@@ -150,5 +156,31 @@ if t > "$dir/failed-other.out" 2>&1; then
 fi
 want="slow-yardstick: a run of the yardstick exited 1"
 grep -qxF "$want" "$dir/failed-other.out" || fail "slow-yardstick-check did not print \"$want\" on another model ($dir/failed-other.out)"
+
+# A reading at the bound of <runs> runs of 1.0000 CPU seconds.
+plant_runs() {
+  awk -v b="$bound" -v n="$1" 'BEGIN { printf "slow-yardstick %.2f %d 1.0000 0.9000 1.2000\n", b, n }' > "$reading"
+}
+floor_line="slow-yardstick: 7 runs of the yardstick ended while the test262 run ran, under the floor of 8; a mean of fewer runs is no reading"
+
+cpuinfo=$here/$dir/run/cpuinfo-bound
+plant_runs 7
+if t > "$dir/seven.out" 2>&1; then
+  fail "slow-yardstick-check exited 0 with a reading of 7 runs, under the floor of 8 ($dir/seven.out)"
+fi
+grep -qxF "$floor_line" "$dir/seven.out" || fail "slow-yardstick-check did not print \"$floor_line\" ($dir/seven.out)"
+
+plant_runs 8
+t > "$dir/eight.out" 2>&1 || fail "slow-yardstick-check refused a reading of 8 runs at the bound, at the floor ($dir/eight.out)"
+want=$(awk -v b="$bound" 'BEGIN { printf "slow-yardstick slow-test262 %.1f of %s: ", b, b }')
+grep -qF "$want" "$dir/eight.out" || fail "slow-yardstick-check printed no line starting \"$want\" for 8 runs ($dir/eight.out)"
+! grep -qF "under the floor" "$dir/eight.out" || fail "slow-yardstick-check named the floor for a reading of 8 runs ($dir/eight.out)"
+
+cpuinfo=$here/$dir/run/cpuinfo-other
+plant_runs 7
+if t > "$dir/seven-other.out" 2>&1; then
+  fail "slow-yardstick-check exited 0 with a reading of 7 runs on another model, $other ($dir/seven-other.out)"
+fi
+grep -qxF "$floor_line" "$dir/seven-other.out" || fail "slow-yardstick-check did not print \"$floor_line\" on another model ($dir/seven-other.out)"
 
 echo "$name: ok"
