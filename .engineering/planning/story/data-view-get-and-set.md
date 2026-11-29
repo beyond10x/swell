@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:data-view-get-and-set
 kind: story
-status: draft
+status: active
 title: DataView get and set methods for the eleven element types
 summary: 458 cases; order 3; the 22 get and set methods over the byte pair of the typed array ground.
 relations:
@@ -13,7 +13,10 @@ relations:
 scope:
 - confidence: cited
   path: crates/swell/src/builtins/data_view/get_set.rs
-revision: 6
+revision: 8
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:18Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:18Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 ---
 ## Context
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:typed-array-search-and-join
 kind: story
-status: draft
+status: active
 title: '%TypedArray.prototype%: at, includes, indexOf, lastIndexOf, join, toLocaleString, toString'
 summary: 231 cases; order 3; builtins/typed_array/search.rs.
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/src/builtins/typed_array/search.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_search.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:25Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:25Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

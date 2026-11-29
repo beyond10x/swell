@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:typed-array-find-methods
 kind: story
-status: draft
+status: active
 title: '%TypedArray.prototype%: find, findIndex, findLast, findLastIndex'
 summary: 156 cases; order 3; builtins/typed_array/find.rs.
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/src/builtins/typed_array/find.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_find.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:22Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:22Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

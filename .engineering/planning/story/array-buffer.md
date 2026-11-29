@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:array-buffer
 kind: story
-status: draft
+status: active
 title: 'ArrayBuffer: the record, the constructor, resize, transfer, detach and the host''s limits'
 summary: 147 cases; order 1; ObjectKind::ArrayBuffer, the fallible charged allocation, copy_data_block_bytes, BuiltinId groups, intrinsics, Cx::detach_array_buffer, HOST-11, 122, 230, 231.
 relations:
@@ -40,7 +40,10 @@ scope:
   path: crates/swell/tests/array_buffer_limits.rs
 - confidence: cited
   path: crates/test262/src/host.rs
-revision: 8
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:17Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:17Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 ---
 ## Context
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:data-view-ground
 kind: story
-status: draft
+status: active
 title: 'DataView: the constructor, buffer, byteLength and byteOffset'
 summary: 71 cases; order 2; ObjectKind::DataView, the view record and the stub of the get and set methods.
 relations:
@@ -23,7 +23,10 @@ scope:
   path: crates/swell/src/realm/global_object.rs
 - confidence: cited
   path: crates/swell/src/realm/intrinsics.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:19Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:19Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

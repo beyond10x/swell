@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:typed-array-set
 kind: story
-status: draft
+status: active
 title: '%TypedArray.prototype%.set'
 summary: 102 cases; order 3; builtins/typed_array/set.rs.
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/src/builtins/typed_array/set.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_set.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:26Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:26Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

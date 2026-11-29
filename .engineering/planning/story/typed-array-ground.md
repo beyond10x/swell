@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:typed-array-ground
 kind: story
-status: draft
+status: active
 title: 'Typed arrays: %TypedArray%, the twelve constructors and the integer-indexed exotic object'
 summary: '725 cases; order 2; the ground of the ten method stories: stubs, intrinsics, constructor, accessors, iteration, the byte pair, HOST-232.'
 relations:
@@ -32,7 +32,10 @@ scope:
   path: crates/swell/src/realm/intrinsics.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_limits.rs
-revision: 10
+revision: 12
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:23Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:24Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
 ---
 ## Context
 

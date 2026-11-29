@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:uint8-array-base64-and-hex
 kind: story
-status: draft
+status: active
 title: 'Uint8Array base64 and hex: fromBase64, fromHex, toBase64, toHex, setFromBase64, setFromHex'
 summary: 65 cases; order 3; builtins/typed_array/base64.rs.
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/src/builtins/typed_array/base64.rs
 - confidence: cited
   path: crates/swell/tests/uint8_array_base64.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:29Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:30Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

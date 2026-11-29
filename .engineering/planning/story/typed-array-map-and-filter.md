@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:typed-array-map-and-filter
 kind: story
-status: draft
+status: active
 title: '%TypedArray.prototype%: map and filter'
 summary: 174 cases; order 3; builtins/typed_array/map_filter.rs.
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/src/builtins/typed_array/map_filter.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_map_filter.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:24Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:24Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

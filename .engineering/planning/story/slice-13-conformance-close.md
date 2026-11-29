@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slice-13-conformance-close
 kind: story
-status: draft
+status: active
 title: 'Every run of slice 13 passes: the joint cases checked, moves by rule lines, section 12 and expected.txt'
 summary: close-joint.cases.txt (14 cases) checked, close-later.tsv settled, close-into-13.tsv, section 12 and expected.txt; order 4.
 relations:
@@ -59,7 +59,10 @@ scope:
   path: docs/plan/slice-13/close-into-13.tsv
 - confidence: inferred
   path: docs/plan/slice-13/close-later.tsv
-revision: 9
+revision: 11
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:20Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:20Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 ---
 ## Context
 

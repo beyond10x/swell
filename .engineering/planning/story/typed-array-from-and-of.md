@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:typed-array-from-and-of
 kind: story
-status: draft
+status: active
 title: '%TypedArray%.from and .of'
 summary: 111 cases; order 3; builtins/typed_array/from_of.rs.
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/src/builtins/typed_array/from_of.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_from_of.rs
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:23Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:23Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 ---
 ## Context
 

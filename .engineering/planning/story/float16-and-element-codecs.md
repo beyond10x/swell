@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:float16-and-element-codecs
 kind: story
-status: draft
+status: active
 title: Float16 and the element codecs of the binary types in swell-num
 summary: 5 cases; order 1; crates/num float16.rs and element.rs, Math.f16round.
 relations:
@@ -18,7 +18,10 @@ scope:
   path: crates/num/tests/element_codecs.rs
 - confidence: cited
   path: crates/swell/src/builtins/math.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:19Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:20Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

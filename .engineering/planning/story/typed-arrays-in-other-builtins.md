@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:typed-arrays-in-other-builtins
 kind: story
-status: draft
+status: active
 title: Typed arrays under the builtins and language paths written before them
 summary: 176 cases; order 3; defect fixes in Array.prototype, Object.*, for-of, class paths found by the cases.
 relations:
@@ -22,7 +22,10 @@ scope:
   path: crates/swell/src/object/ordinary.rs
 - confidence: inferred
   path: crates/swell/src/ops
-revision: 6
+revision: 8
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:39:27Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:39:27Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 ---
 ## Context
 
