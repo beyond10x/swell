@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slice-16-conformance-close
 kind: story
-status: draft
+status: active
 title: 'Close slice 16: the joint cases, the typed-array cases, determinism and the design''s counts'
 summary: 'The close of slice 16: 4 joint cases checked, 2 cases that need slice 13 settled, the determinism corpus, section 12 and the gate line; order 2.'
 relations:
@@ -28,7 +28,10 @@ scope:
   path: docs/plan/slice-16/close-later.tsv
 - confidence: cited
   path: docs/plan/slice-16/story-close.cases.txt
-revision: 11
+revision: 13
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:00:42Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:00:42Z", actor: "human:operator", revision: 13, executor: "agent:coordinator"}
 ---
 ## Context
 

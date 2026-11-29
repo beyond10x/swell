@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:weak-ref-and-kept-objects
 kind: story
-status: draft
+status: active
 title: WeakRef, the kept-objects list, ClearKeptObjects and $262.gc
 summary: builtins/weak_ref.rs, the WeakRef kind cleared after marking, the agent's KeptAlive list cleared by the checkpoint, Cx::request_collection and $262.gc; order 1; 31 cases; HOST-89, HOST-131.
 relations:
@@ -44,11 +44,14 @@ scope:
   path: crates/swell/tests/main.rs
 - confidence: cited
   path: crates/test262/src/host.rs
-- confidence: cited
-  path: crates/test262/tests/run.rs
 - confidence: inferred
   path: crates/test262/tests/fixtures/gc
-revision: 20
+- confidence: cited
+  path: crates/test262/tests/run.rs
+revision: 22
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:00:42Z", actor: "human:operator", revision: 21, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:00:42Z", actor: "human:operator", revision: 22, executor: "agent:coordinator"}
 ---
 ## Context
 

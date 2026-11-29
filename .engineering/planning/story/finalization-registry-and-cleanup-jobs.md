@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:finalization-registry-and-cleanup-jobs
 kind: story
-status: draft
+status: active
 title: FinalizationRegistry, its cells, the cleanup job and run_job
 summary: builtins/finalization_registry.rs, cells cleared after marking, the hook call from a collection, the Job token with its root and Agent::run_job; order 1; 45 cases; HOST-87, HOST-130, HOST-134.
 relations:
@@ -25,6 +25,8 @@ scope:
 - confidence: inferred
   path: crates/swell/src/host/job.rs
 - confidence: cited
+  path: crates/swell/src/host/mod.rs
+- confidence: cited
   path: crates/swell/src/object/array.rs
 - confidence: cited
   path: crates/swell/src/object/builtin_function.rs
@@ -44,9 +46,10 @@ scope:
   path: crates/swell/tests/fixtures/realm_places.txt
 - confidence: cited
   path: crates/swell/tests/main.rs
-- confidence: cited
-  path: crates/swell/src/host/mod.rs
-revision: 19
+revision: 21
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:00:41Z", actor: "human:operator", revision: 20, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:00:41Z", actor: "human:operator", revision: 21, executor: "agent:coordinator"}
 ---
 ## Context
 
