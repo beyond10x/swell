@@ -42,3 +42,25 @@ stage is kept current by the coordinator.
 
 | slice | unit | story | stage |
 |---|---|---|---|
+| 19 | exclcase | `story:exclude-case-rule-line` | `impl/exclcase`, cut at `db0886e9`; adversary pass 1 red: the reader took any path that starts with `test/`, and three mutants passed the unit's tests; correction 1 is `16123fe3` (a line names the whole path of one `.js` file under `test/` with no empty, `.` or `..` segment; four tests from the adversary's cases); merged into `wave/big-3` as `545fb213` on 2026-11-29, 23:44 CET; the three `exclude-case` lines are written by the close of slice 19; the gate and the full run are read on the next join |
+| 19 | strlimit | `story:string-length-limit-before-the-memory-budget` | `impl/strlimit`, cut at `db0886e9`; the test262 runner's String limit is 2^26 units at a memory budget of 512 MiB, the ratio of HOST-20; adversary pass 1: no case fails by the lower limit, a test of the behaviour was missing; correction 1 is `f896343d` (two tests with the fixture `string-limit`); merged into `wave/big-3` as `88830940` on 2026-11-29, 23:50 CET; the pass left two backlog drafts, `story:replace-all-refuses-a-result-over-the-string-limit-before-it-lists-the-matches` and `story:the-shell-default-limits-keep-a-string-error-before-the-memory-budget`; the gate and the full run are read on the next join |
+| 19 | fnparam | `story:function-declaration-named-like-a-destructured-parameter` | `impl/fnparam`, cut at `db0886e9`; head `0859ef8d`, 2 files and 20 added lines: the store of the function declarations in `compile_function` takes a lexical binding, `resolve.rs` is untouched; adversary pass 1 found nothing (43 scripts, 15 of them red on the base; two mutants fail the unit's own script); part run `passed 669 bound 669 B 668 F 1 R 0`; merged into `wave/big-3` as `22ccd3a7` on 2026-11-29, 23:58 CET; the gate and the full run are read on the next join |
+| 19 | optchain | `story:optional-chain-evaluation-defect` | `impl/optchain`, cut at `db0886e9`; head `b05e7c03`; with the adversary |
+| 19 | millions | `story:a-script-of-millions-of-statements-fits-the-memory-budget` | `impl/millions`, cut at `db0886e9`; in work |
+| 17 | tailcalls | `story:tail-calls-replace-the-frame` | `impl/tailcalls`, cut at `88b4acdf`; head `7dfd3bdd`; with the adversary |
+| 16 | weakref | `story:weak-ref-and-kept-objects` | `impl/weakref`, cut at `88b4acdf`; in work |
+| 16 | registry | `story:finalization-registry-and-cleanup-jobs` | `impl/registry`, cut at `88b4acdf`; in work |
+| 15 | iterground | `story:iterator-constructor-helper-objects-and-from` | `impl/iterground`, cut at `45981326`; in work |
+| 15 | dispcore | `story:resources-symbols-suppressed-error-and-disposal-core` | `impl/dispcore`, cut at `45981326`; in work |
+| 15 | usingsyn | `story:using-declarations-syntax-and-early-errors` | `impl/usingsyn`, cut at `45981326`; in work |
+| 13 | arraybuf | `story:array-buffer` | `impl/arraybuf`, cut at `46146a3f`; in work |
+| 13 | float16 | `story:float16-and-element-codecs` | `impl/float16`, cut at `46146a3f`; in work |
+| 18 | htmlcomm | `story:annexb-html-like-comments` | `impl/htmlcomm`, cut at `c4a79e4a`; in work |
+| 18 | forin | `story:annexb-for-in-initializer-and-call-targets` | `impl/forin`, cut at `c4a79e4a`; in work |
+| 18 | strescape | `story:annexb-string-and-escape-functions` | `impl/strescape`, cut at `c4a79e4a`; in work |
+| 18 | datemeth | `story:annexb-date-methods` | `impl/datemeth`, cut at `c4a79e4a`; in work |
+| 18 | recompile | `story:annexb-regexp-compile` | `impl/recompile`, cut at `c4a79e4a`; in work |
+| 18 | objproto | `story:annexb-object-proto-and-accessors` | `impl/objproto`, cut at `c4a79e4a`; in work |
+| 18 | fncaller | `story:annexb-function-caller` | `impl/fncaller`, cut at `c4a79e4a`; in work |
+| 18 | htmldda | `story:annexb-html-dda` | `impl/htmldda`, cut at `c4a79e4a`; in work |
+| 12 | realmjson | `story:bigint-json-number-and-joined-cases` | `impl/realmjson`, cut at `a8247f02`; a correction: `builtins_bigint_json_and_number::json_stringify_at_the_memory_budget` ends on the memory budget in the lane `slow` at realm size 200 with a collection at every safe point; in work |
