@@ -8,7 +8,7 @@
 //! initializer or a job, answers the kept object and calls no hook. A handle of the hook's
 //! answer that is stale or of another agent faults the agent (decision 6). A termination known
 //! when either hook returns, an interrupt set inside it included, keeps no object. Written by
-//! `story:import-meta`, with the cases of its adversary's first pass. Run also with the feature
+//! `story:import-meta`, with the cases of its adversary's two passes. Run also with the feature
 //! `collect-every-safe-point`.
 //!
 //! The modules of these tests import nothing, so `load_requested_modules` calls no hook and
@@ -22,7 +22,8 @@ use support::scripted::{Hooks, Scripted};
 use swell::{
     Abrupt, Agent, AgentState, Brand, Completion, HookCx, HostError, HostObjectSpec,
     InterruptHandle, Job, Limits, LoadRequest, Module, ModuleRef, ObjectRef, Outcome, Parsed,
-    PromiseState, PropertyKey, Prototype, Realm, Root, Source, StringRef, Value, WellKnownSymbol,
+    PromiseState, PropertyKey, Prototype, Realm, RealmRef, Root, Source, StringRef, Value,
+    WellKnownSymbol,
 };
 
 /// What `host_get_import_meta_properties` answers.
@@ -72,19 +73,37 @@ struct Meta {
     keys: Vec<StringRef>,
     /// The roots of `keys`.
     kept: Vec<Root>,
+    /// The realm a hook's `parse_module` parses in.
+    realm: Option<RealmRef>,
+    /// The hook that sets the interrupt and then calls `parse_module`, which reads and clears
+    /// the flag: `properties`, `finalize` or none.
+    parse_in: &'static str,
+    /// What each such `parse_module` answered.
+    parsed: Vec<String>,
 }
 
 impl Meta {
-    /// What a hook named `hook` does before it answers: set the interrupt, then pass the memory
-    /// budget, as the test asked.
+    /// What a hook named `hook` does before it answers, as the test asked: set the interrupt,
+    /// pass the memory budget, set the interrupt and call `parse_module`.
     fn act(cx: &mut HookCx<'_, Scripted>, hook: &str) {
         let state = cx.host_mut().state_mut::<Meta>();
         if state.interrupt_in == hook {
             state.interrupt.as_ref().unwrap().interrupt();
         }
-        if state.terminate_in == hook {
+        let terminate = state.terminate_in == hook;
+        let parse = (state.parse_in == hook).then(|| state.realm.unwrap());
+        if terminate {
             let charged = cx.charge_host_bytes(u64::MAX / 4);
             assert!(charged.is_err());
+        }
+        if let Some(realm) = parse {
+            let state = cx.host_mut().state_mut::<Meta>();
+            state.interrupt.as_ref().unwrap().interrupt();
+            let parsed = match cx.parse_module(realm, Source::Utf8("0;"), None).unwrap() {
+                Parsed::Terminated(termination) => format!("{termination:?}"),
+                _ => "parsed".to_string(),
+            };
+            cx.host_mut().state_mut::<Meta>().parsed.push(parsed);
         }
     }
 }
@@ -898,9 +917,10 @@ fn steps_of(
 /// HOST-211's rule for the two hooks: the first evaluation of `import.meta` charges one step
 /// before `host_get_import_meta_properties`, one for each property it defines and one before
 /// `host_finalize_import_meta` (`this;` and `import.meta;` compile to the same number of
-/// instructions). With the budget at the step before the second hook the evaluation ends in
+/// instructions). With the budget one step short of the evaluation's, it ends in
 /// `Terminated(StepBudget)` after both hooks; at the step of the instruction itself, before
-/// either (between the hooks: [`a_step_budget_between_the_hooks_keeps_no_object`]).
+/// either (between the hooks: [`a_budget_at_the_step_before_the_finalize_hook_ends_before_it`]
+/// with no property, [`a_step_budget_between_the_hooks_keeps_no_object`] with one).
 #[test]
 fn import_meta_charges_a_step_for_each_hook_call() {
     let (plain, answered, called) = steps_of("this;", Answer::Nothing, None);
@@ -960,4 +980,90 @@ fn a_step_budget_between_the_hooks_keeps_no_object() {
         )
     );
     assert_eq!(calls(&mut agent), ["properties", "finalize"]);
+}
+
+/// HOST-211 at the step charged before `host_finalize_import_meta`, with no property between
+/// the hooks: with `steps_per_entry` at that step the run ends in `StepBudget` after the first
+/// hook and before the second is called, so the step is charged before the call.
+#[test]
+fn a_budget_at_the_step_before_the_finalize_hook_ends_before_it() {
+    let (plain, answered, _) = steps_of("this;", Answer::Nothing, None);
+    assert_eq!(answered, "Fulfilled");
+    let at_instruction = plain - 3;
+    let (_, answered, called) = steps_of("import.meta;", Answer::Nothing, Some(at_instruction + 1));
+    assert_eq!(
+        (answered.as_str(), called),
+        ("StepBudget", vec!["properties".to_string()])
+    );
+}
+
+/// A hook that sets the interrupt and then makes an agent call that reads the flag
+/// (`parse_module` answers `Terminated(Interrupted)` and clears it) leaves the termination
+/// sticky: the run ends with `Interrupted` before `host_finalize_import_meta` (properties
+/// hook, which then answers an empty list) or before step 4.e (finalize hook), no script code
+/// runs after it, the flag is clear, and the next entry calls both hooks and keeps the object,
+/// which a third read answers with no hook call.
+#[test]
+fn an_interrupt_an_agent_call_in_a_hook_consumed_ends_the_run() {
+    for (hook, answer, first) in [
+        (
+            "properties",
+            Answer::Nothing,
+            vec!["properties".to_string()],
+        ),
+        (
+            "finalize",
+            Answer::One,
+            vec!["properties".to_string(), "finalize".to_string()],
+        ),
+    ] {
+        let (mut agent, realm) = meta_agent(limits());
+        let realm_ref = agent
+            .with_cx(&realm, |cx| cx.realm_ref(&realm))
+            .unwrap()
+            .unwrap();
+        let state = meta(&mut agent);
+        state.realm = Some(realm_ref);
+        state.parse_in = hook;
+        state.answer = answer;
+        let source = module(&mut agent, &realm, SOURCE_AFTER);
+        let answered = evaluated(&mut agent, &realm, &source);
+        let pending = agent.interrupt_handle().is_set();
+        let calls_first = calls(&mut agent);
+        let state = meta(&mut agent);
+        let parsed = std::mem::take(&mut state.parsed);
+        state.parse_in = "";
+        state.answer = Answer::One;
+        let after = outcome(&mut agent, &realm, "typeof after");
+        let again = outcome(&mut agent, &realm, "[f().answer, f() === f()].join()");
+        let calls_again = calls(&mut agent);
+        let third = outcome(&mut agent, &realm, "f().answer");
+        let calls_third = calls(&mut agent);
+        assert_eq!(
+            (
+                hook,
+                answered.as_str(),
+                calls_first,
+                parsed,
+                pending,
+                after.as_str(),
+                again.as_str(),
+                calls_again,
+                third.as_str(),
+                calls_third
+            ),
+            (
+                hook,
+                "Interrupted",
+                first,
+                vec!["Interrupted".to_string()],
+                false,
+                "normal undefined",
+                "normal 42,true",
+                vec!["properties".to_string(), "finalize".to_string()],
+                "normal 42",
+                Vec::<String>::new()
+            )
+        );
+    }
 }
