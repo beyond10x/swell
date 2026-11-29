@@ -820,6 +820,7 @@ test/language/statements/block/labeled-continue.js
 test/language/statements/block/scope-lex-close.js
 test/language/statements/block/scope-lex-open.js
 test/language/statements/block/scope-var-none.js
+test/language/statements/do-while/labelled-fn-stmt.js
 test/language/statements/for-in/12.6.4-1.js
 test/language/statements/for-in/12.6.4-2.js
 test/language/statements/for-in/S12.6.4_A1.js
@@ -938,6 +939,14 @@ test/language/statements/for-in/var-arguments-strict-init.js
 test/language/statements/for-in/var-arguments-strict.js
 test/language/statements/for-in/var-eval-strict-init.js
 test/language/statements/for-in/var-eval-strict.js
+test/language/statements/for-of/labelled-fn-stmt-const.js
+test/language/statements/for-of/labelled-fn-stmt-let.js
+test/language/statements/for-of/labelled-fn-stmt-lhs.js
+test/language/statements/for-of/labelled-fn-stmt-var.js
+test/language/statements/for/labelled-fn-stmt-const.js
+test/language/statements/for/labelled-fn-stmt-expr.js
+test/language/statements/for/labelled-fn-stmt-let.js
+test/language/statements/for/labelled-fn-stmt-var.js
 test/language/statements/function/13.0-12-s.js
 test/language/statements/function/13.0-13-s.js
 test/language/statements/function/13.0-14-s.js
@@ -1785,3 +1794,5 @@ test/language/statements/try/scope-catch-param-lex-open.js
 test/language/statements/try/scope-catch-param-var-none.js
 test/language/statements/try/static-init-await-binding-invalid.js
 test/language/statements/try/static-init-await-binding-valid.js
+test/language/statements/while/labelled-fn-stmt.js
+test/language/statements/with/labelled-fn-stmt.js

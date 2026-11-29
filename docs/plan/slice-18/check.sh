@@ -7,8 +7,9 @@
 #   regressed <path> <mode> <cause>   each run that passed before and does not pass after;
 #   missing <path>                    each case of the list that <runs after> does not hold;
 #   passed <P> bound <B+F-R> B <B> F <F> R <R>
-# P the cases whose every run passes after, B the same before, F the cases of the list with a
-# run that does not pass before, R those with a run that does not pass after; and it exits 1
+# P the cases of the list whose every run passes after, B the same before, F the cases of the list with a
+# run that does not pass before, R those with a run that does not pass after (all four count the cases
+# of the list only, never a case of a guard list; a guard case that regressed is a line "regressed"); and it exits 1
 # when it printed a line "failing", "regressed" or "missing", when P is below the bound, or when
 # the list holds no case ("check.sh: the case list is empty" on standard error), so an empty
 # list or a part that lacks a case of the list cannot pass. POSIX sh and awk.
@@ -42,7 +43,8 @@ LC_ALL=C awk -F '\t' '
   END {
     if (n == 0) { print "check.sh: the case list is empty" > "/dev/stderr"; bad = 1 }
     for (k in want) if (!(k in an)) { print "missing", k; bad = 1 }
-    for (k in an) {
+    for (k in want) {
+      if (!(k in an)) continue
       if (ap[k] == an[k]) P++
       if ((k in bn) && bp[k] == bn[k]) B++
       if (k in f) F++

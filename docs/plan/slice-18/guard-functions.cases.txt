@@ -548,6 +548,7 @@ test/built-ins/Object/getOwnPropertyNames/proxy-invariant-absent-not-configurabl
 test/built-ins/Object/getOwnPropertyNames/proxy-invariant-duplicate-symbol-entry.js
 test/built-ins/Object/getOwnPropertyNames/proxy-invariant-not-extensible-absent-symbol-key.js
 test/built-ins/Object/getOwnPropertyNames/proxy-invariant-not-extensible-extra-symbol-key.js
+test/built-ins/Object/internals/DefineOwnProperty/consistent-value-function-caller.js
 test/built-ins/Object/keys/15.2.3.14-0-1.js
 test/built-ins/Object/keys/15.2.3.14-0-2.js
 test/built-ins/Object/keys/15.2.3.14-1-1.js

@@ -1,25 +1,26 @@
 #!/bin/sh
 # The lists of slice 18 partition the slice: every case the run counts in slice 18 is on exactly one
 # list of docs/plan/slice-18/ (the story lists story-*.cases.txt, and close-later.tsv, whose first
-# field is the path), and every case of a list is counted in slice 18, or is a line of incoming.tsv
+# field is the path), and every case of a list is counted in slice 18, or is a line of close-into-18.tsv
 # (a case another slice's close is to move into slice 18; the decomposition writes none, and a close
 # that moves cases into slice 18 writes the file in the commit that moves them).
-# close-later.tsv holds the cases that need a part of a later slice (path, the later slice, the
-# part): the decomposition's line is the one case that needs binary data (slice 13), and the close of
-# slice 18 moves it with `moves.tsv` or `later-parts.tsv` (conformance/test262/) when that slice is
-# delivered; the coordinator adds a line (path, the slice or the story that takes it, one reason)
-# in the commit that takes a case off a story list. Both count as a list.
+# close-later.tsv holds the cases of slice 18 that the close of slice 18 checks and no story builds, because
+# they need a part of a slice delivered before it (path, that slice, the part): the decomposition's line
+# is the one case that needs `$262.IsHTMLDDA` (annexb-html-dda) and the typed arrays of slice 13. The case
+# stays in slice 18 and no `moves.tsv` line moves it; the close counts it passing in both modes once
+# slice 13 is on the branch. The coordinator adds a line (path, the slice or the story it waits for,
+# one reason) in the commit that takes a case off a story list. Both kinds of file count as a list.
 # Usage: sh docs/plan/slice-18/lists.sh <runs> [<directory of the lists>]
 # <runs> holds run lines (taskfiles/test262.yml: "test262-run", the slice, the path, the mode, the
 # outcome, the cause; separated by tabs) of a full run. Prints one line per list, "<list> <cases>",
 # then
 #   missing <path>     a case of slice 18 on no list;
 #   twice <path>       a case on two lists, or twice on one;
-#   outside <path>     a case of a list that the run does not count in slice 18 and incoming.tsv
+#   outside <path>     a case of a list that the run does not count in slice 18 and close-into-18.tsv
 #                      does not name;
-#   incoming <path>    a case of incoming.tsv the run does not count in slice 18 yet (no failure);
+#   incoming <path>    a case of close-into-18.tsv the run does not count in slice 18 yet (no failure);
 #   slice <n> lists <m> incoming <k>
-# with n the cases of slice 18 in the run, m the cases on the lists and k the lines of incoming.tsv
+# with n the cases of slice 18 in the run, m the cases on the lists and k the lines of close-into-18.tsv
 # the run does not count in slice 18; and exits 1 when it printed a line "missing", "twice" or
 # "outside", or when n + k differs from m. Reads nothing but its arguments and the lists. POSIX sh
 # and awk. On the base of the wave: "slice 1138 lists 1138 incoming 0".
@@ -41,7 +42,7 @@ if [ ! -s "$runs" ]; then
   echo "lists.sh: $runs is empty or missing" >&2
   exit 2
 fi
-incoming="$dir/incoming.tsv"
+incoming="$dir/close-into-18.tsv"
 [ -f "$incoming" ] || incoming=/dev/null
 LC_ALL=C awk -F '\t' -v runs="$runs" -v incoming="$incoming" '
   BEGIN {
