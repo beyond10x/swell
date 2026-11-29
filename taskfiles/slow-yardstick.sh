@@ -5,8 +5,10 @@
 # Runs <runner> with the arguments (the test262 count), its standard streams as given, and
 # exits with its status. While it runs, a loop beside it runs "<runner> yardstick", a fixed
 # computation of the runner's crate that calls nothing of the engine (a sequential loop: one
-# core at most), one run, then 4 seconds of sleep, until the command ends; the loop also ends
-# when this script's process is gone. Then it writes one line to <reading file>:
+# core at most), one run, then 12 seconds of sleep, until the command ends; the loop also ends
+# when this script's process is gone. The sleep was 4 s until the forge's 4 cores read 72 runs
+# of 1.08 CPU s beside a count of 1118: each run took a core from the count, and the reading
+# is a mean, which some 30 runs make as well. Then it writes one line to <reading file>:
 # "slow-yardstick <command cpu> <runs> <mean cpu of a run> <lowest> <highest>", the CPU
 # seconds (user and system, fields cutime and cstime of /proc/<pid>/stat over getconf CLK_TCK)
 # of the command with every process it waited for, and of each run of the yardstick; or
@@ -38,7 +40,7 @@ if [ -z "$why$failed" ]; then
     while [ ! -f "$dir/stop" ] && kill -0 "$me" 2>/dev/null; do
       sh -c '"$1" yardstick > /dev/null 2>&1; s=$?; awk -v s="$s" "{ sub(/^.*\\) /, \"\"); print \$14 + \$15, s }" "/proc/$$/stat"' yardstick "$runner" >> "$dir/runs"
       n=0
-      while [ "$n" -lt 4 ] && [ ! -f "$dir/stop" ]; do sleep 1; n=$((n + 1)); done
+      while [ "$n" -lt 12 ] && [ ! -f "$dir/stop" ]; do sleep 1; n=$((n + 1)); done
     done
   ) < /dev/null &
   loop=$!

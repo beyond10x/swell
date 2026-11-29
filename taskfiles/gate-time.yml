@@ -372,8 +372,9 @@ tasks:
       with TEST262_YARDSTICK=1 (slow-test262 sets it) runs "swell-test262 yardstick" of the
       release runner it counts with (crates/test262/src/yardstick.rs: integer mixing over a
       table of 1 MiB, a fixed count of rounds, about half a CPU second, nothing of the engine
-      called) in a loop beside the count (taskfiles/slow-yardstick.sh: one run, then 4 s of
-      sleep; one core at most, its CPU seconds not in the count's) and writes YARDSTICK_FILE
+      called) in a loop beside the count (taskfiles/slow-yardstick.sh: one run, then 12 s of
+      sleep, 4 s when the bound below was read; one core at most, its CPU seconds not in the
+      count's) and writes YARDSTICK_FILE
       (default .out/test262/yardstick): "slow-yardstick <count cpu> <runs> <mean cpu of a run>
       <lowest> <highest>". A slower engine slows the count and not the yardstick, so the line
       moves the way the count moves.
