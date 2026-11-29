@@ -1,0 +1,3 @@
+test/staging/sm/Date/non-iso.js
+test/staging/sm/fields/await-identifier-script.js
+test/staging/sm/statements/regress-642975.js
