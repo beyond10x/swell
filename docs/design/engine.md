@@ -3822,7 +3822,10 @@ first.
   ends, and the lines the runner prints stay independent of when it runs.
 - **Budgets.** Every run has a step budget and a memory budget, so a hanging case is a failed
   case, printed as `budget`. First values: 2^30 steps and 512 MiB, chosen, not derived; the runner
-  prints the twenty most expensive cases by steps so the values can be set from data.
+  prints the twenty most expensive cases by steps so the values can be set from data. The
+  runner's `string_length` is 2^26 code units so that `memory_bytes` is at least 8 x
+  `string_length`, the premise of HOST-20: a String that is too long for the memory budget is
+  refused with a `RangeError`, not ended by the memory budget.
 - **Output and the gate.** One line per directory (the second level, and the third under
   `language/expressions` and `language/statements`): `test262 <dir> <exist> <excluded>
   <not-applicable> <run> <passed> <failed> <budget>`, then one `total` line. The gate compares the
