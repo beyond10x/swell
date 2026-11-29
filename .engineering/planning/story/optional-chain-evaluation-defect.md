@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:optional-chain-evaluation-defect
 kind: story
-status: draft
+status: active
 title: The optional chain of test/staging/sm/expressions/optional-chain.js evaluates as the clause says
 summary: Locate the link of a ?. chain that throws 'not a function' in compiler/expression.rs and fix it; language script; part run; order 1; 1 case.
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/src/interp/dispatch.rs
 - confidence: inferred
   path: crates/swell/tests/language/optional-chain-evaluation-defect.js
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

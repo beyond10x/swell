@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:staging-reread-weak-references
 kind: story
-status: draft
+status: active
 title: The 15 staging cases that need weak references and gc pass after the closes of slices 13, 14 and 16
 summary: List later-16 (15 cases, 28 runs) run after the slice-13, slice-14 and slice-16 closes; reread-16.tsv groups a to d; order 2.
 relations:
@@ -19,7 +19,10 @@ scope:
   path: docs/plan/slice-19/later-16.cases.txt
 - confidence: inferred
   path: docs/plan/slice-19/reread-16.tsv
-revision: 3
+revision: 5
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:52Z", actor: "human:operator", revision: 4, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:52Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 ---
 ## Context
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:function-declaration-named-like-a-destructured-parameter
 kind: story
-status: draft
+status: active
 title: A function with pattern parameters and a declaration named like a parameter parses and runs
 summary: 'parse_script ends in EngineFault for function f(a,[x,y],b,[w,z],c){function b(){}}: fix in compiler/resolve.rs function_body; order 1; 1 case.'
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/compiler/src/resolve.rs
 - confidence: inferred
   path: crates/swell/tests/language/function-declaration-named-like-a-parameter-with-patterns.js
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

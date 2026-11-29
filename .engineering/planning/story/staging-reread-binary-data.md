@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:staging-reread-binary-data
 kind: story
-status: draft
+status: active
 title: The 140 staging cases that read binary data pass after the close of slice 13
 summary: List later-13 (140 cases, 273 runs) run after the slice-13 close; reread-13.tsv groups a to d; waits for story:slice-13-conformance-close; order 2.
 relations:
@@ -19,7 +19,10 @@ scope:
   path: docs/plan/slice-19/later-13.cases.txt
 - confidence: inferred
   path: docs/plan/slice-19/reread-13.tsv
-revision: 3
+revision: 5
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:51Z", actor: "human:operator", revision: 4, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:51Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 ---
 ## Context
 

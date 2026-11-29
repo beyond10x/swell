@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:exclude-case-rule-line
 kind: story
-status: draft
+status: active
 title: 'The swell-slices block can exclude one case: the line exclude-case <path> <reason>'
 summary: slices.rs and count.rs read and count the new line kind; 4 tests; the close writes the lines and the section 12 paragraph; order 1; builds for 3 cases.
 relations:
@@ -16,7 +16,10 @@ scope:
   path: crates/test262/tests/fixtures/design.md
 - confidence: cited
   path: crates/test262/tests/runner.rs
-revision: 7
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:48Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 ---
 ## Context
 

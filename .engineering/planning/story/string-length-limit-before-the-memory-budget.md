@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:string-length-limit-before-the-memory-budget
 kind: story
-status: draft
+status: active
 title: The runner's string_length keeps a RangeError ahead of the memory budget (HOST-20's premise)
 summary: LIMITS.string_length 2^30 to 2^26 so memory_bytes is at least 8 x string_length; one test in test262/tests/run.rs; order 1; 1 case (budget).
 relations:
@@ -12,7 +12,10 @@ scope:
   path: crates/test262/src/run.rs
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:53Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:53Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 ---
 ## Context
 

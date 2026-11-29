@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:staging-reread-iterator-helpers-and-resource-management
 kind: story
-status: draft
+status: active
 title: The 211 staging cases that read iterator helpers and resource management pass after the close of slice 15
 summary: List later-15 (211 cases, 421 runs) run after the slice-15 close; reread-15.tsv groups a to d; order 2.
 relations:
@@ -19,7 +19,10 @@ scope:
   path: docs/plan/slice-19/later-15.cases.txt
 - confidence: inferred
   path: docs/plan/slice-19/reread-15.tsv
-revision: 3
+revision: 5
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:51Z", actor: "human:operator", revision: 4, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:51Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 ---
 ## Context
 

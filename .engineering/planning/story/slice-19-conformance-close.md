@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slice-19-conformance-close
 kind: story
-status: draft
+status: active
 title: 'Every run of slice 19 passes: lists checked, excluded cases named by rule lines, section 12 and expected.txt'
 summary: close-passing (608) and close-decided (3 and the d rows) checked, left.tsv, the exclude-case lines, section 12, expected.txt and its digest; order 3; waits for every other close.
 relations:
@@ -28,7 +28,10 @@ scope:
   path: docs/plan/slice-19/close-decided.cases.txt
 - confidence: inferred
   path: docs/plan/slice-19/left.tsv
-revision: 8
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:50Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:50Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 ---
 ## Context
 

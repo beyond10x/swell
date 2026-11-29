@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:a-script-of-millions-of-statements-fits-the-memory-budget
 kind: story
-status: draft
+status: active
 title: eval of a flat list of 4.2 million empty blocks fits the 512 MiB memory budget
 summary: Probe the bytes per block, stop the resolver's work stack from holding every statement at once; one budgets.rs test; order 1; 1 case (budget).
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/tests/budgets.rs
 - confidence: inferred
   path: crates/syntax/src/ast.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:20:48Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:20:48Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 
