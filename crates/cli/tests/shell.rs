@@ -240,6 +240,7 @@ fn help_exits_0_and_names_every_flag() -> TestResult {
         "--timeout",
         "--version",
         "-e",
+        "--module",
     ] {
         assert!(
             ran.stdout.contains(flag),
@@ -247,5 +248,170 @@ fn help_exits_0_and_names_every_flag() -> TestResult {
             ran.stdout
         );
     }
+    Ok(())
+}
+
+// The module runs of `story:cli-module-loader`: each runs `swell --module` on one file of
+// `tests/fixtures/modules/`, whose imports the shell reads from the files beside it.
+
+fn module(name: &str) -> String {
+    fixture(&format!("modules/{name}"))
+}
+
+/// Runs `swell --module` on the fixture `name` of `tests/fixtures/modules/`.
+fn swell_module(name: &str) -> Result<Ran, Box<dyn Error>> {
+    swell(&["--module", &module(name)])
+}
+
+/// Expects exit `code` with nothing on standard output and exactly the line `line` on standard
+/// error.
+fn expect_line(ran: &Ran, code: i32, line: &str) -> TestResult {
+    expect(ran, code)?;
+    assert_eq!(ran.stdout, "");
+    assert_eq!(ran.stderr, format!("{line}\n"));
+    Ok(())
+}
+
+#[test]
+fn a_module_file_runs_with_its_imports_and_a_cycle() -> TestResult {
+    // main.mjs imports lib/value.mjs by two specifiers; lib/value.mjs imports cycle.mjs, which
+    // imports lib/value.mjs and main.mjs again. One module per file: each prints once, and
+    // the two imports of main.mjs are one object.
+    let ran = swell_module("main.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(
+        ran.stdout,
+        "cycle.mjs function\nlib/value.mjs\nmain value true value sees cycle\n"
+    );
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn top_level_await_in_a_module_runs_through_the_checkpoint() -> TestResult {
+    let ran = swell_module("tla.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(ran.stdout, "after await\n");
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn a_missing_import_exits_1_and_names_the_specifier() -> TestResult {
+    let ran = swell_module("missing.mjs")?;
+    expect(&ran, 1)?;
+    assert_eq!(ran.stdout, "");
+    assert!(
+        ran.stderr
+            .starts_with("swell: uncaught TypeError: cannot load \"./absent.mjs\": "),
+        "stderr {:?}",
+        ran.stderr
+    );
+    assert_eq!(ran.stderr.lines().count(), 1, "stderr {:?}", ran.stderr);
+    Ok(())
+}
+
+#[test]
+fn an_import_of_a_missing_export_exits_1_with_a_syntax_error() -> TestResult {
+    let ran = swell_module("unresolved.mjs")?;
+    expect_line(
+        &ran,
+        1,
+        "swell: uncaught SyntaxError: the requested module has no export named absent",
+    )
+}
+
+#[test]
+fn a_module_syntax_error_exits_2() -> TestResult {
+    let ran = swell_module("syntax.mjs")?;
+    expect_line(
+        &ran,
+        2,
+        "swell: SyntaxError: duplicate export name default (2:8)",
+    )
+}
+
+#[test]
+fn module_with_dash_e_is_a_usage_error() -> TestResult {
+    let main = module("main.mjs");
+    let more = "swell: more than one script:";
+    let cases: [(&[&str], &str); 4] = [
+        (&["--module", &main, "-e", "1"], more),
+        (&["-e", "1", "--module", &main], more),
+        (&["--module", &main, &main], more),
+        (&["--module"], "swell: --module needs a value\n"),
+    ];
+    for (args, first) in cases {
+        let ran = swell(args)?;
+        expect(&ran, 64).map_err(|e| format!("{args:?}: {e}"))?;
+        assert_eq!(ran.stdout, "", "{args:?}");
+        assert!(
+            ran.stderr.starts_with(first),
+            "{args:?}: stderr {:?}",
+            ran.stderr
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bare_specifier_exits_1_with_a_type_error() -> TestResult {
+    let ran = swell_module("bare.mjs")?;
+    expect_line(
+        &ran,
+        1,
+        "swell: uncaught TypeError: cannot load \"lib\": the shell loads only a specifier that starts with ./ or ../",
+    )
+}
+
+#[test]
+fn an_import_of_a_file_that_is_not_utf8_exits_1_with_a_type_error() -> TestResult {
+    let ran = swell_module("latin1.mjs")?;
+    expect_line(
+        &ran,
+        1,
+        "swell: uncaught TypeError: cannot load \"./lib/latin1.mjs\": the file is not UTF-8",
+    )
+}
+
+#[test]
+fn a_pending_evaluation_exits_1_and_says_so() -> TestResult {
+    let ran = swell_module("pending.mjs")?;
+    expect_line(&ran, 1, "swell: the module's evaluation did not settle")
+}
+
+#[test]
+fn an_import_with_an_attribute_exits_1_with_a_syntax_error() -> TestResult {
+    // The shell lists no import attribute (`Host::SUPPORTED_IMPORT_ATTRIBUTES`), so the engine
+    // refuses the request before the load hook (HOST-58).
+    let ran = swell_module("attribute.mjs")?;
+    expect_line(
+        &ran,
+        1,
+        "swell: uncaught SyntaxError: an import attribute of the module request is not supported",
+    )
+}
+
+#[test]
+fn import_in_a_module_file_stays_pending() -> TestResult {
+    // The promise neither fulfils ("loaded") nor rejects ("rejected"): the shell keeps the
+    // request and never finishes it.
+    let ran = swell_module("dynamic.mjs")?;
+    expect(&ran, 0)?;
+    assert_eq!(ran.stdout, "after import\n");
+    assert_eq!(ran.stderr, "");
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_module_file_exits_64() -> TestResult {
+    let ran = swell(&["--module", &module("no-such-file.mjs")])?;
+    expect(&ran, 64)?;
+    assert_eq!(ran.stdout, "");
+    assert!(
+        ran.stderr.starts_with("swell: cannot read "),
+        "stderr {:?}",
+        ran.stderr
+    );
     Ok(())
 }

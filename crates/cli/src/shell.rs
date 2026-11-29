@@ -1,13 +1,20 @@
-//! One run of the shell: its host, its two globals and the exit status of each outcome.
+//! One run of the shell: its host, its two globals, its loader of module files and the exit
+//! status of each outcome.
 
+use std::any::Any;
+use std::collections::HashMap;
+use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use swell::{
-    Abrupt, Agent, Brand, Completion, Cx, ErrorKind, HookCx, Host, HostCall, HostError,
-    HostIntrinsic, HostObjectSpec, Job, Limits, LoadRequest, ObjectRef, Outcome, Parsed,
-    PropertyDescriptor, PropertyKey, Prototype, Realm, Root, Seeds, Source, Termination, Value,
+    Abrupt, Agent, Brand, Completion, Cx, ErrorKind, HookCx, Host, HostCall, HostData, HostDefined,
+    HostError, HostIntrinsic, HostObjectSpec, Job, Limits, LoadRequest, ModuleRef, ObjectRef,
+    Outcome, Parsed, PromiseState, PropertyDescriptor, PropertyKey, Prototype, Realm, RealmRef,
+    Referrer, Root, Seeds, Source, Termination, Tracer, Value,
 };
 use swell_syntax::{MessageKind, message_kind};
 
@@ -35,12 +42,35 @@ const BRAND_CONSOLE: Brand = Brand(1);
 /// `interp/mod.rs`).
 const DEPTH_MESSAGES: [&str; 2] = ["frame_depth exceeded", "reentry_depth exceeded"];
 
-/// The host of a run. The generic, timeout and cleanup jobs and the module loads the engine hands
-/// over are kept and never performed: the shell has no event loop and no module loader.
+/// What a run runs: a script's text, or a module file's text and the file's canonical path.
+pub enum Program {
+    Script(String),
+    Module { text: String, path: PathBuf },
+}
+
+/// The [[HostDefined]] of every module the shell parses: the canonical path of its file, which
+/// the loader resolves the module's requests against.
+struct ModulePath(PathBuf);
+
+impl HostData for ModulePath {
+    fn trace(&self, _tracer: &mut Tracer<'_>) {}
+}
+
+/// The host of a run. Its loader reads the files a module's static imports name and finishes
+/// each of those loads inside the hook ([`load`]). The loads of an `import()`, and the generic,
+/// timeout and cleanup jobs, are kept and never performed: the shell has no event loop and does
+/// not answer a dynamic request.
 #[derive(Default)]
 pub struct ShellHost {
     jobs: Vec<Job>,
     loads: Vec<LoadRequest>,
+    /// The realm of the run, where the loader parses its files and makes its errors.
+    realm: Option<Rc<Realm>>,
+    /// The module of each canonical path loaded in this run, the root module's included: one
+    /// module per file, so a cycle loads each file once. The root module, which the run holds
+    /// as a `Module`, keeps every other one alive through the [[LoadedModules]] of its
+    /// referrers until the run ends.
+    modules: HashMap<PathBuf, ModuleRef>,
 }
 
 impl Host for ShellHost {
@@ -56,8 +86,18 @@ impl Host for ShellHost {
         cx.host_mut().jobs.push(job);
     }
 
+    /// A dynamic request (`import()`) is kept, never finished, so its promise stays pending; a
+    /// static one is finished here with the module [`load`] answers. A request the engine hands
+    /// back, or one `load` has no answer for (the run ended), is dropped: its graph's promise
+    /// stays pending.
     fn host_load_imported_module(cx: &mut HookCx<'_, Self>, request: LoadRequest) {
-        cx.host_mut().loads.push(request);
+        if request.is_dynamic() {
+            cx.host_mut().loads.push(request);
+            return;
+        }
+        if let Some(result) = load(cx, &request) {
+            drop(cx.finish_loading_imported_module(request, result));
+        }
     }
 
     /// The system clock, in nanoseconds since the epoch; before it, negative.
@@ -69,9 +109,94 @@ impl Host for ShellHost {
     }
 }
 
-/// Runs `text` as a script with `limits`, then the promise jobs it queued; interrupts the run
-/// after `timeout`. Answers the exit status and writes what ended the run to standard error.
-pub fn run(text: &str, limits: Limits, timeout: Option<Duration>) -> u8 {
+/// The loader's answer to the static request `request` (`#sec-HostLoadImportedModule`): the
+/// module of the file its specifier names, a `./` or `../` specifier resolved against the
+/// directory of the referring module's file, parsed once a run; or a `TypeError` that names the
+/// specifier as written, for another specifier, a file that cannot be read and one that is not
+/// UTF-8. A file that does not parse answers its first `SyntaxError`. `None` when the engine
+/// answered neither (the run ended).
+fn load(cx: &mut HookCx<'_, ShellHost>, request: &LoadRequest) -> Option<Result<ModuleRef, Value>> {
+    let specifier = String::from_utf16_lossy(request.specifier());
+    // A static request's referrer is a module the shell parsed, with its path: only another
+    // specifier leaves `resolve` without a file.
+    let referrer = match request.referrer() {
+        Referrer::Module(module) => module_path(cx.module_host_defined(module).ok().flatten()),
+        Referrer::Script(_) | Referrer::Realm(_) => None,
+    };
+    let Some(file) = resolve(referrer.as_deref(), &specifier) else {
+        let reason = "the shell loads only a specifier that starts with ./ or ../";
+        return cannot_load(cx, &specifier, reason);
+    };
+    let path = match fs::canonicalize(&file) {
+        Ok(path) => path,
+        Err(error) => return cannot_load(cx, &specifier, &error.to_string()),
+    };
+    if let Some(module) = cx.host().modules.get(&path) {
+        return Some(Ok(*module));
+    }
+    let text = fs::read(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| {
+            String::from_utf8(bytes).map_err(|_| "the file is not UTF-8".to_string())
+        });
+    let text = match text {
+        Ok(text) => text,
+        Err(reason) => return cannot_load(cx, &specifier, &reason),
+    };
+    let realm = realm(cx)?;
+    let defined: HostDefined = Rc::new(ModulePath(path.clone()));
+    match cx
+        .parse_module(realm, Source::Utf8(&text), Some(defined))
+        .ok()?
+    {
+        Parsed::Parsed(module) => {
+            cx.host_mut().modules.insert(path, module);
+            Some(Ok(module))
+        }
+        Parsed::Errors(errors) => cx.get(errors.first()?).ok().map(Err),
+        Parsed::Terminated(_) => None,
+    }
+}
+
+/// The path of the module file whose [[HostDefined]] is `host_defined`, when it is a
+/// [`ModulePath`].
+fn module_path(host_defined: Option<HostDefined>) -> Option<PathBuf> {
+    let any: Rc<dyn Any> = host_defined?;
+    any.downcast_ref::<ModulePath>().map(|path| path.0.clone())
+}
+
+/// The specifier `specifier`, which starts with `./` or `../`, resolved against the directory of
+/// the file `referrer`; `None` for another specifier or no referrer file.
+fn resolve(referrer: Option<&Path>, specifier: &str) -> Option<PathBuf> {
+    if !(specifier.starts_with("./") || specifier.starts_with("../")) {
+        return None;
+    }
+    Some(referrer?.parent()?.join(specifier))
+}
+
+/// The realm of the run, as a scoped handle.
+fn realm(cx: &mut HookCx<'_, ShellHost>) -> Option<RealmRef> {
+    let realm = cx.host().realm.as_ref().map(Rc::clone)?;
+    cx.realm_ref(&realm).ok()
+}
+
+/// A new `TypeError` whose message names `specifier` and `reason`, as the loader's answer.
+fn cannot_load(
+    cx: &mut HookCx<'_, ShellHost>,
+    specifier: &str,
+    reason: &str,
+) -> Option<Result<ModuleRef, Value>> {
+    let realm = realm(cx)?;
+    let message = format!("cannot load \"{specifier}\": {reason}");
+    match cx.new_error(realm, ErrorKind::TypeError, &message) {
+        Ok(Ok(error)) => Some(Err(Value::Object(error))),
+        _ => None,
+    }
+}
+
+/// Runs `program` with `limits`, then the promise jobs it queued; interrupts the run after
+/// `timeout`. Answers the exit status and writes what ended the run to standard error.
+pub fn run(program: &Program, limits: Limits, timeout: Option<Duration>) -> u8 {
     let mut agent = match Agent::new(ShellHost::default(), limits, SEEDS) {
         Ok(agent) => agent,
         Err(error) => {
@@ -86,7 +211,7 @@ pub fn run(text: &str, limits: Limits, timeout: Option<Duration>) -> u8 {
             interrupt.interrupt();
         });
     }
-    let code = match evaluate(&mut agent, text, &limits) {
+    let code = match evaluate(&mut agent, program, &limits) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("swell: the engine refused a call of the shell: {error:?}");
@@ -97,7 +222,11 @@ pub fn run(text: &str, limits: Limits, timeout: Option<Duration>) -> u8 {
     code
 }
 
-fn evaluate(agent: &mut Agent<ShellHost>, text: &str, limits: &Limits) -> Result<u8, HostError> {
+fn evaluate(
+    agent: &mut Agent<ShellHost>,
+    program: &Program,
+    limits: &Limits,
+) -> Result<u8, HostError> {
     let realm = match agent.create_realm(None, None)? {
         Outcome::Normal(realm) => realm,
         Outcome::Throw(_) => {
@@ -115,20 +244,105 @@ fn evaluate(agent: &mut Agent<ShellHost>, text: &str, limits: &Limits) -> Result
             return Ok(FAULT);
         }
     }
-    let script = match agent.parse_script(&realm, Source::Utf8(text), None)? {
+    let realm = Rc::new(realm);
+    agent.host_mut().realm = Some(Rc::clone(&realm));
+    match program {
+        Program::Script(text) => run_script(agent, &realm, text, limits),
+        Program::Module { text, path } => run_module(agent, &realm, text, path, limits),
+    }
+}
+
+/// Runs the script `text`, then the promise jobs it queued.
+fn run_script(
+    agent: &mut Agent<ShellHost>,
+    realm: &Realm,
+    text: &str,
+    limits: &Limits,
+) -> Result<u8, HostError> {
+    let script = match agent.parse_script(realm, Source::Utf8(text), None)? {
         Parsed::Parsed(script) => script,
         Parsed::Errors(errors) => return parse_errors(agent, &errors),
         Parsed::Terminated(termination) => return Ok(terminated(termination, limits)),
     };
     match agent.evaluate_script(&script)? {
         Outcome::Normal(_) => {}
-        Outcome::Throw(thrown) => return uncaught(agent, &realm, &thrown),
+        Outcome::Throw(thrown) => return uncaught(agent, realm, &thrown),
         Outcome::Terminated(termination) => return Ok(terminated(termination, limits)),
     }
+    Ok(checkpoint(agent, limits)?.unwrap_or(NORMAL))
+}
+
+/// Runs the module file `text`, whose canonical path is `path`, with the files its static
+/// imports name: ParseModule (`#sec-parsemodule`), LoadRequestedModules
+/// (`#sec-LoadRequestedModules`), Link (`#sec-moduledeclarationlinking`) and Evaluate
+/// (`#sec-moduleevaluation`), the promise of the loading and of the evaluation each read after
+/// a checkpoint, which runs the promise jobs of a top-level `await`.
+fn run_module(
+    agent: &mut Agent<ShellHost>,
+    realm: &Realm,
+    text: &str,
+    path: &Path,
+    limits: &Limits,
+) -> Result<u8, HostError> {
+    let defined: HostDefined = Rc::new(ModulePath(path.to_path_buf()));
+    let module = match agent.parse_module(realm, Source::Utf8(text), Some(defined))? {
+        Parsed::Parsed(module) => module,
+        Parsed::Errors(errors) => return parse_errors(agent, &errors),
+        Parsed::Terminated(termination) => return Ok(terminated(termination, limits)),
+    };
+    let root = agent.with_cx(realm, |cx| cx.module_ref(&module))??;
+    agent.host_mut().modules.insert(path.to_path_buf(), root);
+    let loading = agent.load_requested_modules(&module, None)?;
+    // A defence: the hook finishes every static load or the run ends, so no run of the tests
+    // leaves this promise pending.
+    let unloaded = "the module's imports did not finish loading";
+    if let Some(code) = settled(agent, realm, loading, limits, unloaded)? {
+        return Ok(code);
+    }
+    match agent.link(&module)? {
+        Outcome::Normal(()) => {}
+        Outcome::Throw(thrown) => return uncaught(agent, realm, &thrown),
+        Outcome::Terminated(termination) => return Ok(terminated(termination, limits)),
+    }
+    let evaluation = agent.evaluate_module(&module)?;
+    let unsettled = "the module's evaluation did not settle";
+    Ok(settled(agent, realm, evaluation, limits, unsettled)?.unwrap_or(NORMAL))
+}
+
+/// The promise `outcome` answered, read after a checkpoint: `None` once it is fulfilled; else
+/// the exit status of the run, a rejection's as an uncaught throw, and 1 with the line
+/// `pending` while it is still pending.
+fn settled(
+    agent: &mut Agent<ShellHost>,
+    realm: &Realm,
+    outcome: Outcome<Root>,
+    limits: &Limits,
+    pending: &str,
+) -> Result<Option<u8>, HostError> {
+    let promise = match outcome {
+        Outcome::Normal(promise) => promise,
+        Outcome::Throw(thrown) => return uncaught(agent, realm, &thrown).map(Some),
+        Outcome::Terminated(termination) => return Ok(Some(terminated(termination, limits))),
+    };
+    if let Some(code) = checkpoint(agent, limits)? {
+        return Ok(Some(code));
+    }
+    match agent.promise_state(&promise)? {
+        PromiseState::Fulfilled(_) => Ok(None),
+        PromiseState::Rejected(reason) => uncaught(agent, realm, &reason).map(Some),
+        PromiseState::Pending => {
+            eprintln!("swell: {pending}");
+            Ok(Some(THROW))
+        }
+    }
+}
+
+/// Performs the microtask checkpoint: `None` when it ended normally, else the exit status.
+fn checkpoint(agent: &mut Agent<ShellHost>, limits: &Limits) -> Result<Option<u8>, HostError> {
     Ok(match agent.perform_microtask_checkpoint()? {
-        Outcome::Normal(_) => NORMAL,
-        Outcome::Throw(_) => FAULT,
-        Outcome::Terminated(termination) => terminated(termination, limits),
+        Outcome::Normal(_) => None,
+        Outcome::Throw(_) => Some(FAULT),
+        Outcome::Terminated(termination) => Some(terminated(termination, limits)),
     })
 }
 

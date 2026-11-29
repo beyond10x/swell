@@ -227,9 +227,10 @@ To build it from source:
 cargo build --release -p swell-cli
 target/release/swell [flags] script.js
 target/release/swell [flags] -e 'print(6 * 7)'
+target/release/swell [flags] --module main.mjs
 ```
 
-The binary creates one agent and one realm, runs the script, then runs the promise jobs the script queued. It runs the agent on a thread with `Limits::min_stack_bytes()` bytes of stack. The realm has two globals that ECMA-262 does not define:
+The binary creates one agent and one realm, runs the script, then runs the promise jobs the script queued. With `--module` it runs a module file and its static imports from the files beside it: a `./` or `../` specifier is resolved against the directory of the importing module's file, each file is loaded once a run, and top-level `await` runs through the same promise jobs. An `import()` stays pending; an import with an attribute is refused with a `SyntaxError`. It runs the agent on a thread with `Limits::min_stack_bytes()` bytes of stack. The realm has two globals that ECMA-262 does not define:
 
 - `print(...args)` converts each argument to a string, joins them with a space and writes them to standard output, followed by a newline.
 - `console.log` is the same function.
@@ -247,6 +248,7 @@ The binary creates one agent and one realm, runs the script, then runs the promi
 | `--bigint-bits <n>` | `bigint_bits` |
 | `--timeout <ms>` | interrupts the run from another thread after that much wall time |
 | `-e <source>` | runs the source instead of a file |
+| `--module <file>` | runs the file as a module, with the files its static imports name |
 | `-h`, `--help` | prints the flags, their defaults and the exit statuses |
 | `--version` | prints `swell <version>` |
 
