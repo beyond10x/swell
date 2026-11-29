@@ -6,8 +6,10 @@
 //! (`#sec-hostfinalizeimportmeta`), and keeps the object in the module record; every later
 //! evaluation in that module, at the top level, in a function, an arrow, a class field
 //! initializer or a job, answers the kept object and calls no hook. A handle of the hook's
-//! answer that is stale or of another agent faults the agent (decision 6). Written by
-//! `story:import-meta`. Run also with the feature `collect-every-safe-point`.
+//! answer that is stale or of another agent faults the agent (decision 6). A termination known
+//! when either hook returns, an interrupt set inside it included, keeps no object. Written by
+//! `story:import-meta`, with the cases of its adversary's first pass. Run also with the feature
+//! `collect-every-safe-point`.
 //!
 //! The modules of these tests import nothing, so `load_requested_modules` calls no hook and
 //! fulfils at once; a module is parsed, loaded, linked and evaluated by [`evaluated`].
@@ -18,9 +20,9 @@ use crate::support;
 use support::host::{create_realm, limits, seeds};
 use support::scripted::{Hooks, Scripted};
 use swell::{
-    Abrupt, Agent, AgentState, Brand, Completion, HookCx, HostObjectSpec, Job, Limits, LoadRequest,
-    Module, ModuleRef, ObjectRef, Outcome, Parsed, PromiseState, PropertyKey, Prototype, Realm,
-    Root, Source, StringRef, Value,
+    Abrupt, Agent, AgentState, Brand, Completion, HookCx, HostError, HostObjectSpec,
+    InterruptHandle, Job, Limits, LoadRequest, Module, ModuleRef, ObjectRef, Outcome, Parsed,
+    PromiseState, PropertyKey, Prototype, Realm, Root, Source, StringRef, Value, WellKnownSymbol,
 };
 
 /// What `host_get_import_meta_properties` answers.
@@ -35,10 +37,17 @@ enum Answer {
     Three,
     /// `Err(Abrupt::Throw)` of a String `refused` the hook makes.
     Throw,
-    /// One property whose key is this String, released before the call, with the Number 1.
-    StaleKey(StringRef),
-    /// One property `k` whose value is this object of another agent.
-    ForeignValue(ObjectRef),
+    /// `a` 1, `b` 2 and `c` 3, the pair at `at` replaced by `key` (`None`: a String `bad` the
+    /// hook makes) with `value`.
+    Bad {
+        at: usize,
+        key: Option<PropertyKey>,
+        value: Value,
+    },
+    /// `b` 1, `"0"` 2, `"__proto__"` 3, `%Symbol.toStringTag%` "Meta", `b` 5, `a` 6.
+    Ordered,
+    /// One pair for each String of [`Meta::keys`], each with the Number 1.
+    Many,
 }
 
 /// The state of the host of these tests.
@@ -52,6 +61,32 @@ struct Meta {
     finalized: Option<Root>,
     /// What `host_get_import_meta_properties` answers.
     answer: Answer,
+    /// The agent's own interrupt handle.
+    interrupt: Option<InterruptHandle>,
+    /// The hook that sets the interrupt before it answers: `properties`, `finalize` or none.
+    interrupt_in: &'static str,
+    /// The hook whose `charge_host_bytes` passes the memory budget, a termination the hook then
+    /// ignores: `properties`, `finalize` or none.
+    terminate_in: &'static str,
+    /// The keys of [`Answer::Many`], kept alive by `kept`.
+    keys: Vec<StringRef>,
+    /// The roots of `keys`.
+    kept: Vec<Root>,
+}
+
+impl Meta {
+    /// What a hook named `hook` does before it answers: set the interrupt, then pass the memory
+    /// budget, as the test asked.
+    fn act(cx: &mut HookCx<'_, Scripted>, hook: &str) {
+        let state = cx.host_mut().state_mut::<Meta>();
+        if state.interrupt_in == hook {
+            state.interrupt.as_ref().unwrap().interrupt();
+        }
+        if state.terminate_in == hook {
+            let charged = cx.charge_host_bytes(u64::MAX / 4);
+            assert!(charged.is_err());
+        }
+    }
 }
 
 fn host_get_import_meta_properties(
@@ -62,6 +97,11 @@ fn host_get_import_meta_properties(
     state.calls.push("properties".to_string());
     state.modules.push(module);
     let answer = state.answer;
+    let keys = match answer {
+        Answer::Many => state.keys.clone(),
+        _ => Vec::new(),
+    };
+    Meta::act(cx, "properties");
     let named = |cx: &mut HookCx<'_, Scripted>, name: &str| -> Completion<PropertyKey> {
         Ok(PropertyKey::String(cx.new_string(name)?))
     };
@@ -74,8 +114,37 @@ fn host_get_import_meta_properties(
             (named(cx, "c")?, Value::Number(3.0)),
         ]),
         Answer::Throw => Err(Abrupt::Throw(Value::String(cx.new_string("refused")?))),
-        Answer::StaleKey(stale) => Ok(vec![(PropertyKey::String(stale), Value::Number(1.0))]),
-        Answer::ForeignValue(object) => Ok(vec![(named(cx, "k")?, Value::Object(object))]),
+        Answer::Bad { at, key, value } => {
+            let mut pairs = vec![
+                (named(cx, "a")?, Value::Number(1.0)),
+                (named(cx, "b")?, Value::Number(2.0)),
+                (named(cx, "c")?, Value::Number(3.0)),
+            ];
+            let key = match key {
+                Some(key) => key,
+                None => named(cx, "bad")?,
+            };
+            pairs[at] = (key, value);
+            Ok(pairs)
+        }
+        Answer::Ordered => {
+            let tag = cx.well_known_symbol(WellKnownSymbol::ToStringTag).unwrap();
+            Ok(vec![
+                (named(cx, "b")?, Value::Number(1.0)),
+                (named(cx, "0")?, Value::Number(2.0)),
+                (named(cx, "__proto__")?, Value::Number(3.0)),
+                (
+                    PropertyKey::Symbol(tag),
+                    Value::String(cx.new_string("Meta")?),
+                ),
+                (named(cx, "b")?, Value::Number(5.0)),
+                (named(cx, "a")?, Value::Number(6.0)),
+            ])
+        }
+        Answer::Many => Ok(keys
+            .into_iter()
+            .map(|key| (PropertyKey::String(key), Value::Number(1.0)))
+            .collect()),
     }
 }
 
@@ -85,6 +154,7 @@ fn host_finalize_import_meta(cx: &mut HookCx<'_, Scripted>, object: ObjectRef, m
     state.calls.push("finalize".to_string());
     state.modules.push(module);
     state.finalized = Some(root);
+    Meta::act(cx, "finalize");
 }
 
 fn host_enqueue_generic_job(_cx: &mut HookCx<'_, Scripted>, _job: Job) {}
@@ -101,7 +171,7 @@ fn host_system_utc_epoch_nanoseconds(_cx: &mut HookCx<'_, Scripted>, _global: Ob
 
 /// The hooks of the tests of this module, given to the scripted host with the state [`Meta`]
 /// (`support/scripted.rs`).
-const HOOKS: Hooks = Hooks {
+const META_HOOKS: Hooks = Hooks {
     host_get_import_meta_properties,
     host_finalize_import_meta,
     host_enqueue_generic_job,
@@ -112,13 +182,17 @@ const HOOKS: Hooks = Hooks {
     ..Hooks::PROVIDED
 };
 
-/// An agent of the host of these tests with `limits`, and a realm.
+/// An agent of the host of these tests with `limits`, its interrupt handle in the host, and a
+/// realm.
 fn meta_agent(limits: Limits) -> (Agent<Scripted>, Realm) {
-    let mut agent = Agent::new(Scripted::new(Meta::default(), HOOKS), limits, seeds()).unwrap();
+    let mut agent =
+        Agent::new(Scripted::new(Meta::default(), META_HOOKS), limits, seeds()).unwrap();
     let realm = match create_realm(&mut agent, None, None).unwrap() {
         Outcome::Normal(realm) => realm,
         other => panic!("create_realm answered {other:?}"),
     };
+    let handle = agent.interrupt_handle();
+    meta(&mut agent).interrupt = Some(handle);
     (agent, realm)
 }
 
@@ -166,13 +240,17 @@ fn text(agent: &mut Agent<Scripted>, realm: &Realm, root: &Root) -> String {
         .unwrap()
 }
 
-/// `module` loaded (no hook call: it imports nothing), linked and evaluated: `Fulfilled`, or
-/// `Rejected <value>` with the value as ToString writes it, or the termination.
-fn evaluated(agent: &mut Agent<Scripted>, realm: &Realm, module: &Module) -> String {
+/// `module` loaded (no hook call: it imports nothing) and linked.
+fn linked(agent: &mut Agent<Scripted>, module: &Module) {
     let loaded = agent.load_requested_modules(module, None).unwrap();
     assert!(matches!(loaded, Outcome::Normal(_)), "{loaded:?}");
     let linked = agent.link(module).unwrap();
     assert!(matches!(linked, Outcome::Normal(())), "{linked:?}");
+}
+
+/// The linked `module` evaluated: `Fulfilled`, or `Rejected <value>` with the value as
+/// ToString writes it, or the termination.
+fn evaluated_linked(agent: &mut Agent<Scripted>, realm: &Realm, module: &Module) -> String {
     let promise = match agent.evaluate_module(module).unwrap() {
         Outcome::Normal(promise) => promise,
         Outcome::Terminated(termination) => return format!("{termination:?}"),
@@ -183,6 +261,12 @@ fn evaluated(agent: &mut Agent<Scripted>, realm: &Realm, module: &Module) -> Str
         PromiseState::Fulfilled(_) => "Fulfilled".to_string(),
         PromiseState::Rejected(value) => format!("Rejected {}", text(agent, realm, &value)),
     }
+}
+
+/// `module` loaded, linked and evaluated, as [`evaluated_linked`] answers.
+fn evaluated(agent: &mut Agent<Scripted>, realm: &Realm, module: &Module) -> String {
+    linked(agent, module);
+    evaluated_linked(agent, realm, module)
 }
 
 /// The outcome of the script `source`: `normal` or `throw` with the value as ToString writes
@@ -286,10 +370,7 @@ fn faulted_by(
 ) -> (Agent<Scripted>, String, Vec<String>) {
     let (mut agent, realm) = meta_agent(limits());
     let source = module(&mut agent, &realm, "import.meta;");
-    let loaded = agent.load_requested_modules(&source, None).unwrap();
-    assert!(matches!(loaded, Outcome::Normal(_)), "{loaded:?}");
-    let linked = agent.link(&source).unwrap();
-    assert!(matches!(linked, Outcome::Normal(())), "{linked:?}");
+    linked(&mut agent, &source);
     let answer = make(&mut agent, &realm);
     meta(&mut agent).answer = answer;
     let answered = match agent.evaluate_module(&source) {
@@ -302,28 +383,27 @@ fn faulted_by(
     (agent, answered, calls)
 }
 
-/// HOST-224 (decision 6): a key of the `Ok` vector of `host_get_import_meta_properties` that
-/// is a released String, and a value that is an object of another agent, alive there, each end
-/// the evaluation of `import.meta` with `Terminated(EngineFault)` before
-/// `host_finalize_import_meta` is called; `state()` then reads `Faulted`, and nothing panics.
+/// A String of `agent`, released by a collection before it is answered: a stale handle.
+fn released_string(agent: &mut Agent<Scripted>, realm: &Realm) -> StringRef {
+    let stale = agent
+        .with_cx(realm, |cx| cx.new_string("released").unwrap())
+        .unwrap();
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    stale
+}
+
+/// HOST-224 (decision 6): a key or a value of the `Ok` vector of
+/// `host_get_import_meta_properties` that is a released String (stale) or a handle of another
+/// agent, alive there (foreign: a String key, an object value), first, in the middle or last of
+/// three pairs, ends the evaluation of `import.meta` with `Terminated(EngineFault)` before
+/// `host_finalize_import_meta` is called; `state()` then reads `Faulted`, the other agent stays
+/// `Alive`, and nothing panics.
 #[test]
 fn host_224_a_stale_or_foreign_handle_from_import_meta_properties_faults_the_agent() {
-    let (agent, answered, calls) = faulted_by(|agent, realm| {
-        let stale = agent
-            .with_cx(realm, |cx| cx.new_string("released").unwrap())
-            .unwrap();
-        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
-        Answer::StaleKey(stale)
-    });
-    assert_eq!(
-        (answered.as_str(), calls),
-        ("EngineFault", vec!["properties".to_string()])
-    );
-    assert_eq!(agent.state(), AgentState::Faulted);
-
     let (mut other, other_realm) = meta_agent(limits());
-    let (foreign, _kept) = other
+    let (foreign_key, foreign_object, _kept) = other
         .with_cx(&other_realm, |cx| {
+            let key = cx.new_string("foreign").unwrap();
             let object = cx
                 .new_host_object(HostObjectSpec {
                     prototype: Prototype::Null,
@@ -334,10 +414,92 @@ fn host_224_a_stale_or_foreign_handle_from_import_meta_properties_faults_the_age
                 })
                 .unwrap()
                 .unwrap();
-            (object, cx.root(Value::Object(object)).unwrap())
+            let kept = [
+                cx.root(Value::String(key)).unwrap(),
+                cx.root(Value::Object(object)).unwrap(),
+            ];
+            (key, object, kept)
         })
         .unwrap();
-    let (agent, answered, calls) = faulted_by(|_, _| Answer::ForeignValue(foreign));
+    for at in 0..3 {
+        for kind in ["stale key", "stale value", "foreign key", "foreign value"] {
+            let (agent, answered, calls) = faulted_by(|agent, realm| {
+                let (key, value) = match kind {
+                    "stale key" => (
+                        Some(PropertyKey::String(released_string(agent, realm))),
+                        Value::Number(2.0),
+                    ),
+                    "stale value" => (None, Value::String(released_string(agent, realm))),
+                    "foreign key" => (Some(PropertyKey::String(foreign_key)), Value::Number(2.0)),
+                    _ => (None, Value::Object(foreign_object)),
+                };
+                Answer::Bad { at, key, value }
+            });
+            assert_eq!(
+                (kind, at, answered.as_str(), calls, agent.state()),
+                (
+                    kind,
+                    at,
+                    "EngineFault",
+                    vec!["properties".to_string()],
+                    AgentState::Faulted
+                )
+            );
+        }
+    }
+    assert_eq!(other.state(), AgentState::Alive);
+}
+
+/// HOST-224 for a Symbol key, the one key whose handle `key_of` does not read: a released
+/// Symbol and a Symbol of another agent, each the second of three keys, fault the agent before
+/// `host_finalize_import_meta`. A released String key faults at the define even without the
+/// key check.
+#[test]
+fn a_stale_or_foreign_symbol_key_faults_the_agent() {
+    let symbol_at_1 = |key| Answer::Bad {
+        at: 1,
+        key: Some(key),
+        value: Value::Number(2.0),
+    };
+    let (agent, answered, calls) = faulted_by(|agent, realm| {
+        let script = match agent
+            .parse_script(realm, Source::Utf8("Symbol('gone')"), None)
+            .unwrap()
+        {
+            Parsed::Parsed(script) => script,
+            other => panic!("{other:?}"),
+        };
+        let root = match agent.evaluate_script(&script).unwrap() {
+            Outcome::Normal(root) => root,
+            other => panic!("{other:?}"),
+        };
+        let symbol = agent
+            .with_cx(realm, |cx| match cx.get(&root).unwrap() {
+                Value::Symbol(symbol) => symbol,
+                other => panic!("{other:?}"),
+            })
+            .unwrap();
+        drop(root);
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        let checked = agent
+            .with_cx(realm, |cx| cx.root(Value::Symbol(symbol)).map(|_| ()))
+            .unwrap();
+        assert_eq!(checked, Err(HostError::StaleHandle));
+        symbol_at_1(PropertyKey::Symbol(symbol))
+    });
+    assert_eq!(
+        (answered.as_str(), calls),
+        ("EngineFault", vec!["properties".to_string()])
+    );
+    assert_eq!(agent.state(), AgentState::Faulted);
+
+    let (mut other, other_realm) = meta_agent(limits());
+    let foreign = other
+        .with_cx(&other_realm, |cx| {
+            cx.well_known_symbol(WellKnownSymbol::ToStringTag).unwrap()
+        })
+        .unwrap();
+    let (agent, answered, calls) = faulted_by(|_, _| symbol_at_1(PropertyKey::Symbol(foreign)));
     assert_eq!(
         (answered.as_str(), calls),
         ("EngineFault", vec!["properties".to_string()])
@@ -435,6 +597,281 @@ fn each_module_has_its_own_import_meta() {
     assert_eq!(calls(&mut agent), Vec::<String>::new());
 }
 
+/// Each pair is defined by CreateDataPropertyOrThrow in the vector's order on an ordinary
+/// object: an index key first in `Reflect.ownKeys`, a key given twice keeps its first place and
+/// the second value, `__proto__` is an own data property and sets no prototype, a Symbol key
+/// last; a script then adds, deletes and freezes, and the next `import.meta` answers that same
+/// object.
+#[test]
+fn properties_are_defined_in_order_on_an_ordinary_object() {
+    let (mut agent, realm) = meta_agent(limits());
+    meta(&mut agent).answer = Answer::Ordered;
+    let source = module(
+        &mut agent,
+        &realm,
+        "var m = import.meta;
+         globalThis.r = [Reflect.ownKeys(m).map(String).join(), m.b, m.__proto__,
+           Object.getPrototypeOf(m) === null, Object.prototype.toString.call(m),
+           Object.isExtensible(m)].join();
+         m.x = 1; delete m.a; Object.freeze(m);
+         globalThis.s = [import.meta === m, import.meta.x, 'a' in import.meta,
+           Object.isFrozen(import.meta)].join();",
+    );
+    assert_eq!(evaluated(&mut agent, &realm, &source), "Fulfilled");
+    assert_eq!(
+        outcome(&mut agent, &realm, "r + ' ' + s"),
+        "normal 0,b,__proto__,a,Symbol(Symbol.toStringTag),5,3,true,[object Meta],true \
+         true,1,false,true"
+    );
+    assert_eq!(calls(&mut agent), ["properties", "finalize"]);
+}
+
+/// The module of the termination tests: it keeps a reader of `import.meta`, evaluates it, and
+/// marks that the statement after it ran.
+const SOURCE_AFTER: &str =
+    "globalThis.f = () => import.meta; import.meta; globalThis.after = true;";
+
+/// An interrupt that `host_finalize_import_meta` sets ends the run at the check after the hook
+/// returns, as every other hook site of the engine reads the flag after its hook
+/// (`object/private_names.rs`, `object/host_overrides.rs`; HOST-96, HOST-168): the statement
+/// after `import.meta` does not run, no object is kept (the draft stores it after the hook,
+/// step 4.e), and the next read calls both hooks again.
+#[test]
+fn an_interrupt_set_in_host_finalize_import_meta_ends_the_run() {
+    let (mut agent, realm) = meta_agent(limits());
+    meta(&mut agent).interrupt_in = "finalize";
+    meta(&mut agent).answer = Answer::One;
+    let source = module(&mut agent, &realm, SOURCE_AFTER);
+    let answered = evaluated(&mut agent, &realm, &source);
+    let calls_first = calls(&mut agent);
+    let pending = agent.interrupt_handle().is_set();
+    agent.interrupt_handle().clear();
+    meta(&mut agent).interrupt_in = "";
+    let after = outcome(&mut agent, &realm, "typeof after");
+    let again = outcome(&mut agent, &realm, "f().answer");
+    let calls_again = calls(&mut agent);
+    assert_eq!(
+        (
+            answered.as_str(),
+            calls_first,
+            pending,
+            after.as_str(),
+            again.as_str(),
+            calls_again
+        ),
+        (
+            "Interrupted",
+            vec!["properties".to_string(), "finalize".to_string()],
+            false,
+            "normal undefined",
+            "normal 42",
+            vec!["properties".to_string(), "finalize".to_string()]
+        )
+    );
+}
+
+/// An interrupt that `host_get_import_meta_properties` sets before it answers a `Throw` ends
+/// the run: the thrown value reaches no `catch` (HOST-216 and HOST-221 for a host function,
+/// `ensure_can_add_private_element` for a hook: the flag is read after the hook, a throw
+/// included), and the flag is clear after. The run ends at the read after the hook, so it
+/// spends the steps of a run whose hook answers an empty list: the `catch` block spends none.
+#[test]
+fn an_interrupt_set_in_a_throwing_properties_hook_reaches_no_catch() {
+    let mut steps = Vec::new();
+    for answer in [Answer::Throw, Answer::Nothing] {
+        let (mut agent, realm) = meta_agent(limits());
+        meta(&mut agent).interrupt_in = "properties";
+        meta(&mut agent).answer = answer;
+        let source = module(
+            &mut agent,
+            &realm,
+            "try { import.meta; } catch (e) { globalThis.caught = e; } globalThis.after = true;",
+        );
+        let answered = evaluated(&mut agent, &realm, &source);
+        steps.push(agent.last_entry_steps().unwrap());
+        let calls = calls(&mut agent);
+        let pending = agent.interrupt_handle().is_set();
+        agent.interrupt_handle().clear();
+        let read = outcome(&mut agent, &realm, "typeof caught + ' ' + typeof after");
+        assert_eq!(
+            (
+                format!("{answer:?}"),
+                answered.as_str(),
+                calls,
+                pending,
+                read.as_str()
+            ),
+            (
+                format!("{answer:?}"),
+                "Interrupted",
+                vec!["properties".to_string()],
+                false,
+                "normal undefined undefined"
+            )
+        );
+    }
+    assert_eq!(steps[0], steps[1], "{steps:?}");
+}
+
+/// An interrupt that `host_get_import_meta_properties` sets before it answers `Ok`, a list of
+/// one pair or an empty one, ends the run at the read of the flag after the hook, as for a
+/// `Throw`: no property is defined, no object is kept, `host_finalize_import_meta` is not
+/// called, the flag is clear after, and the next read calls both hooks.
+#[test]
+fn an_interrupt_set_in_the_properties_hook_keeps_no_object() {
+    for answer in [Answer::One, Answer::Nothing] {
+        let (mut agent, realm) = meta_agent(limits());
+        meta(&mut agent).interrupt_in = "properties";
+        meta(&mut agent).answer = answer;
+        let source = module(&mut agent, &realm, SOURCE_AFTER);
+        let answered = evaluated(&mut agent, &realm, &source);
+        let calls_first = calls(&mut agent);
+        let pending = agent.interrupt_handle().is_set();
+        meta(&mut agent).interrupt_in = "";
+        meta(&mut agent).answer = Answer::One;
+        let after = outcome(&mut agent, &realm, "typeof after");
+        let again = outcome(&mut agent, &realm, "[f().answer, f() === f()].join()");
+        assert_eq!(
+            (
+                format!("{answer:?}"),
+                answered.as_str(),
+                calls_first,
+                pending,
+                after.as_str(),
+                again.as_str()
+            ),
+            (
+                format!("{answer:?}"),
+                "Interrupted",
+                vec!["properties".to_string()],
+                false,
+                "normal undefined",
+                "normal 42,true"
+            )
+        );
+        assert_eq!(calls(&mut agent), ["properties", "finalize"]);
+    }
+}
+
+/// A termination inside either hook (its own `charge_host_bytes` passes the memory budget,
+/// and the hook ignores that and returns) ends the run with `Terminated(MemoryBudget)`: the
+/// statement after `import.meta` does not run, nothing is kept, and the next read calls both
+/// hooks again (decision 10: a terminated run ignores what the hook answered). A properties
+/// hook that answers an empty list after the termination still ends the run before
+/// `host_finalize_import_meta`.
+#[test]
+fn a_termination_inside_either_hook_keeps_no_object() {
+    for (hook, answer, expected_calls) in [
+        ("properties", Answer::One, 1),
+        ("properties", Answer::Nothing, 1),
+        ("finalize", Answer::One, 2),
+    ] {
+        let (mut agent, realm) = meta_agent(limits());
+        meta(&mut agent).terminate_in = hook;
+        meta(&mut agent).answer = answer;
+        let source = module(&mut agent, &realm, SOURCE_AFTER);
+        let answered = evaluated(&mut agent, &realm, &source);
+        let calls_first = calls(&mut agent).len();
+        meta(&mut agent).terminate_in = "";
+        meta(&mut agent).answer = Answer::One;
+        let after = outcome(&mut agent, &realm, "typeof after");
+        let again = outcome(&mut agent, &realm, "[f().answer, f() === f()].join()");
+        let calls_again = calls(&mut agent);
+        assert_eq!(
+            (
+                hook,
+                format!("{answer:?}"),
+                answered.as_str(),
+                calls_first,
+                after.as_str(),
+                again.as_str(),
+                calls_again
+            ),
+            (
+                hook,
+                format!("{answer:?}"),
+                "MemoryBudget",
+                expected_calls,
+                "normal undefined",
+                "normal 42,true",
+                vec!["properties".to_string(), "finalize".to_string()]
+            )
+        );
+    }
+}
+
+/// The number of pairs of [`a_properties_list_over_the_memory_budget_keeps_no_object`].
+const MANY: usize = 10_000;
+
+/// An agent with `memory_bytes`, its hook answering [`MANY`] pairs of Strings `k0`, `k1`, …
+/// made and rooted here, the module [`SOURCE_AFTER`] (to warm the arenas up and leave a reader
+/// of its `import.meta`) and the module `import.meta; globalThis.after = true;`, which makes
+/// nothing before `import.meta`, both linked, after a collection.
+fn many_agent(memory_bytes: u64) -> (Agent<Scripted>, Realm, Module, Module) {
+    let (mut agent, realm) = meta_agent(Limits {
+        memory_bytes,
+        ..limits()
+    });
+    let (keys, kept): (Vec<StringRef>, Vec<Root>) = agent
+        .with_cx(&realm, |cx| {
+            (0..MANY)
+                .map(|index| {
+                    let key = cx.new_string(&format!("k{index}")).unwrap();
+                    (key, cx.root(Value::String(key)).unwrap())
+                })
+                .unzip()
+        })
+        .unwrap();
+    let state = meta(&mut agent);
+    state.answer = Answer::Many;
+    state.keys = keys;
+    state.kept = kept;
+    let warm = module(&mut agent, &realm, SOURCE_AFTER);
+    let target = module(&mut agent, &realm, "import.meta; globalThis.after = true;");
+    linked(&mut agent, &warm);
+    linked(&mut agent, &target);
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    (agent, realm, warm, target)
+}
+
+/// A properties hook that answers [`MANY`] pairs against a memory budget that cannot hold their
+/// properties ends the evaluation in `Terminated(MemoryBudget)` before
+/// `host_finalize_import_meta`; the module keeps no object, so after a collection the heap is
+/// charged the bytes it was before the evaluation, the statement after `import.meta` did not
+/// run, and the next read calls both hooks. The budget lies halfway between the bytes before an
+/// evaluation and after one that defined all the pairs, read in an agent with room; a first
+/// evaluation in another module, ended by the same budget, grows the arenas to what such a run
+/// takes and leaves the reader `f` of its own `import.meta`, so that the two readings compare
+/// the records alone.
+#[test]
+fn a_properties_list_over_the_memory_budget_keeps_no_object() {
+    let (mut room, realm, warm, _) = many_agent(limits().memory_bytes);
+    let start = room.heap_bytes().unwrap();
+    assert_eq!(evaluated_linked(&mut room, &realm, &warm), "Fulfilled");
+    let full = room.heap_bytes().unwrap();
+    assert!(full > start, "{start} {full}");
+    let budget = start + (full - start) / 2;
+
+    let (mut agent, realm, warm, target) = many_agent(budget);
+    assert_eq!(evaluated_linked(&mut agent, &realm, &warm), "MemoryBudget");
+    assert_eq!(calls(&mut agent), ["properties"]);
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    let before = agent.heap_bytes().unwrap();
+    assert_eq!(
+        evaluated_linked(&mut agent, &realm, &target),
+        "MemoryBudget"
+    );
+    assert_eq!(calls(&mut agent), ["properties"]);
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    assert_eq!(agent.heap_bytes().unwrap(), before);
+    meta(&mut agent).answer = Answer::One;
+    assert_eq!(
+        outcome(&mut agent, &realm, "typeof after + ' ' + f().answer"),
+        "normal undefined 42"
+    );
+    assert_eq!(calls(&mut agent), ["properties", "finalize"]);
+}
+
 /// The steps of the evaluation of the module `source` with the hook answering `answer`, under
 /// `steps_per_entry` (`None`: the shared limits), as `last_entry_steps()` reads them, with the
 /// evaluation's outcome and the hook calls.
@@ -462,8 +899,8 @@ fn steps_of(
 /// before `host_get_import_meta_properties`, one for each property it defines and one before
 /// `host_finalize_import_meta` (`this;` and `import.meta;` compile to the same number of
 /// instructions). With the budget at the step before the second hook the evaluation ends in
-/// `Terminated(StepBudget)` after the first hook and before the second; one step lower, before
-/// either.
+/// `Terminated(StepBudget)` after both hooks; at the step of the instruction itself, before
+/// either (between the hooks: [`a_step_budget_between_the_hooks_keeps_no_object`]).
 #[test]
 fn import_meta_charges_a_step_for_each_hook_call() {
     let (plain, answered, called) = steps_of("this;", Answer::Nothing, None);
@@ -484,11 +921,43 @@ fn import_meta_charges_a_step_for_each_hook_call() {
     assert_eq!((answered.as_str(), called.len()), ("Fulfilled", 2));
     let (_, answered, called) = budget(plain + 1);
     assert_eq!((answered.as_str(), called.len()), ("StepBudget", 2));
-    let (_, answered, called) = budget(at_instruction + 1);
-    assert_eq!(
-        (answered.as_str(), called),
-        ("StepBudget", vec!["properties".to_string()])
-    );
     let (_, answered, called) = budget(at_instruction);
     assert_eq!((answered.as_str(), called.len()), ("StepBudget", 0));
+}
+
+/// HOST-211 between the hooks: with the budget at the step of the first hook, the entry ends in
+/// `StepBudget` after `host_get_import_meta_properties` and before the property and the second
+/// hook; nothing is kept, and the next entry calls the first hook again and keeps the object.
+#[test]
+fn a_step_budget_between_the_hooks_keeps_no_object() {
+    let pad = "void 0;".repeat(20);
+    let (plain, answered, _) = steps_of(
+        &format!("{pad} globalThis.g = () => import.meta; this;"),
+        Answer::One,
+        None,
+    );
+    assert_eq!(answered, "Fulfilled");
+    let at_instruction = plain - 3;
+    let (mut agent, realm) = meta_agent(Limits {
+        steps_per_entry: at_instruction + 1,
+        ..limits()
+    });
+    meta(&mut agent).answer = Answer::One;
+    let source = module(
+        &mut agent,
+        &realm,
+        &format!("{pad} globalThis.g = () => import.meta; import.meta;"),
+    );
+    let answered = evaluated(&mut agent, &realm, &source);
+    let calls_first = calls(&mut agent);
+    let again = outcome(&mut agent, &realm, "[g().answer, g() === g()].join()");
+    assert_eq!(
+        (answered.as_str(), calls_first, again.as_str()),
+        (
+            "StepBudget",
+            vec!["properties".to_string()],
+            "normal 42,true"
+        )
+    );
+    assert_eq!(calls(&mut agent), ["properties", "finalize"]);
 }

@@ -299,3 +299,34 @@ fn host_158_import_meta_hooks_left_as_provided_give_the_defaults() {
     );
     assert!(agent.host().calls.is_empty(), "{:?}", agent.host().calls);
 }
+
+/// HOST-158: with both hooks left as provided, `import.meta` is the same empty,
+/// extensible, null-prototype object at every read, from the top level and from a function of
+/// the module called by a script after the evaluation.
+#[test]
+fn host_158_default_import_meta_is_one_object_per_module() {
+    let mut agent = agent().unwrap();
+    let realm = realm(&mut agent);
+    let source = Source::Utf8("globalThis.m1 = import.meta; globalThis.f = () => import.meta;");
+    let module = match agent.parse_module(&realm, source, None).unwrap() {
+        Parsed::Parsed(module) => module,
+        other => panic!("the module answered {other:?}"),
+    };
+    let loaded = agent.load_requested_modules(&module, None).unwrap();
+    assert!(matches!(loaded, Outcome::Normal(_)), "{loaded:?}");
+    let linked = agent.link(&module).unwrap();
+    assert!(matches!(linked, Outcome::Normal(())), "{linked:?}");
+    let evaluated = agent.evaluate_module(&module).unwrap();
+    assert!(matches!(evaluated, Outcome::Normal(_)), "{evaluated:?}");
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    let read = support::script::eval_text(
+        &mut agent,
+        &realm,
+        "[f() === m1, f() === f(), Object.getPrototypeOf(f()) === null, \
+         Object.isExtensible(m1), Reflect.ownKeys(f()).length].join()",
+    );
+    assert_eq!(
+        read,
+        support::script::Outcome::Normal("\"true,true,true,true,0\"".to_string())
+    );
+}

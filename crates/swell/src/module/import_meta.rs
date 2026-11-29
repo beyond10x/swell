@@ -24,7 +24,10 @@
 //! the agent (decision 6, HOST-224). A `Throw` is the evaluation's throw, its value checked
 //! likewise (the draft's HostGetImportMetaProperties answers a List; the hook's `Completion` is
 //! taken as the `?` of a call); then no object is kept, and the next evaluation in the module
-//! calls the hook again. A termination the hook answered ends the run. Each property is defined
+//! calls the hook again. A termination the hook answered ends the run. A termination known when
+//! either hook returns (a budget it went over, a fault, an interrupt requested inside it, read
+//! after it as after every hook) ends the evaluation before step 4.e, so the module keeps no
+//! object and the next evaluation calls both hooks again. Each property is defined
 //! by CreateDataProperty, whose bytes the property list charges; on the new extensible object
 //! it never refuses (the draft's `!`), so a refusal is a broken invariant.
 
@@ -116,16 +119,18 @@ impl<H: Host> Agent<H> {
         );
         self.scope.truncate(start);
         self.running()?;
-        let properties = match answer {
-            Ok(properties) => properties,
+        let answer = match answer {
+            Ok(properties) => Ok(properties),
             Err(Abrupt::Throw(value)) => {
                 if self.heap.check_value(value).is_err() {
                     return Err(self.fault());
                 }
-                return Err(Abrupt::Throw(value));
+                Err(Abrupt::Throw(value))
             }
             Err(Abrupt::Terminated(termination)) => return Err(self.terminate(termination)),
         };
+        self.check_interrupt()?;
+        let properties = answer?;
         for &(key, value) in &properties {
             if self.heap.check_value(key_handle(key)).is_err()
                 || self.heap.check_value(value).is_err()
@@ -151,6 +156,7 @@ impl<H: Host> Agent<H> {
             ModuleRef { handle: module },
         );
         self.scope.truncate(start);
-        self.running()
+        self.running()?;
+        self.check_interrupt()
     }
 }
