@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T09:19:26Z",
+  "actor": "human:operator",
+  "artifact": "story:cli-module-loader",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at db586d13, exit 0 on its first run: 19 test binaries: 3090 passed, 0 failed, 3 ignored; test-collect: 2 test binaries: 2340 passed, 0 failed, 3 ignored; test-faults: 1 test binaries: 3 passed; conform-engine: 3 test binaries: 39 passed, 0 failed, 0 ignored with 60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported; test262: 22 slice lines equal the design; gate-selftest: 119 passed, 0 failed; host-surface: 58 change(s) since 0.12.0, each named; host-requirements: 225 requirement(s), 225 line(s): 208 test, 17 pending, 0 omitted; gate-time test-steps 47.6 of 120, cpu 337.8, load 12.41 on 32 cores",
+    "reference": "wave/big-3 db586d13"
+  }
+}
