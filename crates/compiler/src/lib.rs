@@ -2307,4 +2307,107 @@ mod tests {
             assert_eq!(ledger.held(), 0, "charge {n}: {ledger:?}");
         }
     }
+
+    /// A ledger that counts steps (or refuses every charge of steps) and the
+    /// bytes held, with their high-water mark.
+    #[derive(Debug, Default)]
+    struct StepCounting {
+        steps: u64,
+        refuse: bool,
+        held: usize,
+        high: usize,
+    }
+
+    impl Ledger for StepCounting {
+        fn charge(&mut self, bytes: usize) -> Result<(), Stop> {
+            self.held += bytes;
+            self.high = self.high.max(self.held);
+            Ok(())
+        }
+
+        fn credit(&mut self, bytes: usize) {
+            self.held = self.held.saturating_sub(bytes);
+        }
+
+        fn poll(&mut self) -> Result<(), Stop> {
+            Ok(())
+        }
+
+        fn steps(&mut self, steps: u64) -> Result<(), Stop> {
+            if self.refuse {
+                return Err(Stop::StepBudget);
+            }
+            self.steps += steps;
+            Ok(())
+        }
+    }
+
+    /// The steps the compile of `source` charges through a [`StepCounting`] ledger.
+    fn steps_of(source: &str) -> u64 {
+        let script = parsed(source);
+        let mut ledger = StepCounting::default();
+        assert!(compile_script_with(&script, &mut ledger).is_ok());
+        ledger.steps
+    }
+
+    /// The steps of the conversion of a hexadecimal literal of 200 limbs and of its decimal
+    /// text.
+    fn name_steps() -> (u64, u64) {
+        let read = swell_num::bigint::from_radix_digits_cost(3_200, 16).limb_ops;
+        let text = swell_num::bigint::to_radix_cost(200, 10).limb_ops;
+        println!("conversion {read} steps, decimal text {text} steps");
+        assert!(text > 0);
+        (read, text)
+    }
+
+    /// The steps of a BigInt property name of 200 limbs are the literal's conversion and the
+    /// decimal text's, each once; a literal as a value is charged its conversion alone.
+    #[test]
+    fn a_bigint_property_name_charges_its_steps_once() {
+        let hex = "f".repeat(200 * 16);
+        let (read, text) = name_steps();
+        assert_eq!(steps_of(&format!("var a = 0x{hex}n;")), read);
+        assert_eq!(
+            steps_of(&format!("var o = {{ 0x{hex}n: 1 }};")),
+            read + text
+        );
+    }
+
+    /// The twin of [`a_bigint_property_name_charges_its_steps_once`] for a method: its name is
+    /// converted twice today, once to name the function and once for the key, and each
+    /// conversion is charged, so a later change that converts it once is seen here.
+    #[test]
+    fn a_method_named_by_a_bigint_literal_is_charged_its_steps_twice() {
+        let hex = "f".repeat(200 * 16);
+        let (read, text) = name_steps();
+        assert_eq!(
+            steps_of(&format!("var o = {{ 0x{hex}n() {{}} }};")),
+            2 * (read + text)
+        );
+    }
+
+    /// A refused charge of steps comes before the conversion's bytes are charged
+    /// (nothing of `from_radix_digits_cost` is held) and the step stops with nothing held.
+    #[test]
+    fn a_refused_step_charge_comes_before_the_conversion() {
+        let digits: String = "1234567890".repeat(5_000);
+        let script = parsed(&format!("var a = {digits}n;"));
+        let mut ledger = StepCounting {
+            refuse: true,
+            ..StepCounting::default()
+        };
+        let answer = compile_script_with(&script, &mut ledger);
+        let scratch = super::cost_bytes(swell_num::bigint::from_radix_digits_cost(50_000, 10));
+        println!(
+            "high {} held {} scratch {scratch}",
+            ledger.high, ledger.held
+        );
+        assert_eq!(answer.err(), Some(CompileError::Stopped(Stop::StepBudget)));
+        assert!(
+            ledger.high < scratch,
+            "high {} scratch {scratch}",
+            ledger.high
+        );
+        assert_eq!(ledger.held, 0);
+    }
 }

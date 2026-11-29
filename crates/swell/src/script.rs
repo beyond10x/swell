@@ -382,7 +382,9 @@ impl<H: Host> Agent<H> {
     }
 
     /// The ledger of a parse or compile step of this agent outside an entry with a step budget
-    /// (ParseScript, ParseModule): it charges no step.
+    /// (ParseScript, ParseModule): it charges no step. Outside an entry the conversion of a
+    /// BigInt literal is bounded by the source's length, which the memory budget bounds, and
+    /// reads no interrupt.
     pub(crate) fn ledger(&mut self) -> AgentLedger<'_> {
         AgentLedger {
             accounting: &mut self.heap.accounting,

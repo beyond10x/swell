@@ -1274,3 +1274,214 @@ fn no_script_with_a_bigint_reaches_an_engine_fault() {
         );
     }
 }
+
+/// An agent of 300,000 steps per entry whose global `t` is the source of a decimal BigInt
+/// literal of 50,000 digits and whose `u` is the same digits as a Number literal. The code
+/// units of either fit the budget; the BigInt conversion's limb operations
+/// (`from_radix_digits_cost`) do not.
+fn agent_with_long_texts() -> (swell::Agent<support::host::TestHost>, swell::Realm) {
+    let digits = "1234567890".repeat(5_000);
+    let mut tight = limits();
+    tight.steps_per_entry = 300_000;
+    let (mut agent, realm) = agent_and_realm(tight);
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            &format!("var t = \"{digits}n\", u = \"{digits}\"; 1")
+        ),
+        normal("1")
+    );
+    (agent, realm)
+}
+
+/// The step charge that ends `eval` of a long literal comes in the middle of its compile: the
+/// compile's charges to the memory budget are credited (`live_bytes` after a collection reads
+/// what it read before), and the agent runs the next entries.
+#[test]
+fn a_refused_step_charge_in_eval_credits_the_compile() {
+    let (mut agent, realm) = agent_with_long_texts();
+    collected(&mut agent);
+    let before = agent.live_bytes().unwrap();
+    assert_eq!(
+        eval_text(&mut agent, &realm, "eval(t); 1"),
+        Outcome::Terminated(Termination::StepBudget)
+    );
+    collected(&mut agent);
+    let after = agent.live_bytes().unwrap();
+    println!("live_bytes {before} before the refused eval, {after} after it");
+    assert_eq!(after, before);
+    assert_eq!(eval_text(&mut agent, &realm, "eval(u) > 1"), normal("true"));
+    assert_eq!(
+        eval_text(&mut agent, &realm, "eval('7n') === 7n"),
+        normal("true")
+    );
+}
+
+/// An interrupt set before `eval` of a long literal ends the entry as `Interrupted`, not as
+/// `StepBudget`.
+#[test]
+fn an_interrupt_before_eval_of_a_long_literal_is_an_interrupt() {
+    let (mut agent, realm) = agent_with_long_texts();
+    agent.interrupt_handle().interrupt();
+    assert_eq!(
+        eval_text(&mut agent, &realm, "eval(t); 1"),
+        Outcome::Terminated(Termination::Interrupted)
+    );
+}
+
+/// `Function` (`#sec-createdynamicfunction`) charges the conversion of a literal in a
+/// parameter's default, in the body and under `new`, and an indirect `eval` charges it too;
+/// the same sources with a Number literal fit the budget.
+#[test]
+fn function_and_indirect_eval_charge_the_conversion() {
+    let (mut agent, realm) = agent_with_long_texts();
+    for source in [
+        "typeof Function('a = ' + u, 'return a')",
+        "typeof Function('return ' + u)",
+    ] {
+        assert_eq!(
+            eval_text(&mut agent, &realm, source),
+            normal("\"function\""),
+            "{source}"
+        );
+    }
+    for source in [
+        "Function('a = ' + t, 'return 1'); 1",
+        "Function('return ' + t); 1",
+        "new Function('a', 'return a + ' + t); 1",
+        "(0, eval)(t); 1",
+        "var e = eval; e(t); 1",
+    ] {
+        assert_eq!(
+            eval_text(&mut agent, &realm, source),
+            Outcome::Terminated(Termination::StepBudget),
+            "{source}"
+        );
+    }
+}
+
+/// `new Function` in a promise job charges its literal's conversion to the job's entry.
+#[test]
+fn new_function_in_a_promise_job_charges_the_conversion() {
+    let (mut agent, realm) = agent_with_long_texts();
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "Promise.resolve().then(function () { new Function('return ' + t); }); 1"
+        ),
+        normal("1")
+    );
+    let checkpoint = agent.perform_microtask_checkpoint().unwrap();
+    println!("checkpoint: {checkpoint:?}");
+    assert!(matches!(
+        checkpoint,
+        swell::Outcome::Terminated(Termination::StepBudget)
+    ));
+}
+
+/// `eval` in a module body charges its literal's conversion to the module's entry; the same
+/// source with a Number literal fits the budget.
+#[test]
+fn eval_in_a_module_body_charges_the_conversion() {
+    let (mut agent, realm) = agent_with_long_texts();
+    for (source, refused) in [("eval(u);", false), ("eval(t);", true)] {
+        let module = match agent
+            .parse_module(&realm, swell::Source::Utf8(source), None)
+            .unwrap()
+        {
+            swell::Parsed::Parsed(module) => module,
+            other => panic!("{source}: {other:?}"),
+        };
+        let loaded = agent.load_requested_modules(&module, None).unwrap();
+        assert!(matches!(loaded, swell::Outcome::Normal(_)), "{loaded:?}");
+        let linked = agent.link(&module).unwrap();
+        assert!(matches!(linked, swell::Outcome::Normal(())), "{linked:?}");
+        let evaluated = agent.evaluate_module(&module).unwrap();
+        println!("{source}: {evaluated:?}");
+        assert_eq!(
+            matches!(
+                evaluated,
+                swell::Outcome::Terminated(Termination::StepBudget)
+            ),
+            refused,
+            "{source}"
+        );
+        if !refused {
+            assert!(matches!(evaluated, swell::Outcome::Normal(_)), "{source}");
+        }
+    }
+}
+
+/// Sources that the table of `no_script_with_a_bigint_reaches_an_engine_fault` does not list.
+/// Each answers the specification's value, or ends where a source of the table owned by
+/// `bigint-constructor-and-prototype` ends (ToObject of a BigInt).
+#[test]
+fn sources_beside_the_table() {
+    for (source, expected) in [
+        (
+            "(function (s, v) { return typeof v + s.length; })`a${1n}b`",
+            normal("\"bigint2\""),
+        ),
+        (
+            "var r = 0; switch (2n) { case 2: r = 'n'; break; case 2n: r = 'b'; } r",
+            normal("\"b\""),
+        ),
+        ("1n in { 1: 0 }", normal("true")),
+        (
+            "try { ({}) instanceof 1n; } catch (e) { e.name }",
+            normal("\"TypeError\""),
+        ),
+        ("class C { [1n]() { return 7; } } new C()[1]()", normal("7")),
+        ("[10, 20][1n]", normal("20")),
+        ("Symbol(5n).description", normal("\"5\"")),
+        (
+            "var o = { f: 1n }; try { o.f?.(); } catch (e) { e.name }",
+            normal("\"TypeError\""),
+        ),
+        ("var o = { f: 1n }; typeof o.g?.()", normal("\"undefined\"")),
+        ("typeof void 1n", normal("\"undefined\"")),
+        (
+            "try { throw 1n; } catch (e) { typeof e + String(e) }",
+            normal("\"bigint1\""),
+        ),
+        (
+            "(function* () { return 3n; })().next().value === 3n",
+            normal("true"),
+        ),
+        (
+            "(function* () { yield 4n; })().next().value === 4n",
+            normal("true"),
+        ),
+        (
+            "var s = ''; for (var v of [1n, 2n]) s += v; s",
+            normal("\"12\""),
+        ),
+        ("'' + 1n", normal("\"1\"")),
+        ("`${1n}`", normal("\"1\"")),
+        ("typeof 1n.x", Outcome::Terminated(Termination::EngineFault)),
+        ("delete 1n.x", Outcome::Terminated(Termination::EngineFault)),
+        ("1n.f?.()", Outcome::Terminated(Termination::EngineFault)),
+    ] {
+        let outcome = run(limits(), source);
+        println!("{source:<70} {outcome:?}");
+        assert_eq!(outcome, expected, "{source}");
+    }
+    let (mut agent, realm) = agent_and_realm(limits());
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "var out = []; (async function () { out.push((await 5n) === 5n); })(); \
+             Promise.resolve(6n).then(function (v) { out.push(v === 6n); }); \
+             (async function () { return 8n; })().then(function (v) { out.push(v === 8n); }); 1"
+        ),
+        normal("1")
+    );
+    let _ = agent.perform_microtask_checkpoint().unwrap();
+    assert_eq!(
+        eval_text(&mut agent, &realm, "out.join()"),
+        normal("\"true,true,true\"")
+    );
+}
