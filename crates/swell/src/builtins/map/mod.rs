@@ -1,4 +1,4 @@
-//! The Map objects of slice 11 (ECMA-262 24.1, `#sec-map-objects`), written by
+//! The Map objects of slice 9 (ECMA-262 24.1, `#sec-map-objects`), written by
 //! `story:map-and-set`: `%Map%` (`Map ( [ iterable ] )`, `#sec-map-iterable`) with
 //! AddEntriesFromIterable (`#sec-add-entries-from-iterable`) and `get Map [ %Symbol.species% ]`
 //! (`#sec-get-map-%symbol.species%`); `%Map.prototype%` (`#sec-properties-of-the-map-prototype-object`)
