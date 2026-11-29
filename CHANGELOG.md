@@ -486,6 +486,18 @@ Every number below comes from the gate, `task check`, on the released commit.
   steps a pass, [[OwnPropertyKeys]] one step for each export and a lookup one for each
   probe. A module record grows from 192 to 208 bytes. The 71 cases of the story's list
   pass.
+- `import.meta` in module code (`#sec-meta-properties-runtime-semantics-evaluation`,
+  `story:import-meta`): the parser no longer holds `import.meta`, and `swell_syntax::HOLDS`
+  keeps two lines, `top-level await` and `dynamic import`. In a Script, eval code and a
+  `Function` body it stays the early error "import.meta outside a module". The compiler
+  emits the instruction `ImportMeta` (no operand; `Instruction` stays 12 bytes). The first
+  evaluation in a module makes an object with a null prototype, asks the host for its
+  properties and lets the host finish it; the object is kept in the module record, and
+  every later evaluation in that module answers it and calls no hook. Nothing is kept
+  unless the whole sequence ended: a `Throw` of the properties hook, a budget or an
+  interrupt at any step, also an interrupt set inside either hook, leaves the module
+  without an object, and the next evaluation calls both hooks again. A module record grows
+  to 224 bytes. The 6 cases of the story's list pass, 5 of them anew.
 - `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
   twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
   (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
@@ -906,10 +918,24 @@ Every number below comes from the gate, `task check`, on the released commit.
   holds a stale handle or a handle of another agent ends the run with
   `Terminated(EngineFault)`. It was the start gate of `story:host-object-overrides`, which
   holds it with a test.
-- `HOST-224` (new, slice 11) is pending: a `host_get_import_meta_properties` whose `Ok`
-  vector holds a key or a value with a stale handle or a handle of another agent ends the
-  evaluation of `import.meta` with `Terminated(EngineFault)`. No public item of `value.rs`
-  or of `host/*.rs` is added or changed; the requirement is text until slice 11 builds it.
+- `HOST-224` (new, slice 11): a `host_get_import_meta_properties` whose `Ok` vector holds a
+  key or a value with a stale handle or a handle of another agent ends the evaluation of
+  `import.meta` with `Terminated(EngineFault)`, and `state()` reads `Faulted`. No public
+  item of `value.rs` or of `host/*.rs` is added or changed. `story:import-meta` holds it
+  with a test
+  (`swell::import_meta::host_224_a_stale_or_foreign_handle_from_import_meta_properties_faults_the_agent`).
+- `HOST-68` and `HOST-158` (slice 11) have tests. The first evaluation of `import.meta` in
+  a module charges a step and calls `host_get_import_meta_properties` with the module,
+  defines each returned property as CreateDataPropertyOrThrow does (a step each, its room
+  charged to the memory budget), charges a step and calls `host_finalize_import_meta`;
+  every later evaluation in that module (a function, an arrow, a class field initializer, a
+  job of the module, a function called after the evaluation ended) calls no hook
+  (`swell::import_meta::host_68_the_first_import_meta_calls_both_hooks_once`). A budget
+  that ends at the step before `host_finalize_import_meta` ends the evaluation before the
+  hook is called. An interrupt set inside either hook ends the run before any script code
+  runs, on a `Throw` of the properties hook too. The two hooks left as provided answer
+  `Ok(vec![])` and nothing: `import.meta` is then an empty object, one per module
+  (`swell::hooks::host_158_import_meta_hooks_left_as_provided_give_the_defaults`).
 - `Overrides`: the override table of a host object, generic over the host type
   (`Overrides<H>`), with one optional function per internal method:
   `Overrides::get_prototype_of`, `Overrides::set_prototype_of`,
