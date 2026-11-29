@@ -27,8 +27,8 @@
 //! [[IsExtensible]]. Its one property is `%Symbol.toStringTag%` (28.3.1). No method of a
 //! namespace runs ECMAScript code.
 //!
-//! Kind site of the collector: [`ModuleNamespace::trace`] reports [[Module]], the keys of
-//! [[Exports]] and the module of each resolution.
+//! Kind site of the collector: [`ModuleNamespace::trace`] reports [[Module]] and the keys of
+//! [[Exports]]; the module of each resolution is reached from [[Module]].
 
 use alloc::boxed::Box;
 use core::cmp::Ordering;
@@ -65,18 +65,15 @@ struct Slots {
 }
 
 impl ModuleNamespace {
-    /// Kind site of the collector: [[Module]], so that the namespace keeps its module alive, the
-    /// key of each export and the module each resolution names.
+    /// Kind site of the collector: [[Module]], so that the namespace keeps its module alive, and
+    /// the key of each export. The module a resolution names needs no push: ResolveExport finds
+    /// it through the requests of [[Module]] only (indirect and star exports), so the walk of the
+    /// loaded modules of the records from [[Module]] reaches it.
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/module_namespace.rs ModuleNamespace::trace");
         mark.push(Item::Module(self.0.module));
         for export in &self.0.exports {
             export.key.trace(mark);
-            if let Resolution::Binding { module, .. } | Resolution::Namespace(module) =
-                export.resolution
-            {
-                mark.push(Item::Module(module));
-            }
         }
     }
 

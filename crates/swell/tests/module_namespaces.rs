@@ -481,10 +481,18 @@ fn get_module_namespace_makes_one_object_per_module() {
 /// The namespace keeps its module alive (its trace reports [[Module]]): after the host drops
 /// the root of the graph's first module, that module's record goes (its [[HostDefined]] is
 /// dropped), while the module of the namespace a global keeps stays and its export reads after
-/// collections. Once the global is deleted, the module goes too.
+/// collections. Every export of that module comes through `export *`, so no resolution of
+/// [[Exports]] names it and only [[Module]] reaches it. Once the global is deleted, the module
+/// goes too.
 #[test]
 fn a_namespace_keeps_its_module_alive() {
-    let (mut agent, realm) = agent_with(limits(), &[("./a.js", "export let x = 'alive';")]);
+    let (mut agent, realm) = agent_with(
+        limits(),
+        &[
+            ("./a.js", "export * from './b.js';"),
+            ("./b.js", "export let x = 'alive';"),
+        ],
+    );
     let root_tag: HostDefined = Rc::new(Tag);
     let a_tag: HostDefined = Rc::new(Tag);
     agent
@@ -647,4 +655,602 @@ fn a_namespace_in_a_prototype_chain_reads_and_refuses() {
         out,
         "x,true,false,undefined,Module,false,false,x,false,false"
     );
+}
+
+/// The JavaScript helper of the cases below: what `f` answers as a String, or the name of
+/// the constructor of what it throws.
+const TRY_JS: &str = "const t = (f) => { try { return String(f()); } catch (err) { return err.constructor.name; } };";
+
+/// Each internal method through the doors of `Object`, `Reflect` and the operators.
+#[test]
+fn every_door_of_the_internal_methods() {
+    let root = format!(
+        "import * as ns from './a.js'; import * as e from './e.js'; import * as s from './s.js';
+         {TRY_JS}
+         globalThis.out = [
+           t(() => Reflect.getPrototypeOf(ns) === null),
+           t(() => ns.__proto__),
+           t(() => '__proto__' in ns),
+           t(() => Object.setPrototypeOf(ns, {{}}) === ns),
+           t(() => Object.setPrototypeOf(ns, null) === ns),
+           t(() => Object.setPrototypeOf(ns, Object.prototype) === ns),
+           t(() => Reflect.isExtensible(ns)),
+           t(() => Object.preventExtensions(ns) === ns),
+           t(() => Object.freeze(ns) === ns),
+           t(() => Object.isFrozen(ns)),
+           t(() => Object.seal(ns) === ns),
+           t(() => Object.isSealed(ns)),
+           t(() => Object.freeze(e) === e),
+           t(() => Object.isFrozen(e)),
+           t(() => Object.isSealed(e)),
+           t(() => Object.defineProperty(ns, 'x', {{ value: 2 }}) === ns),
+           t(() => Object.defineProperty(ns, 'x', {{ value: 1 }}) === ns),
+           t(() => Reflect.defineProperty(ns, 'x', {{ value: 1, writable: true, enumerable: true, configurable: false }})),
+           t(() => Reflect.defineProperty(ns, 'x', {{}})),
+           t(() => Reflect.defineProperty(ns, 'x', {{ set(v) {{}} }})),
+           t(() => Reflect.defineProperty(ns, 'x', {{ value: 1, writable: false }})),
+           t(() => Reflect.defineProperty(ns, Symbol.toStringTag, {{ value: 'Module', writable: false, enumerable: false, configurable: false }})),
+           t(() => Reflect.defineProperty(ns, Symbol.toStringTag, {{ configurable: true }})),
+           t(() => Reflect.get(ns, 'x', {{ x: 9 }})),
+           t(() => Reflect.get(ns, Symbol.toStringTag, {{}})),
+           t(() => ns['y']),
+           t(() => Reflect.set(ns, Symbol.toStringTag, 'a')),
+           t(() => {{ ns.y = 1; }}),
+           t(() => {{ ns[Symbol.iterator] = 1; }}),
+           t(() => delete ns.y),
+           t(() => delete ns[Symbol.iterator]),
+           t(() => {{ delete ns[Symbol.toStringTag]; }}),
+           t(() => Object.getOwnPropertyNames(ns).join('|')),
+           t(() => Object.getOwnPropertySymbols(ns)[0] === Symbol.toStringTag),
+           t(() => Object.entries(ns).join('|')),
+           t(() => Object.values(ns).join('|')),
+           t(() => JSON.stringify(ns)),
+           t(() => JSON.stringify(Object.assign({{}}, ns))),
+           t(() => JSON.stringify({{ ...ns }})),
+           t(() => Object.getOwnPropertyDescriptors(ns).x.writable),
+           t(() => Object.prototype.hasOwnProperty.call(ns, 'x')),
+           t(() => Object.prototype.propertyIsEnumerable.call(ns, 'x')),
+           t(() => Object.prototype.propertyIsEnumerable.call(ns, Symbol.toStringTag)),
+           t(() => Array.isArray(ns)),
+           t(() => typeof ns),
+           t(() => ns instanceof Object),
+           t(() => Object.prototype.isPrototypeOf.call(Object.prototype, ns)),
+           t(() => String(ns)),
+           t(() => String(s)),
+           t(() => Object.prototype.toString.call(e)),
+           t(() => typeof structuredClone),
+           t(() => {{ class C extends ns {{}} }}),
+           t(() => new ns()),
+           t(() => ns()),
+           t(() => Object.prototype.toString.call(Object.create(ns))),
+         ].join();"
+    );
+    let out = out_of(
+        &[
+            ("./a.js", "export let x = 1;"),
+            ("./e.js", "export {};"),
+            ("./s.js", "export function toString() { return 'T'; }"),
+        ],
+        &root,
+    );
+    assert_eq!(
+        out,
+        "true,undefined,false,TypeError,true,TypeError,false,true,TypeError,false,true,true,\
+         true,true,true,TypeError,true,true,true,false,false,true,false,1,Module,undefined,\
+         false,TypeError,TypeError,true,true,TypeError,x,true,x,1,1,{\"x\":1},{\"x\":1},\
+         {\"x\":1},true,true,true,false,false,object,false,false,TypeError,T,[object Module],\
+         undefined,TypeError,TypeError,TypeError,[object Module]"
+    );
+}
+
+/// An uninitialized binding through every door that reads [[GetOwnProperty]] or
+/// [[Get]] (a `ReferenceError`), and the doors that read only the keys (no error); also through
+/// a prototype chain and a Proxy.
+#[test]
+fn uninitialized_bindings_through_every_door() {
+    let a = format!(
+        "import * as self from './a.js';
+         {TRY_JS}
+         const o = Object.create(self);
+         globalThis.out = [
+           t(() => Object.entries(self)),
+           t(() => Object.values(self)),
+           t(() => {{ for (const k in self) {{}} return 'done'; }}),
+           t(() => JSON.stringify(self)),
+           t(() => Object.assign({{}}, self)),
+           t(() => ({{ ...self }})),
+           t(() => Object.getOwnPropertyDescriptors(self)),
+           t(() => Object.isFrozen(self)),
+           t(() => Object.isSealed(self)),
+           t(() => Object.seal(self) === self),
+           t(() => Object.freeze(self) === self),
+           t(() => Reflect.defineProperty(self, 'a', {{}})),
+           t(() => Object.prototype.propertyIsEnumerable.call(self, 'a')),
+           t(() => Object.getOwnPropertyNames(self).join('|')),
+           t(() => Reflect.set(self, 'a', 1)),
+           t(() => Reflect.has(self, 'a')),
+           t(() => Object.isExtensible(self)),
+           t(() => Object.prototype.toString.call(self)),
+           t(() => Reflect.get(o, 'a')),
+           t(() => o.f()),
+           t(() => 'a' in o),
+           t(() => Object.keys(o).length),
+           t(() => {{ for (const k in o) {{}} return 'done'; }}),
+           t(() => Reflect.set(o, 'a', 1)),
+           t(() => Object.hasOwn(o, 'a')),
+           t(() => new Proxy(self, {{}}).a),
+           t(() => Reflect.ownKeys(new Proxy(self, {{ ownKeys(target) {{ return Reflect.ownKeys(target); }} }})).length),
+         ].join();
+         export let a = 1;
+         export function f() {{ return 'f'; }}"
+    );
+    let out = out_of(&[("./a.js", &a)], "import './a.js';");
+    assert_eq!(
+        out,
+        "ReferenceError,ReferenceError,ReferenceError,ReferenceError,ReferenceError,\
+         ReferenceError,ReferenceError,ReferenceError,ReferenceError,ReferenceError,\
+         ReferenceError,ReferenceError,ReferenceError,a|f,false,true,false,[object Module],\
+         ReferenceError,f,true,0,ReferenceError,false,false,ReferenceError,ReferenceError"
+    );
+}
+
+/// A Proxy whose target is a namespace, with and without traps, against the
+/// invariants of a target that is not extensible and whose exports are non-configurable and
+/// writable.
+#[test]
+fn a_proxy_of_a_namespace_keeps_the_invariants() {
+    let root = format!(
+        "import * as ns from './a.js';
+         {TRY_JS}
+         const p = new Proxy(ns, {{}});
+         globalThis.out = [
+           t(() => Reflect.ownKeys(p).length),
+           t(() => Object.keys(p).join()),
+           t(() => p.x),
+           t(() => Reflect.set(p, 'x', 2)),
+           t(() => Object.isExtensible(p)),
+           t(() => Object.getPrototypeOf(p)),
+           t(() => Object.prototype.toString.call(p)),
+           t(() => new Proxy(ns, {{ get() {{ return 5; }} }}).x),
+           t(() => Object.getOwnPropertyDescriptor(new Proxy(ns, {{ getOwnPropertyDescriptor() {{ return undefined; }} }}), 'x')),
+           t(() => Object.getOwnPropertyDescriptor(new Proxy(ns, {{ getOwnPropertyDescriptor() {{ return {{ value: 2, writable: true, enumerable: true, configurable: false }}; }} }}), 'x').value),
+           t(() => Reflect.ownKeys(new Proxy(ns, {{ ownKeys() {{ return []; }} }}))),
+           t(() => 'x' in new Proxy(ns, {{ has() {{ return false; }} }})),
+           t(() => Reflect.deleteProperty(new Proxy(ns, {{ deleteProperty() {{ return true; }} }}), 'x')),
+           t(() => Reflect.defineProperty(new Proxy(ns, {{ defineProperty() {{ return true; }} }}), 'z', {{ value: 1 }})),
+           t(() => Reflect.set(new Proxy(ns, {{ set() {{ return true; }} }}), 'x', 9)),
+           t(() => ns.x),
+           t(() => Object.getPrototypeOf(new Proxy(ns, {{ getPrototypeOf() {{ return {{}}; }} }}))),
+           t(() => Object.isExtensible(new Proxy(ns, {{ isExtensible() {{ return true; }} }}))),
+           t(() => Reflect.preventExtensions(new Proxy(ns, {{ preventExtensions() {{ return true; }} }}))),
+           t(() => Reflect.setPrototypeOf(new Proxy(ns, {{ setPrototypeOf() {{ return true; }} }}), {{}})),
+           t(() => Array.isArray(p)),
+         ].join();"
+    );
+    let out = out_of(&[("./a.js", "export let x = 1;")], &root);
+    assert_eq!(
+        out,
+        "2,x,1,false,false,null,[object Module],5,TypeError,2,TypeError,TypeError,TypeError,\
+         TypeError,true,1,TypeError,TypeError,true,TypeError,false"
+    );
+}
+
+/// Names that differ in length only, an index against a String of digits that is no
+/// index (`"00"`, `"4294967295"`), `__proto__`, and a pair against U+E000, sorted by code units;
+/// each is found by the lookup, and the keys a spread and `Object.assign` copy are the keys an
+/// ordinary object and an Array order as indices.
+#[test]
+fn export_names_sort_by_code_units_and_keep_their_keys() {
+    let a = r#"let v = 'v';
+        export { v as "", v as "0", v as "00", v as "01", v as "1", v as "10", v as "4294967294",
+                 v as "4294967295", v as "__proto__", v as "a", v as "aa", v as "aaa",
+                 v as "\u{10000}", v as "\u{E000}" };"#;
+    let root = "import * as ns from './a.js';
+         const shown = (k) => k.length > 0 && k.charCodeAt(0) > 0x7f ? k.codePointAt(0).toString(16) : k;
+         const keys = Object.keys(ns);
+         const c = { b: 1, ...ns };
+         const array = Object.assign([], ns);
+         globalThis.out = [
+           keys.map(shown).join('|'),
+           keys.every(k => ns[k] === 'v'),
+           ns[0], ns[1], ns[10], ns[4294967294], ns['4294967295'], ns.__proto__,
+           0 in ns, 2 in ns, '4294967295' in ns, '000' in ns,
+           Object.keys(c).map(shown).join('|'),
+           c[0], c[4294967294], Object.getPrototypeOf(c) === Object.prototype,
+           Object.keys(array).filter(k => k === '0' || k === '1' || k === '10').join('|'),
+           array.length,
+         ].join(' ');";
+    let out = out_of(&[("./a.js", a)], root);
+    assert_eq!(
+        out,
+        "|0|00|01|1|10|4294967294|4294967295|__proto__|a|aa|aaa|10000|e000 true v v v v v v \
+         true false true false \
+         0|1|10|4294967294|b||00|01|4294967295|__proto__|a|aa|aaa|10000|e000 v v true 0|1|10 \
+         4294967295"
+    );
+}
+
+/// A name two star exports reach at one binding is listed once, a star export of the
+/// module itself adds nothing, an ambiguous name is left out, a local export wins over the star
+/// exports; an indirect export that does not resolve makes the link a `SyntaxError`.
+#[test]
+fn star_exports_list_a_name_once_and_leave_out_the_ambiguous() {
+    let sources = [
+        ("./d.js", "export let x = 'dx';"),
+        ("./e.js", "export let x = 'ex';"),
+        ("./b.js", "export * from './d.js';"),
+        (
+            "./c.js",
+            "export * from './d.js'; export { x as y } from './d.js';",
+        ),
+        (
+            "./a.js",
+            "export * from './b.js'; export * from './c.js'; export * from './a.js'; export let z = 'z';",
+        ),
+        ("./f.js", "export * from './d.js'; export * from './e.js';"),
+        (
+            "./g.js",
+            "export * from './d.js'; export * from './e.js'; export let x = 'gx';",
+        ),
+        ("./bad.js", "export { nope } from './d.js';"),
+    ];
+    let out = out_of(
+        &sources,
+        "import * as a from './a.js'; import * as f from './f.js'; import * as g from './g.js';
+         globalThis.out = [
+           Reflect.ownKeys(a).length, Object.keys(a).join('|'), a.x, a.y, a.z,
+           Object.keys(f).join('|'), 'x' in f, f.x,
+           Object.keys(g).join('|'), g.x,
+         ].join();",
+    );
+    assert_eq!(out, "4,x|y|z,dx,dx,z,,false,,x,gx");
+    let out = out_of(&sources, "import * as ns from './bad.js';");
+    assert!(out.starts_with("link threw SyntaxError"), "{out}");
+}
+
+/// Two modules of a cycle import each other's namespace; the module that runs first
+/// reads a `let` of the other (a `ReferenceError`) and a function (its value); `import x, * as
+/// ns`; a namespace that an `export * as` names and no `import * as` made before is made at its
+/// first [[Get]], one object.
+#[test]
+fn namespaces_in_a_cycle_read_before_and_after_their_bodies() {
+    let b = format!(
+        "import * as na from './a.js';
+         {TRY_JS}
+         globalThis.seenB = [t(() => na.ax), t(() => na.af()), t(() => Object.keys(na)),
+           t(() => Reflect.ownKeys(na).length), 'ax' in na].join();
+         export let bx = 'bx';"
+    );
+    let sources = [
+        (
+            "./a.js",
+            "import * as nb from './b.js';
+             export let ax = 'ax';
+             export function af() { return 'af'; }
+             globalThis.seenA = [typeof nb, nb.bx, Object.keys(nb).join('|')].join();",
+        ),
+        ("./b.js", b.as_str()),
+        ("./c.js", "export default 'd'; export let y = 'y';"),
+        ("./lz.js", "export * as inner from './deep.js';"),
+        ("./deep.js", "export let q = 'q';"),
+    ];
+    let out = out_of(
+        &sources,
+        "import './a.js';
+         import x, * as cn from './c.js';
+         import * as lz from './lz.js';
+         globalThis.out = [globalThis.seenB, globalThis.seenA, x, cn.default, cn.y,
+           Object.keys(cn).join('|'), lz.inner.q, lz.inner === lz.inner,
+           Object.keys(lz.inner).join('|'),
+           Object.getOwnPropertyDescriptor(lz, 'inner').value === lz.inner,
+           Object.prototype.toString.call(lz.inner)].join(' ');",
+    );
+    assert_eq!(
+        out,
+        "ReferenceError,af,ReferenceError,3,true object,bx,bx d d y default|y q true q true \
+         [object Module]"
+    );
+}
+
+/// A namespace held only as a `WeakMap` key and in a `WeakSet` does not keep its
+/// module: once the host drops the graph, two collections free the module.
+#[test]
+fn a_namespace_held_only_weakly_goes_with_its_module() {
+    let (mut agent, realm) = agent_with(limits(), &[("./a.js", "export let x = 'x';")]);
+    let a_tag: HostDefined = Rc::new(Tag);
+    agent
+        .host_mut()
+        .state_mut::<Graph>()
+        .defined
+        .push(("./a.js".to_string(), Rc::clone(&a_tag)));
+    let root = loaded(
+        &mut agent,
+        &realm,
+        "import * as ns from './a.js';
+         globalThis.wm = new WeakMap([[ns, 'v']]); globalThis.ws = new WeakSet([ns]);",
+    );
+    assert_eq!(link_and_evaluate(&mut agent, &realm, &root), Ok(()));
+    drop(root);
+    let state = agent.host_mut().state_mut::<Graph>();
+    state.parsed.clear();
+    state.defined.clear();
+    for _ in 0..2 {
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    }
+    assert_eq!(
+        Rc::strong_count(&a_tag),
+        1,
+        "the module goes with its namespace"
+    );
+    assert_eq!(
+        read(&mut agent, &realm, "typeof wm + ' ' + typeof ws"),
+        "object object"
+    );
+}
+
+/// The module keeps its namespace ([[Namespace]] is traced): after the first graph
+/// is dropped and collected, with the namespace held by nothing but its module (and weakly as a
+/// `WeakMap` key), a second graph's `import * as` answers the same object.
+#[test]
+fn the_module_keeps_its_namespace() {
+    let (mut agent, realm) = agent_with(limits(), &[]);
+    let a = module(&mut agent, &realm, "export let x = 'x';", None);
+    let a_ref = agent
+        .with_cx(&realm, |cx| cx.module_ref(&a))
+        .unwrap()
+        .unwrap();
+    agent
+        .host_mut()
+        .state_mut::<Graph>()
+        .parsed
+        .push(("./a.js".to_string(), a_ref));
+    let first = loaded(
+        &mut agent,
+        &realm,
+        "import * as n from './a.js'; globalThis.wm = new WeakMap([[n, 'first']]);",
+    );
+    assert_eq!(link_and_evaluate(&mut agent, &realm, &first), Ok(()));
+    drop(first);
+    for _ in 0..2 {
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    }
+    let second = loaded(
+        &mut agent,
+        &realm,
+        "import * as again from './a.js'; globalThis.out = String(wm.get(again)) + ' ' + again.x;",
+    );
+    assert_eq!(link_and_evaluate(&mut agent, &realm, &second), Ok(()));
+    assert_eq!(read(&mut agent, &realm, "globalThis.out"), "first x");
+    drop(a);
+}
+
+/// Collect, then charge the host so that `room` bytes of the budget are left.
+fn leave_room(agent: &mut Agent<Scripted>, realm: &Realm, room: u64) -> swell::HostBytes {
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    let used = agent.heap_bytes().unwrap();
+    agent
+        .with_cx(realm, |cx| {
+            cx.charge_host_bytes(limits().memory_bytes - used - room)
+                .unwrap()
+        })
+        .unwrap()
+}
+
+/// The statuses of the modules the host parsed.
+fn module_statuses(agent: &mut Agent<Scripted>, realm: &Realm) -> Vec<(String, ModuleStatus)> {
+    let parsed = agent.host_mut().state_mut::<Graph>().parsed.clone();
+    agent
+        .with_cx(realm, |cx| {
+            parsed
+                .iter()
+                .map(|(name, module)| (name.clone(), cx.module_status(*module).unwrap()))
+                .collect()
+        })
+        .unwrap()
+}
+
+/// The graph of the budget sweeps: two namespace imports, one of them also reached through an
+/// `export * as`.
+const SWEEP_ROOT: &str = "import * as a from './a.js'; import * as b from './b.js';
+     globalThis.out = [Object.keys(a).length, a.e7, b.inner === a, b.y].join();";
+
+/// HOST-75 with namespaces: a `link` the memory budget ends leaves every module
+/// `Unlinked`, at every room from 0 up in steps of 16 bytes until it links, and the link that
+/// succeeds evaluates with the exports right. The live bytes after a collection grow over the
+/// attempts by at most one step more than the same sweep over a graph of named imports only
+/// grows: the one namespace kept on its module ([[Namespace]] is not reset by a failed link).
+#[test]
+fn a_link_the_memory_budget_ends_leaves_every_module_unlinked() {
+    let eight = exports(8);
+    let plain = memory_sweep(
+        &[
+            ("./a.js", eight.as_str()),
+            (
+                "./b.js",
+                "export { e7 as inner } from './a.js'; export let y = 1;",
+            ),
+        ],
+        "import { e7 } from './a.js'; import { inner, y } from './b.js';
+         globalThis.out = [8, e7, inner === e7, y].join();",
+    );
+    let namespaces = memory_sweep(
+        &[
+            ("./a.js", eight.as_str()),
+            (
+                "./b.js",
+                "export * as inner from './a.js'; export let y = 1;",
+            ),
+        ],
+        SWEEP_ROOT,
+    );
+    assert!(
+        namespaces.len() <= plain.len() + 1,
+        "live bytes after a collection, namespaces {namespaces:?}, named imports {plain:?}"
+    );
+}
+
+/// The sweep of [`a_link_the_memory_budget_ends_leaves_every_module_unlinked`] over
+/// the graph of `root`: the distinct live bytes read after the collection that follows each
+/// terminated `link`.
+fn memory_sweep(sources: &[(&str, &str)], root: &str) -> Vec<u64> {
+    let (mut agent, realm) = agent_with(limits(), sources);
+    let root = loaded(&mut agent, &realm, root);
+    let mut readings = Vec::new();
+    let mut room = 0;
+    loop {
+        let eaten = leave_room(&mut agent, &realm, room);
+        let answer = agent.link(&root).unwrap();
+        drop(eaten);
+        match answer {
+            Outcome::Terminated(swell::Termination::MemoryBudget) => {
+                let mut statuses = module_statuses(&mut agent, &realm);
+                statuses.push(("root".to_string(), agent.module_status(&root).unwrap()));
+                assert!(
+                    statuses.iter().all(|(_, s)| *s == ModuleStatus::Unlinked),
+                    "room {room}: {statuses:?}"
+                );
+                assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+                readings.push(agent.live_bytes().unwrap());
+            }
+            Outcome::Normal(()) => break,
+            other => panic!("room {room}: link answered {other:?}"),
+        }
+        room += 16;
+        assert!(room < 1 << 20, "no link at {room} bytes of room");
+    }
+    assert!(!readings.is_empty());
+    let mut distinct = readings.clone();
+    distinct.dedup();
+    assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+    let promise = match agent.evaluate_module(&root).unwrap() {
+        Outcome::Normal(promise) => promise,
+        other => panic!("evaluate_module answered {other:?}"),
+    };
+    assert!(matches!(
+        agent.promise_state(&promise).unwrap(),
+        PromiseState::Fulfilled(_)
+    ));
+    assert_eq!(read(&mut agent, &realm, "globalThis.out"), "8,7,true,1");
+    distinct
+}
+
+/// HOST-75 with namespaces: a `link` the step budget ends leaves every module
+/// `Unlinked`, at every step budget that loads the graph and does not link it; the first budget
+/// that links evaluates with the exports right.
+#[test]
+fn a_link_the_step_budget_ends_leaves_every_module_unlinked() {
+    let eight = exports(8);
+    let sources = [
+        ("./a.js", eight.as_str()),
+        (
+            "./b.js",
+            "export * as inner from './a.js'; export let y = 1;",
+        ),
+    ];
+    let (mut ended, mut linked) = (0, false);
+    for steps in 1..=2_000 {
+        let (mut agent, realm) = agent_with(
+            Limits {
+                steps_per_entry: steps,
+                ..limits()
+            },
+            &sources,
+        );
+        let root = module(&mut agent, &realm, SWEEP_ROOT, None);
+        let Outcome::Normal(graph) = agent.load_requested_modules(&root, None).unwrap() else {
+            continue;
+        };
+        if !matches!(
+            agent.promise_state(&graph).unwrap(),
+            PromiseState::Fulfilled(_)
+        ) {
+            continue;
+        }
+        match agent.link(&root).unwrap() {
+            Outcome::Terminated(swell::Termination::StepBudget) => {
+                ended += 1;
+                let mut statuses = module_statuses(&mut agent, &realm);
+                statuses.push(("root".to_string(), agent.module_status(&root).unwrap()));
+                assert!(
+                    statuses.iter().all(|(_, s)| *s == ModuleStatus::Unlinked),
+                    "{steps} steps: {statuses:?}"
+                );
+            }
+            Outcome::Normal(()) => {
+                linked = true;
+                let mut statuses = module_statuses(&mut agent, &realm);
+                statuses.push(("root".to_string(), agent.module_status(&root).unwrap()));
+                assert!(
+                    statuses.iter().all(|(_, s)| *s == ModuleStatus::Linked),
+                    "{steps} steps: {statuses:?}"
+                );
+                break;
+            }
+            other => panic!("{steps} steps: link answered {other:?}"),
+        }
+    }
+    assert!(ended > 0 && linked, "ended {ended}, linked {linked}");
+}
+
+/// The syntax around namespaces. A lone surrogate as an export name, `import * as
+/// await`, `import * as eval`, a namespace import and a `let` of one name, `export * as` and a
+/// local export of one name, `export * as default` beside `export default` are early errors;
+/// `export * as "a b"` and `export * as default` parse; the other holds still refuse.
+#[test]
+fn the_syntax_around_namespaces_still_answers() {
+    let (mut agent, realm) = agent_with(limits(), &[]);
+    let mut answers = Vec::new();
+    for source in [
+        r#"let v; export { v as "\uD800" };"#,
+        "import * as await from './a.js';",
+        "import * as eval from './a.js';",
+        "import * as ns from './a.js'; let ns;",
+        "export * as ns from './a.js'; export let ns;",
+        "export * as default from './a.js'; export default 1;",
+        r#"export * as "a b" from './a.js';"#,
+        "export * as default from './a.js';",
+        "await 0;",
+        "import.meta;",
+        "import('./a.js');",
+        "import * as ns from './a.js'; import.meta;",
+    ] {
+        let answer = match agent
+            .parse_module(&realm, Source::Utf8(source), None)
+            .unwrap()
+        {
+            Parsed::Parsed(_) => "parsed".to_string(),
+            Parsed::Errors(errors) => shown(&mut agent, &realm, &errors[0]),
+            Parsed::Terminated(termination) => format!("{termination:?}"),
+        };
+        answers.push(answer);
+    }
+    let kinds: Vec<&str> = answers
+        .iter()
+        .map(|answer| answer.split(':').next().unwrap())
+        .collect();
+    assert_eq!(
+        &kinds[..8],
+        [
+            "SyntaxError",
+            "SyntaxError",
+            "SyntaxError",
+            "SyntaxError",
+            "SyntaxError",
+            "SyntaxError",
+            "parsed",
+            "parsed"
+        ],
+        "{answers:?}"
+    );
+    for (answer, construct) in answers[8..].iter().zip([
+        "top-level await",
+        "import.meta",
+        "dynamic import",
+        "import.meta",
+    ]) {
+        assert!(
+            answer.contains(&format!("{construct} is not supported before slice 11")),
+            "{answers:?}"
+        );
+    }
 }

@@ -453,7 +453,7 @@ impl<H: Host> Agent<H> {
     pub(crate) fn get_prototype_of(&mut self, object: ObjectRef) -> Completion<Option<ObjectRef>> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_get_prototype_of(object),
-            // 10.4.6.1: null.
+            // 10.4.6.1: null. The ordinary method reads [[Prototype]], None for every namespace.
             KindTag::ModuleNamespace => Ok(None),
             KindTag::Host => self.host_get_prototype_of(object),
             _ => self.ordinary_get_prototype_of(object),
@@ -496,7 +496,8 @@ impl<H: Host> Agent<H> {
     pub(crate) fn prevent_extensions(&mut self, object: ObjectRef) -> Completion<bool> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_prevent_extensions(object),
-            // 10.4.6.4: true.
+            // 10.4.6.4: true. The ordinary method clears [[Extensible]] and answers true too;
+            // the namespace's [[IsExtensible]] answers false without reading the flag.
             KindTag::ModuleNamespace => Ok(true),
             KindTag::Host => self.host_prevent_extensions(object),
             _ => self.ordinary_prevent_extensions(object),
@@ -561,6 +562,8 @@ impl<H: Host> Agent<H> {
     ) -> Completion<Value> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_get(object, key, receiver),
+            // 10.4.6.8. OrdinaryGet over the namespace's [[GetOwnProperty]] gives the same value,
+            // error and steps: an export is a data property and the prototype is null.
             KindTag::ModuleNamespace => self.namespace_get(object, key, receiver),
             KindTag::Host => self.host_get(object, key, receiver),
             _ => self.ordinary_get(object, key, receiver),
