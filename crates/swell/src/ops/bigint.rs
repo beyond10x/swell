@@ -296,7 +296,9 @@ impl<H: Host> Agent<H> {
     /// step 1), a negative exponent a RangeError (`#sec-numeric-types-bigint-exponentiate`, step
     /// 1), a reservation the allocator refuses `Terminated(MemoryBudget)`. The record is made by
     /// [`Agent::new_bigint`], limited, so a result whose exact length is above `bigint_bits`
-    /// throws the RangeError there; the temporary is given back after.
+    /// throws the RangeError there; the temporary is given back after. The steps of the whole
+    /// operation are charged and the interrupt is read before it computes, and nothing reads
+    /// the interrupt while it computes.
     pub(crate) fn bigint_operation(
         &mut self,
         operator: BinaryOperator,

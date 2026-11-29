@@ -511,3 +511,101 @@ fn host_24_bigint_bits_zero_allows_only_zero() {
         Outcome::Normal("\"0\"".to_string())
     );
 }
+
+/// HOST-24 over every operator: with `bigint_bits` 0 (`docs/design/host-interface.md`: "only
+/// `0n` results"), each operation whose result is 0n answers it, and each whose result is not
+/// throws a RangeError, whatever the lower bound of its operands says (`1n - 1n`, `5n ^ 5n`,
+/// `5n % 5n` have non-zero bounds above and answer 0n; `0n ** 0n` and `~0n` have operands of
+/// 0 bits and throw).
+#[test]
+fn host_24_every_operator_answers_only_zero() {
+    let limits = swell::Limits {
+        bigint_bits: 0,
+        ..limits()
+    };
+    let zero = [
+        "0n + 0n",
+        "0n - 0n",
+        "1n - 1n",
+        "0n * 5n",
+        "5n * 0n",
+        "0n / 5n",
+        "5n / 7n",
+        "5n % 5n",
+        "0n % 5n",
+        "5n >> 3n",
+        "0n << 5n",
+        "0n >> 64n",
+        "0n ** 5n",
+        "0n & 5n",
+        "5n & 2n",
+        "5n ^ 5n",
+        "0n | 0n",
+        "(function () { var x = 1n; x--; return x; })()",
+        "(function () { var x = 0n; x += 0n; return x; })()",
+    ];
+    let thrown = [
+        "1n + 1n",
+        "0n + 1n",
+        "0n - 1n",
+        "~0n",
+        "0n ** 0n",
+        "5n ** 0n",
+        "1n ** 9n",
+        "1n * 1n",
+        "5n / 5n",
+        "7n % 5n",
+        "1n << 0n",
+        "5n >> 1n",
+        "5n & 5n",
+        "5n | 0n",
+        "5n ^ 4n",
+        "(function () { var x = 0n; x++; return x; })()",
+        "(function () { var x = 0n; x--; return x; })()",
+    ];
+    let mut source = String::from(
+        "var r = [];\n\
+         function t(f) { try { var v = f(); r.push(typeof v === \"bigint\" && String(v) === \"0\" ? \"0\" : \"v\" + String(v)); } \
+         catch (e) { r.push(e.name === \"RangeError\" && e.message.indexOf(\"bigint_bits\") >= 0 ? \"R\" : e.name + \":\" + e.message); } }\n",
+    );
+    for form in zero.iter().chain(thrown.iter()) {
+        source.push_str(&format!("t(function () {{ return {form}; }});\n"));
+    }
+    source.push_str("r.join()");
+    let expected: Vec<&str> = zero
+        .iter()
+        .map(|_| "0")
+        .chain(thrown.iter().map(|_| "R"))
+        .collect();
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &realm, &source),
+        Outcome::Normal(format!("\"{}\"", expected.join(","))),
+        "{zero:?} {thrown:?}"
+    );
+}
+
+/// HOST-23 through the compound assignment and a long exponent made at run time: with
+/// `bigint_bits` 2^20, `x **= 2n ** 40n` throws the RangeError before computing, as the
+/// operator does, in fewer than 10,000 steps.
+#[test]
+fn host_23_through_the_compound_assignment() {
+    let limits = swell::Limits {
+        bigint_bits: 1 << 20,
+        ..limits()
+    };
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    let outcome = eval(
+        &mut agent,
+        &realm,
+        "var x = 2n; try { x **= 2n ** 40n; \"none\" } catch (e) { e instanceof RangeError && String(x) }",
+    );
+    let steps = agent.last_entry_steps().unwrap();
+    assert_eq!(
+        describe(&mut agent, &realm, outcome),
+        Outcome::Normal("\"2\"".to_string())
+    );
+    assert!(steps > 0 && steps < 10_000, "{steps} steps");
+}
