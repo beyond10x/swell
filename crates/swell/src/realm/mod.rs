@@ -140,10 +140,8 @@ pub(crate) struct RealmRecord {
     /// `random_seed` and the realm's creation index when the record is made, and moved only by
     /// a call of this realm's `Math.random` (`builtins/math.rs`).
     pub(crate) random: Cell<[u64; 4]>,
-    /// The [[LoadedModules]] of the realm, for the `import()` calls whose referrer is the realm,
-    /// and those of the realm's scripts and modules, for their `import()` calls whose request
-    /// is not a static one of a module, each entry marked with its referrer
-    /// (`module/dynamic.rs`, "[[LoadedModules]]").
+    /// The [[LoadedModules]] of the realm, for the `import()` calls whose referrer is the realm
+    /// (`module/dynamic.rs`, "[[LoadedModules]]"); a script's and a module's are their records'.
     pub(crate) loaded: LoadedModules,
 }
 

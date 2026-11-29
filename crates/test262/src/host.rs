@@ -103,7 +103,13 @@ pub(crate) struct RunnerHost {
     /// for a JSON module): handles the [[LoadedModules]] of their referrers keep alive, read
     /// again only while the agent still has their module.
     pub(crate) loaded: Vec<(String, bool, ModuleRef)>,
+    /// What the run's clock answers at its next read, in nanoseconds since the epoch
+    /// (`host_system_utc_epoch_nanoseconds`).
+    clock: i128,
 }
+
+/// What the run's clock moves at every read: 1 ms, in nanoseconds.
+const CLOCK_STEP: i128 = 1_000_000;
 
 /// The [[HostDefined]] of every module of a module run: the path of its file, relative to the
 /// checkout, which the loader resolves a request of the module against.
@@ -302,9 +308,15 @@ impl Host for RunnerHost {
         }
     }
 
-    /// A fixed instant, the epoch: the lines the runner prints do not depend on when it runs.
-    fn host_system_utc_epoch_nanoseconds(_cx: &mut HookCx<'_, Self>, _global: ObjectRef) -> i128 {
-        0
+    /// The run's clock: 0 at the first read of the run and 1 ms more at every read after, one
+    /// count for every realm of the run. It moves so that a case that waits for the clock (a
+    /// loop until `Date.now()` moved) ends; it counts reads, not time, so the lines the runner
+    /// prints do not depend on when it runs.
+    fn host_system_utc_epoch_nanoseconds(cx: &mut HookCx<'_, Self>, _global: ObjectRef) -> i128 {
+        let host = cx.host_mut();
+        let now = host.clock;
+        host.clock = now.saturating_add(CLOCK_STEP);
+        now
     }
 }
 

@@ -657,3 +657,68 @@ fn import_meta_in_every_dynamic_function_is_a_syntax_error() {
         }
     }
 }
+
+/// With the hold gone, the forms of ImportCall the grammar
+/// accepts parse as a Script and as a Module, and the forms it does not are grammar errors in
+/// both goals.
+#[test]
+fn import_call_forms_after_the_hold() {
+    let accepted = [
+        "import(x)",
+        "import(x,)",
+        "import(x, y)",
+        "import(x, y,)",
+        "new (import(x))",
+        "import(x).then()",
+        "import(x)\n(y)",
+        "import(x);",
+        "for (import(a in b); ; ) break;",
+        "for (var v = import(a in b); ; ) break;",
+        "async function f() { await import(x); }",
+        "x = import(x) || import(y, { with: { type: 'json' } });",
+    ];
+    for text in accepted {
+        assert!(
+            parse_script(&units(text), options()).is_ok(),
+            "script {text:?}: {:?}",
+            script_error(text)
+        );
+        assert!(
+            parse_module(&units(text), options()).is_ok(),
+            "module {text:?}: {:?}",
+            module_error(text)
+        );
+    }
+    for text in ["await import(x);", "import('a').then(); import x from 'y';"] {
+        assert!(
+            parse_module(&units(text), options()).is_ok(),
+            "module {text:?}: {:?}",
+            module_error(text)
+        );
+    }
+    let refused = [
+        "import()",
+        "import(...x)",
+        "import(x, y, z)",
+        "new import(x)",
+        "import(x) = 1",
+        "import?.(x)",
+        "import(x)++",
+        "typeof import",
+        "import",
+        "import(x,,)",
+        "import(,x)",
+    ];
+    for text in refused {
+        assert!(
+            script_error(text).is_ok(),
+            "script {text:?}: {:?}",
+            script_error(text)
+        );
+        assert!(
+            module_error(text).is_ok(),
+            "module {text:?}: {:?}",
+            module_error(text)
+        );
+    }
+}

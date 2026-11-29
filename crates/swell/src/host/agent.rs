@@ -272,6 +272,10 @@ pub struct Agent<H: Host> {
     /// host data the collector traces (`host/jobs.rs`): a job taken off the queue is no longer
     /// reached through it.
     pub(crate) running_host_defined: Vec<HostObject>,
+    /// The entry of the queue that runs, with the frames below it and its ScriptOrModule
+    /// component (`host/jobs.rs`, [`crate::host::jobs::RunningJob`]); `None` outside every
+    /// entry of a checkpoint.
+    pub(crate) running_job: Option<crate::host::jobs::RunningJob>,
     /// Test only: how many site records were written.
     #[cfg(test)]
     pub(crate) site_records: u64,
@@ -356,6 +360,7 @@ impl<H: Host> Agent<H> {
             queue_tally: crate::object::string::copies::Tally::default(),
             checkpointing: false,
             running_host_defined: Vec::new(),
+            running_job: None,
             #[cfg(test)]
             site_records: 0,
             #[cfg(feature = "fault-injection")]

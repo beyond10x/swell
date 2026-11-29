@@ -16,24 +16,31 @@
 //! record keeps, in `Compiled::active` of its code, what GetActiveScriptOrModule answered when
 //! it was made, and the walk of the frames, from the top, answers a frame's own script or module, the
 //! `active` of a dynamic record, or goes on below a dynamic record whose `active` is null (a
-//! function the `Function` constructor made with no script or module on the stack). With no
-//! frame left the answer is null, and the referrer is the current realm. The walk spends a step
-//! per frame it passes over; the read of the top frame, which answers in every other case, is
-//! the operation's own, so making eval code or a `Function` body costs no step more. The component a job keeps (`engine.md`, decision 3) is not read: a job
-//! runs code only in frames, which carry their own.
+//! function the `Function` constructor made with no script or module on the stack). The walk
+//! stops at the frames below the entry of the microtask queue that runs (`host/jobs.rs`,
+//! `RunningJob`): with no frame above them left, the answer is that entry's component, the
+//! script or module that was active when the promise job was queued (`#sec-hostenqueuepromisejob`;
+//! none for a host microtask), and outside every entry null; for null the referrer is the
+//! current realm. The walk spends a step per frame it passes over; the read of the top frame,
+//! which answers in every other case, is the operation's own, so making eval code or a
+//! `Function` body costs no step more.
 //!
 //! [[LoadedModules]]. A module keeps one module per static request (`ModuleRecord::loaded`),
 //! and an `import()` in it whose request is equal to a static one (ModuleRequestsEqual) uses
-//! that request's place. Every other request of an `import()` is kept in a list of the realm
-//! (`RealmRecord::loaded`) as a [`LoadedEntry`] marked with its referrer: the realm itself, a
-//! script (the script record's realm) or a module (the module's realm). A script record and a
-//! module record hold no room for these, so a script record stays the size it was; the realm
-//! keeps a module loaded for an `import()` as long as the realm lives, which the draft allows
-//! (liveness is a bound on what may be collected). EvaluateImportCall finds the request's place
-//! before it calls the hook, a step per entry compared, or adds an empty one; the request
-//! carries the place as its index (for a module, past its static requests), so a finish keeps
-//! the module there, or, for a place that holds another module, is refused with
-//! `ModuleMismatch` (HOST-63) before anything changes, with no search.
+//! that request's place. Every other request of an `import()` is a [`LoadedEntry`] of the
+//! [[LoadedModules]] of its referrer: of the realm (`RealmRecord::loaded`), of a script
+//! (`ScriptRecord::loaded`) or of a module past its static requests
+//! (`ModuleRecord::dynamic_loaded`). A script or module record holds a [`LoadedList`] in a box
+//! made at its first such request, so a record that makes none grows by one pointer; the list
+//! is traced with its record, which keeps the modules of its entries alive, and freed with it,
+//! its bytes given back, so a module reached only through the record's list goes when the
+//! record goes, a module that reaches its own referrer again with it. EvaluateImportCall finds
+//! the request's place in the referrer's list before it calls the hook, a step per entry
+//! compared, or adds an empty one; the request carries the place as its index (for a module,
+//! past its static requests), so a finish keeps the module there, or, for a place that holds
+//! another module, is refused with `ModuleMismatch` (HOST-63) before anything changes, with no
+//! search. The request roots its referrer until it is finished or dropped, so the list is
+//! there for its finish.
 //!
 //! The promise. `! NewPromiseCapability(%Promise%)` makes a pending promise whose prototype is
 //! the current realm's %Promise.prototype%, with resolving functions only the engine reaches, as
@@ -53,9 +60,10 @@
 //! Walks do not nest (`loading.rs`). A finish of an `import()` made by host code a walk called
 //! loads the module's graph in that walk, after the host code returns (`Agent::load_left`).
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::heap::accounting::ChargedVec;
+use crate::heap::accounting::{Charge, ChargedVec};
 use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
 use crate::heap::string::HeapString;
@@ -84,29 +92,60 @@ pub(crate) enum DynamicImportStep {
     Rejected,
 }
 
-/// A LoadedModuleRequest Record (`#sec-LoadedModuleRequest-records`) an `import()` added to a
-/// realm's list: the request, its attributes sorted by key, and its module once a finish kept
-/// one. `referrer` is the script or module whose `import()` made it, of whose [[LoadedModules]]
-/// it is (the module documentation, "[[LoadedModules]]"), `None` for the realm's own.
+/// A LoadedModuleRequest Record (`#sec-LoadedModuleRequest-records`) an `import()` added to
+/// the [[LoadedModules]] of its referrer: the request, its attributes sorted by key, and its
+/// module once a finish kept one.
 pub(crate) struct LoadedEntry {
-    pub(crate) referrer: Option<ScriptOrModule>,
     specifier: Vec<u16>,
     attributes: Vec<ImportAttribute>,
     pub(crate) module: Option<Handle>,
-    /// The bytes of `specifier` and `attributes`, credited when the entry drops.
-    _charge: HostBytes,
+    /// The bytes of `specifier` and `attributes`, given back when the entry drops.
+    _charge: Charge,
 }
 
-/// The list of [`LoadedEntry`]s of a realm.
+/// The entries of one [[LoadedModules]] list.
 pub(crate) type LoadedModules = ChargedVec<LoadedEntry>;
 
-/// Report the modules of `loaded` to the collector, for the trace of the realm that holds it.
-/// The referrer of an entry is not reported: the entry is of no use once it is gone, and the
-/// index and generation of a freed record match no other.
+/// The [[LoadedModules]] the `import()` calls of a script, or of a module past its static
+/// requests, add: made at the first such request, in a box whose bytes `_room` holds, and freed
+/// with the record (the module documentation, "[[LoadedModules]]").
+pub(crate) struct LoadedList {
+    entries: LoadedModules,
+    _room: Charge,
+}
+
+/// Report the modules of `loaded` to the collector, for the trace of the record that holds it:
+/// one report per entry that holds a module.
 pub(crate) fn trace_loaded(loaded: &LoadedModules, mark: &mut Mark) {
     for entry in loaded.iter() {
         if let Some(module) = entry.module {
             mark.push(Item::Module(module));
+        }
+    }
+}
+
+/// [`trace_loaded`] of the list of a script or module record, when it has one.
+pub(crate) fn trace_loaded_list(list: Option<&LoadedList>, mark: &mut Mark) {
+    if let Some(list) = list {
+        trace_loaded(&list.entries, mark);
+    }
+}
+
+/// Where the [[LoadedModules]] of a referrer of `import()` is kept.
+#[derive(Clone, Copy)]
+enum ListOf {
+    Realm(Handle),
+    Script(Handle),
+    /// A module, with the number of its static requests: the index of its list's first entry.
+    Module(Handle, usize),
+}
+
+impl ListOf {
+    /// The index of the list's first entry in the requests of its referrer.
+    fn base(self) -> usize {
+        match self {
+            ListOf::Module(_, base) => base,
+            ListOf::Realm(_) | ListOf::Script(_) => 0,
         }
     }
 }
@@ -177,13 +216,16 @@ impl<H: Host> Agent<H> {
     }
 
     /// GetActiveScriptOrModule (`#sec-getactivescriptormodule`), over the frames from the top
-    /// (the module documentation, "The referrer"): the top frame's read is the operation's own,
+    /// down to those below the running entry of the queue, then that entry's component (the
+    /// module documentation, "The referrer"): the top frame's read is the operation's own,
     /// and each frame passed over to read the next spends a step. Also what a script record of
-    /// eval code or of a `Function` constructor keeps when it is made.
+    /// eval code or of a `Function` constructor keeps when it is made, and what a promise job
+    /// keeps when it is queued.
     pub(crate) fn active_script_or_module(&mut self) -> Completion<Option<ScriptOrModule>> {
         let key = self.heap.key;
+        let floor = self.running_job.map_or(0, |job| job.floor);
         let mut depth = self.interp.frames.len();
-        while depth > 0 {
+        while depth > floor {
             if depth < self.interp.frames.len() {
                 self.charge_steps(1)?;
             }
@@ -207,7 +249,7 @@ impl<H: Host> Agent<H> {
                 return Ok(Some(active));
             }
         }
-        Ok(None)
+        Ok(self.running_job.and_then(|job| job.script))
     }
 
     /// The new TypeError of a rejection of EvaluateImportCall, of the current realm.
@@ -424,31 +466,78 @@ impl<H: Host> Agent<H> {
         {
             return Ok(index);
         }
-        let Some((realm, marked, base)) = self.list_of(referrer) else {
+        let Some(list) = self.list_of(referrer) else {
             return Err(self.fault());
         };
-        let place = self.entry_place(realm, marked, specifier, attributes)?;
-        match u32::try_from(base.saturating_add(place)) {
+        let place = self.entry_place(list, specifier, attributes)?;
+        match u32::try_from(list.base().saturating_add(place)) {
             Ok(index) => Ok(index),
             Err(_) => Err(self.fault()),
         }
     }
 
-    /// Where the entries of `referrer` are kept (the module documentation, "[[LoadedModules]]"):
-    /// the realm whose list holds them, the mark of their referrer, and the first index of a
-    /// request past the static ones (the number of a module's static requests, else 0); `None`
-    /// for a record that is gone or has no realm.
-    fn list_of(&self, referrer: Referrer) -> Option<(Handle, Option<ScriptOrModule>, usize)> {
+    /// Where the [[LoadedModules]] of `referrer` is kept (the module documentation,
+    /// "[[LoadedModules]]"); `None` for a record that is gone.
+    fn list_of(&self, referrer: Referrer) -> Option<ListOf> {
         match referrer {
-            Referrer::Realm(realm) => Some((realm.handle, None, 0)),
+            Referrer::Realm(realm) => {
+                self.heap.realms.get(realm.handle).ok()?;
+                Some(ListOf::Realm(realm.handle))
+            }
             Referrer::Script(script) => {
-                let realm = self.heap.scripts.get(script.handle).ok()?.realm?;
-                Some((realm, Some(ScriptOrModule::script(script.handle)), 0))
+                self.heap.scripts.get(script.handle).ok()?;
+                Some(ListOf::Script(script.handle))
             }
             Referrer::Module(module) => {
                 let record = self.heap.modules.get(module.handle).ok()?;
-                let mark = Some(ScriptOrModule::module(module.handle));
-                Some((record.realm?, mark, record.loaded.len()))
+                Some(ListOf::Module(module.handle, record.loaded.len()))
+            }
+        }
+    }
+
+    /// The entries of the list `list`; `None` when its record is gone or, for a script or a
+    /// module, holds no list yet.
+    fn entries_of(&self, list: ListOf) -> Option<&LoadedModules> {
+        match list {
+            ListOf::Realm(realm) => Some(&self.heap.realms.get(realm).ok()?.loaded),
+            ListOf::Script(script) => self
+                .heap
+                .scripts
+                .get(script)
+                .ok()?
+                .loaded
+                .as_deref()
+                .map(|list| &list.entries),
+            ListOf::Module(module, _) => self
+                .heap
+                .modules
+                .get(module)
+                .ok()?
+                .dynamic_loaded
+                .as_deref()
+                .map(|list| &list.entries),
+        }
+    }
+
+    /// [`Agent::entries_of`], to change.
+    fn entries_of_mut(&mut self, list: ListOf) -> Option<&mut LoadedModules> {
+        match list {
+            ListOf::Realm(realm) => Some(&mut self.heap.realms.get_mut(realm).ok()?.loaded),
+            ListOf::Script(_) | ListOf::Module(..) => self
+                .list_slot(list)?
+                .as_deref_mut()
+                .map(|list| &mut list.entries),
+        }
+    }
+
+    /// The box of the list of a script or module record; `None` for the realm's list and for a
+    /// record that is gone.
+    fn list_slot(&mut self, list: ListOf) -> Option<&mut Option<Box<LoadedList>>> {
+        match list {
+            ListOf::Realm(_) => None,
+            ListOf::Script(script) => Some(&mut self.heap.scripts.get_mut(script).ok()?.loaded),
+            ListOf::Module(module, _) => {
+                Some(&mut self.heap.modules.get_mut(module).ok()?.dynamic_loaded)
             }
         }
     }
@@ -498,45 +587,65 @@ impl<H: Host> Agent<H> {
         Ok(None)
     }
 
-    /// The index in the list of the realm `realm` of the entry of (`specifier`, `attributes`)
-    /// marked `marked`, a step per entry compared, or of a new empty one, its room and its
-    /// copies charged first.
+    /// The index in the list `list` of the entry of (`specifier`, `attributes`), a step per
+    /// entry compared, or of a new empty one, its room and its copies charged first. The list
+    /// is taken out of its record while it is searched and put back; a script or module record
+    /// with no list yet gets one, its box charged first.
     fn entry_place(
         &mut self,
-        realm: Handle,
-        marked: Option<ScriptOrModule>,
+        list: ListOf,
         specifier: &[u16],
         attributes: &[ImportAttribute],
     ) -> Completion<usize> {
-        let Some(mut list) = self
-            .heap
-            .realms
-            .get_mut(realm)
-            .ok()
-            .map(|record| core::mem::take(&mut record.loaded))
-        else {
+        if let ListOf::Realm(realm) = list {
+            let Some(mut entries) = self
+                .heap
+                .realms
+                .get_mut(realm)
+                .ok()
+                .map(|record| core::mem::take(&mut record.loaded))
+            else {
+                return Err(self.fault());
+            };
+            let placed = self.place_in(&mut entries, specifier, attributes);
+            if let Ok(record) = self.heap.realms.get_mut(realm) {
+                record.loaded = entries;
+            }
+            return placed;
+        }
+        let Some(taken) = self.list_slot(list).map(Option::take) else {
             return Err(self.fault());
         };
-        let placed = self.place_in(&mut list, marked, specifier, attributes);
-        if let Ok(record) = self.heap.realms.get_mut(realm) {
-            record.loaded = list;
+        let mut boxed = match taken {
+            Some(boxed) => boxed,
+            None => {
+                let bytes = u64::try_from(size_of::<LoadedList>()).unwrap_or(u64::MAX);
+                let Ok(room) = self.heap.accounting.hold(bytes) else {
+                    return Err(self.terminate(Termination::MemoryBudget));
+                };
+                Box::new(LoadedList {
+                    entries: LoadedModules::new(),
+                    _room: room,
+                })
+            }
+        };
+        let placed = self.place_in(&mut boxed.entries, specifier, attributes);
+        if let Some(slot) = self.list_slot(list) {
+            *slot = Some(boxed);
         }
         placed
     }
 
-    /// [`Agent::entry_place`] over the list `list`, taken out of its realm.
+    /// [`Agent::entry_place`] over the entries `list`, taken out of their record.
     fn place_in(
         &mut self,
         list: &mut LoadedModules,
-        marked: Option<ScriptOrModule>,
         specifier: &[u16],
         attributes: &[ImportAttribute],
     ) -> Completion<usize> {
         self.charge_steps(u64::try_from(list.len()).unwrap_or(u64::MAX))?;
         let found = list.iter().position(|entry| {
-            entry.referrer == marked
-                && entry.specifier.as_slice() == specifier
-                && entry.attributes.as_slice() == attributes
+            entry.specifier.as_slice() == specifier && entry.attributes.as_slice() == attributes
         });
         if let Some(place) = found {
             return Ok(place);
@@ -549,7 +658,9 @@ impl<H: Host> Agent<H> {
                 .saturating_add(vec_bytes::<u16>(attribute.key.len()))
                 .saturating_add(vec_bytes::<u16>(attribute.value.len()));
         }
-        let charge = self.scoped_charge_host_bytes(bytes)?;
+        let Ok(charge) = self.heap.accounting.hold(bytes) else {
+            return Err(self.terminate(Termination::MemoryBudget));
+        };
         self.reserve_vec(list, 1)?;
         let Some(mut copied) = exact(specifier.len()) else {
             return Err(self.terminate(Termination::MemoryBudget));
@@ -561,7 +672,6 @@ impl<H: Host> Agent<H> {
         copied_attributes.extend(attributes.iter().cloned());
         let place = list.len();
         let pushed = list.push(LoadedEntry {
-            referrer: marked,
             specifier: copied,
             attributes: copied_attributes,
             module: None,
@@ -583,15 +693,11 @@ impl<H: Host> Agent<H> {
         {
             return Some(kept);
         }
-        let (realm, marked, base) = self.list_of(referrer)?;
+        let list = self.list_of(referrer)?;
         let entry = self
-            .heap
-            .realms
-            .get(realm)
-            .ok()?
-            .loaded
-            .get(index.checked_sub(base)?)?;
-        (entry.referrer == marked).then_some(entry.module)
+            .entries_of(list)?
+            .get(index.checked_sub(list.base())?)?;
+        Some(entry.module)
     }
 
     /// FinishLoadingImportedModule, step 1.b (`#sec-FinishLoadingImportedModule`): keep
@@ -604,11 +710,10 @@ impl<H: Host> Agent<H> {
             Some(Some(_)) => return true,
             Some(None) => {}
         }
-        let (Ok(index), Some((realm, _, base))) = (usize::try_from(index), self.list_of(referrer))
-        else {
+        let (Ok(index), Some(list)) = (usize::try_from(index), self.list_of(referrer)) else {
             return false;
         };
-        let slot = match (referrer, index.checked_sub(base)) {
+        let slot = match (referrer, index.checked_sub(list.base())) {
             (Referrer::Module(referrer), None) => self
                 .heap
                 .modules
@@ -616,11 +721,8 @@ impl<H: Host> Agent<H> {
                 .ok()
                 .and_then(|record| record.loaded.get_mut(index)),
             (_, Some(place)) => self
-                .heap
-                .realms
-                .get_mut(realm)
-                .ok()
-                .and_then(|record| record.loaded.get_mut(place))
+                .entries_of_mut(list)
+                .and_then(|entries| entries.get_mut(place))
                 .map(|entry| &mut entry.module),
             (_, None) => None,
         };

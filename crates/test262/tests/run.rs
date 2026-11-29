@@ -1310,3 +1310,25 @@ fn a_script_imports_a_module() -> TestResult {
     assert_eq!(lines.len(), 2, "{lines:?}");
     Ok(())
 }
+
+/// The runner's clock: the case of the fixture tree `clock` reads `Date.now()` as 0 first, 1
+/// at the next read, and loops until the clock moved past 100 ms; it passes in both runs, each
+/// with a clock of its own from 0.
+#[test]
+fn the_clock_moves_a_millisecond_at_every_read() -> TestResult {
+    let (_, lines) = counted_runs("clock", "clock", &[])?;
+    let runs: Vec<(String, String, String)> =
+        runs_of(&lines, "test/built-ins/Date/now/waits-for-the-clock.js")
+            .iter()
+            .map(|l| {
+                (
+                    field(l, 4).to_string(),
+                    field(l, 5).to_string(),
+                    field(l, 6).to_string(),
+                )
+            })
+            .collect();
+    assert_eq!(runs, both_runs("Passed", ""));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    Ok(())
+}

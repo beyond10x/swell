@@ -927,8 +927,10 @@ mod tests {
             &realm,
             "export let y = 1, x = 2; export default 3; export * from './a.js';",
         );
-        agent.heap.modules.get_mut(first).unwrap().loaded = alloc::vec![Some(second)];
-        agent.heap.modules.get_mut(second).unwrap().loaded = alloc::vec![Some(first)];
+        agent.heap.modules.get_mut(first).unwrap().loaded =
+            alloc::vec![Some(second)].into_boxed_slice();
+        agent.heap.modules.get_mut(second).unwrap().loaded =
+            alloc::vec![Some(first)].into_boxed_slice();
         let names = agent.exported_names(first).ok().unwrap();
         let mut texts: Vec<String> = names
             .iter()
@@ -956,8 +958,10 @@ mod tests {
             &realm,
             "export let y = 1; export * from './a.js';",
         );
-        agent.heap.modules.get_mut(first).unwrap().loaded = alloc::vec![Some(second)];
-        agent.heap.modules.get_mut(second).unwrap().loaded = alloc::vec![Some(first)];
+        agent.heap.modules.get_mut(first).unwrap().loaded =
+            alloc::vec![Some(second)].into_boxed_slice();
+        agent.heap.modules.get_mut(second).unwrap().loaded =
+            alloc::vec![Some(first)].into_boxed_slice();
         let before = agent.steps;
         assert!(agent.exported_names(first).is_ok());
         let count = agent.steps - before;
