@@ -219,6 +219,15 @@ pub struct Agent<H: Host> {
     /// The lib tests: the `PutIndex` instructions the plain loop ran.
     #[cfg(test)]
     pub(crate) plain_puts: u64,
+    /// The lib tests: the calls of `Agent::run_plain`.
+    #[cfg(test)]
+    pub(crate) plain_entries: u64,
+    /// The lib tests: the calls of `Agent::run_plain` that ran no instruction.
+    #[cfg(test)]
+    pub(crate) plain_idle: u64,
+    /// The lib tests: the instructions the dispatch ran.
+    #[cfg(test)]
+    pub(crate) dispatched: u64,
     /// The bytes of property maps freed by the last sweep, to credit (`object/mod.rs`).
     pub(crate) credit: Rc<Cell<u64>>,
     /// The bytes of the host's charges whose `HostBytes` were dropped, to credit after the
@@ -361,6 +370,12 @@ impl<H: Host> Agent<H> {
             plain_lone: 0,
             #[cfg(test)]
             plain_puts: 0,
+            #[cfg(test)]
+            plain_entries: 0,
+            #[cfg(test)]
+            plain_idle: 0,
+            #[cfg(test)]
+            dispatched: 0,
             credit: Rc::new(Cell::new(0)),
             host_credit: Rc::new(Cell::new(0)),
             entry_realm: None,

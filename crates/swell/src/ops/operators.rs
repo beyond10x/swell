@@ -543,6 +543,10 @@ mod tests {
         format!("{outcome}, steps {steps}, heap {after:+}, high +{high}, strings made {made}")
     }
 
+    /// A case of [`concatenation_readings_print`]: its name, the left side's units and whether
+    /// they are Latin-1, the right side's and whether they are.
+    type ConcatCase<N> = (N, alloc::vec::Vec<u16>, bool, alloc::vec::Vec<u16>, bool);
+
     /// Prints the readings of a concatenation for pairs of every kind of String, then at every
     /// byte of the memory budget from the reading before to one that lets it through (equal
     /// readings of neighbouring budgets on one line), each refusal followed by a concatenation
@@ -562,13 +566,7 @@ mod tests {
         };
         let low16 =
             |n: usize| -> alloc::vec::Vec<u16> { (0..n).map(|i| 0xE0 + (i % 31) as u16).collect() };
-        let mut pairs: alloc::vec::Vec<(
-            String,
-            alloc::vec::Vec<u16>,
-            bool,
-            alloc::vec::Vec<u16>,
-            bool,
-        )> = alloc::vec![
+        let mut pairs: alloc::vec::Vec<ConcatCase<String>> = alloc::vec![
             ("empty+empty".into(), latin(0), true, latin(0), true),
             ("empty+latin1".into(), latin(0), true, latin(3), true),
             ("latin1+empty".into(), latin(3), true, latin(0), true),
@@ -644,7 +642,7 @@ mod tests {
             }
         }
         agent.limits.string_length = 1 << 20;
-        let budgets: [(&str, alloc::vec::Vec<u16>, bool, alloc::vec::Vec<u16>, bool); 6] = [
+        let budgets: [ConcatCase<&str>; 6] = [
             ("latin1 8+9", latin(8), true, latin(9), true),
             ("wide 8+9", wide(8), false, wide(9), false),
             ("low16 8+latin1 9", low16(8), false, latin(9), true),

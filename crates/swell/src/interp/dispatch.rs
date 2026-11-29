@@ -71,9 +71,25 @@ impl<H: Host> Agent<H> {
             let flow = match self.safe_point() {
                 Ok(()) => {
                     let next = match self.next_instruction() {
-                        Some((instruction, _)) if self.plain_at(instruction) => self.run_plain(),
+                        Some((instruction, _)) if self.plain_at(instruction) => {
+                            #[cfg(test)]
+                            let before = self.plain_steps;
+                            let handed = self.run_plain();
+                            #[cfg(test)]
+                            {
+                                self.plain_entries += 1;
+                                if self.plain_steps == before {
+                                    self.plain_idle += 1;
+                                }
+                            }
+                            handed
+                        }
                         read => read,
                     };
+                    #[cfg(test)]
+                    if next.is_some() {
+                        self.dispatched += 1;
+                    }
                     self.step().and_then(|()| match next {
                         Some((instruction, strict)) => self.execute(instruction, strict),
                         None => Err(self.fault()),

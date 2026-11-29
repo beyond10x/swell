@@ -872,11 +872,12 @@ fn search_one_step_at_a_time(
 /// fused loop must be taken (`Some(true)`), must not be (`Some(false)`), or may be (`None`).
 /// U+E000 and U+E001 in a subject stand for the lone surrogates 0xD800 and 0xDC00.
 #[cfg(test)]
-const FUSED_ROWS: [(&str, &str, &str, usize, Option<bool>); 34] = [
+const FUSED_ROWS: [(&str, &str, &str, usize, Option<bool>); 35] = [
     ("\\p{L}+", "u", "12ab\u{3a9}c3", 0, Some(true)),
     ("\\p{L}*", "u", "ab3", 0, Some(true)),
     ("\\p{L}{2,}", "u", "a1bcd", 0, Some(true)),
     ("\\p{L}{0,}x", "u", "abx", 0, Some(true)),
+    ("[\\p{L}\\p{N}]+ ", "u", "-a1\u{3a9}2 b", 0, Some(true)),
     ("[^0-9]+", "", "12ab3", 0, Some(true)),
     ("[^0-9]+", "u", "1\u{1F600}a2", 0, Some(true)),
     (".+", "", "ab\ncd", 0, None),

@@ -20,7 +20,9 @@
 //!   right after the safe point of the dispatch, which released the roots and made the
 //!   collection that was due or pending, and its own instructions' safe points would do
 //!   nothing. With a collection asked at every safe point (the feature
-//!   `collect-every-safe-point`) it runs nothing.
+//!   `collect-every-safe-point`) it runs nothing, so the lib tests that compare the plain loop
+//!   on and off are compiled only without that feature: with it they would compare the
+//!   dispatch with itself, and one test of that mode reads that the loop runs nothing.
 //! - A push needs room in the operand stack: on a full stack the instruction is handed back,
 //!   and the dispatch grows the stack with its charge.
 //! - `LoopJump` reads the interrupt as the dispatch does; when it is set, the instruction is
@@ -349,6 +351,7 @@ impl<H: Host> Agent<H> {
 }
 
 #[cfg(test)]
+#[cfg(not(feature = "collect-every-safe-point"))]
 mod tests {
     use crate::host::agent::Agent;
     use crate::host::hooks::test_host::{NoHooks, agent_with_realm_and, limits};
@@ -359,9 +362,9 @@ mod tests {
 
     /// What a run of `source` with `steps` steps per entry left, with the plain loop on or off:
     /// what [`entry`] answers; and the counters of the paths: the instructions the plain loop
-    /// ran, those it read and handed to the dispatch, and the plain instructions dispatched
-    /// alone.
-    fn run(source: &str, steps: u64, plain: bool) -> (String, [u64; 3]) {
+    /// ran, those it read and handed to the dispatch, the plain instructions dispatched alone,
+    /// and the stores it made.
+    fn run(source: &str, steps: u64, plain: bool) -> (String, [u64; 4]) {
         let mut limits = limits();
         limits.steps_per_entry = steps;
         let (mut agent, realm) = agent_with_realm_and(limits);
@@ -370,7 +373,12 @@ mod tests {
         let left = entry(&mut agent, &script);
         (
             left,
-            [agent.plain_steps, agent.plain_handed, agent.plain_lone],
+            [
+                agent.plain_steps,
+                agent.plain_handed,
+                agent.plain_lone,
+                agent.plain_puts,
+            ],
         )
     }
 
@@ -447,32 +455,23 @@ mod tests {
     /// its end and ended by the step budget at steps spread over the run and at each of its
     /// last ones, the outcome and its value, the steps spent, the heap's reading and the kept
     /// stack's room are the same with the plain loop on and off. With it on, the plain loop
-    /// runs instructions of each script and reads those the dispatch runs, and plain
-    /// instructions with no plain one after them go to the dispatch alone; with it off none of
-    /// the three: every path is taken. In the mode `collect-every-safe-point` it runs none, and
-    /// only the third script is run, to its end: both runs take the dispatch, and every other
-    /// run would compare it with itself, at a collection per instruction.
+    /// runs instructions of each script and reads those the dispatch runs, plain instructions
+    /// with no plain one after them go to the dispatch alone, and the plain loop makes stores;
+    /// with it off none of the four: every path is taken.
     #[test]
     fn the_plain_loop_runs_what_the_dispatch_runs() {
-        let collect = cfg!(feature = "collect-every-safe-point");
-        let scripts = if collect {
-            &SCRIPTS[2..3]
-        } else {
-            &SCRIPTS[..]
-        };
         let mut lone = 0;
-        for &source in scripts {
-            let (whole, [plain_steps, handed, alone]) = run(source, limits().steps_per_entry, true);
+        let mut puts = 0;
+        for source in SCRIPTS {
+            let (whole, [plain_steps, handed, alone, stores]) =
+                run(source, limits().steps_per_entry, true);
             let (unplain, none) = run(source, limits().steps_per_entry, false);
             assert_eq!(whole, unplain, "{source}");
             assert!(whole.starts_with("normal Ok("), "{source}: {whole}");
-            assert_eq!(none, [0, 0, 0], "{source}");
-            if collect {
-                assert_eq!([plain_steps, handed, alone], [0, 0, 0], "{source}");
-                continue;
-            }
+            assert_eq!(none, [0, 0, 0, 0], "{source}");
             assert!(plain_steps > 0 && handed > 0, "{source}");
             lone += alone;
+            puts += stores;
             let total = whole
                 .split(", steps ")
                 .nth(1)
@@ -488,25 +487,54 @@ mod tests {
                 assert_eq!(on, off, "{source}: {steps} steps");
             }
         }
-        assert!(collect || lone > 0);
+        assert!(lone > 0 && puts > 0, "lone {lone}, stores {puts}");
     }
 
-    /// A Number pushed while the operand stack is full grows it through the dispatch, which
-    /// charges the growth: the reading after the run is the one the dispatch alone leaves, and
-    /// the run's answer is a value.
+    /// The entry by kind on code the plain loop does not help: callbacks of builtins that read
+    /// properties and globals, the workload the entry's cost is measured on, made smaller (the
+    /// counts grow with the rounds, and so do the instructions). The calls of `run_plain` that run no instruction, against the
+    /// instructions of the run (those the plain loop ran and those the dispatch ran), are at
+    /// most one in fifty.
     #[test]
-    fn a_full_operand_stack_is_grown_by_the_dispatch() {
-        let source = SCRIPTS[3];
-        let (on, [plain_steps, ..]) = run(source, limits().steps_per_entry, true);
-        let (off, _) = run(source, limits().steps_per_entry, false);
-        assert_eq!(on, off);
-        assert!(
-            on.starts_with(&format!("normal Ok({:?})", Value::Number(93.0))),
-            "{on}"
-        );
-        if !cfg!(feature = "collect-every-safe-point") {
-            assert!(plain_steps > 0);
+    fn the_plain_loop_is_seldom_entered_for_nothing_on_calls_and_property_reads() {
+        let workloads = [
+            "var o = { a: { b: 1 }, c: 2, d: 'xy' };\n\
+             var n = 0;\n\
+             function g(x, i) { n = n + o.a.b + o.c + x.length + o.d.length; }\n\
+             var arr = new Array(200).fill('ab');\n\
+             for (var k = 0; k < 3; k++) arr.forEach(g);\n\
+             n;",
+            "var points = [];\n\
+             for (var k = 0; k < 100; k++) points.push({ x: k, y: k * 2, tag: 'p' + k });\n\
+             var total = 0;\n\
+             function score(p) { return p.x + p.y + p.tag.length; }\n\
+             function pick(p) { return p.tag.charCodeAt(0) === 112; }\n\
+             for (var r = 0; r < 3; r++) {\n\
+               total = total + points.filter(pick).map(score).reduce(function (a, b) { return a + b; }, 0);\n\
+             }\n\
+             total;",
+        ];
+        let (mut agent, realm) = agent_with_realm_and(limits());
+        for source in workloads {
+            let script = parse(&mut agent, &realm, source);
+            let left = entry(&mut agent, &script);
+            assert!(left.starts_with("normal Ok(Number("), "{source}: {left}");
         }
+        let instructions = agent.plain_steps + agent.dispatched;
+        std::println!(
+            "calls of run_plain {}, of them idle {}, instructions {instructions} \
+             (plain {}, dispatched {})",
+            agent.plain_entries,
+            agent.plain_idle,
+            agent.plain_steps,
+            agent.dispatched
+        );
+        assert!(agent.plain_entries > 0);
+        assert!(
+            agent.plain_idle * 50 <= instructions,
+            "{} idle calls of run_plain in {instructions} instructions",
+            agent.plain_idle
+        );
     }
 
     // The plain loop against the dispatch, ended at every step.
@@ -614,6 +642,19 @@ mod tests {
         run_both(pair, &scripts, steps, trigger)
     }
 
+    /// The paths `pair`'s runs took, read after `what`: with the plain loop on, instructions it
+    /// ran, stores it made (`PutIndex`) and plain instructions with no plain one after them,
+    /// which the dispatch ran alone; with it off none of the three.
+    fn every_path(pair: &AgentPair, what: &str) {
+        let paths = |agent: &TestAgent| [agent.plain_steps, agent.plain_puts, agent.plain_lone];
+        assert_eq!(paths(&pair[1].0), [0, 0, 0], "{what}");
+        assert!(
+            paths(&pair[0].0).iter().all(|&count| count > 0),
+            "{what}: plain steps, stores and lone instructions {:?}",
+            paths(&pair[0].0)
+        );
+    }
+
     /// What an entry after another reads of the global `adv` the scripts write as they go.
     const PROBE: &str = "typeof adv + ':' + String(adv)";
 
@@ -635,12 +676,7 @@ mod tests {
             .unwrap_or_default();
         let total = pair[0].0.steps;
         assert!(total < 1_000, "{source}: {total} steps");
-        assert_eq!(pair[1].0.plain_steps, 0, "{source}");
-        if cfg!(feature = "collect-every-safe-point") {
-            assert_eq!(pair[0].0.plain_steps, 0, "{source}");
-            return;
-        }
-        assert!(pair[0].0.plain_steps > 0, "{source}");
+        every_path(&pair, source);
         for steps in 0..=total + 1 {
             let (on, off) = run_both(&mut pair, &scripts, steps, trigger);
             assert_eq!(on, off, "{source}: {steps} steps");
@@ -657,7 +693,7 @@ mod tests {
 
     /// Numbers at the edges in function code: 2^53, -0, NaN and the infinities through
     /// `Increment`, `Decrement`, `SetLocal` and every comparison the plain loop runs, on
-    /// either side.
+    /// either side, and stored into an Array.
     #[test]
     fn numbers_at_the_edges_at_every_step() {
         every_step(
@@ -668,10 +704,10 @@ mod tests {
                var out = [x === big + 1, x - big, 1 / w2, n < n, n <= n, n > n, n >= n,\n\
                  n === n, n !== n, inf > minf, inf >= inf, minf <= minf, w < z, w <= z,\n\
                  z >= w, w === z, inf - 1 === inf, n !== 1, z > w, minf < n];\n\
-               var c = 0;\n\
-               for (var i = 0; i < 4; i++) { if (i >= 2) c++; if (i <= 1) c--; if (i !== 3) c++; }\n\
-               var m = minf, p = inf, q = n; m--; p++; q++;\n\
-               out.push(c, m, p, q, 1 / (w2 - 0));\n\
+               var c = 0, e = [];\n\
+               for (var i = 0; i < 4; i++) { if (i >= 2) c++; if (i <= 1) c--; if (i !== 3) c++; e[i] = c; }\n\
+               var m = minf, p = inf, q = n; m--; p++; q++; e[4] = w2; e[5] = n; e[6] = x;\n\
+               out.push(c, m, p, q, 1 / (w2 - 0), e.join(':'), 1 / e[4]);\n\
                return out.join();\n\
              })();\n\
              adv;",
@@ -681,16 +717,16 @@ mod tests {
     }
 
     /// A slot a closure captured and writes from inside a loop, and a `let` of a loop captured
-    /// per iteration.
+    /// per iteration, with stores into an Array of an uncaptured slot in both loops.
     #[test]
     fn captured_slots_at_every_step() {
         every_step(
             "var adv = (function () {\n\
-               var c = 0, f = function () { return c; }, r = 0;\n\
-               for (var i = 0; i < 4; i++) { c = c + i; r = r + f(); }\n\
+               var c = 0, f = function () { return c; }, r = 0, s = [];\n\
+               for (var i = 0; i < 4; i++) { c = c + i; r = r + f(); s[i] = r; }\n\
                var fs = [];\n\
-               for (let j = 0; j < 3; j++) { fs.push(function () { return j; }); j = j + 0; }\n\
-               return r * 100 + fs[1]() + fs[2]();\n\
+               for (let j = 0; j < 3; j++) { fs.push(function () { return j; }); s[j] = j; j = j + 0; }\n\
+               return r * 100 + fs[1]() + fs[2]() + s.join();\n\
              })();\n\
              adv;",
             100,
@@ -699,13 +735,15 @@ mod tests {
     }
 
     /// Parameters a sloppy function's `arguments` object maps, written through either side,
-    /// and a strict function's, which it does not map.
+    /// and a strict function's, which it does not map; a store into the `arguments` object and
+    /// into an Array in the same loop.
     #[test]
     fn mapped_arguments_at_every_step() {
         every_step(
             "function m(a, b) {\n\
-               for (var i = 0; i < 3; i++) { a = a + 1; arguments[1] = arguments[0] + i; }\n\
-               return a * 10 + b;\n\
+               var w = [];\n\
+               for (var i = 0; i < 3; i++) { a = a + 1; arguments[1] = arguments[0] + i; w[i] = a; }\n\
+               return a * 10 + b + w.join('');\n\
              }\n\
              function m2(a) { arguments[0] = 5; var t = a; a = 7; return t * 10 + arguments[0]; }\n\
              function m3(a) { 'use strict'; arguments[0] = 5; var t = a; a = 7; return t * 10 + arguments[0]; }\n\
@@ -716,14 +754,15 @@ mod tests {
         );
     }
 
-    /// A loop in a generator across a `yield`, and in an async function across an `await`.
+    /// A loop in a generator across a `yield`, and in an async function across an `await`, each
+    /// storing into an Array on either side of the suspension.
     #[test]
     fn suspended_loops_at_every_step() {
         every_step(
-            "function* g() { for (var i = 0; i < 3; i++) { var k = i; yield k; k = k + 1; } return 9; }\n\
+            "function* g() { var o = []; for (var i = 0; i < 3; i++) { var k = i; o[i] = k; yield k; k = k + 1; o[i] = k; } return 9; }\n\
              var adv = 0, it = g(), st;\n\
              while (!(st = it.next()).done) { adv = adv + st.value; }\n\
-             async function af() { var t = 0; for (var i = 0; i < 3; i++) { t = t + i; await t; } adv = t; }\n\
+             async function af() { var t = 0, q = []; for (var i = 0; i < 3; i++) { t = t + i; q[i] = t; await t; q[i] = i; } adv = t + q.length; }\n\
              af();\n\
              adv;",
             100,
@@ -732,22 +771,23 @@ mod tests {
     }
 
     /// Labelled `break` and `continue`, a `try`/`catch`/`finally` whose `finally` jumps, and a
-    /// `switch` on Numbers, in function code.
+    /// `switch` on Numbers, in function code, with a store into an Array between the jumps.
     #[test]
     fn jumps_at_every_step() {
         every_step(
             "var adv = (function () {\n\
-               var r = 0;\n\
+               var r = 0, seen = [];\n\
                outer: for (var i = 0; i < 4; i++) {\n\
                  for (var j = 0; j < 4; j++) {\n\
                    if (j === 3) continue outer;\n\
                    if (i === 3) break outer;\n\
+                   seen[j] = i;\n\
                    try { if (j === 1) throw j; r = r + 1; } catch (e) { r = r - 1; }\n\
                    finally { if (i === 2) continue; r = r + 2; }\n\
                  }\n\
                }\n\
                switch (r) { case 1: r = 100; break; case 2: r = 70; default: r = r + 0.5; }\n\
-               return r;\n\
+               return r + ':' + seen.join();\n\
              })();\n\
              adv;",
             100,
@@ -757,16 +797,19 @@ mod tests {
 
     /// An assignment to a `let` before its declaration, in straight code and in a block a
     /// loop enters again (`SetLocalChecked` of an uninitialized slot throws), and a read
-    /// before it (`GetLocalChecked`).
+    /// before it (`GetLocalChecked`); a store into an Array in the loop.
     #[test]
     fn uninitialized_slots_at_every_step() {
         every_step(
             "var adv = [];\n\
              (function () { try { q = 1; let q; adv.push('none'); } catch (e) { adv.push(e.name); } })();\n\
              (function () {\n\
+               var got = [];\n\
                for (var i = 0; i < 2; i++) {\n\
+                 got[i] = i;\n\
                  try { if (i) { x = 5; } let x = 1; adv.push(x); } catch (e) { adv.push(e.name); }\n\
                }\n\
+               adv.push(got.length);\n\
              })();\n\
              (function () { try { r; let r = 2; } catch (e) { adv.push(e.name); } })();\n\
              adv = adv.join();\n\
@@ -776,14 +819,15 @@ mod tests {
         );
     }
 
-    /// Loops in script code, in a block of script code and in eval code.
+    /// Loops in script code, in a block of script code and in eval code, each storing into an
+    /// Array.
     #[test]
     fn loops_in_script_and_eval_code_at_every_step() {
         every_step(
-            "var adv = 0;\n\
-             for (var i = 0; i < 3; i++) { adv = adv + i; }\n\
-             { let b = 0; for (let j = 0; j < 3; j++) { b = b + j; } adv = adv * 10 + b; }\n\
-             adv = adv + eval('var s = 0; for (var k = 0; k < 2; k++) { s = s + k; } s');\n\
+            "var adv = 0, sa = [];\n\
+             for (var i = 0; i < 3; i++) { adv = adv + i; sa[i] = adv; }\n\
+             { let b = 0, bs = []; for (let j = 0; j < 3; j++) { b = b + j; bs[j] = b; } adv = adv * 10 + b + bs.length; }\n\
+             adv = adv + eval('var s = 0, es = []; for (var k = 0; k < 2; k++) { s = s + k; es[k] = s; } s + es.length') + sa.length;\n\
              adv;",
             100,
             None,
@@ -791,15 +835,16 @@ mod tests {
     }
 
     /// Loops in a class static block and in a default parameter, and over a `var` that
-    /// `eval` and `with` can reach.
+    /// `eval` and `with` can reach; the loops of the static block and the parameter store into
+    /// an Array.
     #[test]
     fn loops_in_static_blocks_parameters_eval_and_with_at_every_step() {
         every_step(
             "var adv = (function () {\n\
                function e1() { var v = 0; for (var i = 0; i < 2; i++) { eval('v = v + i'); } return v; }\n\
                function w1() { var o = { i: 10 }; var i = 0; with (o) { for (i = 0; i < 2; i++) {} } return o.i * 100 + i; }\n\
-               class K { static { var t = 0; for (var i = 0; i < 2; i++) t = t + i; K.t = t; } }\n\
-               function dp(a = (function () { var s = 0; for (var i = 0; i < 2; i++) s = s + i; return s; })()) { return a; }\n\
+               class K { static { var t = 0, ks = []; for (var i = 0; i < 2; i++) { t = t + i; ks[i] = t; } K.t = t + ks.length; } }\n\
+               function dp(a = (function () { var s = 0, ds = []; for (var i = 0; i < 2; i++) { s = s + i; ds[i] = s; } return s + ds.length; })()) { return a; }\n\
                return e1() + ',' + w1() + ',' + K.t + ',' + dp();\n\
              })();\n\
              adv;",
@@ -808,12 +853,12 @@ mod tests {
         );
     }
 
-    /// Recursion to the frame limit with a plain loop at each depth: the `RangeError` of
-    /// `frame_depth` is caught.
+    /// Recursion to the frame limit with a plain loop that stores into an Array at each depth:
+    /// the `RangeError` of `frame_depth` is caught.
     #[test]
     fn recursion_to_the_frame_limit_at_every_step() {
         every_step(
-            "function rec(d) { var s = 0; for (var i = 0; i < 2; i++) s = s + i; return rec(d + 1) + s; }\n\
+            "function rec(d) { var s = 0, a = []; for (var i = 0; i < 2; i++) { s = s + i; a[i] = s; } return rec(d + 1) + s + a.length; }\n\
              var adv; try { adv = rec(0); } catch (e) { adv = e.name; }\n\
              adv;",
             8,
@@ -822,24 +867,19 @@ mod tests {
     }
 
     /// A loop whose body allocates through the dispatch while a collection becomes due, at
-    /// several distances of the trigger: the plain loop runs nothing while one is due, so the
+    /// several distances of the trigger, and stores into an Array that the plain loop makes and
+    /// whose growth the dispatch makes: the plain loop runs nothing while one is due, so the
     /// collections run where the dispatch alone runs them.
     #[test]
     fn a_collection_due_inside_a_loop_at_every_step() {
         let source = "var adv = (function () {\n\
-               var keep = [], t = 0;\n\
-               for (var i = 0; i < 8; i++) { var o = { v: i }; if (i % 3 === 0) keep.push(o); t = t + i; t = t - 1; t++; }\n\
-               return keep.length * 1000 + t;\n\
+               var keep = [], t = 0, ts = [];\n\
+               for (var i = 0; i < 8; i++) { var o = { v: i }; if (i % 3 === 0) keep.push(o); t = t + i; t = t - 1; t++; ts[i] = t; }\n\
+               return keep.length * 1000 + t + ts.length * 100000;\n\
              })();\n\
              adv;";
         let mut pair = agent_pair(100);
-        // With a collection at every safe point the plain loop runs nothing: one trigger.
-        let triggers: &[u64] = if cfg!(feature = "collect-every-safe-point") {
-            &[0]
-        } else {
-            &[0, 64, 256, 512, 1024, 2048, 4096, 8192, 16384]
-        };
-        for &trigger in triggers {
+        for trigger in [0, 64, 256, 512, 1024, 2048, 4096, 8192, 16384] {
             let (on, off) = readings_of(&mut pair, source, limits().steps_per_entry, Some(trigger));
             assert_eq!(on, off, "a collection due {trigger} bytes after the parse");
         }
@@ -848,17 +888,13 @@ mod tests {
     }
 
     /// A push on a full operand stack by each instruction that pushes (`Number`, `GetLocal`,
-    /// `GetLocalChecked`, `Dup`) at every depth up to 20: the dispatch grows the stack with its
-    /// charge, so the high water of the heap during the entry is the same on and off.
+    /// `GetLocalChecked`, `Dup`) at every depth up to 20, and of the value of a store into an
+    /// Array above its object and key: the dispatch grows the stack with its charge, so the
+    /// high water of the heap during the entry is the same on and off.
     #[test]
     fn a_push_on_a_full_operand_stack_at_every_depth() {
         let mut pair = agent_pair(100);
         for depth in 1..=20 {
-            // With a collection at every safe point the plain loop runs nothing: the depths
-            // where the stack grows only.
-            if cfg!(feature = "collect-every-safe-point") && depth % 8 != 0 {
-                continue;
-            }
             let nest = |inner: &str, each: &str| {
                 let mut text = String::from(inner);
                 for _ in 0..depth {
@@ -883,6 +919,10 @@ mod tests {
                     "var adv = (function (x) {{ var y = x; return {}; }})(1); adv;",
                     nest("y++", "1")
                 ),
+                format!(
+                    "var adv = (function (x) {{ var a = []; for (var i = 0; i < 2; i++) a[i] = {}; return a[1]; }})(1); adv;",
+                    nest("i", "x")
+                ),
             ];
             for source in &sources {
                 let (on, off) = readings_of(&mut pair, source, limits().steps_per_entry, None);
@@ -890,32 +930,41 @@ mod tests {
                 assert!(on.starts_with("normal Ok("), "{source}: {on}");
             }
         }
-        if !cfg!(feature = "collect-every-safe-point") {
-            assert!(pair[0].0.plain_steps > 0);
-        }
+        every_path(&pair, "the pushes");
     }
 
-    /// The first relational comparison of an agent, whose kept stack has no room at all, and
-    /// comparisons in a callback that a builtin runs while it keeps values on the kept stack,
-    /// at several depths of such builtins: the kept stack's room and the heap's readings are
-    /// the same on and off.
+    /// The first relational comparison of an agent, whose kept stack has no room at all (a
+    /// realm leaves room there; the test takes it away, as before the first realm), ended by
+    /// the step budget at each step of the run on new agents: the dispatch's `IsLessThan` keeps
+    /// its first primitive there and grows it, so the plain loop hands the comparison back.
+    /// Then comparisons and stores in a callback that a builtin runs while it keeps values on
+    /// the kept stack, at several depths of such builtins: the kept stack's room and the heap's
+    /// readings are the same on and off.
     #[test]
     fn the_kept_stack_full_during_a_plain_stretch() {
+        let first = "var adv = (function () { var a = 1, b = 2; return (a < b) + ',' + (a >= b); })(); adv;";
+        let emptied = || {
+            let mut pair = agent_pair(100);
+            for (agent, _) in &mut pair {
+                agent.kept = Vec::new();
+            }
+            pair
+        };
+        let mut whole = emptied();
+        let (on, off) = readings_of(&mut whole, first, limits().steps_per_entry, None);
+        assert_eq!(on, off, "the first comparison");
+        assert!(on.starts_with("normal Ok(String(\"true,false\"))"), "{on}");
+        assert!(whole[0].0.kept.capacity() > 0, "{on}");
+        assert!(whole[0].0.plain_steps > 0 && whole[0].0.plain_handed > 0);
+        for steps in 0..=whole[0].0.steps {
+            let (on, off) = readings_of(&mut emptied(), first, steps, None);
+            assert_eq!(on, off, "the first comparison: {steps} steps");
+        }
         let mut pair = agent_pair(100);
         assert_eq!(pair[0].0.kept.capacity(), pair[1].0.kept.capacity());
-        let (on, off) = readings_of(
-            &mut pair,
-            "var adv = (function () { var a = 1, b = 2; return (a < b) + ',' + (a >= b); })(); adv;",
-            limits().steps_per_entry,
-            None,
-        );
-        assert_eq!(on, off, "the first comparison");
         for depth in 1..=6 {
-            if cfg!(feature = "collect-every-safe-point") && depth > 2 {
-                break;
-            }
             let mut body = String::from(
-                "var t = 0; for (var i = 0; i < 3; i++) { if (i < 2) t++; if (i >= 1) t--; } adv = adv + t;",
+                "var t = 0, w = []; for (var i = 0; i < 3; i++) { if (i < 2) t++; if (i >= 1) t--; w[i] = t; } adv = adv + t + w.length;",
             );
             for _ in 0..depth {
                 body = format!(
@@ -927,9 +976,6 @@ mod tests {
             assert_eq!(on, off, "{source}");
         }
         for depth in 1..=4 {
-            if cfg!(feature = "collect-every-safe-point") && depth > 2 {
-                break;
-            }
             let source = format!(
                 "var adv = 0; var keep = []; for (var d = 0; d < {depth}; d++) keep.push(d);\n\
                  keep.reduce(function (acc, v) {{ var x = acc; for (var i = 0; i < 2; i++) {{ if (x < v) x++; }} adv = x; return x; }}, 0);\n\
@@ -943,14 +989,7 @@ mod tests {
         // comparator takes a room of its own, charged against the room the stack has then.
         // Nothing is made after the sorts, so the high water of the entry is read while a
         // comparator runs.
-        // With a collection at every safe point the plain loop runs nothing, and a sort
-        // collects at every instruction of its comparator: none.
-        let longest = if cfg!(feature = "collect-every-safe-point") {
-            0
-        } else {
-            40
-        };
-        for length in 1..=longest {
+        for length in 1..=40 {
             let source = format!(
                 "var inner = [1, 2, 3], by = function (p, q) {{ return p - q; }};\n\
                  var adv = (function () {{ var a = []; for (var i = 0; i < {length}; i++) a.push({length} - i);\n\
@@ -960,6 +999,7 @@ mod tests {
             let (on, off) = readings_of(&mut pair, &source, limits().steps_per_entry, None);
             assert_eq!(on, off, "{source}");
         }
+        every_path(&pair, "the comparisons in callbacks");
     }
 
     /// The scripts of the indexed put, each one entry that runs again on the same agent with
@@ -1004,11 +1044,10 @@ mod tests {
     /// by the step budget at each of its steps, then by the memory budget at every 16th byte
     /// of what an entry allocates, which ends it at the growth of each store; each entry leaves
     /// the same outcome, steps, heap reading and kept stack room on both. The plain loop makes
-    /// stores with it on and none with it off. In the mode `collect-every-safe-point` it runs
-    /// none, and only the runs to the end are compared.
+    /// stores with it on and none with it off, and plain instructions with no plain one after
+    /// them go to the dispatch alone.
     #[test]
     fn a_put_into_the_room_of_an_array_runs_what_the_dispatch_runs() {
-        let collect = cfg!(feature = "collect-every-safe-point");
         for source in PUTS {
             let (mut on, on_realm) = agent_with_realm_and(limits());
             let (mut off, off_realm) = agent_with_realm_and(limits());
@@ -1024,10 +1063,6 @@ mod tests {
             let whole = both(&mut on, &mut off, "to the end");
             assert!(whole.starts_with("normal Ok(String("), "{source}: {whole}");
             assert_eq!(off.plain_puts, 0, "{source}");
-            if collect {
-                assert_eq!(on.plain_puts, 0, "{source}");
-                continue;
-            }
             let grown = on.heap.accounting.used().saturating_sub(before);
             let total = on.steps;
             let again = both(&mut on, &mut off, "again");
@@ -1050,8 +1085,8 @@ mod tests {
                 off.heap.accounting.set_limit(used + extra);
                 both(&mut on, &mut off, &format!("{extra} bytes"));
             }
-            assert!(on.plain_puts > 0, "{source}");
-            assert_eq!(off.plain_puts, 0, "{source}");
+            assert!(on.plain_puts > 0 && on.plain_lone > 0, "{source}");
+            assert_eq!([off.plain_puts, off.plain_lone], [0, 0], "{source}");
         }
     }
 
@@ -1073,14 +1108,7 @@ mod tests {
             .and_then(|rest| rest.split(',').next())
             .and_then(|steps| steps.parse::<u64>().ok())
             .unwrap_or_else(|| panic!("no steps in {whole}"));
-        // In the mode `collect-every-safe-point` the plain loop runs nothing, and the run to the
-        // end is compared alone.
-        let first = if cfg!(feature = "collect-every-safe-point") {
-            total
-        } else {
-            0
-        };
-        for steps in first..=total {
+        for steps in 0..=total {
             let mut limits = limits();
             limits.steps_per_entry = steps;
             let (mut on, on_realm) = agent_with_realm_and(limits);
@@ -1094,10 +1122,50 @@ mod tests {
             let off_script = parse(&mut off, &off_realm, source);
             let left = entry(&mut on, &on_script);
             assert_eq!(left, entry(&mut off, &off_script), "{steps} steps");
-            if steps == total && !cfg!(feature = "collect-every-safe-point") {
+            if steps == total {
                 assert_eq!(on.plain_puts, 1);
-                assert!(on.plain_handed > 0);
+                assert!(on.plain_handed > 0 && on.plain_lone > 0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "collect-every-safe-point")]
+mod collect_tests {
+    use crate::host::hooks::test_host::{agent_with_realm_and, limits};
+    use crate::{Outcome, Parsed, Source};
+
+    /// With a collection asked at every safe point the plain loop runs nothing: over a loop of
+    /// local arithmetic, comparisons, jumps and indexed puts, the dispatch runs every
+    /// instruction and `run_plain` is never called, no instruction is read for it and none is
+    /// counted as a lone plain one.
+    #[test]
+    fn with_a_collection_at_every_safe_point_the_plain_loop_runs_nothing() {
+        let source = "(function () {\n\
+               var a = [], t = 0;\n\
+               for (var i = 0; i < 20; i++) { a[i] = i; if (i < 10 && i >= 2) t++; t = t + 1; }\n\
+               return t + a.length;\n\
+             })();";
+        let (mut agent, realm) = agent_with_realm_and(limits());
+        let script = match agent.parse_script(&realm, Source::Utf8(source), None) {
+            Ok(Parsed::Parsed(script)) => script,
+            other => panic!("{source:?} did not parse: {other:?}"),
+        };
+        assert!(matches!(
+            agent.evaluate_script(&script),
+            Ok(Outcome::Normal(_))
+        ));
+        assert!(agent.dispatched > 100, "{}", agent.dispatched);
+        assert_eq!(
+            [
+                agent.plain_entries,
+                agent.plain_steps,
+                agent.plain_handed,
+                agent.plain_lone,
+                agent.plain_puts
+            ],
+            [0, 0, 0, 0, 0]
+        );
     }
 }
