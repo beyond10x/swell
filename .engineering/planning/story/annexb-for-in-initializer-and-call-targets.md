@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-for-in-initializer-and-call-targets
 kind: story
-status: draft
+status: active
 title: The for-in var initializer and a call as an assignment target in non-strict code
 summary: ast ForInTarget::VarInit, scope.rs, early.rs, resolve.rs, compiler call target with ThrowReferenceError; order 1; 19 cases (8 failing, 11 passing); removes the for-in refusal and Parser::refuse_at
 relations:
@@ -44,7 +44,10 @@ scope:
   path: crates/syntax/tests/sources/refused/for-in-var-initializer.js
 - confidence: inferred
   path: crates/syntax/tests/sources/valid
-revision: 8
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:10Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:11Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 ---
 ## Context
 

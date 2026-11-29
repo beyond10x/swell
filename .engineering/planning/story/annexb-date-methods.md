@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-date-methods
 kind: story
-status: draft
+status: active
 title: Date.prototype getYear, setYear and toGMTString
 summary: builtins/date.rs only, realm places; order 1; 24 cases (all failing)
 relations:
@@ -12,7 +12,10 @@ scope:
   path: crates/swell/src/builtins/date.rs
 - confidence: cited
   path: crates/swell/tests/fixtures/realm_places.txt
-revision: 3
+revision: 5
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:09Z", actor: "human:operator", revision: 4, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:09Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 ---
 ## Context
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-if-and-labelled-functions
 kind: story
-status: draft
+status: active
 title: Function declarations as if clauses and labelled function declarations in non-strict code
 summary: 'parser/statement.rs and parser/mod.rs: if clause as a block of one declaration, label node dropped with a duplicate-label check; order 2, after the comments and for-in stories; 1 case (failing); removes two refusals, Parser::refuse and the refusal fixtures'
 relations:
@@ -38,7 +38,10 @@ scope:
   path: crates/test262/tests/fixtures/refused
 - confidence: inferred
   path: crates/test262/tests/run.rs
-revision: 8
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:15Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:15Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 ---
 ## Context
 

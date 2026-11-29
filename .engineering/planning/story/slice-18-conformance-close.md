@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slice-18-conformance-close
 kind: story
-status: draft
+status: active
 title: 'Every run of slice 18 passes: the typed-array case is checked after slice 13, passing cases of later slices come in'
 summary: checks every run of slice 18, section 12, the omit line; the TypedArray case stays and waits for slice 13; order 5
 relations:
@@ -36,7 +36,10 @@ scope:
   path: docs/plan/slice-18/close-into-18.tsv
 - confidence: inferred
   path: docs/plan/slice-18/close-later.tsv
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:18Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:18Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

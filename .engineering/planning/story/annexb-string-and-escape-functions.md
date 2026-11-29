@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-string-and-escape-functions
 kind: story
-status: draft
+status: active
 title: String HTML methods, substr, trimLeft, trimRight, escape and unescape
 summary: builtins/string/html.rs (new), string/mod.rs, global.rs, realm places; order 1; 140 cases (all failing)
 relations:
@@ -18,7 +18,10 @@ scope:
   path: crates/swell/tests/builtins_string.rs
 - confidence: cited
   path: crates/swell/tests/fixtures/realm_places.txt
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:17Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:18Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 ---
 ## Context
 

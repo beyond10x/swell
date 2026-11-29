@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-function-caller
 kind: story
-status: draft
+status: active
 title: The caller property of non-strict functions
 summary: end of instantiate_function in ecmascript_function.rs; order 1; 23 cases (all failing)
 relations:
@@ -14,7 +14,10 @@ scope:
   path: crates/swell/src/object/ecmascript_function.rs
 - confidence: cited
   path: crates/swell/tests/builtins_function.rs
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:11Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:11Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 ---
 ## Context
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-html-dda
 kind: story
-status: draft
+status: active
 title: 'The IsHTMLDDA slot: typeof, ToBoolean and loose equality, and $262.IsHTMLDDA'
 summary: host_object.rs, host/mod.rs, builtin_function.rs, ops, runner host.rs; new_html_dda_function and a flag on HostObject; closes HOST-115, takes HOST-320; order 1; 34 cases (24 failing, 10 passing)
 relations:
@@ -36,7 +36,10 @@ scope:
   path: crates/swell/tests/host_objects.rs
 - confidence: cited
   path: crates/test262/src/host.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:13Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:13Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

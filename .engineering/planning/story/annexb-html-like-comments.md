@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-html-like-comments
 kind: story
-status: draft
+status: active
 title: HTML-like comments are trivia of the Script goal
 summary: lexer.rs skip_trivia, createdynfn assembly if needed; order 1; 16 cases (14 failing, 2 passing); removes the HTML-comment refusal and Lexer::refused
 relations:
@@ -34,7 +34,10 @@ scope:
   path: crates/test262/tests/fixtures/refused
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 7
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:14Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:14Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 ---
 ## Context
 

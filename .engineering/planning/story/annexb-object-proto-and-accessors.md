@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-object-proto-and-accessors
 kind: story
-status: draft
+status: active
 title: Object.prototype __proto__, __defineGetter__, __defineSetter__, __lookupGetter__ and __lookupSetter__
 summary: builtins/object/legacy.rs (new), object/mod.rs, realm places; order 1; 76 cases (73 failing, 3 passing)
 relations:
@@ -20,7 +20,10 @@ scope:
   path: crates/swell/tests/builtins_object.rs
 - confidence: cited
   path: crates/swell/tests/fixtures/realm_places.txt
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:15Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:16Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 ---
 ## Context
 

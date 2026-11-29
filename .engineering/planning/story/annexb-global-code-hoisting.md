@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-global-code-hoisting
 kind: story
-status: draft
+status: active
 title: 'B.3.2 block functions in script code: the var binding and its bit'
 summary: script.rs global_declaration_instantiation only; order 4; 153 cases (123 failing, 30 passing)
 relations:
@@ -15,7 +15,10 @@ scope:
   path: crates/swell/tests/block_functions.rs
 - confidence: cited
   path: crates/swell/tests/lexical_declarations.rs
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:12Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:13Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 ---
 ## Context
 

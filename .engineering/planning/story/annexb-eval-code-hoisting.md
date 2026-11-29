@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-eval-code-hoisting
 kind: story
-status: draft
+status: active
 title: 'B.3.2 block functions in eval code: the walk, the var binding and its bit'
 summary: dynamic_code.rs eval_declaration_instantiation, catch-record flag; order 4; 468 cases in two lists (386 failing, 82 passing)
 relations:
@@ -25,7 +25,10 @@ scope:
   path: crates/swell/tests/eval.rs
 - confidence: cited
   path: crates/swell/tests/lexical_declarations.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:09Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:10Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 ---
 ## Context
 

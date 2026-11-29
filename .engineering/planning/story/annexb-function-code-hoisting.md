@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:annexb-function-code-hoisting
 kind: story
-status: draft
+status: active
 title: 'B.3.2 block functions in function code: candidates, duplicates and the var copy'
 summary: Scope::annex_b from early.rs, resolve.rs var, AnnexBStore, Agent::enable_annex_b, goldens; order 3; 159 cases (125 failing, 34 passing)
 relations:
@@ -37,7 +37,10 @@ scope:
   path: crates/syntax/src/lib.rs
 - confidence: cited
   path: crates/syntax/src/scope.rs
-revision: 6
+revision: 8
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T22:41:11Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T22:41:12Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 ---
 ## Context
 
