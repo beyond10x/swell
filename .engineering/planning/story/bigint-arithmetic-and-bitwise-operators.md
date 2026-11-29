@@ -24,7 +24,7 @@ scope:
   path: crates/swell/tests/limits_scripts.rs
 - confidence: cited
   path: website/data/status.json
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:00Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:00Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
@@ -70,3 +70,35 @@ test262. The full run is not the unit's: the unit runs the runner on a part of t
 ## Out of scope
 
 Unary `-` (`story:bigint-values-and-literals`); the relational and equality operators (`story:bigint-comparison-and-loose-equality`); wrapper objects, `BigInt.asIntN` and `asUintN` (`story:bigint-constructor-and-prototype`); the 31 operator cases with a wrapper object (`story:bigint-json-number-and-joined-cases`); `BigInt64Array` and every typed array (slice 13).
+
+## As delivered
+
+Delivered on `impl/bigarith` at `6268f8c2` (base `74a3eab6`; `777b3993` the work,
+`37048abe` and `6268f8c2` two corrections), after two adversary passes
+(`review-result:adversary-bigarith-pass-1`, `review-result:adversary-bigarith-pass-2`)
+and the coordinator's read (`review-result:bigarith-coordinator-read`). Where the code
+differs from the text above, the code holds:
+
+- Size: 9 files, 2,243 lines added; `bigint_arithmetic.rs` holds 35 tests (the text above
+  counts 13), `limits_scripts.rs` 4 tests of HOST-23 and HOST-24.
+- The functions of `crates/swell/src/ops/bigint.rs`: `bigint_operation(operator, x, y)`,
+  `bigint_not(x)`, `bigint_increment(x, up)`, all `pub(crate)`; the free functions
+  `lower_bound_and_cost` and `compute` and the enum `Refusal` are private to the file.
+- The order of one operation: the `TypeError` of `>>>` first; the lower bound of the
+  result against `bigint_bits`; the steps of the cost charged, which reads the interrupt,
+  and the scratch and result held as one temporary; the computation; the record made
+  limited by its exact length; the temporary given back on every path.
+- The interrupt is read once, before the operation computes, and not while it computes:
+  the delay of an interrupt inside one operation is bounded by `bigint_bits`
+  (`story:an-interrupt-ends-a-long-bigint-operation-within-a-fixed-amount-of-work`, a
+  backlog draft).
+- The limit of `**` can be found only after computing: its lower bound is below the
+  result by up to the exponent's size in bits. The steps are charged before.
+- A reservation the allocator refuses ends in `Terminated(MemoryBudget)`, not in a
+  `RangeError`.
+- `apply_string_or_numeric_binary_operator` keeps the left numeric while the right
+  operand's ToNumeric runs, for every numeric binary operation.
+- `numeric_number` of `interp/dispatch.rs` is deleted; `bit_not` and `increment` convert
+  by ToNumeric and call `bigint_not` and `bigint_increment`.
+- The part run of the story's check on the last head: 1,279 cases, 2,381 runs, `passed
+  1279 bound 1279 B 1246 F 33 R 0`.
