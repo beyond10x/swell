@@ -28,6 +28,8 @@
 //! cases with a planted twin each. `tests/fixtures/modules-json-rejected/` holds six: a load
 //! rejected by a missing file, a text that is not JSON and `type: "css"`, each under the
 //! `resolution` negative that names its error and under one that names another.
+//! `tests/fixtures/modules-dynamic/` holds one script case with the flag `async` whose
+//! `import()` loads the `_FIXTURE` file beside it, which imports itself.
 //!
 //! With `--runs <file>` the runner writes one line per run to the file, `test262-run`, the slice,
 //! the path, the mode, the outcome and the detail, separated by tabs; the tests read it from
@@ -1280,5 +1282,53 @@ fn a_rejected_load_is_judged_by_the_error_name() -> TestResult {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(lines.len(), 6, "{lines:?}");
+    Ok(())
+}
+
+/// `story:dynamic-import`: the case of the fixture tree `modules-dynamic`, a script with the
+/// flag `async` whose `import()` names the `_FIXTURE` file beside it. The loader resolves the
+/// specifier of a load whose referrer is a script against the case's directory, and the
+/// fixture's import of itself against the fixture's file; the namespace the promise is fulfilled
+/// with reads both bindings, and the case passes in both runs. No `_FIXTURE` file runs.
+#[test]
+fn a_script_imports_a_module() -> TestResult {
+    let (_, lines) = counted_runs("modules-dynamic", "modules-dynamic", &[])?;
+    let runs: Vec<(String, String, String)> = runs_of(
+        &lines,
+        "test/language/expressions/dynamic-import/imports.js",
+    )
+    .iter()
+    .map(|l| {
+        (
+            field(l, 4).to_string(),
+            field(l, 5).to_string(),
+            field(l, 6).to_string(),
+        )
+    })
+    .collect();
+    assert_eq!(runs, both_runs("Passed", ""));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    Ok(())
+}
+
+/// The runner's clock: the case of the fixture tree `clock` reads `Date.now()` as 0 first, 1
+/// at the next read, and loops until the clock moved past 100 ms; it passes in both runs, each
+/// with a clock of its own from 0.
+#[test]
+fn the_clock_moves_a_millisecond_at_every_read() -> TestResult {
+    let (_, lines) = counted_runs("clock", "clock", &[])?;
+    let runs: Vec<(String, String, String)> =
+        runs_of(&lines, "test/built-ins/Date/now/waits-for-the-clock.js")
+            .iter()
+            .map(|l| {
+                (
+                    field(l, 4).to_string(),
+                    field(l, 5).to_string(),
+                    field(l, 6).to_string(),
+                )
+            })
+            .collect();
+    assert_eq!(runs, both_runs("Passed", ""));
+    assert_eq!(lines.len(), 2, "{lines:?}");
     Ok(())
 }

@@ -133,7 +133,6 @@ const GRAPH_BYTES: usize = size_of::<GraphLoadingState>() + 2 * size_of::<usize>
 /// "Modules", item 5).
 pub(crate) enum LoadPayload {
     Graph(Rc<GraphLoadingState>),
-    #[expect(dead_code, reason = "story:dynamic-import")]
     Dynamic(Capability),
 }
 
@@ -174,6 +173,45 @@ impl<H: Host> Agent<H> {
         module: Handle,
         host_defined: Option<HostDefined>,
     ) -> Completion<Value> {
+        let (graph, promise) = self.new_graph(module, host_defined)?;
+        let base = self.loading.len();
+        let walked = match self.visit_module(&graph, module) {
+            Ok(()) => self.walk_from(base),
+            Err(abrupt) => {
+                self.end_walk(base);
+                Err(abrupt)
+            }
+        };
+        if walked.is_err() {
+            graph.terminate();
+        }
+        walked.map(|()| Value::Object(promise))
+    }
+
+    /// LoadRequestedModules of `module` with no hostDefined, for ContinueDynamicImport
+    /// (`module/dynamic.rs`): with no walk below, as [`Agent::load_requested`]; under a walk,
+    /// the graph's first visit is left to that walk as a continuation with the module, as a
+    /// finish made there leaves its own (the module documentation, "Walks do not nest"), and
+    /// the graph's promise is answered pending.
+    pub(crate) fn load_requested_left(&mut self, module: Handle) -> Completion<Value> {
+        if self.may_nest() {
+            return self.load_requested(module, None);
+        }
+        let (graph, promise) = self.new_graph(module, None)?;
+        let left = self.leave_continuation(&graph, Ok(module));
+        if left.is_err() {
+            graph.terminate();
+        }
+        left.map(|()| Value::Object(promise))
+    }
+
+    /// Steps 1 to 3 of LoadRequestedModules of `module` with `host_defined`: the graph's
+    /// state, with its promise of the current realm, which it roots.
+    fn new_graph(
+        &mut self,
+        module: Handle,
+        host_defined: Option<HostDefined>,
+    ) -> Completion<(Rc<GraphLoadingState>, ObjectRef)> {
         let charge =
             self.scoped_charge_host_bytes(u64::try_from(GRAPH_BYTES).unwrap_or(u64::MAX))?;
         // 1. Let pc be ! NewPromiseCapability(%Promise%). Construct(%Promise%, « executor »)
@@ -201,44 +239,25 @@ impl<H: Host> Agent<H> {
             _module: self.heap.roots.add_module(module),
             _charge: charge,
         });
-        let base = self.loading.len();
-        let walked = match self.visit_module(&graph, module) {
-            Ok(()) => self.walk_from(base),
-            Err(abrupt) => {
-                self.end_walk(base);
-                Err(abrupt)
-            }
-        };
-        if walked.is_err() {
-            graph.terminate();
-        }
-        walked.map(|()| Value::Object(promise))
+        Ok((graph, promise))
     }
 
     /// Whether `request` may be finished with `result`, read before anything changes: the
     /// referrer's [[LoadedModules]] holds no other module for the request
-    /// (FinishLoadingImportedModule, step 1.b, HOST-63).
+    /// (FinishLoadingImportedModule, step 1.b, HOST-63), whichever kind the referrer is
+    /// (`module/dynamic.rs`, "[[LoadedModules]]").
     pub(crate) fn finish_mismatch(
         &self,
         request: &LoadRequest,
         result: Result<Handle, Value>,
     ) -> bool {
-        let (Ok(module), Referrer::Module(referrer)) = (result, request.referrer()) else {
+        let Ok(module) = result else {
             return false;
         };
-        let loaded = self
-            .heap
-            .modules
-            .get(referrer.handle)
-            .ok()
-            .and_then(|record| {
-                record
-                    .loaded
-                    .get(usize::try_from(request.index).unwrap_or(usize::MAX))
-            })
-            .copied()
-            .flatten();
-        matches!(loaded, Some(existing) if existing != module)
+        matches!(
+            self.loaded_at(request.referrer(), request.index),
+            Some(Some(existing)) if existing != module
+        )
     }
 
     /// Whether `request` asks for a JSON module and `result` is a module of another kind, read
@@ -281,27 +300,10 @@ impl<H: Host> Agent<H> {
         {
             return Ok(());
         }
-        if let Ok(module) = result {
-            let Referrer::Module(referrer) = request.referrer() else {
-                // Only an `import()` has a script or a realm as its referrer, and none is made
-                // before `story:dynamic-import`.
-                return Err(self.fault());
-            };
-            let index = usize::try_from(request.index).unwrap_or(usize::MAX);
-            let slot = self
-                .heap
-                .modules
-                .get_mut(referrer.handle)
-                .ok()
-                .and_then(|record| record.loaded.get_mut(index));
-            match slot {
-                Some(slot) => {
-                    if slot.is_none() {
-                        *slot = Some(module);
-                    }
-                }
-                None => return Err(self.fault()),
-            }
+        if let Ok(module) = result
+            && !self.keep_loaded(request.referrer(), request.index, module)
+        {
+            return Err(self.fault());
         }
         let LoadRequest { payload, .. } = request;
         match payload {

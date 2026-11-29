@@ -44,8 +44,8 @@
 //! Slice 11 adds the ImportCall (`#sec-import-calls`), `import ( AssignmentExpression[+In] ,opt
 //! )` with an optional second argument, a CallExpression and no MemberExpression; and ImportMeta
 //! (`#sec-meta-properties`), `import.meta`, in the Module goal only. Both are parsed whole with
-//! their early errors; the ImportCall is held at its `import` (`dynamic import` until
-//! `story:dynamic-import`), and `import.meta` is no longer held (`story:import-meta`).
+//! their early errors; neither is held any longer (`import.meta` since `story:import-meta`,
+//! the ImportCall since `story:dynamic-import`).
 //!
 //! A ClassExpression is parsed whole, its heritage held (`parser/class.rs`). Refused, with its
 //! slice: `super` in an arrow function in a method and in eval code (8).
@@ -1253,13 +1253,9 @@ impl<'a, 'm> Parser<'a, 'm> {
                         TokenKind::Punct(p) => Some(*p),
                         _ => None,
                     };
-                    let span = self.start();
                     return match next {
                         Some(Punct::Dot) => Ok(Parser::import_meta),
-                        Some(Punct::LParen) => {
-                            self.hold("dynamic import", 11, span);
-                            Ok(Parser::import_call)
-                        }
+                        Some(Punct::LParen) => Ok(Parser::import_call),
                         _ => self.unexpected(),
                     };
                 }

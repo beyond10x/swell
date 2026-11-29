@@ -982,6 +982,16 @@ pub enum Instruction {
     /// HostFinalizeImportMeta and kept with the module. Module code only: the grammar admits
     /// `import.meta` nowhere else.
     ImportMeta,
+    /// `[s] -> [p]`, or `[s, o] -> [p]` with `options`: EvaluateImportCall
+    /// (`#sec-import-call-runtime-semantics-evaluation`, steps 7 to 14) of the specifier `s`
+    /// and the options `o` (undefined without `options`), both evaluated before it: the
+    /// promise of a new capability of %Promise%, rejected for every error of the specifier's
+    /// ToString and of reading the options, or handed with the load to
+    /// HostLoadImportedModule, whose referrer is the active script or module, or the current
+    /// realm when none is.
+    ImportCall {
+        options: bool,
+    },
 }
 
 impl Instruction {
@@ -1155,7 +1165,7 @@ impl Instruction {
             | Instruction::AsyncGeneratorReturn(_)
             | Instruction::AsyncGeneratorReject(_)
             | Instruction::AsyncDelegateYield(_) => None,
-            Instruction::ImportMeta => None,
+            Instruction::ImportMeta | Instruction::ImportCall { .. } => None,
             Instruction::Argument(_)
             | Instruction::RestArguments(_)
             | Instruction::PushVarEnv(_) => None,

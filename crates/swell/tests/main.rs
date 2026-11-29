@@ -119,6 +119,8 @@ mod derived_classes;
 mod determinism;
 #[cfg(any(not(test_modules), test_modules = "dynamic_function"))]
 mod dynamic_function;
+#[cfg(any(not(test_modules), test_modules = "dynamic_import"))]
+mod dynamic_import;
 #[cfg(any(not(test_modules), test_modules = "emulated_host"))]
 mod emulated_host;
 #[cfg(any(not(test_modules), test_modules = "errors"))]

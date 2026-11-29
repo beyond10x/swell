@@ -2096,8 +2096,11 @@ impl<'a, 'm> Resolver<'a, 'm> {
             | Expr::Number(_)
             | Expr::String(_)
             | Expr::RegExp(_) => {}
-            // Held by the parser, as in `expression.rs`.
-            Expr::ImportCall { .. } => return Err(malformed("an import call, which is held")),
+            // The specifier, then the options, as `expression.rs` evaluates them.
+            Expr::ImportCall { specifier, options } => {
+                children.push(Walk::Expr(*specifier));
+                children.extend(options.iter().map(|e| Walk::Expr(*e)));
+            }
             // A leaf, as `new.target` is: it names no binding.
             Expr::ImportMeta => {}
             Expr::Identifier(name) => self.occur(Site::Expr(id), name),

@@ -340,9 +340,17 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Expr::This => t.push(emit(Instruction::This))?,
             // `#sec-meta-properties-runtime-semantics-evaluation`: GetNewTarget.
             Expr::NewTarget => t.push(emit(Instruction::NewTarget))?,
-            // Held by the parser (`dynamic import`), so a source with it never reaches the
-            // compiler; `story:dynamic-import` fills the arm.
-            Expr::ImportCall { .. } => return Err(malformed("an import call, which is held")),
+            // `#sec-import-call-runtime-semantics-evaluation`: EvaluateImportCall evaluates the
+            // specifier, then the options, then makes the promise.
+            Expr::ImportCall { specifier, options } => {
+                t.push(Task::Expr(*specifier))?;
+                if let Some(options) = options {
+                    t.push(Task::Expr(*options))?;
+                }
+                t.push(emit(Instruction::ImportCall {
+                    options: options.is_some(),
+                }))?;
+            }
             // `#sec-meta-properties-runtime-semantics-evaluation`: ImportMeta.
             Expr::ImportMeta => t.push(emit(Instruction::ImportMeta))?,
             // `#sec-identifiers-runtime-semantics-evaluation`: ResolveBinding, then GetValue.

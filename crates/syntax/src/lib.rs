@@ -244,9 +244,10 @@ impl Module {
 /// errors of the module (those of every statement in strict mode code, and those of
 /// `#sec-module-semantics-static-semantics-early-errors`, `#sec-imports-static-semantics-early-errors`
 /// and `#sec-exports-static-semantics-early-errors`) are all reported in source order, and a
-/// construct the parse holds ([`HOLDS`]: `import()`, as in a script) is refused at
-/// its first token once the module parsed with no early error. `import.meta` parses
-/// (`Expr::ImportMeta`), and a top-level `await` sets [`Module::top_level_await`].
+/// construct the parse holds (a line of [`HOLDS`], which is empty since `story:dynamic-import`)
+/// is refused at its first token once the module parsed with no early error. `import()`
+/// (`Expr::ImportCall`) and `import.meta` (`Expr::ImportMeta`) parse, and a top-level `await`
+/// sets [`Module::top_level_await`].
 pub fn parse_module(source: &[u16], options: ParseOptions) -> Result<Module, Vec<SyntaxError>> {
     parse_module_with(source, options, &mut Unlimited).map_err(Failure::into_errors)
 }
@@ -389,10 +390,9 @@ pub fn parse_eval<'a>(
 /// [`parse_eval`] charged to `ledger` (the module's documentation). The ContainsArguments error
 /// of [`EvalContext::in_class_field_initializer`] is answered before a refusal the parser held in
 /// the eval code, as the parser's rule on holds orders every error before a held refusal
-/// (the field `held` of the parser, set by the construct of the one line of `HOLDS`,
-/// `dynamic import`, which a Script, eval code and a `Function` body hold as a module does:
-/// `import.meta` there is the SyntaxError "import.meta outside a module"), so such eval code
-/// counts no refusal.
+/// (the field `held` of the parser, set by the construct of a line of `HOLDS`, which is empty
+/// since `story:dynamic-import` lifted `dynamic import`; `import.meta` in eval code is the
+/// SyntaxError "import.meta outside a module"), so such eval code counts no refusal.
 pub fn parse_eval_with<'a>(
     source: &[u16],
     context: impl Into<EvalContext<'a>>,

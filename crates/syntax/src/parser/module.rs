@@ -12,7 +12,7 @@
 //! No construct of this file is held ([`Parser::hold`], `HOLDS`) any more: a namespace import,
 //! `import * as` and `export * as ns from`, was held until `story:module-namespace-objects`,
 //! and top-level `await`, which sets [[HasTLA]] (`parser/mod.rs`,
-//! [`Parser::await_at_top_level`]), until `story:top-level-await`. An ImportCall in a module is
+//! [`Parser::await_at_top_level`]), until `story:top-level-await`. An ImportCall in a module was
 //! held as in a script (`parser/expression.rs`) until `story:dynamic-import`.
 //!
 //! After the early errors (`early.rs`, `check_module`), [`module_entries`] computes the lists of
@@ -1059,10 +1059,10 @@ mod tests {
         assert!(m.local_export_entries.is_empty());
     }
 
-    /// A held construct is refused at its first token: the `import` of an ImportCall, the one
-    /// hold left in a module. Top-level `await` is no longer held (`story:top-level-await`): its
-    /// sources parse, with [[HasTLA]]; a namespace import is no longer held either
-    /// (`story:module-namespace-objects`).
+    /// No construct of a module is held any more. Top-level `await` is no longer held
+    /// (`story:top-level-await`): its sources parse, with [[HasTLA]]; a namespace import is no
+    /// longer held (`story:module-namespace-objects`), and the ImportCall, refused at its
+    /// `import` before, parses since `story:dynamic-import`.
     #[test]
     fn held_refusals_stand_at_the_first_token() {
         for text in [
@@ -1076,26 +1076,14 @@ mod tests {
                 .unwrap_or_else(|errors| panic!("{text:?}: {errors:?}"));
             assert!(module.top_level_await, "{text:?}");
         }
-        for (text, construct, line, column) in [
-            ("x;\n  import(\"a\");", "dynamic import", 2, 3),
-            (
-                "import * as ns from \"m\";\nx = 1 + import(\"a\");",
-                "dynamic import",
-                2,
-                9,
-            ),
-            ("await import(\"a\");", "dynamic import", 1, 7),
+        for text in [
+            "x;\n  import(\"a\");",
+            "import * as ns from \"m\";\nx = 1 + import(\"a\");",
+            "await import(\"a\");",
         ] {
             let source: Vec<u16> = text.encode_utf16().collect();
-            let errors = crate::parse_module(&source, crate::ParseOptions { max_nesting: 100 })
-                .err()
-                .unwrap_or_else(|| panic!("{text:?} parsed"));
-            let found: Vec<(&str, u32, u32)> = errors
-                .iter()
-                .map(|e| (e.message.as_str(), e.line, e.column))
-                .collect();
-            let message = std::format!("{construct} is not supported before slice 11");
-            assert_eq!(found, vec![(message.as_str(), line, column)], "{text:?}");
+            let parsed = crate::parse_module(&source, crate::ParseOptions { max_nesting: 100 });
+            assert!(parsed.is_ok(), "{text:?}: {:?}", parsed.err());
         }
     }
 }

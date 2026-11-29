@@ -49,6 +49,7 @@ use alloc::rc::Rc;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use swell_compiler::CompileError;
 use swell_compiler::bytecode::Code;
@@ -65,6 +66,7 @@ use crate::host::outcome::{Abrupt, Completion, Termination};
 use crate::host::{ErrorKind, Host, HostDefined, InterruptHandle, Source};
 use crate::interp::frame::{Constructed, Frame, SlotValue, frame_bytes};
 use crate::module::ScriptOrModule;
+use crate::module::dynamic::{LoadedList, trace_loaded_list};
 use crate::object::property::{Key, array_index};
 use crate::value::{ObjectRef, StringRef, Value};
 
@@ -86,6 +88,10 @@ pub(crate) struct Compiled {
     /// The code is eval code or the code of a `Function` constructor, its positions counted in
     /// that code's own text (decision 13, `ErrorSite::dynamic`).
     pub(crate) dynamic: bool,
+    /// For dynamic code: what GetActiveScriptOrModule answered when its record was made, the
+    /// ScriptOrModule of the code's contexts (`module/dynamic.rs`, "The referrer"), set once
+    /// the record is stored; `None` for any other code and for code made with none active.
+    pub(crate) active: Cell<Option<ScriptOrModule>>,
 }
 
 /// The `[[HostDefined]]` value of a script, kept as the data of a [`HostObject`] so that its
@@ -123,9 +129,9 @@ pub(crate) struct RecordParts {
     pub(crate) owned: u64,
 }
 
-/// A Script Record (16.1.4, Table 37): [[Realm]], [[ECMAScriptCode]] as compiled code, and
-/// [[HostDefined]]. [[LoadedModules]] comes with modules (slice 11). Every field is `Some` for a
-/// record made by ParseScript; the record of the tests of the collector has none.
+/// A Script Record (16.1.4, Table 37): [[Realm]], [[ECMAScriptCode]] as compiled code,
+/// [[LoadedModules]] and [[HostDefined]]. `realm`, `compiled` and `host_defined` are `Some` for
+/// a record made by ParseScript; the record of the tests of the collector has none.
 pub(crate) struct ScriptRecord {
     pub(crate) realm: Option<Handle>,
     pub(crate) compiled: Option<Rc<Compiled>>,
@@ -135,12 +141,17 @@ pub(crate) struct ScriptRecord {
     /// each tagged template site of the code by its number, `None` until the site's first
     /// evaluation (`interp/templates.rs`); charged with the record, freed with it.
     pub(crate) templates: Vec<Option<ObjectRef>>,
+    /// [[LoadedModules]]: the requests of the script's `import()` calls with their modules, a
+    /// box made at the first one (`module/dynamic.rs`, "[[LoadedModules]]"), freed with the
+    /// record.
+    pub(crate) loaded: Option<Box<LoadedList>>,
 }
 
 impl ScriptRecord {
     /// Kind site of the collector: [[Realm]], the atoms of the code's constants and of its
-    /// functions' names (the property keys are the same atoms), [[HostDefined]] and the
-    /// template objects of the sites evaluated.
+    /// functions' names (the property keys are the same atoms), [[HostDefined]], the template
+    /// objects of the sites evaluated, the script or module its code keeps as `active` and the
+    /// modules of [[LoadedModules]].
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("script.rs ScriptRecord::trace");
         if let Some(realm) = self.realm {
@@ -157,6 +168,20 @@ impl ScriptRecord {
         for &template in self.templates.iter().flatten() {
             mark.object(template);
         }
+        let key = mark.key();
+        if let Some(active) = self
+            .compiled
+            .as_ref()
+            .and_then(|compiled| compiled.active.get())
+        {
+            if let Some(script) = active.script_handle(key) {
+                mark.push(Item::Script(script));
+            }
+            if let Some(module) = active.module_handle(key) {
+                mark.push(Item::Module(module));
+            }
+        }
+        trace_loaded_list(self.loaded.as_deref(), mark);
     }
 
     /// The host-defined value.
@@ -172,6 +197,7 @@ impl ScriptRecord {
             compiled: None,
             host_defined: None,
             templates: Vec::new(),
+            loaded: None,
         }
     }
 }
@@ -509,19 +535,36 @@ impl<H: Host> Agent<H> {
             compiled: Some(parts.compiled),
             host_defined: parts.host_defined,
             templates: parts.templates,
+            loaded: None,
         };
-        match crate::heap::store_charged(
+        let handle = match crate::heap::store_charged(
             &mut self.heap.accounting,
             &mut self.heap.scripts,
             record,
             owned,
         ) {
-            Ok(handle) => Ok(handle),
+            Ok(handle) => handle,
             Err(_) => {
                 self.heap.accounting.credit(owned);
-                Err(self.terminate(Termination::MemoryBudget))
+                return Err(self.terminate(Termination::MemoryBudget));
+            }
+        };
+        // The ScriptOrModule of eval code and of a `Function` body (`module/dynamic.rs`, "The
+        // referrer"), read once the record is made: a termination of its walk leaves a record
+        // no one holds, which the sweep frees and credits.
+        if dynamic {
+            let active = self.active_script_or_module()?;
+            if let Some(compiled) = self
+                .heap
+                .scripts
+                .get(handle)
+                .ok()
+                .and_then(|record| record.compiled.as_ref())
+            {
+                compiled.active.set(active);
             }
         }
+        Ok(handle)
     }
 
     /// What a Script Record and a Module Record share, made from `code` and the source `copy`
@@ -581,6 +624,7 @@ impl<H: Host> Agent<H> {
                 names,
                 name_keys,
                 dynamic,
+                active: Cell::new(None),
             }),
             host_defined: host_defined.map(host_defined_object),
             templates,

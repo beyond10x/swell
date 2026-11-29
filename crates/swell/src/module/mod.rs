@@ -32,6 +32,7 @@ pub(crate) mod link;
 pub(crate) mod loading;
 pub(crate) mod namespace;
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -48,6 +49,7 @@ use crate::host::{Host, HostDefined, Source};
 use crate::script::{Compiled, SourceCopy, exact, held_host_defined, vec_bytes};
 use crate::value::{ObjectRef, Value};
 use async_eval::AsyncState;
+use dynamic::{LoadedList, trace_loaded_list};
 use import_meta::ImportMetaState;
 use json::SyntheticState;
 use link::LinkState;
@@ -145,8 +147,14 @@ pub(crate) struct ModuleRecord {
     pub(crate) status: ModuleStatus,
     /// [[LoadedModules]]: the module loaded for each request of [[RequestedModules]], by the
     /// request's index (requests are kept once each by ModuleRequestsEqual, so the index names
-    /// the (referrer, request) pair). Set once and never replaced (HOST-63).
-    pub(crate) loaded: Vec<Option<Handle>>,
+    /// the (referrer, request) pair). Set once and never replaced (HOST-63). A boxed slice, its
+    /// length fixed when the record is made, so that the record keeps its size with
+    /// `dynamic_loaded` beside it.
+    pub(crate) loaded: Box<[Option<Handle>]>,
+    /// [[LoadedModules]] past the static requests: the requests of the module's `import()`
+    /// calls that are equal to none of them, with their modules, a box made at the first one
+    /// (`dynamic.rs`, "[[LoadedModules]]"), freed with the record.
+    pub(crate) dynamic_loaded: Option<Box<LoadedList>>,
     /// The number of the last graph loading that put the module on its [[Visited]] list, 0
     /// for none (`loading.rs`, "Visited").
     pub(crate) visited_by: u64,
@@ -180,6 +188,7 @@ impl ModuleRecord {
         for &module in self.loaded.iter().flatten() {
             mark.push(Item::Module(module));
         }
+        trace_loaded_list(self.dynamic_loaded.as_deref(), mark);
         self.link.trace(mark);
         self.namespace.trace(mark);
         self.async_eval.trace(mark);
@@ -210,8 +219,9 @@ impl ModuleRecord {
             compiled: None,
             host_defined: None,
             templates: Vec::new(),
+            dynamic_loaded: None,
             status: ModuleStatus::New,
-            loaded: Vec::new(),
+            loaded: Box::default(),
             visited_by: 0,
             link: LinkState::default(),
             namespace: NamespaceState::default(),
@@ -311,8 +321,9 @@ impl<H: Host> Agent<H> {
             compiled: Some(parts.compiled),
             host_defined: parts.host_defined,
             templates: parts.templates,
+            dynamic_loaded: None,
             status: ModuleStatus::New,
-            loaded,
+            loaded: loaded.into_boxed_slice(),
             visited_by: 0,
             link: LinkState::default(),
             namespace: NamespaceState::default(),
@@ -493,11 +504,15 @@ mod sizes {
     /// `story:import-meta` gave `ImportMetaState` its object, each an `Option<ObjectRef>` of 16
     /// bytes (the object is the whole of `ImportMetaState`), `story:top-level-await` gave it
     /// the 56 bytes of `AsyncState`, and `story:json-modules` gave `synthetic` its value, 16
-    /// bytes.
+    /// bytes. `story:dynamic-import` gave it `dynamic_loaded`, 8 bytes, and took 8 from
+    /// `loaded`, a boxed slice in place of a `Vec`, so it stays at 296; it gave `ScriptRecord`
+    /// its [[LoadedModules]], one pointer of 8 bytes, so a script record is 80 bytes (72
+    /// before) and holds nothing more until its first `import()`.
     #[test]
     fn module_record_and_link_state_keep_the_reported_sizes() {
         use core::mem::size_of;
         assert_eq!(size_of::<super::ModuleRecord>(), 296);
+        assert_eq!(size_of::<crate::script::ScriptRecord>(), 80);
         assert_eq!(size_of::<super::import_meta::ImportMetaState>(), 16);
         assert_eq!(size_of::<crate::module::link::LinkState>(), 80);
         assert_eq!(size_of::<Option<crate::heap::arena::Handle>>(), 16);

@@ -367,6 +367,57 @@ fn host_64_a_json_request_takes_only_a_json_module() {
     assert_eq!(settled(&mut agent, &graph), "Fulfilled");
 }
 
+/// HOST-64 through `import()` (`story:dynamic-import`), as for a static request: the request of
+/// `import('./data.json', { with: { type: 'json' } })` has the attribute; finished with a
+/// module of `parse_module` it answers `NotJsonModule` with the request handed back, and the
+/// promise stays pending through a checkpoint; finished then with a module of
+/// `parse_json_module` it fulfils with a namespace whose one export `default` is the value. An
+/// `import()` without the attribute finished with a JSON module takes it, as the host answers.
+#[test]
+fn a_json_request_of_import_takes_only_a_json_module() {
+    let (mut agent, realm) = agent();
+    script(
+        &mut agent,
+        &realm,
+        "import('./data.json', { with: { type: 'json' } })\
+             .then(ns => note('json ' + JSON.stringify(ns.default) + ' ' + Object.keys(ns)),\
+                   e => note('json error ' + e));\
+         import('./plain.json')\
+             .then(ns => note('plain ' + JSON.stringify(ns.default)), e => note('plain error ' + e));",
+    );
+    let [data_request, plain_request] = <[LoadRequest; 2]>::try_from(loads(&mut agent)).unwrap();
+    assert!(data_request.is_dynamic() && plain_request.is_dynamic());
+    assert_eq!(
+        (
+            data_request.attributes().len(),
+            plain_request.attributes().len()
+        ),
+        (1, 0)
+    );
+    let source = module(&mut agent, &realm, "export default 1;");
+    let data_request = match agent.finish_loading_imported_module(data_request, Ok(&source)) {
+        Err(FinishError {
+            error: FinishErrorKind::NotJsonModule,
+            request,
+        }) => request,
+        other => panic!("{other:?}"),
+    };
+    let checkpoint = agent.perform_microtask_checkpoint().unwrap();
+    assert!(matches!(checkpoint, Outcome::Normal(_)), "{checkpoint:?}");
+    assert!(notes(&mut agent).is_empty());
+    let data = json(&mut agent, &realm, "{\"a\": [1, 2]}");
+    let plain = json(&mut agent, &realm, "3");
+    for (request, module) in [(data_request, &data), (plain_request, &plain)] {
+        let finished = agent.finish_loading_imported_module(request, Ok(module));
+        assert!(matches!(finished, Ok(Outcome::Normal(()))), "{finished:?}");
+    }
+    let checkpoint = agent.perform_microtask_checkpoint().unwrap();
+    assert!(matches!(checkpoint, Outcome::Normal(_)), "{checkpoint:?}");
+    let mut seen = notes(&mut agent);
+    seen.sort();
+    assert_eq!(seen, ["json {\"a\":[1,2]} default", "plain 3"]);
+}
+
 /// `#sec-create-default-export-synthetic-module` and the methods of a Synthetic Module Record:
 /// a JSON module is `New` with no request and no [[HostDefined]]; it is loaded, linked and
 /// evaluated with its importer, and the importer reads through its default import the value

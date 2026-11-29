@@ -28,6 +28,7 @@ use crate::host::agent::Agent;
 use crate::host::host_object::{Brand, HostData, HostObject, Tracer};
 use crate::host::outcome::{Abrupt, Completion, Outcome, Termination};
 use crate::host::{GlobalObjects, GlobalSetup, HookCx, Host, HostDefined};
+use crate::module::dynamic::{LoadedModules, trace_loaded};
 use crate::object::ordinary::OrdinaryData;
 use crate::value::{ObjectRef, Realm, RealmRef, SymbolRef, Value};
 use intrinsics::{Intrinsic, Intrinsics};
@@ -139,6 +140,9 @@ pub(crate) struct RealmRecord {
     /// `random_seed` and the realm's creation index when the record is made, and moved only by
     /// a call of this realm's `Math.random` (`builtins/math.rs`).
     pub(crate) random: Cell<[u64; 4]>,
+    /// The [[LoadedModules]] of the realm, for the `import()` calls whose referrer is the realm
+    /// (`module/dynamic.rs`, "[[LoadedModules]]"); a script's and a module's are their records'.
+    pub(crate) loaded: LoadedModules,
 }
 
 impl RealmRecord {
@@ -154,11 +158,13 @@ impl RealmRecord {
             global_env: RealmGlobalEnv::new(),
             unmade: false,
             random: Cell::new(random),
+            loaded: LoadedModules::new(),
         }
     }
 
     /// Kind site of the collector: every intrinsic, the well-known symbols, the global object,
-    /// the global `this`, the host-defined value and the global environment.
+    /// the global `this`, the host-defined value, the global environment and the modules of
+    /// [[LoadedModules]].
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("realm/mod.rs RealmRecord::trace");
         if let Some(intrinsics) = &self.intrinsics {
@@ -176,6 +182,7 @@ impl RealmRecord {
             host_defined.trace(mark);
         }
         self.global_env.trace(mark);
+        trace_loaded(&self.loaded, mark);
     }
 
     /// The host-defined value.

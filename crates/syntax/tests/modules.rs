@@ -1189,8 +1189,6 @@ fn import_and_export_where_no_module_item_stands() {
 
 #[test]
 fn holds_answer_after_every_error_and_in_source_order() {
-    // The one hold left in a module (`story:dynamic-import` lifts it).
-    let held = "dynamic import is not supported before slice 11".to_string();
     for text in [
         "import * as ns from \"m\";\nx = ;",
         "import * as ns from \"m\";\nlet a; let a;",
@@ -1204,23 +1202,14 @@ fn holds_answer_after_every_error_and_in_source_order() {
             early_error(text)
         );
     }
-    for (text, expected) in [
-        (
-            "await 0;\nimport * as ns from \"m\";\nimport(\"a\");",
-            &held,
-        ),
-        (
-            "import(\"a\");\nimport * as ns from \"m\";\nexport default await 0;",
-            &held,
-        ),
-        ("export * as ns from \"m\";\nawait import(\"a\");", &held),
-        ("import a, * as b from \"m\";\n{ import(\"a\"); }", &held),
+    // The ImportCall, the last hold of a module, parses since `story:dynamic-import`.
+    for text in [
+        "await 0;\nimport * as ns from \"m\";\nimport(\"a\");",
+        "import(\"a\");\nimport * as ns from \"m\";\nexport default await 0;",
+        "export * as ns from \"m\";\nawait import(\"a\");",
+        "import a, * as b from \"m\";\n{ import(\"a\"); }",
     ] {
-        assert_eq!(
-            messages_of(text).unwrap(),
-            vec![expected.clone()],
-            "{text:?}"
-        );
+        assert!(parsed(text).is_ok(), "{:?}", parsed(text).err());
     }
     // Top-level `await` is no longer held (`story:top-level-await`): [[HasTLA]] is set.
     for text in [
@@ -1334,12 +1323,13 @@ const CHARGED_SOURCES: [&str; 6] = [
 #[test]
 fn module_charges_balance() {
     let options = ParseOptions { max_nesting: LIMIT };
-    // A namespace import and a top-level `await` parse since their stories of slice 11 and are
-    // charged as the others.
-    for text in CHARGED_SOURCES
-        .into_iter()
-        .chain(["import * as ns from \"m\";", "await 0;"])
-    {
+    // A namespace import, a top-level `await` and an ImportCall parse since their stories of
+    // slice 11 and are charged as the others.
+    for text in CHARGED_SOURCES.into_iter().chain([
+        "import * as ns from \"m\";",
+        "await 0;",
+        "import(\"a\");",
+    ]) {
         let source = units(text);
         let mut ledger = HoldingLedger {
             held: 0,
@@ -1353,7 +1343,6 @@ fn module_charges_balance() {
     for text in [
         "import a from \"m\";\nlet a;",
         "export { a };",
-        "import(\"a\");",
         "import \"m\" with { a: \"1\", a: \"2\" };",
         "var a;\nexport { a, a };",
     ] {

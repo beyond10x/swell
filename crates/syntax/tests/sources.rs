@@ -1217,8 +1217,9 @@ fn parse_through(entry: Entry, source: &[u16], limit: u32) -> Result<Script, Vec
 /// nesting error alone (`Some(false)`), or fail otherwise (`None`). A source whose one error is
 /// the refusal of a line of [`swell_syntax::HOLDS`] counts as parsed: the parse and the early
 /// errors reached the end of the source before the hold was answered (the parser's rule on
-/// holds; `HOLDS` has four lines, and a Script, eval code and a `Function` body hold
-/// `dynamic import`, which the kind `import_call` meets through each entry).
+/// holds). `HOLDS` is empty since `story:dynamic-import` lifted `dynamic import`, its last
+/// line, so the kind `import_call` parses through each entry; the rule stays for the holds of
+/// later slices.
 fn admitted(entry: Entry, kind: &str, n: usize, limit: u32) -> Option<bool> {
     let source = nested(kind, n)?;
     let held = |message: &str| {

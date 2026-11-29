@@ -61,20 +61,18 @@ pub(crate) struct Parsed {
 /// The constructs the parser holds ([`Parser::hold`]), one line each: the construct and the
 /// slice that brings it. A source with one of them is parsed to its end, and when it has no
 /// grammar error and no early error its one error is the refusal `<construct> is not supported
-/// before slice <n>` of the first one it holds ([`Parser::held`]). Slice 11 holds one from
-/// `story:import-call-and-import-meta-syntax` on (`docs/plan/waves.md`, "Slice 11"), at the
-/// `import` of a primary expression (`parser/expression.rs`): an ImportCall, which
-/// `story:dynamic-import` lifts. `import.meta`, held beside it, was lifted by
-/// `story:import-meta`, the namespace import by `story:module-namespace-objects`, and the
-/// AwaitExpression or `for await` at the top level of a module
-/// ([`Parser::await_at_top_level`]) by `story:top-level-await`. A story that holds a construct
-/// adds its line here and the call that holds it, and the story
+/// before slice <n>` of the first one it holds ([`Parser::held`]). The list is empty: slice 11
+/// held its last construct, the ImportCall at the `import` of a primary expression
+/// (`parser/expression.rs`, `story:import-call-and-import-meta-syntax`), until
+/// `story:dynamic-import` lifted it; `import.meta` was lifted by `story:import-meta`, the
+/// namespace import by `story:module-namespace-objects`, and the AwaitExpression or `for await`
+/// at the top level of a module ([`Parser::await_at_top_level`]) by `story:top-level-await`. A
+/// story that holds a construct adds its line here and the call that holds it, and the story
 /// that lifts it deletes both. The test of the sources under `tests/sources/held/` reads this
 /// list to know which construct of a source is still held.
 /// `rustfmt` would join a short list on one line; it is skipped so each hold keeps its own.
 #[rustfmt::skip]
 pub const HOLDS: &[(&str, u32)] = &[
-    ("dynamic import", 11),
 ];
 
 pub(crate) struct Parser<'a, 'm> {
@@ -554,7 +552,12 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// of the parse, which goes on: the first hold of a parse is kept ([`Parser::held`]), and the
     /// parse answers it only when it ends without a grammar error and without an early error.
     /// Every construct held is a line of [`HOLDS`]; the story that lifts one deletes its call
-    /// and its line.
+    /// and its line. No construct calls it since `story:dynamic-import` lifted the last hold of
+    /// slice 11; it stays, with `HOLDS`, for the holds of later slices.
+    #[expect(
+        dead_code,
+        reason = "kept for the holds of later slices; HOLDS is empty since story:dynamic-import"
+    )]
     #[inline(never)]
     fn hold(&mut self, construct: &str, slice: u32, span: Span) {
         if self.held.is_none() {
