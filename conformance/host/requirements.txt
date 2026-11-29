@@ -156,7 +156,7 @@ HOST-155 test swell::builtins_global_this::host_155_global_this_is_the_setup_thi
 HOST-156 test swell::lexical_declarations::host_156_evaluating_a_let_script_twice_throws_a_syntax_error
 HOST-157 test swell::faults::host_157_injected_fault_in_parse_module_or_link_faults_the_agent
 HOST-158 test swell::hooks::host_158_import_meta_hooks_left_as_provided_give_the_defaults
-HOST-159 pending slice 11
+HOST-159 test swell::determinism::host_159_a_corpus_of_modules_makes_the_same_calls_in_one_process_and_across_two
 HOST-160 test swell::misuse::host_160_a_handle_returned_by_the_host_faults_the_agent
 HOST-161 test swell::lib::realm::tests::host_161_the_entry_names_the_current_realm
 HOST-162 test swell::eval::host_162_a_stale_or_foreign_handle_from_either_hook_faults_the_agent

@@ -9,25 +9,45 @@
 //! Epic acceptance item 13 (the same script run twice gives the same steps and value) is held
 //! by `scripts::same_script_twice_gives_the_same_steps_and_value`; this extends it to hook
 //! calls and to two processes. Run also with the feature `collect-every-safe-point`.
+//!
+//! HOST-159 holds the same for a fixed corpus of modules ([`MODULE_CORPUS`]), run the same
+//! ways: `parse_module`, `load_requested_modules`, `link`, `evaluate_module` and a checkpoint
+//! for each root module, the load hook answering from the corpus inside the hook.
 #![cfg(test)]
 
 use crate::support;
+
+use std::rc::Rc;
 
 use support::host::{limits, seeds};
 use support::scripted::{Hooks, Scripted};
 use support::stack::{TestPath, test_path};
 use swell::{
     Abrupt, Agent, Brand, CompileStrings, Completion, Cx, Handled, HookCx, HostCall,
-    HostObjectSpec, IsoDateTime, Job, Limits, LoadRequest, ModuleRef, ObjectRef, Outcome, Parsed,
-    PropertyKey, Prototype, Realm, RealmRef, RejectionOperation, Root, Source, StringRef,
-    Termination, TimeZoneIdentifier, Value,
+    HostObjectSpec, IsoDateTime, Job, Limits, LoadRequest, Module, ModuleRef, ObjectRef, Outcome,
+    Parsed, PromiseState, PropertyKey, Prototype, Realm, RealmRef, Referrer, RejectionOperation,
+    Root, Source, StringRef, Termination, TimeZoneIdentifier, Value,
 };
 
 /// A host that writes every hook call, provided hooks included, and every call of its host
-/// functions into one transcript, and answers each hook with the draft's default.
+/// functions into one transcript, and answers each hook with the draft's default; for the
+/// module corpus the load hook answers from the graph being run and
+/// `host_get_import_meta_properties` with one fixed property.
 #[derive(Default)]
 struct Transcript {
     lines: Vec<String>,
+    /// The realm the load hook parses in (the module corpus).
+    realm: Option<RealmRef>,
+    /// The graph of the module corpus being run; `None` for the scripts' corpus.
+    graph: Option<&'static Graph>,
+    /// The modules of that graph the agent parsed before the load, by specifier.
+    kept: Vec<(&'static str, Rc<Module>)>,
+    /// The modules of that graph the load hook parsed, by specifier.
+    parsed: Vec<(&'static str, ModuleRef)>,
+    /// The promise of the graph's load.
+    loaded: Option<Root>,
+    /// The promise of the graph's evaluation.
+    evaluated: Option<Root>,
 }
 
 impl Transcript {
@@ -161,32 +181,130 @@ fn host_promise_rejection_tracker(
     );
 }
 
-fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
-    Transcript::hook(
-        cx.host_mut().state_mut::<Transcript>(),
-        format!("host_load_imported_module {:?}", request.specifier()),
-    );
+/// The specifier of a module of the graph being run, which the host kept or the load hook
+/// parsed.
+fn module_name(cx: &HookCx<'_, Scripted>, module: ModuleRef) -> String {
+    let state = cx.host().state::<Transcript>();
+    let kept = state
+        .kept
+        .iter()
+        .find(|(_, kept)| cx.module_ref(kept).ok() == Some(module))
+        .map(|&(name, _)| name);
+    let parsed = state
+        .parsed
+        .iter()
+        .find(|(_, parsed)| *parsed == module)
+        .map(|&(name, _)| name);
+    kept.or(parsed)
+        .unwrap_or("a module the host does not know")
+        .to_string()
 }
 
-fn host_get_import_meta_properties(
-    cx: &mut HookCx<'_, Scripted>,
-    _module: ModuleRef,
-) -> Completion<Vec<(PropertyKey, Value)>> {
+/// The module the load hook finishes a request for `specifier` with: the one the host kept,
+/// or the one parsed in this hook or an earlier call of the graph's load, else one parsed now
+/// on the hook's context and written to the transcript; `None` outside a graph of the module
+/// corpus.
+fn corpus_module(cx: &mut HookCx<'_, Scripted>, specifier: &str) -> Option<ModuleRef> {
+    let state = cx.host().state::<Transcript>();
+    let graph = state.graph?;
+    let &(name, when, source) = graph
+        .modules
+        .iter()
+        .find(|(name, ..)| *name == specifier)
+        .unwrap_or_else(|| panic!("the module corpus has no module {specifier}"));
+    if when == Parse::Before {
+        let kept = state
+            .kept
+            .iter()
+            .find(|(kept, _)| *kept == name)
+            .map(|(_, module)| Rc::clone(module))
+            .unwrap_or_else(|| panic!("the host keeps no module {name}"));
+        return Some(cx.module_ref(&kept).unwrap());
+    }
+    if let Some(&(_, module)) = state.parsed.iter().find(|(parsed, _)| *parsed == name) {
+        return Some(module);
+    }
+    let realm = state.realm.unwrap();
+    let module = if name.ends_with(".json") {
+        match cx.parse_json_module(realm, Source::Utf8(source)).unwrap() {
+            Ok(module) => module,
+            Err(abrupt) => panic!("{name} answered {abrupt:?}"),
+        }
+    } else {
+        match cx.parse_module(realm, Source::Utf8(source), None).unwrap() {
+            Parsed::Parsed(module) => module,
+            other => panic!("{name} answered {other:?}"),
+        }
+    };
+    let state = cx.host_mut().state_mut::<Transcript>();
+    state.parsed.push((name, module));
+    state.lines.push(format!("parse in the hook {name}"));
+    Some(module)
+}
+
+/// HostLoadImportedModule: writes the specifier, the attributes and the referrer; in a graph
+/// of the module corpus it finishes the request inside the hook with the module of the corpus
+/// ([`corpus_module`]) and writes what the finish answered and the module's status after it.
+fn host_load_imported_module(cx: &mut HookCx<'_, Scripted>, request: LoadRequest) {
+    let specifier = String::from_utf16_lossy(request.specifier());
+    let attributes: Vec<String> = request
+        .attributes()
+        .iter()
+        .map(|attribute| {
+            format!(
+                "{}: {}",
+                String::from_utf16_lossy(&attribute.key),
+                String::from_utf16_lossy(&attribute.value)
+            )
+        })
+        .collect();
+    let referrer = match request.referrer() {
+        Referrer::Module(module) => module_name(cx, module),
+        Referrer::Script(_) => "a script".to_string(),
+        Referrer::Realm(_) => "a realm".to_string(),
+    };
     Transcript::hook(
         cx.host_mut().state_mut::<Transcript>(),
-        "host_get_import_meta_properties".to_string(),
+        format!(
+            "host_load_imported_module {specifier:?} [{}] from {referrer}",
+            attributes.join(", ")
+        ),
     );
-    Ok(Vec::new())
+    let Some(module) = corpus_module(cx, &specifier) else {
+        return;
+    };
+    let finished = cx.finish_loading_imported_module(request, Ok(module));
+    let status = cx.module_status(module);
+    cx.host_mut()
+        .state_mut::<Transcript>()
+        .lines
+        .push(format!("finish {specifier}: {finished:?}; {status:?}"));
+}
+
+/// HostGetImportMetaProperties: writes the module and answers one fixed property, `host`
+/// with the Number 159.
+fn host_get_import_meta_properties(
+    cx: &mut HookCx<'_, Scripted>,
+    module: ModuleRef,
+) -> Completion<Vec<(PropertyKey, Value)>> {
+    let name = module_name(cx, module);
+    Transcript::hook(
+        cx.host_mut().state_mut::<Transcript>(),
+        format!("host_get_import_meta_properties {name}"),
+    );
+    let key = cx.new_string("host")?;
+    Ok(vec![(PropertyKey::String(key), Value::Number(159.0))])
 }
 
 fn host_finalize_import_meta(
     cx: &mut HookCx<'_, Scripted>,
     _import_meta: ObjectRef,
-    _module: ModuleRef,
+    module: ModuleRef,
 ) {
+    let name = module_name(cx, module);
     Transcript::hook(
         cx.host_mut().state_mut::<Transcript>(),
-        "host_finalize_import_meta".to_string(),
+        format!("host_finalize_import_meta {name}"),
     );
 }
 
@@ -919,6 +1037,525 @@ fn host_133_children() -> usize {
         1
     } else {
         2
+    }
+}
+
+/// When the host of the module corpus parses a module of a graph.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Parse {
+    /// Before the graph is loaded, by the agent (`parse_module`, or `parse_json_module` for a
+    /// specifier that ends in `.json`): the host keeps the module and reads its status after
+    /// each call.
+    Before,
+    /// In the load hook, on the hook's context (`HookCx::parse_module`, or
+    /// `HookCx::parse_json_module` for a specifier that ends in `.json`), when a request first
+    /// names it in the graph's load.
+    OnRequest,
+}
+
+/// One root of the module corpus: the module the host loads, links and evaluates, and the
+/// modules of its graph by specifier, the root first.
+struct Graph {
+    root: &'static str,
+    modules: &'static [(&'static str, Parse, &'static str)],
+}
+
+/// The corpus of modules of HOST-159, a constant beside the scripts' [`CORPUS`]: each graph is
+/// run in this order in one agent ([`PHASES`]). It reaches each part of slice 11 a host
+/// drives with no `import()`: a graph of five modules with a cycle, named and namespace
+/// imports and `export * as`, its leaf parsed in the hook; a module with top-level `await` on a
+/// promise another module of the graph resolves; `import.meta` read twice; a JSON module,
+/// parsed in the hook and imported by name and as a namespace; a request with the attribute
+/// `type: "json"`, which this host does not support (HOST-58: the load rejects and no hook is
+/// called); and a graph whose link fails, with a JSON module in it.
+const MODULE_CORPUS: &[Graph] = &[
+    Graph {
+        root: "./main.mjs",
+        modules: &[
+            (
+                "./main.mjs",
+                Parse::Before,
+                r#"import { a, readB } from "./a.mjs";
+import * as nsB from "./b.mjs";
+import { c } from "./b.mjs";
+print("main", a, readB(), Object.keys(nsB).join(), c.d, c.e.e, c.e.default, Object.prototype.toString.call(nsB));"#,
+            ),
+            (
+                "./a.mjs",
+                Parse::Before,
+                r#"import { b, readA } from "./b.mjs";
+export const a = "a";
+export function readB() { return b + readA(); }"#,
+            ),
+            (
+                "./b.mjs",
+                Parse::Before,
+                r#"import { a } from "./a.mjs";
+export * as c from "./c.mjs";
+export const b = "b";
+export function readA() { return a; }"#,
+            ),
+            (
+                "./c.mjs",
+                Parse::Before,
+                r#"export * as e from "./e.mjs";
+export const d = "d";"#,
+            ),
+            (
+                "./e.mjs",
+                Parse::OnRequest,
+                r#"export const e = "e";
+export default 5;"#,
+            ),
+        ],
+    },
+    Graph {
+        root: "./tla-root.mjs",
+        modules: &[
+            (
+                "./tla-root.mjs",
+                Parse::Before,
+                r#"import { late } from "./tla.mjs";
+import "./release.mjs";
+print("tla-root", late);"#,
+            ),
+            (
+                "./gate.mjs",
+                Parse::Before,
+                r#"export let release;
+export const gate = new Promise(function (resolve) { release = resolve; });"#,
+            ),
+            (
+                "./tla.mjs",
+                Parse::Before,
+                r#"import { gate } from "./gate.mjs";
+print("tla before");
+export const late = await gate;
+print("tla after", late);"#,
+            ),
+            (
+                "./release.mjs",
+                Parse::Before,
+                r#"import { release } from "./gate.mjs";
+print("release");
+release("late");"#,
+            ),
+        ],
+    },
+    Graph {
+        root: "./meta.mjs",
+        modules: &[(
+            "./meta.mjs",
+            Parse::Before,
+            r#"var first = import.meta;
+var second = import.meta;
+print("meta", first === second, Object.keys(first).join(), first.host, Object.getPrototypeOf(first));"#,
+        )],
+    },
+    Graph {
+        root: "./json-root.mjs",
+        modules: &[
+            (
+                "./json-root.mjs",
+                Parse::Before,
+                r#"import data from "./data.json";
+import * as whole from "./data.json";
+print("json", data.n, data.list.join(), data.nested.k, whole.default === data, Object.keys(whole).join());"#,
+            ),
+            (
+                "./data.json",
+                Parse::OnRequest,
+                r#"{"n": 1.5, "list": [1, "two", null, true], "nested": {"k": "v"}}"#,
+            ),
+        ],
+    },
+    Graph {
+        root: "./json-typed.mjs",
+        modules: &[
+            (
+                "./json-typed.mjs",
+                Parse::Before,
+                r#"import data from "./typed.json" with { type: "json" };
+print("never", data);"#,
+            ),
+            ("./typed.json", Parse::OnRequest, "[1]"),
+        ],
+    },
+    Graph {
+        root: "./broken.mjs",
+        modules: &[
+            (
+                "./broken.mjs",
+                Parse::Before,
+                r#"import data from "./broken-data.json";
+import { partner } from "./partner.mjs";
+export const broken = 1;
+print("never", data, partner);"#,
+            ),
+            ("./broken-data.json", Parse::Before, r#"{"never": true}"#),
+            (
+                "./partner.mjs",
+                Parse::Before,
+                r#"import { broken, missing } from "./broken.mjs";
+export const partner = 2;"#,
+            ),
+        ],
+    },
+];
+
+/// The calls the host makes for each graph of the module corpus, in order; each is written as
+/// one line, with the steps of its entry, `heap_bytes()` after it and the status of each kept
+/// module. Two agents of one process make each call of a graph one after the other.
+#[derive(Clone, Copy)]
+enum Phase {
+    /// Parse every module of the graph the host keeps ([`Parse::Before`]).
+    Parse,
+    /// `load_requested_modules` of the root, and the state of its promise.
+    Load,
+    /// `link` of the root.
+    Link,
+    /// `evaluate_module` of the root, and the state of its promise.
+    Evaluate,
+    /// A microtask checkpoint, and the state of the evaluation's promise after it.
+    Checkpoint,
+    /// The load's promise again, the root's evaluation error and a collection's report.
+    Read,
+}
+
+/// The phases of one graph of the module corpus, in order.
+const PHASES: [Phase; 6] = [
+    Phase::Parse,
+    Phase::Load,
+    Phase::Link,
+    Phase::Evaluate,
+    Phase::Checkpoint,
+    Phase::Read,
+];
+
+/// The limits of the module corpus: the test limits, which nothing of the corpus comes near
+/// in either collection mode.
+fn module_limits() -> Limits {
+    limits()
+}
+
+/// An agent of the module corpus, its realm, the host functions of the corpus run defined, and
+/// the realm the load hook parses in given to its host.
+fn module_agent() -> (Agent<Scripted>, Realm) {
+    let (mut agent, realm) = corpus_agent_with(CorpusSetup {
+        limits: module_limits(),
+        pins: 0,
+    });
+    let realm_ref = agent
+        .with_cx(&realm, |cx| cx.realm_ref(&realm))
+        .unwrap()
+        .unwrap();
+    agent.host_mut().state_mut::<Transcript>().realm = Some(realm_ref);
+    (agent, realm)
+}
+
+/// Add `line` to the transcript of `agent`.
+fn write(agent: &mut Agent<Scripted>, line: String) {
+    agent.host_mut().state_mut::<Transcript>().lines.push(line);
+}
+
+/// The steps of the last entry and `heap_bytes()` after it, read before anything else enters
+/// the agent.
+fn entry_reads(agent: &Agent<Scripted>) -> String {
+    format!(
+        "steps {}; heap {}",
+        agent.last_entry_steps().unwrap(),
+        agent.heap_bytes().unwrap()
+    )
+}
+
+/// The module the host kept for `specifier`.
+fn kept(agent: &Agent<Scripted>, specifier: &str) -> Rc<Module> {
+    agent
+        .host()
+        .state::<Transcript>()
+        .kept
+        .iter()
+        .find(|(name, _)| *name == specifier)
+        .map(|(_, module)| Rc::clone(module))
+        .unwrap_or_else(|| panic!("the host keeps no module {specifier}"))
+}
+
+/// The status of each module the host keeps, in the order of the graph.
+fn statuses(agent: &Agent<Scripted>) -> String {
+    let state = agent.host().state::<Transcript>();
+    let shown: Vec<String> = state
+        .kept
+        .iter()
+        .map(|(name, module)| format!("{name} {:?}", agent.module_status(module).unwrap()))
+        .collect();
+    shown.join(", ")
+}
+
+/// The state of the promise `promise` holds, with what it settled with.
+fn promise_text(agent: &mut Agent<Scripted>, realm: &Realm, promise: &Root) -> String {
+    match agent.promise_state(promise).unwrap() {
+        PromiseState::Pending => "pending".to_string(),
+        PromiseState::Fulfilled(value) => format!("fulfilled {}", root_text(agent, realm, &value)),
+        PromiseState::Rejected(value) => format!("rejected {}", root_text(agent, realm, &value)),
+    }
+}
+
+/// Parse the module `specifier` of a graph by the agent and keep it; what the parse answered.
+fn parse_kept(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    specifier: &'static str,
+    source: &str,
+) -> String {
+    let (module, shown) = if specifier.ends_with(".json") {
+        let outcome = agent
+            .parse_json_module(realm, Source::Utf8(source))
+            .unwrap();
+        let reads = entry_reads(agent);
+        match outcome {
+            Outcome::Normal(module) => (Some(module), format!("module; {reads}")),
+            Outcome::Throw(thrown) => (
+                None,
+                format!("throw {}; {reads}", root_text(agent, realm, &thrown)),
+            ),
+            Outcome::Terminated(termination) => (None, format!("terminated {termination:?}")),
+        }
+    } else {
+        let parsed = agent
+            .parse_module(realm, Source::Utf8(source), None)
+            .unwrap();
+        let reads = entry_reads(agent);
+        match parsed {
+            Parsed::Parsed(module) => (Some(module), format!("module; {reads}")),
+            Parsed::Errors(errors) => (None, format!("errors {}; {reads}", errors.len())),
+            Parsed::Terminated(termination) => (None, format!("terminated {termination:?}")),
+        }
+    };
+    if let Some(module) = module {
+        agent
+            .host_mut()
+            .state_mut::<Transcript>()
+            .kept
+            .push((specifier, Rc::new(module)));
+    }
+    shown
+}
+
+/// Make the call `phase` of `graph` in `agent` and write it to the transcript.
+fn run_module_phase(
+    agent: &mut Agent<Scripted>,
+    realm: &Realm,
+    graph: &'static Graph,
+    phase: Phase,
+) {
+    let root = graph.root;
+    match phase {
+        Phase::Parse => {
+            let state = agent.host_mut().state_mut::<Transcript>();
+            state.graph = Some(graph);
+            state.kept.clear();
+            state.parsed.clear();
+            state.loaded = None;
+            state.evaluated = None;
+            for &(specifier, when, source) in graph.modules {
+                if when == Parse::Before {
+                    let shown = parse_kept(agent, realm, specifier, source);
+                    write(agent, format!("parse {specifier}: {shown}"));
+                }
+            }
+        }
+        Phase::Load => {
+            let module = kept(agent, root);
+            let outcome = agent.load_requested_modules(&module, None).unwrap();
+            let reads = entry_reads(agent);
+            let shown = match outcome {
+                Outcome::Normal(promise) => {
+                    let shown = promise_text(agent, realm, &promise);
+                    agent.host_mut().state_mut::<Transcript>().loaded = Some(promise);
+                    format!("promise {shown}")
+                }
+                other => format!("{other:?}"),
+            };
+            let statuses = statuses(agent);
+            write(
+                agent,
+                format!("load {root}: {shown}; {reads}; statuses {statuses}"),
+            );
+        }
+        Phase::Link => {
+            let module = kept(agent, root);
+            let linked = agent.link(&module);
+            let reads = entry_reads(agent);
+            let shown = match linked {
+                Ok(Outcome::Normal(())) => "normal".to_string(),
+                Ok(Outcome::Throw(thrown)) => format!("throw {}", root_text(agent, realm, &thrown)),
+                Ok(Outcome::Terminated(termination)) => format!("terminated {termination:?}"),
+                Err(error) => format!("error {error:?}"),
+            };
+            let statuses = statuses(agent);
+            write(
+                agent,
+                format!("link {root}: {shown}; {reads}; statuses {statuses}"),
+            );
+        }
+        Phase::Evaluate => {
+            let module = kept(agent, root);
+            let evaluated = agent.evaluate_module(&module);
+            let reads = entry_reads(agent);
+            let shown = match evaluated {
+                Ok(Outcome::Normal(promise)) => {
+                    let shown = promise_text(agent, realm, &promise);
+                    agent.host_mut().state_mut::<Transcript>().evaluated = Some(promise);
+                    format!("promise {shown}")
+                }
+                Ok(other) => format!("{other:?}"),
+                Err(error) => format!("error {error:?}"),
+            };
+            let statuses = statuses(agent);
+            write(
+                agent,
+                format!("evaluate {root}: {shown}; {reads}; statuses {statuses}"),
+            );
+        }
+        Phase::Checkpoint => {
+            let report = agent.perform_microtask_checkpoint().unwrap();
+            let reads = entry_reads(agent);
+            let evaluated = agent.host_mut().state_mut::<Transcript>().evaluated.take();
+            let shown = match &evaluated {
+                Some(promise) => promise_text(agent, realm, promise),
+                None => "none".to_string(),
+            };
+            let statuses = statuses(agent);
+            write(
+                agent,
+                format!(
+                    "checkpoint {root}: {report:?}; {reads}; evaluation {shown}; statuses {statuses}"
+                ),
+            );
+        }
+        Phase::Read => {
+            let loaded = agent.host_mut().state_mut::<Transcript>().loaded.take();
+            let load = match &loaded {
+                Some(promise) => promise_text(agent, realm, promise),
+                None => "none".to_string(),
+            };
+            let module = kept(agent, root);
+            let error = match agent.module_evaluation_error(&module).unwrap() {
+                Some(error) => root_text(agent, realm, &error),
+                None => "none".to_string(),
+            };
+            let report = match agent.collect().unwrap() {
+                Outcome::Normal(report) => {
+                    format!("{} {}", report.heap_bytes_before, report.heap_bytes_after)
+                }
+                other => format!("{other:?}"),
+            };
+            write(
+                agent,
+                format!("read {root}: load {load}; evaluation error {error}; collect {report}"),
+            );
+        }
+    }
+}
+
+/// Run the module corpus in `agents`, each call of a graph made by every agent in turn before
+/// the next call.
+fn run_module_corpus(agents: &mut [(Agent<Scripted>, Realm)]) {
+    for graph in MODULE_CORPUS {
+        for phase in PHASES {
+            for (agent, realm) in agents.iter_mut() {
+                run_module_phase(agent, realm, graph, phase);
+            }
+        }
+    }
+}
+
+/// The transcript of `agent`.
+fn transcript_of(agent: &Agent<Scripted>) -> String {
+    agent.host().state::<Transcript>().lines.join("\n")
+}
+
+/// Lines the transcript of the module corpus holds, each a part of slice 11 the corpus
+/// reaches, as the draft and the delivered stories have the engine answer.
+const MODULE_CORPUS_REACHES: &[&str] = &[
+    // The cycle: `b` asks for `a`, which the host finishes with the module it kept.
+    "hook host_load_imported_module \"./a.mjs\" [] from ./b.mjs",
+    // The leaf, parsed in the hook.
+    "parse in the hook ./e.mjs",
+    // Named imports, a namespace's keys in code-unit order, `export * as`, its tag.
+    "print main a ba b,c,readA d e 5 [object Module]",
+    // Top-level `await`: the graph pending after `evaluate_module`, settled in the checkpoint.
+    "print tla before",
+    "print release",
+    "evaluate ./tla-root.mjs: promise pending",
+    "print tla after late",
+    "print tla-root late",
+    "evaluation fulfilled undefined",
+    // `import.meta` read twice: one object, one pair of hook calls.
+    "hook host_get_import_meta_properties ./meta.mjs",
+    "hook host_finalize_import_meta ./meta.mjs",
+    "print meta true host 159 null",
+    // A JSON module parsed in the hook, by name and as a namespace.
+    "parse in the hook ./data.json",
+    "print json 1.5 1,two,,true v true default",
+    // A request with `type: "json"` on a host that supports no attribute (HOST-58).
+    "load ./json-typed.mjs: promise rejected object SyntaxError",
+    // The link that fails: a `SyntaxError`, the modules of the stack `Unlinked`, the JSON
+    // module that call made `Linked` a component of its own.
+    "link ./broken.mjs: throw object SyntaxError",
+    "statuses ./broken.mjs Unlinked, ./broken-data.json Linked, ./partner.mjs Unlinked",
+];
+
+/// HOST-159 (`docs/design/host-interface.md`, decision 19): the module corpus
+/// ([`MODULE_CORPUS`]) run by two agents with equal limits and seeds in one process, their
+/// calls interleaved, and by two child processes ([`spawn_child`], this test binary started
+/// again with `SWELL_DETERMINISM_CHILD` set and this test's path), gives the same transcript
+/// of hook calls with their arguments, host function calls, outcomes, `last_entry_steps()`,
+/// `heap_bytes()` and collection reports, byte for byte.
+#[test]
+fn host_159_a_corpus_of_modules_makes_the_same_calls_in_one_process_and_across_two() {
+    if std::env::var_os(CHILD).is_some() {
+        let mut agents = [module_agent()];
+        run_module_corpus(&mut agents);
+        println!("{BEGIN}\n{}\n{END}", transcript_of(&agents[0].0));
+        return;
+    }
+    let test = test_path!(
+        "host_159_a_corpus_of_modules_makes_the_same_calls_in_one_process_and_across_two"
+    );
+    let setup = CorpusSetup {
+        limits: module_limits(),
+        pins: 0,
+    };
+    let children: Vec<_> = (0..2).map(|_| spawn_child(test.clone(), setup)).collect();
+    let mut agents = [module_agent(), module_agent()];
+    run_module_corpus(&mut agents);
+    let (a, b) = (transcript_of(&agents[0].0), transcript_of(&agents[1].0));
+    assert_eq!(a, b, "two agents in one process");
+    let mut from = 0;
+    for expected in MODULE_CORPUS_REACHES {
+        let at = a[from..].find(expected).map(|at| from + at);
+        let Some(at) = at else {
+            panic!("the module corpus reaches {expected:?} after byte {from}:\n{a}");
+        };
+        from = at + expected.len();
+    }
+    for name in [
+        "host_get_import_meta_properties",
+        "host_finalize_import_meta",
+    ] {
+        assert_eq!(
+            a.matches(&format!("hook {name} ")).count(),
+            1,
+            "one call of {name} for import.meta read twice:\n{a}"
+        );
+    }
+    assert!(
+        !a.contains("host_load_imported_module \"./typed.json\""),
+        "a request with an attribute the host does not support calls no hook (HOST-58):\n{a}"
+    );
+    for (child, transcript) in children.into_iter().map(child_transcript).enumerate() {
+        assert_eq!(transcript, a, "child process {child} and this one");
     }
 }
 
