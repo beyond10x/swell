@@ -10,6 +10,9 @@
 //! - A target whose `swell.host.PerformMicrotaskCheckpoint` answers `Normal` without running a
 //!   job. A suite that passes over it would pass over an engine whose checkpoint leaves its
 //!   promise jobs queued (HOST-79).
+//! - A target whose `swell.host.LinkModule` answers `Normal` without calling `link`, the module
+//!   left `Unlinked`. A suite that passes over it would pass over an engine whose `link` links
+//!   nothing: the scenario that evaluates the module after it gets `not-linked`.
 //!
 //! The suite is the file `task suite` writes: `ESS_SUITE` when set (the task `conform-engine`
 //! sets it), `.out/suite.json` at the root of the repository otherwise. A missing suite stops
@@ -17,7 +20,7 @@
 #![cfg(test)]
 
 use ess_conformance::target::ImplementationIdentity;
-use swell::{Agent, CheckpointReport, HostError, InterruptHandle, Outcome};
+use swell::{Agent, CheckpointReport, HostError, InterruptHandle, Module, Outcome};
 use swell_conformance::{Conformance, ConformanceHost, SwellTarget, run, shipped};
 
 /// The suite `task suite` writes, unless `ESS_SUITE` names another.
@@ -57,6 +60,26 @@ fn planted_checkpoint() -> SwellTarget {
         swell_conformance::sets_the_flag,
     )
     .with_checkpoint(runs_no_job)
+}
+
+/// The defect: `link` answers `Normal` and links nothing, the module left as it was. A faulted
+/// agent and a module of another agent still answer their errors, so the defect is the link
+/// alone.
+fn links_nothing(
+    agent: &mut Agent<ConformanceHost>,
+    module: &Module,
+) -> Result<Outcome<()>, HostError> {
+    agent.module_status(module)?;
+    Ok(Outcome::Normal(()))
+}
+
+/// The shipped target with a `LinkModule` that links nothing.
+fn planted_link() -> SwellTarget {
+    SwellTarget::new(
+        ImplementationIdentity::new("swell", "planted: link links nothing"),
+        swell_conformance::sets_the_flag,
+    )
+    .with_linker(links_nothing)
 }
 
 /// The scenarios a run reports with `status`.
@@ -107,4 +130,9 @@ fn a_target_whose_interrupt_does_nothing_fails_a_scenario() {
 #[test]
 fn a_target_whose_checkpoint_runs_no_job_fails_a_scenario() {
     fails_a_scenario_for_the_defect(planted_checkpoint, "checkpoint runs no job");
+}
+
+#[test]
+fn a_target_whose_link_does_nothing_fails_a_scenario() {
+    fails_a_scenario_for_the_defect(planted_link, "link does nothing");
 }

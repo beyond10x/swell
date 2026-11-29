@@ -7,11 +7,12 @@
 //! adapter between the runner and the interface (`target.rs`); [`run`] admits a suite's bytes,
 //! runs it against a target on a thread of [`STACK_BYTES`] and returns the runner's result with
 //! its `ess-conformance-report/2`. [`shipped`] is the target over the interface as it is; the
-//! planted-defect test builds one whose interrupt does nothing.
+//! planted-defect tests build ones whose interrupt, checkpoint or link does nothing.
 //!
 //! A scenario the target cannot run is reported `unsupported` with the target's reason, never
-//! passed: the commands without an entry point in slice 1, the answers of the interface the
-//! model has no outcome for, and the forced outcomes the scenario's own input cannot give.
+//! passed: the two job hooks without an entry point until slice 14, the answers of the
+//! interface the model has no outcome for, and the forced outcomes the scenario's own input
+//! cannot give.
 
 #![deny(missing_docs)]
 
