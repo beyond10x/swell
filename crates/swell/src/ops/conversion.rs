@@ -152,7 +152,7 @@ impl<H: Host> Agent<H> {
             Value::Number(number) => !(number == 0.0 || number.is_nan()),
             Value::String(string) => self.string_length(string)? != 0,
             Value::Symbol(_) | Value::Object(_) => true,
-            Value::BigInt(_) => return Err(self.fault()),
+            Value::BigInt(bigint) => self.bigint_shape(bigint)?.1 != 0,
         })
     }
 
@@ -197,7 +197,7 @@ impl<H: Host> Agent<H> {
         Ok(swell_num::literal::string_to_number_trimmed(trimmed))
     }
 
-    /// ToNumeric (`#sec-tonumeric`). No BigInt exists before slice 12.
+    /// ToNumeric (`#sec-tonumeric`).
     pub(crate) fn to_numeric(&mut self, value: Value) -> Completion<Value> {
         let primitive = self.to_primitive(value, Some(PreferredType::Number))?;
         if let Value::BigInt(_) = primitive {
@@ -296,7 +296,7 @@ impl<H: Host> Agent<H> {
                 ErrorKind::TypeError,
                 "Cannot convert a Symbol value to a string",
             )),
-            Value::BigInt(_) => Err(self.fault()),
+            Value::BigInt(bigint) => self.bigint_to_string(bigint),
             Value::Object(_) => {
                 let primitive = self.to_primitive(value, Some(PreferredType::String))?;
                 self.to_string(primitive)

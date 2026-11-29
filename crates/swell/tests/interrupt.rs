@@ -247,9 +247,9 @@ fn host_96_interrupt_set_in_a_host_function_ends_the_run_after_it() {
     );
 }
 
-/// A source the parser refuses (a BigInt literal, "... is not supported before slice <n>"):
-/// a parse of it that runs moves `refusals()` by 1 (HOST-164).
-const REFUSED: &str = "1n;";
+/// A source the parser refuses (a function declaration as an if clause, "... is not supported
+/// before slice <n>"): a parse of it that runs moves `refusals()` by 1 (HOST-164).
+const REFUSED: &str = "if (a) function f() {}";
 
 /// A parse's answer as text: `Parsed`, `Errors(<n>)` or `Terminated(<termination>)`.
 fn shown<T>(parsed: &Parsed<T>) -> String {
@@ -274,7 +274,7 @@ fn assert_refused(agent: &mut Agent<TestHost>, realm: &Realm) {
     let messages = messages(agent, realm, &errors);
     assert_eq!(messages.len(), 1, "{messages:?}");
     let (message, position) = messages[0].rsplit_once(" (").unwrap();
-    assert_eq!(position, "1:2)", "{messages:?}");
+    assert_eq!(position, "1:8)", "{messages:?}");
     assert!(
         matches!(message_kind(message), MessageKind::Refusal { .. }),
         "{messages:?}"

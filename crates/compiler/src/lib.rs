@@ -50,6 +50,9 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 
+use swell_num::bigint::{
+    BigInt, Cost, Counter, from_radix_digits_cost, scan_literal, scanned_value,
+};
 use swell_syntax::ast::{Ast, ExportImportName, ExprId, ImportName, Span, StmtId};
 use swell_syntax::ledger::{Ledger, Meter, Stop, Unlimited, map_entry_bytes};
 use swell_syntax::{Module, Script};
@@ -333,6 +336,7 @@ fn compile_charged(
         scopes,
         strings: constants.strings,
         numbers: constants.numbers,
+        bigints: constants.bigints,
         functions,
         var_names,
         function_declarations,
@@ -394,6 +398,7 @@ fn compile_module_charged(module: &Module, m: &Meter<'_>) -> Result<Code, Compil
         scopes,
         strings: constants.strings,
         numbers: constants.numbers,
+        bigints: constants.bigints,
         functions,
         var_names: Vec::new(),
         function_declarations: Vec::new(),
@@ -554,6 +559,9 @@ pub(crate) struct Constants {
     string_index: BTreeMap<Vec<u16>, u32>,
     numbers: Vec<f64>,
     number_index: BTreeMap<u64, u32>,
+    /// Keyed by the limbs alone: a literal's value is never negative.
+    bigints: Vec<Vec<u64>>,
+    bigint_index: BTreeMap<Vec<u64>, u32>,
     /// The site table of the code ([`bytecode::Code::template_sites`]), shared by its templates.
     template_sites: Vec<bytecode::TemplateSite>,
 }
@@ -592,6 +600,22 @@ impl Constants {
         m.charge(map_entry_bytes::<u64, u32>())?;
         m.push(&mut self.numbers, value)?;
         self.number_index.insert(value.to_bits(), k);
+        Ok(k)
+    }
+
+    /// The index of the BigInt constant of the limbs `limbs`; a new one is copied twice (the
+    /// pool and the map's key), each copy, the map's entry and the pool's growth charged to `m`
+    /// first.
+    pub(crate) fn bigint(&mut self, limbs: &[u64], m: &Meter<'_>) -> Result<u32, CompileError> {
+        if let Some(k) = self.bigint_index.get(limbs) {
+            return Ok(*k);
+        }
+        let k = u32::try_from(self.bigints.len()).map_err(|_| CompileError::TooMany("bigints"))?;
+        m.charge(map_entry_bytes::<Vec<u64>, u32>())?;
+        let key = m.copy(limbs)?;
+        let value = m.copy(limbs)?;
+        m.push(&mut self.bigints, value)?;
+        self.bigint_index.insert(key, k);
         Ok(k)
     }
 
@@ -908,6 +932,34 @@ pub(crate) fn malformed(what: &str) -> CompileError {
     CompileError::Tree(what.to_string())
 }
 
+/// The bytes of the scratch and the result of a `swell-num` operation of `cost`, 8 a limb.
+pub(crate) fn cost_bytes(cost: Cost) -> usize {
+    let limbs = cost.scratch_limbs.saturating_add(cost.result_limbs);
+    usize::try_from(limbs.saturating_mul(8)).unwrap_or(usize::MAX)
+}
+
+/// `f` of the value of the BigInt literal whose text (separators kept, the suffix left off) is
+/// `text` (`#sec-static-semantics-bigintvalue`), read by `swell-num`. The conversion's scratch
+/// and result (`from_radix_digits_cost`) are charged to `m` before it runs and credited when the
+/// value is dropped, after `f`, which charges what it keeps.
+pub(crate) fn with_bigint_literal<R>(
+    text: &str,
+    m: &Meter<'_>,
+    f: impl FnOnce(&BigInt) -> Result<R, CompileError>,
+) -> Result<R, CompileError> {
+    let bytes = text.as_bytes();
+    let scanned =
+        scan_literal(bytes).ok_or_else(|| malformed("a BigInt literal swell-num does not read"))?;
+    let held = cost_bytes(from_radix_digits_cost(scanned.digits, scanned.radix));
+    m.charge(held)?;
+    let answer = match scanned_value(scanned, bytes, &mut Counter::new()) {
+        Ok(value) => f(&value),
+        Err(_) => Err(CompileError::Stopped(Stop::OverBudget)),
+    };
+    m.credit(held);
+    answer
+}
+
 impl<'a, 'm> Compiler<'a, 'm> {
     pub(crate) fn new(
         ast: &'a Ast,
@@ -983,6 +1035,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// The Number constant `value`.
     pub(crate) fn number(&mut self, value: f64) -> Result<u32, CompileError> {
         self.constants.number(value, self.m)
+    }
+
+    /// The BigInt constant of the BigInt literal whose text is `text`.
+    pub(crate) fn bigint(&mut self, text: &str) -> Result<u32, CompileError> {
+        let constants = &mut self.constants;
+        let m = self.m;
+        with_bigint_literal(text, m, |value| constants.bigint(value.limbs(), m))
     }
 
     pub(crate) fn binding(&self, site: Site) -> Result<Binding, CompileError> {
@@ -1716,6 +1775,12 @@ mod tests {
                 .map(|s| bytes::<u16>(s.capacity()))
                 .sum::<usize>()
             + bytes::<f64>(code.numbers.capacity())
+            + bytes::<Vec<u64>>(code.bigints.capacity())
+            + code
+                .bigints
+                .iter()
+                .map(|b| bytes::<u64>(b.capacity()))
+                .sum::<usize>()
             + bytes::<FunctionTemplate>(code.functions.capacity())
             + code.functions.iter().map(template_walk).sum::<usize>()
             + bytes::<u32>(code.var_names.capacity())
@@ -1868,6 +1933,7 @@ mod tests {
             }
             with (o) { k; }
             a?.b?.(c);
+            var big = [18446744073709551616n, 1n, 0n, 1n, 18446744073709551616n], n = { 0x10n: 1 };
             "#,
         );
         let mut ledger = Counting::default();
@@ -1879,6 +1945,9 @@ mod tests {
             code.charged
         );
         assert!(walk > 0);
+        // Each BigInt literal's value once, as limbs, least significant first.
+        let pool: [&[u64]; 3] = [&[0, 1], &[1], &[]];
+        assert_eq!(code.bigints, pool);
         assert_eq!(ledger.held(), walk, "held against the walk");
         assert_eq!(code.charged, walk, "the code's own record");
         let mut ledger = Counting {

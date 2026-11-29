@@ -5,7 +5,9 @@
 //! `story:object-model-and-realms`. Operations on iterator objects (`iteration`, 7.4) are
 //! `story:iterator-protocol-and-array-string-iterators`. The abstract operations of promises and
 //! the promise jobs (`promise`, 27.5.1 and 27.5.2) are `story:promise-constructor-then-and-jobs`.
+//! The operations of BigInt values (`bigint`, 6.1.6.2) are `story:bigint-values-and-literals`.
 
+pub(crate) mod bigint;
 pub(crate) mod conversion;
 pub(crate) mod iteration;
 pub(crate) mod objects;
