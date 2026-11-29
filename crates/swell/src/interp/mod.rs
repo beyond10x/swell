@@ -49,6 +49,7 @@ mod loop_tests;
 mod object_literal;
 mod parameters;
 mod patterns;
+mod plain;
 mod private;
 mod regexp;
 mod spread;

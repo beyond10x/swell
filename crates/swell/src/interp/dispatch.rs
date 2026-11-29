@@ -61,10 +61,40 @@ impl<H: Host> Agent<H> {
     /// Run the frame stack until the frame at index `base` returns or is suspended
     /// (`interp/suspend.rs`), and answer its value; a throw no handler of those frames catches,
     /// or a termination, is the answer instead, with the frames above `base` dropped.
+    ///
+    /// After the safe point the next instruction is read; one of a kind the plain loop runs
+    /// (`interp/plain.rs`) goes to it, which runs the plain instructions from there and answers
+    /// the first one it does not run, read as [`Agent::next_instruction`] reads it. That one is
+    /// charged its step and dispatched here.
     pub(crate) fn run(&mut self, base: usize) -> Completion<Value> {
         loop {
             let flow = match self.safe_point() {
-                Ok(()) => self.step().and_then(|()| self.execute_next()),
+                Ok(()) => {
+                    let next = match self.next_instruction() {
+                        Some((instruction, _)) if self.plain_at(instruction) => {
+                            #[cfg(test)]
+                            let before = self.plain_steps;
+                            let handed = self.run_plain();
+                            #[cfg(test)]
+                            {
+                                self.plain_entries += 1;
+                                if self.plain_steps == before {
+                                    self.plain_idle += 1;
+                                }
+                            }
+                            handed
+                        }
+                        read => read,
+                    };
+                    #[cfg(test)]
+                    if next.is_some() {
+                        self.dispatched += 1;
+                    }
+                    self.step().and_then(|()| match next {
+                        Some((instruction, strict)) => self.execute(instruction, strict),
+                        None => Err(self.fault()),
+                    })
+                }
                 Err(_) => Err(self.fault()),
             };
             let handed = match flow {
@@ -203,14 +233,6 @@ impl<H: Host> Agent<H> {
         Ok(())
     }
 
-    /// Fetch the running frame's next instruction and run it.
-    fn execute_next(&mut self) -> Completion<Flow> {
-        match self.next_instruction() {
-            Some((instruction, strict)) => self.execute(instruction, strict),
-            None => Err(self.fault()),
-        }
-    }
-
     /// The running frame's next instruction, the one [`Frame::instructions`] holds at its
     /// index, and whether its code is strict, with the index moved past it; read in one borrow
     /// of the frame with no call of [`Frame::instructions`]: that function is not generic, so an
@@ -219,7 +241,7 @@ impl<H: Host> Agent<H> {
     /// the code, where the index moves all the same.
     ///
     /// [`Frame::instructions`]: super::frame::Frame::instructions
-    fn next_instruction(&mut self) -> Option<(Instruction, bool)> {
+    pub(super) fn next_instruction(&mut self) -> Option<(Instruction, bool)> {
         let frame = self.interp.frames.last_mut()?;
         let pc = frame.pc;
         let code = &frame.compiled.code;

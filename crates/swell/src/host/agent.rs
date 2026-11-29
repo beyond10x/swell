@@ -202,6 +202,32 @@ pub struct Agent<H: Host> {
     pub(crate) kept: Vec<Value>,
     /// The steps the running outermost entry has spent.
     pub(crate) steps: u64,
+    /// The lib tests: whether `Agent::run` runs plain instructions in the plain loop
+    /// (`interp/plain.rs`); off, every instruction goes through the dispatch.
+    #[cfg(test)]
+    pub(crate) plain_loop: bool,
+    /// The lib tests: the instructions the plain loop ran.
+    #[cfg(test)]
+    pub(crate) plain_steps: u64,
+    /// The lib tests: the instructions the plain loop read and handed to the dispatch.
+    #[cfg(test)]
+    pub(crate) plain_handed: u64,
+    /// The lib tests: the plain instructions `Agent::run` dispatched alone, with no plain one
+    /// after them, without the plain loop.
+    #[cfg(test)]
+    pub(crate) plain_lone: u64,
+    /// The lib tests: the `PutIndex` instructions the plain loop ran.
+    #[cfg(test)]
+    pub(crate) plain_puts: u64,
+    /// The lib tests: the calls of `Agent::run_plain`.
+    #[cfg(test)]
+    pub(crate) plain_entries: u64,
+    /// The lib tests: the calls of `Agent::run_plain` that ran no instruction.
+    #[cfg(test)]
+    pub(crate) plain_idle: u64,
+    /// The lib tests: the instructions the dispatch ran.
+    #[cfg(test)]
+    pub(crate) dispatched: u64,
     /// The bytes of property maps freed by the last sweep, to credit (`object/mod.rs`).
     pub(crate) credit: Rc<Cell<u64>>,
     /// The bytes of the host's charges whose `HostBytes` were dropped, to credit after the
@@ -334,6 +360,22 @@ impl<H: Host> Agent<H> {
             activations: Vec::new(),
             kept: Vec::new(),
             steps: 0,
+            #[cfg(test)]
+            plain_loop: true,
+            #[cfg(test)]
+            plain_steps: 0,
+            #[cfg(test)]
+            plain_handed: 0,
+            #[cfg(test)]
+            plain_lone: 0,
+            #[cfg(test)]
+            plain_puts: 0,
+            #[cfg(test)]
+            plain_entries: 0,
+            #[cfg(test)]
+            plain_idle: 0,
+            #[cfg(test)]
+            dispatched: 0,
             credit: Rc::new(Cell::new(0)),
             host_credit: Rc::new(Cell::new(0)),
             entry_realm: None,

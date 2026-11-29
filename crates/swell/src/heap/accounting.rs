@@ -442,6 +442,31 @@ impl<H: Host> Agent<H> {
         Ok(())
     }
 
+    /// The charge [`Agent::reserve_vec`] makes for `more` elements of `T` in an empty list, with
+    /// no room reserved: twice nothing, at least 16 and at least `more`; `more` alone when the
+    /// budget refuses that; nothing for `more` of 0. When the budget refuses both, the run ends
+    /// in `Terminated(MemoryBudget)` and nothing stays charged. The bytes are held until the
+    /// answer drops: for a caller that no longer copies through such a list and keeps its
+    /// charge, so that the budget refuses where it did and the most the heap reads stays the
+    /// same.
+    pub(crate) fn hold_as_reserved<T>(&mut self, more: usize) -> Completion<Charge> {
+        let mut charge = Charge::default();
+        if more == 0 {
+            return Ok(charge);
+        }
+        let doubled = more.max(16);
+        if charge
+            .grow(&mut self.heap.accounting, list_bytes::<T>(doubled))
+            .is_err()
+            && charge
+                .grow(&mut self.heap.accounting, list_bytes::<T>(more))
+                .is_err()
+        {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        Ok(charge)
+    }
+
     /// Append `item` to `list`, its room grown first by [`Agent::reserve_vec`].
     pub(crate) fn push_vec<T>(&mut self, list: &mut ChargedVec<T>, item: T) -> Completion<()> {
         self.reserve_vec(list, 1)?;
