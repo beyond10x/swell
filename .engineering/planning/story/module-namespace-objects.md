@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:module-namespace-objects
 kind: story
-status: active
+status: implemented
 title: Module namespace exotic objects, import * as and export * as ns
 summary: The namespace object kind with its eleven internal methods and sorted exports, GetModuleNamespace, namespace import slots and the NAMESPACE binding of ResolveExport; lifts the hold namespace import. Order 5; 70 cases.
 relations:
@@ -29,10 +29,11 @@ scope:
   path: crates/syntax/src/parser/mod.rs
 - confidence: inferred
   path: crates/syntax/src/parser/module.rs
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:07Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:08Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-29T02:01:22Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":1,"review_outcome":2,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
