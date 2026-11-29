@@ -4,8 +4,8 @@ id: story:the-gate-test-steps-keep-room-under-their-budget-on-the-forge
 kind: story
 status: draft
 title: The gate's test steps keep room under their budget on the forge
-summary: The forge read the test steps of check at 97.6 s of 120 on the faster of its two runner models; the slower model has no reading since the last cut. Backlog, read from the first pull request of wave big-3.
-revision: 1
+summary: The forge read the test steps of check at 97.6 s of 120 on an AMD EPYC 9V74; its slower AMD EPYC 7763 has no reading of check since the last cut. Backlog, read from the first pull request of wave big-3.
+revision: 2
 ---
 ## Context
 
