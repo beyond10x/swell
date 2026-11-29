@@ -723,4 +723,69 @@ mod tests {
             "the bytes kept after the RangeError of the exact length"
         );
     }
+
+    /// With `bigint_bits` 1,000, the String of 2^1000 (302 digits, lower
+    /// bound 997) throws after its value is computed: the steps charged before the throw are its
+    /// code units and the limb operations of its conversion, no more; one step less ends in
+    /// `Terminated(StepBudget)` and one byte less of the temporary in
+    /// `Terminated(MemoryBudget)`, each with the bytes charged before. The String of 2^1000 - 1
+    /// answers with the same steps: the exact check charges no step of its own.
+    #[test]
+    fn the_exact_length_path_is_charged_once() {
+        const P1000: &str = "10715086071862673209484250490600018105614048117055336074437503883703510511249361224931983788156958581275946729175531468251871452856923140435984577574698574803934567774824230985421074605062371141877954182153046474983581941267398767559165543946077062914571196477686542167660429831652624386837205668069376";
+        let (mut agent, realm) = agent_with_realm_and(Limits {
+            bigint_bits: 1_000,
+            ..limits()
+        });
+        enter(&mut agent, &realm);
+        let over: alloc::vec::Vec<u16> = P1000.encode_utf16().collect();
+        let mut at = over.clone();
+        at[301] = u16::from(b'5');
+        let s = Value::String(agent.new_string_value(&over).unwrap());
+        agent.keep(s);
+        let t = Value::String(agent.new_string_value(&at).unwrap());
+        agent.keep(t);
+        let one = Value::BigInt(
+            agent
+                .new_bigint(BigInt::from_u64(1).unwrap(), false)
+                .unwrap(),
+        );
+        agent.keep(one);
+        let cost = from_radix_digits_cost(302, 10);
+        let steps = 302 + cost.limb_ops;
+        let temporary = (cost.scratch_limbs + cost.result_limbs) * 8;
+        agent.limits.steps_per_entry = u64::MAX;
+        let before = agent.steps;
+        assert!(matches!(
+            agent.is_less_than(s, one, true),
+            Err(Abrupt::Throw(_))
+        ));
+        assert_eq!(agent.steps - before, steps, "steps before the RangeError");
+        let used = agent.heap.accounting.used();
+        agent.limits.steps_per_entry = agent.steps + steps - 1;
+        assert_eq!(
+            agent.is_loosely_equal(one, s),
+            Err(Abrupt::Terminated(Termination::StepBudget))
+        );
+        assert_eq!(agent.heap.accounting.used(), used, "after the step refusal");
+        agent.limits.steps_per_entry = u64::MAX;
+        agent
+            .heap
+            .accounting
+            .set_limit(used + 2 * 302 + temporary - 1);
+        assert_eq!(
+            agent.is_less_than(one, s, true),
+            Err(Abrupt::Terminated(Termination::MemoryBudget))
+        );
+        assert_eq!(
+            agent.heap.accounting.used(),
+            used,
+            "after the memory refusal"
+        );
+        agent.heap.accounting.set_limit(1 << 24);
+        let before = agent.steps;
+        assert_eq!(agent.is_less_than(t, one, true), Ok(Some(false)));
+        assert_eq!(agent.steps - before, steps, "steps of the answer");
+        assert_eq!(agent.heap.accounting.used(), used, "after the answer");
+    }
 }

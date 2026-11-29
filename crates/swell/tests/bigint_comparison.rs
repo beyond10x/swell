@@ -791,3 +791,145 @@ fn the_converted_temporary_is_limited_by_its_exact_length() {
         ],
     );
 }
+
+/// 2^1000 (1,001 bits) and 2^1000 - 1 (1,000 bits) in decimal: 302 digits each, whose lower
+/// bound (997) is under 1,000, so the exact length decides.
+const P1000: &str = "10715086071862673209484250490600018105614048117055336074437503883703510511249361224931983788156958581275946729175531468251871452856923140435984577574698574803934567774824230985421074605062371141877954182153046474983581941267398767559165543946077062914571196477686542167660429831652624386837205668069376";
+const P1000_LESS_1: &str = "10715086071862673209484250490600018105614048117055336074437503883703510511249361224931983788156958581275946729175531468251871452856923140435984577574698574803934567774824230985421074605062371141877954182153046474983581941267398767559165543946077062914571196477686542167660429831652624386837205668069375";
+
+/// The exact length at its edge, with `bigint_bits` 1,000 (and 999 for
+/// radix 16, where 250 digits reach 1,000 bits at most): a value of the limit's bits answers,
+/// one of a bit more throws, in radix 2, 8, 10 and 16, with a sign, with leading zeros and
+/// with white space around the digits, in every operator that converts a String and both
+/// operand orders. The RangeError of the exact length is the one of the lower bound (one
+/// constructor, one message). A String that is no literal and longer than the limit is still
+/// undefined to `<` and not equal, with no throw. With `bigint_bits` `u64::MAX` (no maximum is
+/// refused by `Agent::new`) a long String compares.
+#[test]
+fn the_exact_length_at_its_edge() {
+    let (over_text, at_text) = (P1000, P1000_LESS_1);
+    let setup = format!("var S = \"{over_text}\", T = \"{at_text}\"; 1");
+    let mut rows: Vec<(String, &str)> = vec![
+        (setup, "1"),
+        ("\"0b1\" + \"0\".repeat(999) > 1n".into(), "true"),
+        (over("\"0b1\" + \"0\".repeat(1000) > 1n"), "true"),
+        ("\"0o1\" + \"0\".repeat(333) > 1n".into(), "true"),
+        ("\"0o7\" + \"7\".repeat(332) > 1n".into(), "true"),
+        (over("\"0o2\" + \"0\".repeat(333) > 1n"), "true"),
+        (over("\"0O1\" + \"0\".repeat(334) > 1n"), "true"),
+        ("T > 1n".into(), "true"),
+        (over("S > 1n"), "true"),
+        ("\"-\" + T < -1n".into(), "true"),
+        (over("\"-\" + S < -1n"), "true"),
+        (over("-1n == \"-\" + S"), "true"),
+        ("\"+\" + T > 1n".into(), "true"),
+        (over("\"+\" + S > 1n"), "true"),
+        ("\"000\" + T > 1n".into(), "true"),
+        (over("\"000\" + S > 1n"), "true"),
+        (
+            "\" \\n\\u3000\" + T + \"\\ufeff\\u2028\" > 1n".into(),
+            "true",
+        ),
+        (
+            over("\" \\n\\u3000\" + S + \"\\ufeff\\u2028\" > 1n"),
+            "true",
+        ),
+        (over("\"\\t-000\" + S + \"\\u00a0\" > 1n"), "true"),
+        (
+            "[T < 1n, 1n < T, T > 1n, 1n > T, T <= 1n, 1n <= T, T >= 1n, 1n >= T, \
+              T == 1n, 1n == T, T != 1n, 1n != T].join()"
+                .into(),
+            "\"false,true,true,false,false,true,true,false,false,false,true,true\"",
+        ),
+        (
+            "var thrown = 0; \
+             [function () { return S < 1n; }, function () { return 1n < S; }, \
+              function () { return S > 1n; }, function () { return 1n > S; }, \
+              function () { return S <= 1n; }, function () { return 1n <= S; }, \
+              function () { return S >= 1n; }, function () { return 1n >= S; }, \
+              function () { return S == 1n; }, function () { return 1n == S; }, \
+              function () { return S != 1n; }, function () { return 1n != S; }] \
+             .forEach(function (f) { try { f(); } catch (e) { \
+               if (e instanceof RangeError && e.message.indexOf(\"bigint_bits\") >= 0) \
+               { thrown++; } } }); thrown"
+                .into(),
+            "12",
+        ),
+        (
+            "var exact, lower; \
+             try { S < 1n; } catch (e) { exact = e; } \
+             try { \"1\".repeat(400) < 1n; } catch (e) { lower = e; } \
+             [exact.constructor === RangeError, lower.constructor === RangeError, \
+              Object.getPrototypeOf(exact) === Object.getPrototypeOf(lower), \
+              exact.message === lower.message].join()"
+                .into(),
+            "\"true,true,true,true\"",
+        ),
+        (
+            "var U = S + \"x\"; [U < 1n, U >= 1n, 1n > U, 1n <= U, U == 1n, 1n != U].join()".into(),
+            "\"false,false,false,false,false,true\"",
+        ),
+        (
+            "var V = \"9\".repeat(302) + \"_\"; [V < 1n, V >= 1n, V == 1n].join()".into(),
+            "\"false,false,false\"",
+        ),
+    ];
+    bits_rows(1_000, &rows);
+    rows.clear();
+    rows.push(("\"0x8\" + \"0\".repeat(248) > 1n".into(), "true"));
+    rows.push(("\"0x7\" + \"f\".repeat(249) > 1n".into(), "true"));
+    rows.push((over("\"0x8\" + \"0\".repeat(249) > 1n"), "true"));
+    rows.push((over("\"0X000\" + \"8\" + \"0\".repeat(249) == 1n"), "true"));
+    rows.push((over("1n != \" 0xF\" + \"f\".repeat(249) + \" \""), "true"));
+    bits_rows(999, &rows);
+    bits_rows(
+        u64::MAX,
+        &[
+            (format!("\"{over_text}\" > 1n"), "true"),
+            ("\"7\".repeat(20000) > 1n".to_string(), "true"),
+        ],
+    );
+}
+
+/// The bytes live after the RangeError of the exact length are those after
+/// the RangeError of the lower bound, and after an answer: three entries of one length, each
+/// followed by a collection, read one `live_bytes()` and one `heap_bytes()` (a charge of the
+/// temporary kept after the throw would show in the second); the agent answers after each.
+#[test]
+fn the_exact_length_leaves_no_bytes_live() {
+    let mut agent = agent_with(Limits {
+        bigint_bits: 1_000,
+        ..limits()
+    })
+    .unwrap();
+    let realm = realm(&mut agent);
+    let setup = format!(
+        "var S = \"{P1000}\", T = \"{P1000_LESS_1}\", L = \"1\".repeat(400); \
+         function f1() {{ try {{ L < 1n; }} catch (e) {{ return 1; }} return 0; }} \
+         function f2() {{ try {{ S < 1n; }} catch (e) {{ return 1; }} return 0; }} \
+         function f3() {{ return T > 1n ? 1 : 0; }} 1"
+    );
+    assert_eq!(eval_text(&mut agent, &realm, &setup), normal("1"));
+    let mut live = |source: &str| {
+        assert_eq!(
+            eval_text(&mut agent, &realm, source),
+            normal("1"),
+            "{source}"
+        );
+        agent.collect().unwrap();
+        (agent.live_bytes().unwrap(), agent.heap_bytes().unwrap())
+    };
+    // Each function once first: whatever its first call makes stays alike in every reading.
+    live("f1()");
+    live("f2()");
+    live("f3()");
+    let lower = live("f1()");
+    let exact = live("f2()");
+    let answer = live("f3()");
+    let again = live("f2()");
+    assert_eq!(
+        (exact, answer, again),
+        (lower, lower, lower),
+        "live and charged bytes after the lower bound's RangeError, the exact length's, an answer, the exact length's"
+    );
+}
