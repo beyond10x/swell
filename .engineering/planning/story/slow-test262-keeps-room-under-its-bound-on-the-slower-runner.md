@@ -2,10 +2,13 @@
 format: aep.planning-md/3
 id: story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner
 kind: story
-status: draft
+status: active
 title: The part slow-test262 keeps a fifth of its bound free on the forge's slower runner
 summary: The forge read slow-test262 at 581.6 s of 600 on an AMD EPYC 7763; two runs of one code there differed by about 10 s. Slice 5 is 72.8 % of the run's time, most of it the property-escape cases. Backlog, from the forge's reading on the fourth pull request of wave big-2.
-revision: 1
+revision: 3
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T10:02:37Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T10:02:37Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
 ---
 ## Context
 
