@@ -580,6 +580,8 @@ What later slices take over: the entry on `import()` and JSON modules in the com
 | 4 | `bigint-json-number-and-joined-cases` | `JSON.stringify` and `Number` of a BigInt, and the operator cases that need a wrapper object and an operator together (43 cases) |
 | 5 | `slice-12-conformance-close` | the close of the slice: the omission lines of the BigInt limit in `sections.txt`, the 4 cases that need slice 11 checked, every line of `close-later.tsv` settled, the passing cases of later slices taken in |
 
+Delivered on 2026-11-29 in wave big-3 (`docs/plan/wave-big-3.md`, the row of the unit `close12`): all 391 cases of the slice pass in all 779 runs (`test262-slice 12 391 779 0 0 391 391 0 0`); no case moved to a later slice, 10 cases (19 runs) came in, 1 from slice 15 and 9 of `test/staging/` from slice 19, and no host requirement is pending for slice 12.
+
 On `main` at `f962c324`: 39 of the 381 cases pass (`test262-slice 12 381 760 0 0 381 39 342 0`), and 3 host requirements are pending for the slice (HOST-23, HOST-24, HOST-219). The close is delivered after `slice-11-conformance-close` (both write section 12 and the files of the gate line, and slice 11 is delivered first); the coordinator adds that edge, and the others between the two slices, when the two plan branches meet.
 
 ## The join of slices 11 and 12

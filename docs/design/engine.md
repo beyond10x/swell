@@ -4983,8 +4983,9 @@ argument (`docs/plan/slice-12/close-slice-11.cases.txt`) pass in both of their r
 code of slices 11 and 12.
 
 10 cases (19 runs) come into slice 12, by the rule "A case that comes into a slice from one
-delivered later" above. The run before the close shows 12 cases of other slices that did not pass
-in every run at the start and pass in every run now. Each of the 10 is counted by the block in
+delivered later" above. The run before the close shows 12 cases of slices delivered after 12
+that did not pass in every run at the start and pass in every run now (1,271 cases of slice 11
+do too; they are that slice's own). Each of the 10 is counted by the block in
 slice 15 (1) or 19 (9), failed in every run at the start on the refusal "BigInt literal is not
 supported before slice 12" (the optional chain case on 8 such refusals), passes in every run on the
 code of the slice, has no `feature` or `flag` line of a slice delivered after 12 (`Symbol.iterator`
