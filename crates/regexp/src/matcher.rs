@@ -42,7 +42,9 @@
 //! multiplies the work of a step. A class outside `v` keeps its last answer with the range of
 //! characters around the character it answered for that it answers the same for
 //! ([`crate::program::ClassSet::contains_around`]), and answers a character in that range
-//! from it: fewer searches, the same steps. They are taken by grants of at most
+//! from it: fewer searches, the same steps. A greedy loop with no upper bound over one class
+//! (`\p{L}+`) runs in one call per entry into it (`Machine::repeat_class`), each character with
+//! the steps, the entries and the charges of its three instructions. They are taken by grants of at most
 //! [`MAX_GRANT`], a further grant asked when one is spent; a match that ends with a match, no
 //! match or a refused charge returns what it was granted and did not run, so the steps
 //! charged are the units run and the interrupt, which every grant reads, is read at least once
@@ -198,6 +200,33 @@ pub fn search_slot_visits(
     machine.finish(result.map(|_| visits))
 }
 
+/// For the tests of the fused loop over one class (`Machine::repeat_class`): the search of
+/// [`search`] with that loop run fused (`fuse`) or instruction by instruction, and the
+/// characters the fused loop matched.
+#[doc(hidden)]
+pub fn search_fused(
+    program: &Program,
+    subject: Subject<'_>,
+    start: usize,
+    budget: &mut dyn Budget,
+    fuse: bool,
+) -> (Result<Option<Found>, Stop>, u64) {
+    if start > subject.len() {
+        return (Ok(None), 0);
+    }
+    let mut machine = Machine::new(program, subject, budget);
+    machine.fuse = fuse;
+    let result = machine.prepare().and_then(|()| machine.search(start));
+    let result = result.map(|index| {
+        index.map(|index| Found {
+            index,
+            captures: machine.captures(),
+        })
+    });
+    let fused = machine.fused;
+    (machine.finish(result), fused)
+}
+
 /// The iterations a quantifier's loop has run, and the position the current one started at.
 #[derive(Clone, Copy, Debug)]
 struct Counter {
@@ -259,6 +288,11 @@ struct Machine<'p, 's, 'b> {
     below: Option<u32>,
     /// The last answer of a class of [`Program::classes`] and its range.
     known: Option<Known>,
+    /// Whether a greedy loop with no upper bound over one class runs fused
+    /// ([`Machine::repeat_class`]); off only in the tests of [`search_fused`].
+    fuse: bool,
+    /// The characters the fused loop matched, for those tests.
+    fused: u64,
 }
 
 /// What a class of [`Program::classes`] answered for a character
@@ -296,6 +330,8 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
             found: Vec::new(),
             below: None,
             known: None,
+            fuse: true,
+            fused: 0,
         }
     }
 
@@ -679,6 +715,77 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
         Ok(())
     }
 
+    /// The `Class` of a loop over one class whose `Repeat` is at `pc`: a `Class` at `pc + 1`
+    /// and, at `pc + 2`, the `RepeatTail` of the same counter and minimum that goes back to
+    /// `pc`. `None` for any other body.
+    fn loop_class(&self, pc: u32, counter: u32, min: u32) -> Option<Inst> {
+        let at = pc as usize;
+        let class = *self.program.code.get(at.checked_add(1)?)?;
+        let tail = *self.program.code.get(at.checked_add(2)?)?;
+        let one_class = matches!(class, Inst::Class { .. })
+            && tail
+                == Inst::RepeatTail {
+                    counter,
+                    min,
+                    head: pc,
+                };
+        one_class.then_some(class)
+    }
+
+    /// A greedy loop with no upper bound over one class, its `Repeat`, `Class` and
+    /// `RepeatTail` at `pc`, `pc + 1` and `pc + 2` ([`Machine::loop_class`]), run from the
+    /// `Repeat` at `pos`, whose step is charged, in one call: for each character it charges the
+    /// steps, pushes the entries and reads and writes the counter as the three instructions do
+    /// when [`Machine::attempt`] runs them one by one, so the budget is asked the same grants
+    /// and charges in the same order, and the answer is theirs. It leaves where the `Class`
+    /// or the `RepeatTail` answers `None`, to the backtrack stack's entries; the `Repeat` with
+    /// no upper bound always goes on to the `Class`.
+    fn repeat_class(
+        &mut self,
+        counter: u32,
+        min: u32,
+        exit: u32,
+        class: u32,
+        back: bool,
+        mut pos: usize,
+    ) -> Result<Next, Stop> {
+        let properties = self
+            .program
+            .classes
+            .get(class as usize)
+            .map_or(0, |set| set.properties_len);
+        loop {
+            // The `Repeat`: from the minimum on, the way out is kept first.
+            if self.counter(counter).count >= min {
+                self.push(Entry::Resume { pc: exit, pos })?;
+            }
+            // The `Class`.
+            self.step()?;
+            self.steps(properties.saturating_sub(1) as usize)?;
+            let to = match self.read(pos, back) {
+                Some((c, to)) if self.class_holds(class, c) => to,
+                _ => return Ok(None),
+            };
+            // The `RepeatTail`.
+            self.step()?;
+            let current = self.counter(counter);
+            if current.count >= min && to == current.start {
+                return Ok(None);
+            }
+            self.set_counter(
+                counter,
+                Counter {
+                    count: current.count.saturating_add(1),
+                    start: to,
+                },
+            )?;
+            pos = to;
+            self.fused = self.fused.saturating_add(1);
+            // The next `Repeat`.
+            self.step()?;
+        }
+    }
+
     /// Run the instruction `inst` at `pc` and `pos`; its step is charged.
     fn run(&mut self, inst: Inst, pc: u32, pos: usize) -> Result<Next, Stop> {
         let next = pc.saturating_add(1);
@@ -809,6 +916,13 @@ impl<'p, 's, 'b> Machine<'p, 's, 'b> {
                 exit,
             } => {
                 let count = self.counter(counter).count;
+                if greedy
+                    && max.is_none()
+                    && self.fuse
+                    && let Some(Inst::Class { class, back }) = self.loop_class(pc, counter, min)
+                {
+                    return self.repeat_class(counter, min, exit, class, back, pos);
+                }
                 if max.is_some_and(|max| count >= max) {
                     Some((exit, pos))
                 } else if count < min {

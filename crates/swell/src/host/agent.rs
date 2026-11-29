@@ -202,6 +202,13 @@ pub struct Agent<H: Host> {
     pub(crate) kept: Vec<Value>,
     /// The steps the running outermost entry has spent.
     pub(crate) steps: u64,
+    /// The lib tests: whether `Agent::run` runs plain instructions in the plain loop
+    /// (`interp/plain.rs`); off, every instruction goes through the dispatch.
+    #[cfg(test)]
+    pub(crate) plain_loop: bool,
+    /// The lib tests: the instructions the plain loop ran.
+    #[cfg(test)]
+    pub(crate) plain_steps: u64,
     /// The bytes of property maps freed by the last sweep, to credit (`object/mod.rs`).
     pub(crate) credit: Rc<Cell<u64>>,
     /// The bytes of the host's charges whose `HostBytes` were dropped, to credit after the
@@ -334,6 +341,10 @@ impl<H: Host> Agent<H> {
             activations: Vec::new(),
             kept: Vec::new(),
             steps: 0,
+            #[cfg(test)]
+            plain_loop: true,
+            #[cfg(test)]
+            plain_steps: 0,
             credit: Rc::new(Cell::new(0)),
             host_credit: Rc::new(Cell::new(0)),
             entry_realm: None,

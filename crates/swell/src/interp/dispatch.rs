@@ -63,6 +63,7 @@ impl<H: Host> Agent<H> {
     /// or a termination, is the answer instead, with the frames above `base` dropped.
     pub(crate) fn run(&mut self, base: usize) -> Completion<Value> {
         loop {
+            self.run_plain();
             let flow = match self.safe_point() {
                 Ok(()) => self.step().and_then(|()| self.execute_next()),
                 Err(_) => Err(self.fault()),

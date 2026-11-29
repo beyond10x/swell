@@ -7,7 +7,7 @@
 
 use swell_regexp::{
     Budget, CompileError, Flags, MAX_GRANT, Pattern, Program, Stop, Subject, Unlimited,
-    compile_pattern, match_at, parse_pattern, search, search_slot_visits,
+    compile_pattern, match_at, parse_pattern, search, search_fused, search_slot_visits,
 };
 
 #[cfg(test)]
@@ -659,5 +659,102 @@ fn the_compile_step_is_linear() {
             );
         }
         assert_eq!(small[0], sets(1000, "v")[0], "/{flags}");
+    }
+}
+
+/// A budget that writes down each call in order, grants one step at a time and refuses the
+/// grant after `left` of them.
+#[derive(Debug, Default)]
+struct Calls {
+    calls: Vec<String>,
+    left: u64,
+}
+
+impl Budget for Calls {
+    fn charge(&mut self, bytes: usize) -> Result<(), Stop> {
+        self.calls.push(format!("charge {bytes}"));
+        Ok(())
+    }
+
+    fn credit(&mut self, bytes: usize) {
+        self.calls.push(format!("credit {bytes}"));
+    }
+
+    fn grant(&mut self, asked: u32) -> Result<u32, Stop> {
+        if self.left == 0 {
+            self.calls.push(format!("grant {asked} refused"));
+            return Err(Stop::StepBudget);
+        }
+        self.left -= 1;
+        self.calls.push(format!("grant {asked}"));
+        Ok(1)
+    }
+
+    fn refund(&mut self, steps: u32) {
+        self.calls.push(format!("refund {steps}"));
+    }
+
+    fn poll(&mut self) -> Result<(), Stop> {
+        self.calls.push("poll".to_string());
+        Ok(())
+    }
+}
+
+/// The search of `program` in `subject` from 0 with `steps` steps and the fused loop on or off:
+/// its answer and every call of the budget, written down; and the characters the fused loop
+/// matched.
+#[cfg(test)]
+fn fused_search(program: &Program, subject: &[u16], steps: u64, fuse: bool) -> (String, u64) {
+    let mut budget = Calls {
+        calls: Vec::new(),
+        left: steps,
+    };
+    let (found, fused) = search_fused(program, Subject::Utf16(subject), 0, &mut budget, fuse);
+    let found = match found {
+        Ok(Some(found)) => format!(
+            "at {} {:?}",
+            found.index,
+            found.captures.iter().collect::<Vec<_>>()
+        ),
+        other => format!("{:?}", other.map(|_| ())),
+    };
+    (format!("{found}; {}", budget.calls.join(", ")), fused)
+}
+
+/// A greedy loop with no upper bound over one class runs fused (`Machine::repeat_class` of
+/// `matcher.rs`): it answers what the `Repeat`, `Class` and `RepeatTail` instructions answer one
+/// by one, and asks the budget the same grants, charges and credits in the same order, run to
+/// its end and stopped by a refused grant at each step. The loops of the first rows are taken
+/// fused; a lazy loop, a loop with an upper bound and a loop over a group are not.
+#[test]
+fn a_fused_loop_over_one_class_asks_the_budget_what_its_instructions_ask() {
+    let subject = units("ab\u{3a9}\u{3b4}\u{1F600}x9 Z\u{e9}\u{10400}\u{10428}q");
+    let rows = [
+        ("^\\p{L}+$", "u", true),
+        ("\\p{L}+", "u", true),
+        ("\\P{L}+", "u", true),
+        ("\\p{L}*9", "u", true),
+        ("(?:\\p{L}){3,}q", "u", true),
+        ("[\\p{L}\\p{N}]+ ", "u", true),
+        ("[a-z]+9", "", true),
+        ("(?<=\\p{L}+)9", "u", true),
+        ("\\p{L}+?9", "u", false),
+        ("\\p{L}{2,4}", "u", false),
+        ("(\\p{L})+9", "u", false),
+    ];
+    for (pattern, flags, taken) in rows {
+        let program = program(pattern, flags);
+        let (whole, fused) = fused_search(&program, &subject, u64::MAX, true);
+        let (unfused, none) = fused_search(&program, &subject, u64::MAX, false);
+        assert_eq!(whole, unfused, "/{pattern}/{flags}");
+        assert_eq!(none, 0, "/{pattern}/{flags}");
+        assert_eq!(fused > 0, taken, "/{pattern}/{flags}: {fused} fused");
+        let grants = whole.matches("grant").count() as u64;
+        assert!(grants > 10, "/{pattern}/{flags}: {grants} grants");
+        for steps in 0..=grants {
+            let (on, _) = fused_search(&program, &subject, steps, true);
+            let (off, _) = fused_search(&program, &subject, steps, false);
+            assert_eq!(on, off, "/{pattern}/{flags} with {steps} steps");
+        }
     }
 }

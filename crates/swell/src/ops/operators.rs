@@ -11,10 +11,9 @@
 //! `swell_num::math::exponentiate` that `Math.pow` calls too (`story:exponentiation-operator`).
 
 use super::conversion::{number_to_int32, number_to_uint32};
-use crate::heap::accounting::ChargedVec;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
-use crate::host::{ErrorKind, Host};
+use crate::host::{ErrorKind, Host, Termination};
 use crate::value::{StringRef, Value};
 use swell_num::fmath;
 
@@ -120,7 +119,12 @@ impl<H: Host> Agent<H> {
 
     /// The concatenation of two Strings (the `+` of 13.15.3 step 1.c and of 13.8.1). A result
     /// longer than `string_length` throws a `RangeError` before it is allocated; a step per
-    /// code unit copied.
+    /// code unit copied. The units are copied once, from both Strings into the new one
+    /// ([`Heap::new_string_concat`](crate::heap::Heap::new_string_concat)). Before it, the bytes
+    /// of a buffer of both Strings' units in 16 bits are charged and given back, as when the
+    /// units were copied through such a buffer: the budget refuses where it did, and the most
+    /// the heap reads is the same
+    /// (`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`).
     pub(crate) fn concatenate(
         &mut self,
         left: StringRef,
@@ -129,6 +133,7 @@ impl<H: Host> Agent<H> {
         let length = self
             .string_length(left)?
             .saturating_add(self.string_length(right)?);
+        let length_units = length;
         let length = u64::try_from(length).unwrap_or(u64::MAX);
         if length > self.limits.string_length {
             return Err(self.throw_error(
@@ -137,16 +142,12 @@ impl<H: Host> Agent<H> {
             ));
         }
         self.charge_steps(length)?;
-        // One buffer of both Strings' units, charged before it is made; its charge is given
-        // back before the String is made.
-        let left_length = self.string_length(left)?;
-        let right_length = self.string_length(right)?;
-        let mut units = ChargedVec::new();
-        self.reserve_vec(&mut units, left_length.saturating_add(right_length))?;
-        self.extend_units(&mut units, left, 0, left_length)?;
-        self.extend_units(&mut units, right, 0, right_length)?;
-        let units = units.into_vec();
-        self.new_string_value(&units)
+        drop(self.hold_as_reserved::<u16>(length_units)?);
+        match self.heap.new_string_concat(left, right) {
+            Some(Ok(string)) => Ok(string),
+            Some(Err(_)) => Err(self.terminate(Termination::MemoryBudget)),
+            None => Err(self.fault()),
+        }
     }
 
     /// The result of `typeof` (`#sec-typeof-operator-runtime-semantics-evaluation`, Table 41).
@@ -414,5 +415,53 @@ mod tests {
             cde,
         );
         assert!(matches!(number_sum, Err(Abrupt::Throw(_))));
+    }
+
+    /// Decision 3, the memory budget: a concatenation holds the bytes of a buffer of both
+    /// Strings' units in 16 bits while it makes the String, then gives them back, as it did when
+    /// it copied the units through such a buffer. The most the heap reads during it is the
+    /// reading before plus that buffer, and after it the reading before plus the String. With
+    /// room for the String but not for that buffer it ends in `Terminated(MemoryBudget)` and
+    /// makes no String: the budget refuses where it refused before the units were copied once
+    /// (`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`).
+    #[test]
+    fn concatenation_holds_a_buffer_of_both_strings_while_it_copies() {
+        let make = |memory: u64| {
+            let mut limits = limits();
+            limits.memory_bytes = memory;
+            let (mut agent, realm) = agent_with_realm_and(limits);
+            enter(&mut agent, &realm);
+            let left = string(&mut agent, &"a".repeat(600));
+            let right = string(&mut agent, &"b".repeat(400));
+            (agent, realm, left, right)
+        };
+        let (mut agent, _realm, left, right) = make(limits().memory_bytes);
+        let before = agent.heap.bytes();
+        let growth = agent.heap.strings.growth_bytes();
+        agent.heap.accounting.reset_high_water();
+        let sum = agent
+            .apply_string_or_numeric_binary_operator(left, BinaryOperator::Add, right)
+            .unwrap();
+        assert_eq!(agent.heap.accounting.high_water() - before, 2 * 1000);
+        assert_eq!(agent.heap.bytes() - before, growth + 1000);
+        assert_eq!(text(&mut agent, sum).len(), 1000);
+        assert!(
+            growth + 1000 < 2 * 1000,
+            "the String alone fits the room below"
+        );
+
+        let (mut agent, _realm, left, right) = make(before + 2 * 1000 - 1);
+        assert_eq!(agent.heap.bytes(), before);
+        let strings_before = agent.heap.strings.slot_count();
+        let refused =
+            agent.apply_string_or_numeric_binary_operator(left, BinaryOperator::Add, right);
+        assert!(
+            matches!(
+                refused,
+                Err(Abrupt::Terminated(crate::host::Termination::MemoryBudget))
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(agent.heap.strings.slot_count(), strings_before);
     }
 }
