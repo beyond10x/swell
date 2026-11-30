@@ -54,10 +54,12 @@ fn words(agent: &Agent<TestHost>) -> Vec<String> {
         .collect()
 }
 
-/// B.2.3.2 steps 3 to 5: `ToNumber(year)` (step 4) runs before `LocalTime(t)` (step 5), so the
-/// `valueOf` runs before any zone hook call, and a `valueOf` that throws costs no hook call.
+/// B.2.3.2 of the pinned draft: `time` is [[DateValue]] (step 3), then LocalTime(time) (step 4,
+/// two zone hook calls), then `MakeFullYear(? ToNumber(year))` (step 5): the zone hooks are
+/// called before the `valueOf` runs, and the UTC conversion (3 calls) comes after it. The
+/// hook log and the `valueOf` log are one sequence: identifier, offset, `valueOf`, then 3.
 #[test]
-fn set_year_converts_the_year_before_it_takes_local_time() {
+fn set_year_takes_the_local_time_before_it_converts_the_year() {
     let (mut agent, realm) = zone_agent(0);
     define_function(&mut agent, &realm, "mark", 0, mark, false);
     assert_eq!(
@@ -69,41 +71,87 @@ fn set_year_converts_the_year_before_it_takes_local_time() {
         normal("915148800000")
     );
     let words = words(&agent);
-    assert_eq!(words.first().map(String::as_str), Some("mark"), "{words:?}");
     assert_eq!(words.len(), 6, "{words:?}");
-}
-
-/// A `valueOf` that throws leaves the Date unchanged and costs no hook call (the conversion of
-/// step 4 comes before the `LocalTime` of step 5).
-#[test]
-fn set_year_with_a_throwing_value_of_makes_no_hook_call() {
-    let (mut agent, realm) = zone_agent(0);
     assert_eq!(
-        eval_text(
-            &mut agent,
-            &realm,
-            "var d = new Date(0); try { d.setYear({ valueOf: function () { throw new RangeError('x'); } }); } \
-             catch (e) { e.name; }"
-        ),
-        quoted("RangeError")
+        words.iter().position(|word| word == "mark"),
+        Some(2),
+        "{words:?}"
     );
-    assert_eq!(zone_calls(&agent), Vec::<String>::new());
+    assert_eq!(
+        words.first().map(String::as_str),
+        Some(ZONE_IDENTIFIER),
+        "{words:?}"
+    );
+    assert_eq!(
+        words.get(1).map(String::as_str),
+        Some(ZONE_OFFSET),
+        "{words:?}"
+    );
 }
 
-/// A BigInt or a Symbol year: TypeError from ToNumber, before any hook call.
+/// The three kinds of year whose conversion throws: a `valueOf` that throws, a BigInt and a
+/// Symbol.
+const THROWING_YEARS: [(&str, &str); 3] = [
+    (
+        "{ valueOf: function () { throw new RangeError('x'); } }",
+        "RangeError",
+    ),
+    ("1n", "TypeError"),
+    ("Symbol()", "TypeError"),
+];
+
+/// A year whose conversion throws, on a valid Date: the two hook calls of LocalTime were made
+/// (step 4 comes before step 5), none of UTC, and [[DateValue]] is unchanged.
 #[test]
-fn set_year_with_a_big_int_or_a_symbol_makes_no_hook_call() {
-    let (mut agent, realm) = zone_agent(0);
-    for argument in ["1n", "Symbol()"] {
+fn set_year_with_a_throwing_year_on_a_valid_date_makes_the_local_time_calls_only() {
+    for (argument, name) in THROWING_YEARS {
+        let (mut agent, realm) = zone_agent(HOUR_NS);
         assert_eq!(
             eval_text(
                 &mut agent,
                 &realm,
                 &format!(
-                    "try {{ new Date(0).setYear({argument}); 'no'; }} catch (e) {{ e.name; }}"
+                    "var d = new Date(86400000); var e; \
+                     try {{ d.setYear({argument}); e = 'no'; }} catch (x) {{ e = x.name; }} \
+                     e + ',' + d.getTime();"
                 )
             ),
-            quoted("TypeError"),
+            quoted(&format!("{name},86400000")),
+            "{argument}"
+        );
+        let calls = zone_calls(&agent);
+        assert_eq!(calls.len(), 2, "{argument}: {calls:?}");
+        assert_eq!(
+            calls.first().map(String::as_str),
+            Some(ZONE_IDENTIFIER),
+            "{calls:?}"
+        );
+        assert!(
+            calls
+                .get(1)
+                .is_some_and(|call| call.starts_with(ZONE_OFFSET)),
+            "{calls:?}"
+        );
+    }
+}
+
+/// A year whose conversion throws, on an invalid Date: time is +0 with no LocalTime call, so
+/// no hook call at all, and [[DateValue]] stays NaN.
+#[test]
+fn set_year_with_a_throwing_year_on_an_invalid_date_makes_no_hook_call() {
+    for (argument, name) in THROWING_YEARS {
+        let (mut agent, realm) = zone_agent(HOUR_NS);
+        assert_eq!(
+            eval_text(
+                &mut agent,
+                &realm,
+                &format!(
+                    "var d = new Date(NaN); var e; \
+                     try {{ d.setYear({argument}); e = 'no'; }} catch (x) {{ e = x.name; }} \
+                     e + ',' + d.getTime();"
+                )
+            ),
+            quoted(&format!("{name},NaN")),
             "{argument}"
         );
         assert_eq!(zone_calls(&agent), Vec::<String>::new(), "{argument}");

@@ -919,29 +919,30 @@ impl<H: Host> Agent<H> {
         Ok(Value::Number(v))
     }
 
-    /// `Date.prototype.setYear ( year )` (`#sec-date.prototype.setyear`), in the order the
-    /// test262 cases of the clause quote: 1. Let dateObj be the this value. 2. Perform ?
-    /// RequireInternalSlot(dateObj, [[DateValue]]). 3. Let t be dateObj.[[DateValue]]. 4. Let y
-    /// be ? ToNumber(year), so that a year whose conversion throws makes no hook call and a
-    /// `valueOf` that sets the Date does not change the `t` already read. 5. If t is NaN, set t
-    /// to +0; else set t to LocalTime(t) (2 hook calls). 6. Let yyyy be MakeFullYear(y). Then
-    /// MakeDay(yyyy, MonthFromTime(t), DateFromTime(t)), MakeDate(day, TimeWithinDay(t)),
-    /// TimeClip(UTC(date)), stored into dateObj.[[DateValue]] last and returned. The Date is
-    /// held by this builtin's activation while ToNumber runs code and while the hooks are
-    /// called.
+    /// `Date.prototype.setYear ( year )` (`#sec-date.prototype.setyear`), in the order of the
+    /// pinned draft's clause: 1. Let dateObj be the this value. 2. Perform ?
+    /// RequireInternalSlot(dateObj, [[DateValue]]). 3. Let time be dateObj.[[DateValue]]. 4. If
+    /// time is NaN, set time to +0; else set time to LocalTime(time) (2 hook calls). 5. Let
+    /// fullYear be MakeFullYear(? ToNumber(year)). Then MakeDay(fullYear, MonthFromTime(time),
+    /// DateFromTime(time)), MakeDate(day, TimeWithinDay(time)), TimeClip(UTC(date)), stored into
+    /// dateObj.[[DateValue]] last and returned. So the hooks of LocalTime run before the year
+    /// is converted, a year whose conversion throws leaves the Date unchanged after those two
+    /// calls, and a `valueOf` that sets the Date does not change the `time` already read. The
+    /// test262 cases of the clause quote an older text with the conversion first and pass with
+    /// either order. The Date is held by this builtin's activation while ToNumber runs code and
+    /// while the hooks are called.
     #[inline(never)]
     fn date_prototype_set_year(&mut self, this: Value, args: &[Value]) -> Completion<Value> {
         let tv = self.this_time_value(this, "Date.prototype.setYear")?;
         let Value::Object(date) = this else {
             return Err(self.fault());
         };
-        let year = self.to_number(argument(args, 0))?;
         let time = if tv.is_nan() {
             0.0
         } else {
             self.local_time_of(tv)?
         };
-        let year = make_full_year(year);
+        let year = make_full_year(self.to_number(argument(args, 0))?);
         let [_, month, day, hour, minute, second, millisecond] = fields_of_time(time);
         let new_date = make_date(
             make_day(year, month, day),
