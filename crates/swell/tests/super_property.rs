@@ -796,7 +796,7 @@ fn the_home_object_is_traced_and_its_cycle_freed() {
         eval_text(
             &mut agent,
             &realm,
-            "var m = ({ __proto__: { x: 'p' }, m() { return super.x; } }).m; 1"
+            "var keep = null; var i = 0; var m = ({ __proto__: { x: 'p' }, m() { return super.x; } }).m; 1"
         ),
         Outcome::Normal("1".to_string())
     );
@@ -818,7 +818,7 @@ fn the_home_object_is_traced_and_its_cycle_freed() {
             &mut agent,
             &realm,
             &format!(
-                "var keep = []; for (var i = 0; i < {methods}; i++) keep.push({{ m() {{ return super.x; }} }}); keep.length"
+                "keep = []; for (i = 0; i < {methods}; i++) keep.push({{ m() {{ return super.x; }} }}); keep.length"
             )
         ),
         Outcome::Normal(methods.to_string())

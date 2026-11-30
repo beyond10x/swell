@@ -342,7 +342,10 @@ impl<H: Host> Agent<H> {
     /// orders ("compares the exact length after"): the lower bound can be below it by a few bits
     /// a chunk of digits. On that path, as on every path out, the temporary's charge is credited
     /// when it drops.
-    fn string_to_bigint(&mut self, string: StringRef) -> Completion<Option<(BigInt, Charge)>> {
+    pub(crate) fn string_to_bigint(
+        &mut self,
+        string: StringRef,
+    ) -> Completion<Option<(BigInt, Charge)>> {
         let units = self.charged_units(string)?;
         let Some(scanned) = scan_string(&units) else {
             return Ok(None);

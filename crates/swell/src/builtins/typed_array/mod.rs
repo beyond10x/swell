@@ -20,6 +20,8 @@ pub(crate) mod base64;
 pub(crate) mod callbacks;
 pub(crate) mod constructor;
 pub(crate) mod create;
+#[cfg(test)]
+mod create_clauses;
 pub(crate) mod fill_copy_reverse;
 pub(crate) mod find;
 pub(crate) mod from_of;
