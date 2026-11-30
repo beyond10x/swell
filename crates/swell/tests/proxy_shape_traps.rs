@@ -1646,7 +1646,7 @@ fn for_in_over_ordinary_objects_spends_the_steps_it_spent() {
 }
 
 /// The steps of the two loops of [`for_in_over_ordinary_objects_spends_the_steps_it_spent`].
-const FOR_IN_STEPS: [u64; 2] = [91, 126];
+const FOR_IN_STEPS: [u64; 2] = [96, 131];
 
 /// The target's descriptor, read from a target that is a Proxy whose answer holds a String made
 /// at run time, stays held while IsExtensible of that target runs a trap that collects, and
@@ -2403,31 +2403,31 @@ fn for_in_ends_at_a_revoked_proxy_and_at_a_cycle_of_trap_answers_and_gives_back_
 #[test]
 fn for_in_over_ordinary_shapes_spends_the_steps_it_spent() {
     for (source, steps, answer) in [
-        ("var n = 0; for (var k in o) n++; n;", 244, "10"),
+        ("var n = 0; for (var k in o) n++; n;", 249, "10"),
         (
             "var n = 0; for (var k in o) { if (k === \"k0\") delete Object.getPrototypeOf(Object.getPrototypeOf(o)).k3; n++; } n;",
-            317,
+            322,
             "10",
         ),
         (
             "var a = [1, 2, 3]; a.x = 4; var n = 0; for (var k in a) n++; n;",
-            157,
+            162,
             "4",
         ),
         (
             "(function () { var n = 0; for (var k in arguments) n++; return n; })(1, 2, 3);",
-            71,
+            76,
             "3",
         ),
         (
             "var s = new String(\"abc\"); s.x = 1; var n = 0; for (var k in s) n++; n;",
-            149,
+            154,
             "4",
         ),
-        ("var n = 0; for (var k in \"abc\") n++; n;", 117, "3"),
+        ("var n = 0; for (var k in \"abc\") n++; n;", 122, "3"),
         (
             "function f() {} f.x = 1; var n = 0; for (var k in f) n++; n;",
-            69,
+            74,
             "1",
         ),
     ] {
