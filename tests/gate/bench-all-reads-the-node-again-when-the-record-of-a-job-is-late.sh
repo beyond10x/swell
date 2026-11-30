@@ -2,9 +2,9 @@
 # Planted node record of `sh bench/run.sh all` (tests/gate/fixtures/bench-node.sh: a stub of the
 # pool's client, here wrapped) whose list reaches the reader late: for two reads after each job
 # the list holds no record of it, as a node's list does for a job of one second. `all` reads
-# the list again every BENCH_IDLE_POLL_S seconds, up to BENCH_NEIGHBOUR_TRIES times, until the
-# job is in it as ended: the three jobs then have a record (id, start, end) and their rows are
-# loaded: false. With BENCH_NEIGHBOUR_TRIES=2 the record stays missing, and the rows are
+# the list again every BENCH_IDLE_POLL_S seconds (0 here), up to BENCH_NEIGHBOUR_TRIES times,
+# until the job is in it as ended: the three jobs then have a record (id, start, end) and their
+# rows are loaded: false. With BENCH_NEIGHBOUR_TRIES=2 the record stays missing, and the rows are
 # loaded: true with loaded_reason "unwatched". No engine, no pool job, no network.
 # Run from the repository root: sh tests/gate/bench-all-reads-the-node-again-when-the-record-of-a-job-is-late.sh
 # Works only under .out/gate-tests/<name>/; prints "<name>: ok" or "<name>: FAIL <why>".
@@ -35,7 +35,7 @@ chmod +x "$dir/bin/slot" || fail "cannot make the wrapper executable"
 run() { # TRIES OUT
   rm -rf "$dir/tree/.out" "$dir/tree/bench/results" "$dir/late"
   printf '%s\n' '{"now_ms":1000000,"active":[],"done":[]}' > "$dir/state.json" || fail "cannot reset the record"
-  (cd "$dir/tree" && BENCH_IDLE_POLL_S=1 BENCH_NEIGHBOUR_TRIES=$1 BENCH_NODE_STATE="sh $plant/bin/late-state.sh" \
+  (cd "$dir/tree" && BENCH_IDLE_POLL_S=0 BENCH_NEIGHBOUR_TRIES=$1 BENCH_NODE_STATE="sh $plant/bin/late-state.sh" \
     PATH="$plant/bin:$PATH" sh bench/run.sh all) > "$dir/$2.out" 2>&1 ||
     fail "all failed ($dir/$2.out): $(tail -n 1 "$dir/$2.out")"
   logs=$(ls -d "$dir"/tree/.out/bench/run-*/logs 2>/dev/null | head -n 1)
