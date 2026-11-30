@@ -160,26 +160,30 @@ fn tick(_cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Completion<Value> {
 /// The step budget stays used up for the entry, so a later method could not run an instruction
 /// anyway: its form checks that the entry ends in `StepBudget`, that a second entry finds none
 /// of the other methods run, and that `state()` reads what any other termination leaves.
+///
+/// The memory budget is the room of a probe that made the same stack and parsed the call of
+/// `dispose` (`support::host::realm_room`) plus `FILL_ROOM`: the stack, its functions and the
+/// parse grow an arena once where the realm leaves it full.
 #[test]
 fn host_281_a_termination_in_a_stack_dispose_runs_no_further_method() {
-    let probe = {
-        let (agent, _realm) = world(limits());
-        bytes(&agent)
-    };
+    const SETUP: &str = "var s = new DisposableStack(); s.defer(tick); s.defer(tick); \
+         s.defer(function () { var big = []; for (;;) big.push({ k: big.length }); }); 'x'";
+    const DISPOSE: &str = "s.dispose();";
+    let probe = support::host::realm_room(|agent, realm| {
+        define_function(agent, realm, "gcNow", 0, gc_now, false);
+        define_function(agent, realm, "tick", 0, tick, false);
+        says_str(agent, realm, SETUP, "x");
+        support::script::parse(agent, realm, DISPOSE);
+    })
+    .bytes;
     let (mut agent, realm) = world(Limits {
         memory_bytes: probe + FILL_ROOM,
         ..limits()
     });
     define_function(&mut agent, &realm, "tick", 0, tick, false);
     TICKS.with(|ticks| ticks.set(0));
-    says_str(
-        &mut agent,
-        &realm,
-        "var s = new DisposableStack(); s.defer(tick); s.defer(tick); \
-         s.defer(function () { var big = []; for (;;) big.push({ k: big.length }); }); 'x'",
-        "x",
-    );
-    match eval(&mut agent, &realm, "s.dispose();") {
+    says_str(&mut agent, &realm, SETUP, "x");
+    match eval(&mut agent, &realm, DISPOSE) {
         HostOutcome::Terminated(Termination::MemoryBudget) => {}
         other => panic!("the dispose answered {other:?}"),
     }
@@ -240,24 +244,29 @@ fn many_resources_are_charged_to_the_step_and_memory_budgets() {
     }
     assert_eq!(agent.state(), AgentState::Alive);
 
-    let probe = {
-        let (agent, _realm) = world(limits());
-        bytes(&agent)
-    };
+    // The base is the room of a probe that ran the same setup and walk, parsed the walk that
+    // defers and then let the array go (`support::host::realm_room`): they grow an arena once
+    // where the realm leaves it full, and the array's share stays in `BUDGET_ROOM` as before.
+    let setup = format!(
+        "var f = function () {{}}, s = new DisposableStack(), \
+         fns = new Array({RESOURCES}).fill(f); 0"
+    );
+    const DEFER: &str = "fns.forEach(s.defer, s); 0";
+    let probe = support::host::realm_room(|agent, realm| {
+        define_function(agent, realm, "gcNow", 0, gc_now, false);
+        run(agent, realm, &setup);
+        run(agent, realm, "fns.forEach(Boolean); 0");
+        support::script::parse(agent, realm, DEFER);
+        run(agent, realm, "fns = null; 0");
+    })
+    .bytes;
     let (mut agent, realm) = world(Limits {
         memory_bytes: probe + BUDGET_ROOM,
         ..limits()
     });
-    run(
-        &mut agent,
-        &realm,
-        &format!(
-            "var f = function () {{}}, s = new DisposableStack(), \
-             fns = new Array({RESOURCES}).fill(f); 0"
-        ),
-    );
+    run(&mut agent, &realm, &setup);
     run(&mut agent, &realm, "fns.forEach(Boolean); 0");
-    match eval(&mut agent, &realm, "fns.forEach(s.defer, s); 0") {
+    match eval(&mut agent, &realm, DEFER) {
         HostOutcome::Terminated(Termination::MemoryBudget) => {}
         other => panic!("the walk answered {other:?}"),
     }
@@ -861,24 +870,25 @@ eq('move in this realm', Object.getPrototypeOf(m) === here.prototype, true);
 }
 
 /// A loop of `use` that nothing else limits ends in the memory-budget termination with the heap
-/// within its budget: the list is charged as it grows.
+/// within its budget: the list is charged as it grows. The base is the room of a probe that ran
+/// the same setup and parsed the loop (`support::host::realm_room`), which grow an arena once
+/// where the realm leaves it full.
 #[test]
 fn a_loop_of_use_ends_in_the_memory_budget() {
-    let probe = {
-        let (agent, _realm) = world(limits());
-        agent.heap_bytes().unwrap()
-    };
+    const SETUP: &str = "var o = { [Symbol.dispose]() {} }, s = new DisposableStack(), n = 0; 'x'";
+    const LOOP: &str = "for (;;) { s.use(o); n++; }";
+    let probe = support::host::realm_room(|agent, realm| {
+        define_function(agent, realm, "gcNow", 0, gc_now, false);
+        says_str(agent, realm, SETUP, "x");
+        support::script::parse(agent, realm, LOOP);
+    })
+    .bytes;
     let (mut agent, realm) = world(Limits {
         memory_bytes: probe + FILL_ROOM,
         ..limits()
     });
-    says_str(
-        &mut agent,
-        &realm,
-        "var o = { [Symbol.dispose]() {} }, s = new DisposableStack(), n = 0; 'x'",
-        "x",
-    );
-    match eval(&mut agent, &realm, "for (;;) { s.use(o); n++; }") {
+    says_str(&mut agent, &realm, SETUP, "x");
+    match eval(&mut agent, &realm, LOOP) {
         HostOutcome::Terminated(Termination::MemoryBudget) => {}
         other => panic!("the loop answered {other:?}"),
     }
