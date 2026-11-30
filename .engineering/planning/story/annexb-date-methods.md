@@ -12,7 +12,7 @@ scope:
   path: crates/swell/src/builtins/date.rs
 - confidence: cited
   path: crates/swell/tests/fixtures/realm_places.txt
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:09Z", actor: "human:operator", revision: 4, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:09Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
@@ -72,3 +72,30 @@ Commands: `cargo nextest run --locked -p swell --test main -E 'test(/^date_/) | 
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `datemeth` (`impl/datemeth`, three commits
+`d72ce466`, `cbac2fd7` and `08c4fdda` on the base `c4a79e4a`), read by one adversary
+pass and by the coordinator.
+
+- `crates/swell/src/builtins/date.rs`: `getYear` and `setYear` are rows of the method
+  table of `%Date.prototype%` (45 rows), after `getUTCSeconds` and `setUTCSeconds`.
+  `getYear` is `Getter::Local(Field::YearSince1900)`: the same steps and hook calls as
+  `getFullYear`, minus 1900.
+- `setYear` follows the pinned draft's clause in its order: [[DateValue]] is read, the
+  local time is taken (two hook calls; +0 for NaN, no hook call), then the year is
+  converted, then MakeFullYear, MakeDay, MakeDate, TimeClip(UTC(date)) and the store.
+  A year whose conversion throws leaves the Date unchanged after the two calls of
+  LocalTime. The test262 cases of the clause quote an older text with the conversion
+  first and pass with either order.
+- `toGMTString` is defined after the table from the value of the own property
+  `toUTCString`: one function object under two keys, named `toUTCString`, a function
+  object of its own per realm. Its key follows `valueOf`.
+- The walk of the realm lists a function once, under its first key:
+  `realm_places.txt` gains `global.Date.prototype.getYear` and
+  `global.Date.prototype.setYear`.
+- Tests: `crates/swell/tests/date_year.rs`, 11 tests from the pass, three of them
+  rewritten for the draft's order. Seven mutants each fail a test.
+- The part run of the story: `passed 24 bound 24 B 0 F 24 R 0` (24 cases, 48 runs).
+- Not tested: a Date in a DST gap or overlap under `setYear`.
