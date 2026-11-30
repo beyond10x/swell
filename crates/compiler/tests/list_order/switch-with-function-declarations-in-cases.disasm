@@ -1,0 +1,82 @@
+script locals 4
+  var "out"
+  annexb 0 "f" 1 "g" 2 "k" 3 "q"
+  0000 1:5 ResolveGlobal "out"
+  0001 1:11 NewArray
+  0002 1:5 PutGlobalRef "out"
+  0003 1:5 Pop
+  0004 2:1 Undefined
+  0005 2:1 StoreCompletion
+  0006 2:9 Number 1
+  0007 2:22 Closure 0
+  0008 2:22 SetLocal 0
+  0009 2:22 Pop
+  0010 2:57 Closure 1
+  0011 2:57 SetLocal 1
+  0012 2:57 Pop
+  0013 2:19 Number 0
+  0014 2:14 CaseJump 0019
+  0015 2:54 Number 1
+  0016 2:49 CaseJump 0021
+  0017 2:1 Pop
+  0018 2:1 Jump 0030
+  0019 2:22 GetLocal 0
+  0020 2:22 AnnexBStore 0
+  0021 2:57 GetLocal 1
+  0022 2:57 AnnexBStore 1
+  0023 2:84 GetGlobal "out"
+  0024 2:84 Dup
+  0025 2:84 GetNamed "push"
+  0026 2:100 GetLocal 0
+  0027 2:93 Typeof
+  0028 2:84 Call 1
+  0029 2:84 StoreCompletion
+  0030 2:113 GetGlobal "out"
+  0031 2:113 Dup
+  0032 2:113 GetNamed "push"
+  0033 2:122 Undefined
+  0034 2:122 GetLocal 1
+  0035 2:122 Call 0
+  0036 2:113 Call 1
+  0037 2:113 StoreCompletion
+  0038 3:1 Undefined
+  0039 3:1 StoreCompletion
+  0040 3:9 Number 0
+  0041 3:23 Closure 2
+  0042 3:23 SetLocal 2
+  0043 3:23 Pop
+  0044 3:44 Number 5
+  0045 3:39 CaseJump 0050
+  0046 3:1 Pop
+  0047 3:1 Jump 0048
+  0048 3:23 GetLocal 2
+  0049 3:23 AnnexBStore 2
+  0050 3:49 Closure 3
+  0051 3:49 SetLocal 3
+  0052 3:49 Pop
+  0053 3:49 GetLocal 3
+  0054 3:49 AnnexBStore 3
+  0055 4:1 GetGlobal "out"
+  0056 4:1 StoreCompletion
+  0057 0:0 LoadCompletion
+  0058 0:0 Return
+
+function 0 declaration "f" length 0 locals 0
+  0000 2:44 Number 1
+  0001 2:37 Return
+  0002 2:22 Undefined
+  0003 2:22 Return
+
+function 1 declaration "g" length 0 locals 0
+  0000 2:79 Number 2
+  0001 2:72 Return
+  0002 2:57 Undefined
+  0003 2:57 Return
+
+function 2 declaration "k" length 0 locals 0
+  0000 3:23 Undefined
+  0001 3:23 Return
+
+function 3 declaration "q" length 0 locals 0
+  0000 3:49 Undefined
+  0001 3:49 Return

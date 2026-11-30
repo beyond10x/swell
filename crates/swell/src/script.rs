@@ -774,7 +774,7 @@ impl<H: Host> Agent<H> {
             completion: Value::Undefined,
             constructed: Constructed::None,
             charged,
-            annex_b: Vec::new(),
+            annex_b: None,
         };
         self.run_frame(frame, |agent| {
             agent.global_declaration_instantiation(&compiled, script, realm)

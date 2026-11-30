@@ -651,6 +651,25 @@ pub enum Instruction {
     /// tag: for a completion of [`TAG_THROW`] nothing; otherwise a throw of `r` for an `rtag` of
     /// [`TAG_THROW`], and a `TypeError` when `r` is not an Object.
     AsyncIteratorClosed,
+    /// `[..] -> [.., r]`: the DisposeCapability of a scope that holds `using` declarations,
+    /// created when the scope is entered (`#sec-block-runtime-semantics-evaluation`, "Let
+    /// disposeCapability be NewDisposeCapability()"): an empty resource list `r`, an entry of
+    /// the operand stack for the whole scope, under what the scope's code pushes.
+    PushResources,
+    /// `[.., r, v] -> [.., r, v]`: AddDisposableResource (`#sec-adddisposableresource`) of the
+    /// value `v` to the list `r` under it, with the hint `sync-dispose` for `false` and
+    /// `async-dispose` for `true`: null and undefined add nothing for `sync-dispose`, any other
+    /// value without a dispose method is a `TypeError`. It follows the evaluation of the
+    /// initializer of a `using` binding and precedes the binding's initialization
+    /// (`#sec-let-and-const-declarations-runtime-semantics-evaluation`).
+    AddDisposable(bool),
+    /// `[r, v, tag] -> [r, v, tag]`: DisposeResources (`#sec-disposeresources`) of the list `r`
+    /// with the completion record `v`, `tag` (a throw for [`TAG_THROW`], any other tag is a
+    /// completion that is no throw): the methods run in reverse order, and a throw of a method
+    /// replaces `v` and `tag` with a throw, as a SuppressedError of it and the pending throw
+    /// when one is pending. A termination ends the run at once. It stands where the block of a
+    /// `finally` would, at the entry the scope's exits go to.
+    DisposeResources,
     /// `[v] -> `: throws `v`.
     Throw,
     /// Throws a `SyntaxError` of the current realm with the message `strings[k]`: evaluating a
@@ -1171,6 +1190,9 @@ impl Instruction {
             | Instruction::GetAsyncIterator
             | Instruction::AsyncIteratorNext
             | Instruction::AsyncIteratorClosed
+            | Instruction::PushResources
+            | Instruction::AddDisposable(_)
+            | Instruction::DisposeResources
             | Instruction::Throw
             | Instruction::ThrowSyntaxError(_)
             | Instruction::ThrowReferenceError(_)
@@ -1317,14 +1339,16 @@ pub struct Handler {
 
 /// The name of a slot of an environment the code makes ([`Instruction::PushNamedEnv`],
 /// [`Instruction::PushLexicalEnv`], the record of eval code): a `strings` index, and whether the
-/// binding is a `let` or `const` one, and `const`. Four bytes, as the index alone was.
+/// binding is a `let` or `const` one, and `const`, and whether it is a name of the parameter of a
+/// `catch` clause. Four bytes, as the index alone was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotName(u32);
 
 impl SlotName {
     const LEXICAL: u32 = 1 << 31;
     const CONSTANT: u32 = 1 << 30;
-    const INDEX: u32 = SlotName::CONSTANT - 1;
+    const CATCH: u32 = 1 << 29;
+    const INDEX: u32 = SlotName::CATCH - 1;
 
     /// The slot name of a `var` binding or a `catch` parameter named `strings[name]`; `None`
     /// when the index needs the bits of the marks.
@@ -1340,6 +1364,19 @@ impl SlotName {
             SlotName::LEXICAL
         };
         (name <= SlotName::INDEX).then_some(SlotName(name | marks))
+    }
+
+    /// The same name marked as bound by the parameter of a `catch` clause: the record that holds
+    /// it is "the Environment Record for a Catch clause" that B.3.4 and EvalDeclarationInstantiation
+    /// pass over, whatever the form of the parameter (a name, or a pattern whose names are `let`
+    /// like).
+    pub fn catch_parameter(self) -> SlotName {
+        SlotName(self.0 | SlotName::CATCH)
+    }
+
+    /// Whether the name is bound by the parameter of a `catch` clause.
+    pub fn is_catch_parameter(self) -> bool {
+        self.0 & SlotName::CATCH != 0
     }
 
     /// The `strings` index of the name.

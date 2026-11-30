@@ -1,0 +1,31 @@
+module locals 2 strict tla -
+  slot 0 import "x" const
+  slot 1 let "y" lexical
+  slot 2 const "w" const
+  slot 3 class "K" lexical
+  request 0 "m"
+  import request 0 "x" slot 0
+  export "y" slot 1
+  export "w" slot 2
+  export "L" slot 3
+  0000 3:9 GetEnvChecked 0 0
+  0001 3:5 SetEnv 0 1
+  0002 3:5 Pop
+  0003 5:11 GetEnv 0 1
+  0004 5:7 SetLocal 0
+  0005 5:7 Pop
+  0006 6:18 Number 1
+  0007 6:14 SetEnv 0 2
+  0008 6:14 Pop
+  0009 7:1 ClassPrototype
+  0010 7:1 MakeClassConstructor 0 base
+  0011 7:1 SetLocal 1
+  0012 7:1 Nip 1
+  0013 7:1 SetEnv 0 3
+  0014 7:1 Pop
+  0015 0:0 Undefined
+  0016 0:0 Return
+
+function 0 class constructor "K" length 0 locals 0 strict
+  0000 7:1 Undefined
+  0001 7:1 Return

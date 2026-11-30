@@ -37,7 +37,7 @@ scope:
   path: crates/syntax/src/lib.rs
 - confidence: cited
   path: crates/syntax/src/scope.rs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:11Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:12Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
@@ -105,3 +105,42 @@ Script and eval code (`story:annexb-global-code-hoisting`, `story:annexb-eval-co
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `fnhoist` (`impl/fnhoist`: `95223f46`, the correction
+`7ae7bf6d` and the wave branch taken in `f9a28405`, on the base `6b4c1cbd`), read by one
+adversary pass and by the coordinator.
+
+- `crates/syntax/src/scope.rs` has one edit the story did not list: the `Scope { .. }`
+  literal in `Collect::finish` gets `annex_b: Vec::new()`. `lib.rs` (`attach_annex_b`)
+  fills the list after `scope::analyse`, from what `early::check` found; `early::check`
+  answers a pair of errors and candidates.
+- `Site::AnnexB(FunctionId)` is the one new resolver site. It is looked up from the scope
+  of the function's `var` names and counted from the block. A `with` record between the
+  two is a hop and no lookup by name. `Resolution::annex_b_indices` gives script and eval
+  code the index of each candidate.
+- A candidate named `arguments`: no candidate with the arguments object bound (test262
+  `block-decl-func-skip-arguments.js`); stored into a `var` or a top-level function of
+  that name; not stored in an arrow function, which has no such binding. The last is a
+  named deviation from the draft's SetMutableBinding, with an omission line for
+  `sec-web-compat-functiondeclarationinstantiation` at the close of the slice.
+- `Frame::annex_b` is `Option<Box<AnnexBBits>>` (`AnnexBBits { words: Vec<u64> }`): 8
+  bytes, `None` until `enable_annex_b` sets a first bit. `Frame` is 232 bytes (224
+  before). The box and the words are charged when made and when they grow and credited
+  by `pop_frame`. The pins moved: `heap/accounting.rs` 2,320,000, `module/mod.rs` 232,
+  `CALLEE_RISE` of `dispatch.rs` 2,056.
+- `Agent::enable_annex_b` carries `cfg_attr(not(test), expect(dead_code))` until the
+  script and eval stories call it.
+- The disassembly has a header line `annexb <function> "<name>"` for script and eval
+  code with candidates, and `AnnexBStore <index>`.
+- `script.rs`, `dynamic_code.rs`, `module/evaluate.rs` and `object/ecmascript_function.rs`
+  each gain the line `annex_b: None` in a `Frame { .. }` literal.
+- `crates/syntax/tests/sources/early-errors/block-function-duplicate.js` is removed
+  (legal in non-strict code by B.3.2.4); `block-function-duplicate-strict.js` stays.
+- Tests of the wave that record the base's answers moved at the merge: three files of
+  `crates/compiler/tests/list_order/`, two cases of `crates/syntax/tests/list_order.expected`
+  and two step counts of `crates/swell/tests/list_steps.rs`.
+- Tests added besides the story's five: `block_function_tables.rs` (8 tests) and
+  `frame::tests::enable_annex_b_charges_the_box_and_the_words_and_pop_frame_credits_them`.
+- The part run of the story: 159 of 159 cases pass.
