@@ -63,10 +63,11 @@ fn a_computed_method_and_accessor_get_their_names_at_run_time() {
                   var g = Object.getOwnPropertyDescriptor(o, \"mg\").get;\n\
                   var s = Object.getOwnPropertyDescriptor(o, \"ms\").set;\n\
                   var d = Object.getOwnPropertyDescriptor(o.mf, \"name\");\n\
+                  var tail = (function () { return this === undefined; })() ? \"\" : \",caller\";\n\
                   o.m.name === \"m\" && g.name === \"get mg\" && s.name === \"set ms\"\n\
                     && o.mf.name === \"mf\" && o.ma.name === \"ma\" && o.mn.name === \"named\"\n\
                     && o[1].name === \"1\" && !o.m.hasOwnProperty(\"prototype\")\n\
-                    && Object.getOwnPropertyNames(o.mf).join().indexOf(\"length,name,prototype\") === 0\n\
+                    && Object.getOwnPropertyNames(o.mf).join() === \"length,name,prototype\" + tail\n\
                     && !d.writable && !d.enumerable && d.configurable;";
     assert_eq!(run_both(source), (passed(), passed()));
 }
