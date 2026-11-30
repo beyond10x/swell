@@ -621,7 +621,7 @@ impl<H: Host> Agent<H> {
     }
 
     /// Steps 6 to 15 of `%ArrayIteratorPrototype%.next`, with the array kept and the iterator
-    /// held by the activation as its this value. A typed array (step 8) is slice 13.
+    /// held by the activation as its this value.
     fn array_iterator_next_steps(
         &mut self,
         iterator: ObjectRef,
@@ -630,9 +630,24 @@ impl<H: Host> Agent<H> {
         kind: ArrayIterationKind,
     ) -> Completion<Value> {
         // 6. Let index be iteratorObj.[[ArrayLikeNextIndex]]. 7. Let kind be
-        // iteratorObj.[[ArrayLikeIterationKind]]. 9. Else, let length be ?
+        // iteratorObj.[[ArrayLikeIterationKind]]. 8. If array has a [[TypedArrayName]] internal
+        // slot, then a. Let taRecord be MakeTypedArrayWithBufferWitnessRecord(array, seq-cst).
+        // b. If IsTypedArrayOutOfBounds(taRecord) is true, throw a TypeError exception. c. Let
+        // length be TypedArrayLength(taRecord). 9. Else, let length be ?
         // LengthOfArrayLike(array).
-        let length = self.length_of_array_like(array)?;
+        let length = if self.typed_array_record(array).is_some() {
+            let witness = self.make_typed_array_witness(array)?;
+            if witness.is_out_of_bounds() {
+                return Err(self.throw_error(
+                    ErrorKind::TypeError,
+                    "the typed array is detached or out of bounds",
+                ));
+            }
+            // A length is below 2^53, so the conversion is exact.
+            witness.length() as f64
+        } else {
+            self.length_of_array_like(array)?
+        };
         // 10. If index ≥ length, then set iteratorObj.[[IteratedArrayLike]] to undefined and
         // return CreateIteratorResultObject(undefined, true).
         if index >= length {

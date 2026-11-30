@@ -37,6 +37,18 @@ global.ArrayBuffer
 global.DisposableStack
 global.FinalizationRegistry
 global.AsyncDisposableStack
+global.Int8Array
+global.Uint8Array
+global.Uint8ClampedArray
+global.Int16Array
+global.Uint16Array
+global.Int32Array
+global.Uint32Array
+global.Float16Array
+global.Float32Array
+global.Float64Array
+global.BigInt64Array
+global.BigUint64Array
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
@@ -164,6 +176,7 @@ global.Iterator.zip
 global.Iterator.zipKeyed
 global.ArrayBuffer.isView
 global.ArrayBuffer[Symbol(Symbol.species)] get
+global.Int8Array.[[Prototype]]
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
@@ -438,5 +451,14 @@ global.AsyncDisposableStack.prototype.disposeAsync
 global.AsyncDisposableStack.prototype.disposed get
 global.AsyncDisposableStack.prototype.move
 global.AsyncDisposableStack.prototype.use
+global.Int8Array.[[Prototype]][Symbol(Symbol.species)] get
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]
+global.Int8Array.prototype.[[Prototype]].buffer get
+global.Int8Array.prototype.[[Prototype]].byteLength get
+global.Int8Array.prototype.[[Prototype]].byteOffset get
+global.Int8Array.prototype.[[Prototype]].length get
+global.Int8Array.prototype.[[Prototype]].entries
+global.Int8Array.prototype.[[Prototype]].keys
+global.Int8Array.prototype.[[Prototype]].values
+global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get

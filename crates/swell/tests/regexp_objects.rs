@@ -1038,7 +1038,7 @@ fn a_budget_near_the_base_ends_a_compile_loop_as_a_new_regexp_loop_does() {
     let (long, literal) = long_pattern();
     let program = program_bytes(&long, "g");
     let n = mode_count(400, 40);
-    let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); 0");
+    let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); var i = 0; 0");
     let loops = [
         format!("for (var i = 0; i < {n}; i++) {{ r.compile(i % 2 ? \"a\" : lp, \"g\"); }} 0"),
         format!("for (var i = 0; i < {n}; i++) {{ r = new RegExp(i % 2 ? \"a\" : lp, \"g\"); }} 0"),
