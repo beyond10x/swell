@@ -1,0 +1,51 @@
+script locals 0
+  declare 0
+  0000 0:0 LoadCompletion
+  0001 0:0 Return
+
+function 0 declaration "f" length 3 locals 7 async
+  params local 0, local 1, local 2
+  0000 2:1 AsyncStart 6
+  0001 3:3 PushResources
+  0002 4:21 GetLocal 0
+  0003 4:17 AddDisposable async
+  0004 4:17 SetLocal 3
+  0005 4:17 Pop
+  0006 5:15 GetLocal 1
+  0007 5:11 AddDisposable sync
+  0008 5:11 SetLocal 4
+  0009 5:11 Pop
+  0010 6:5 Undefined
+  0011 6:5 GetLocal 2
+  0012 6:5 Call 0
+  0013 6:5 Pop
+  0014 3:3 Undefined
+  0015 3:3 Tag 0
+  0016 3:3 DisposeAsyncBegin
+  0017 3:3 DisposeAsyncNext 0021
+  0018 3:3 Await 6
+  0019 3:3 DisposeAsyncResume
+  0020 3:3 LoopJump 0017
+  0021 3:3 EndFinally
+  0022 3:3 Pop
+  0023 8:3 PushResources
+  0024 9:15 GetLocal 1
+  0025 9:11 AddDisposable sync
+  0026 9:11 SetLocal 5
+  0027 9:11 Pop
+  0028 10:5 Undefined
+  0029 10:5 GetLocal 2
+  0030 10:5 Call 0
+  0031 10:5 Pop
+  0032 8:3 Undefined
+  0033 8:3 Tag 0
+  0034 8:3 DisposeResources
+  0035 8:3 EndFinally
+  0036 8:3 Pop
+  0037 2:1 Undefined
+  0038 2:1 AsyncReturn 6
+  0039 2:1 AsyncReject 6
+  finally 0018..0019 -> 0019 items 3 envs 0
+  finally 0002..0014 -> 0016 items 1 envs 0
+  finally 0024..0032 -> 0034 items 1 envs 0
+  catch 0001..0039 -> 0039 items 0 envs 0

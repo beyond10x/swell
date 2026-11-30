@@ -34,7 +34,7 @@ scope:
   path: crates/syntax/src/parser/statement.rs
 - confidence: cited
   path: crates/syntax/tests/sources/
-revision: 16
+revision: 17
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:53Z", actor: "human:operator", revision: 15, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:53Z", actor: "human:operator", revision: 16, executor: "agent:coordinator"}
@@ -91,3 +91,39 @@ test262, with the list as committed (74 cases, 140 runs, 71 cases failing on the
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `awaitusing` (`impl/awaitusing`: `6413e654`, the
+correction `2d2951ae` and the wave branch taken in `fa94d4e4`, on the base `1844b324`),
+read by one adversary pass and by the coordinator.
+
+- Parser: the hold of `await using` is lifted. `HOLDS` is empty; `Parser::hold_using` and
+  its two calls are deleted; `Parser::hold` stays for the holds of later slices, behind
+  its mark, with a library test that calls it.
+- Two sources moved from `crates/syntax/tests/sources/held/` to `valid/`. The story names
+  `await-using-for-of-head.js`; the file is `await-using-for-await-head.js`.
+- Compiler: three instructions after `DisposeResources` (`DisposeAsyncBegin`,
+  `DisposeAsyncNext(u32)`, `DisposeAsyncResume`), `AddDisposable(true)` for the bindings,
+  the heads of `for`, for-of and for-await-of, and the body of a module. The head of a
+  for-await-of had no `using` handling before; it has now, for both forms.
+- Interpreter: the progress of the disposal lies inline in the box of the scope, which
+  the frame traces. The frame is its owner (`Agent::dispose_async_next_in_frame`): a call
+  of a round keeps a number of values that does not grow with the list, so a disposal of
+  n resources that all await costs steps and CPU in n. The story's text names the local
+  form of the core; the first commit used it and the pass read CPU in n squared.
+- `Frame` keeps its size; `Agent::execute` has no new local; the realm gains nothing.
+- The lowering calls `tail_blocker_raise` and `tail_blocker_lower` and pushes no
+  `Task::TailBlocker`; the drop of the progress at the end of the exit is the drop at
+  `Done`. A mutant of either is equivalent; the unit's test file says why.
+- The throw site is not put aside across the async disposal: a throw in an async body
+  ends in a rejection, which clears the site.
+- No construct is held now, so no tree drives a refused run (`test262-refused` is 0 for
+  every tree). The runner's path of a refused run has tests of its own.
+- 16 tests: 15 in `crates/swell/tests/await_using_declarations.rs` and one library test
+  of the count of keeps; four more in the runner's crate and one in the parser's.
+- Where swell follows the draft and another engine does not: assignment to an
+  `await using` binding throws; `for (await using x = …;;)` parses; `await using`
+  directly in a case clause is a SyntaxError.
+- The part run of the story reads `test262-slice 15 74 140 0 0 74 74 0 0` and
+  `passed 5058 bound 5058 B 4987 F 71 R 0`.

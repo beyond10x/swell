@@ -514,4 +514,8 @@ global.Int8Array.prototype.[[Prototype]].set
 global.Int8Array.prototype.[[Prototype]].copyWithin
 global.Int8Array.prototype.[[Prototype]].fill
 global.Int8Array.prototype.[[Prototype]].reverse
+global.Int8Array.prototype.[[Prototype]].sort
+global.Int8Array.prototype.[[Prototype]].toReversed
+global.Int8Array.prototype.[[Prototype]].toSorted
+global.Int8Array.prototype.[[Prototype]].with
 global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get

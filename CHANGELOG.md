@@ -750,8 +750,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   `story:using-declarations-syntax-and-early-errors`): the statement-list item, the head of a
   `for` and of a for-of or for-await-of, each early error with a message of its own. The
   construct is held (`using declaration is not supported before slice 15`, `await using
-  declaration is not supported before slice 15`) until the run stories lift it (the first is
-  lifted, see `story:using-declarations-run` below). `DeclKind` gains
+  declaration is not supported before slice 15`) until the run stories lift it (both are
+  lifted, see `story:using-declarations-run` and `story:await-using-declarations-run`
+  below). `DeclKind` gains
   `Using` and `AwaitUsing`. No public name of the host interface changes.
 - `swell-num` gains `float16` (`f64_to_f16_bits`, `f16_bits_to_f64`, `f16round`: binary16 with
   one rounding, ties to even, the canonical quiet NaN `0x7e00`) and `element` (`ElementType` and
@@ -823,8 +824,19 @@ Every number below comes from the gate, `task check`, on the released commit.
   `for` head, a for-of body, the blocks of a `try` statement and a module body. The resources
   are disposed in reverse order at every exit of the scope, and a throw of a dispose method
   over a pending throw makes a `SuppressedError`. The hold `using declaration is not supported
-  before slice 15` is lifted; `await using` is still held. A scope with a `using` declaration
+  before slice 15` is lifted; the one of `await using` is lifted by the story below. A scope
+  with a `using` declaration
   has no tail call inside it.
+- `await using` declarations run (`story:await-using-declarations-run`): in the places of a
+  `using` declaration, in the head of a for-of and a for-await-of, in an async function, an
+  async arrow, an async generator and the top level of a module. The resources are disposed in
+  reverse order at every exit of the scope with the awaits the draft asks for: the result of
+  each method is awaited in turn, a resource of null or undefined costs one await, a sync
+  `[Symbol.dispose]` stands in for a missing `[Symbol.asyncDispose]`, and a rejection (or a
+  throw of the await itself) is chained into the pending error as a `SuppressedError`. A
+  disposal of n resources costs steps and CPU in n. The hold `await using declaration is not
+  supported before slice 15` is lifted; `swell_syntax::HOLDS` is empty. A scope with an `await
+  using` declaration has no tail call inside it.
 - `AsyncDisposableStack` (`story:async-disposable-stack`): the constructor and the methods `use`,
   `adopt`, `defer`, `move` and `disposeAsync`, the accessor `disposed`, `@@asyncDispose` (the
   function object of `disposeAsync`) and `@@toStringTag`. `disposeAsync` is a built-in async

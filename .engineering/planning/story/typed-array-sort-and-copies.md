@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/sort_copies.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_sort_copies.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:28Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:29Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,41 @@ The runner passes every run, in every mode, of the 81 cases of the list, with `g
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tasort` (`impl/tasort`: `a9afce6a`, the correction
+`87c11230`, the full counts `4f3189e7` and the wave branch taken in `7d866149`, on the base
+`faebee43`), read by one adversary pass and by the coordinator.
+
+- `sort`, `toReversed`, `toSorted` and `with` of `%TypedArray%.prototype` (23.2.3.29,
+  23.2.3.32, 23.2.3.33, 23.2.3.36), in `builtins/typed_array/sort_copies.rs`. The realm
+  gains 4 places.
+- `install` has the form of the ground's stub: `install<H: Host>(agent, making, target)`.
+- The methods of `Agent` in the file carry the prefix `typed_` (`typed_sort_steps`,
+  `typed_to_sorted_steps`, …): `sort_steps` and `to_sorted_steps` are methods of the
+  Array's sort already. The merge sort is a free function of the file, as the story says.
+- The story says "a `ChargedVec` of the values". The two lists hold 64 bits an element,
+  the raw numeric of each element, and no handle: nothing of a list is on the kept stack
+  across a comparator.
+- A BigInt is made in one place, as an argument of a comparator. The write of a sort, the
+  loop of `toReversed` and the loop of `with` move the bytes of the elements. A
+  `BigInt64Array` of 65,536 elements under a memory budget of 4 MiB answers on all four
+  methods, with a script function as the comparator too.
+- The steps of a sort: the elements read (charged in one call before the list is made),
+  the comparisons, the elements each pass moves, the elements copied back after an odd
+  number of passes, and the elements written. A sorted array of 16 elements: 128 steps.
+- A comparator that detaches, shrinks or grows the buffer: the items are written at the
+  indices that are valid as the array is then.
+- The story names one test; 26 are delivered in
+  `crates/swell/tests/typed_array_sort_copies.rs`, one of them for the size of the lists
+  (16 bytes an element end a sort of 16,384 BigInts in the memory budget).
+- Four keeps and one conversion are held by no test and are named in the module's doc
+  comment with what makes their removal equivalent.
+- Known limit: a host function as the comparator over 65,536 BigInts under 4 MiB ends in
+  `Terminated(MemoryBudget)`; a host call is not a safe point (backlog draft
+  `story:a-native-loop-that-makes-a-value-an-element-does-not-outrun-the-collector`).
+- At the full counts (`SWELL_FULL_COUNTS=1`) every test of the file is at most 1.55 CPU
+  seconds alone in both modes (`4f3189e7`); the sort with a comparator runs 4,096 BigInts
+  there, and the reading at 65,536 (17.8 CPU seconds) is in its doc comment.
+- The part run of the story reads `passed 3093 bound 3093 B 3012 F 81 R 0`.
