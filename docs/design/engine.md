@@ -1048,6 +1048,19 @@ the story that built it.
 - `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object of
   `toUTCString`. `setYear` follows the step order of the pinned draft: the local time is read
   before the year is converted.
+- String and global functions (`story:annexb-string-and-escape-functions`). `String.prototype`
+  has the thirteen HTML methods (CreateHTML, `#sec-createhtml`), `substr` (B.2.2.1) and
+  `trimLeft` and `trimRight`; the global object has `escape` and `unescape` (B.2.1.1, B.2.1.2).
+  `trimLeft` and `trimRight` are the function objects of `trimStart` and `trimEnd`
+  (`String.prototype.trimLeft.name` is `"trimStart"`), defined after the groups of
+  `String.prototype`. The result of CreateHTML and of `escape` has a length known before a unit
+  is written, so it is asked of `string_length` (a `RangeError`) and of the memory budget before
+  the copy (`Agent::exact_builder`). Steps: a code unit of a String that `escape`, `unescape` and
+  the attribute value of CreateHTML read is charged before the copy (`charged_units`); every
+  code unit written into the result is charged by the builder (`append_units`,
+  `append_string_range`); `substr` and the String of CreateHTML are read in place and charged
+  when appended. `%escape%` and `%unescape%` are intrinsics held in `UriFunctions` beside the
+  four URI functions.
 
 **[[IsHTMLDDA]].** Added on 2026-11-30 for slice 18. An object with the [[IsHTMLDDA]] slot
 (B.3.6, `#sec-IsHTMLDDA-internal-slot`) is an object for every operation of the language but

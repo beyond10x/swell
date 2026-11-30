@@ -768,6 +768,11 @@ Every number below comes from the gate, `task check`, on the released commit.
   `__lookupGetter__` and `__lookupSetter__` (`story:annexb-object-proto-and-accessors`).
 - `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object
   of `toUTCString` (`story:annexb-date-methods`).
+- `String.prototype.anchor`, `big`, `blink`, `bold`, `fixed`, `fontcolor`, `fontsize`,
+  `italics`, `link`, `small`, `strike`, `sub`, `sup`, `substr`, `trimLeft` (the function of
+  `trimStart`) and `trimRight` (the function of `trimEnd`), and the global functions `escape`
+  and `unescape` (ECMA-262 Annex B.2.1 and B.2.2,
+  `story:annexb-string-and-escape-functions`).
 - An ordinary non-strict function has an own data property `caller` whose value is `undefined`
   (not writable, not enumerable, configurable); the real caller is not built
   (`story:annexb-function-caller`).
