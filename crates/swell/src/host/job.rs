@@ -30,7 +30,11 @@ impl<H: Host> Agent<H> {
     /// a termination ends it as `Terminated`; otherwise it answers `Normal(())`. A cell is
     /// removed before its callback is called, so no callback runs twice; the cells behind the one
     /// an ended job ran for stay in the registry, and the next collection that finds the registry
-    /// marked and the host holding no job of it hands the host a new job for them.
+    /// marked and the host holding no job of it hands the host a new job for them, whether or not
+    /// it freed a target. The cell removed before the call is lost when the call cannot be made:
+    /// a job cut by the step or the memory budget between the removal and the callback's first
+    /// instruction, and a callback that is a revoked Proxy, lose that one cell, never more than
+    /// one for a job.
     ///
     /// A job of another agent answers `Err(ForeignHandle)` and runs nothing, and a faulted agent
     /// `Err(Faulted)`. The job is consumed: its registry is released at the agent's next safe

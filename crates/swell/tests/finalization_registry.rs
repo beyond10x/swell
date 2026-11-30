@@ -138,7 +138,11 @@ fn drain_log(agent: &mut Agent<TestHost>, realm: &Realm) -> String {
 /// value. With a collection at every safe point the hook is called for a registry in every
 /// collection that emptied one of its cells, so the test asserts, in that mode, that each
 /// registry got a call, that each call has a job, and that the calls of the explicit `collect`
-/// that follows are none.
+/// that follows are none. The rest of the requirement is read in a registry of its own: the hook
+/// is called at most once for a registry in a collection and not while the host holds a job of
+/// it (a new target that died calls nothing); a job the host dropped leaves its cells, and the
+/// next collection that finds the registry reachable and no job of it held calls the hook once,
+/// whether or not it freed a target.
 #[test]
 fn host_130_collect_calls_the_cleanup_hook_once_per_registry_in_that_collection() {
     let (mut agent, realm) = settled();
@@ -190,6 +194,62 @@ fn host_130_collect_calls_the_cleanup_hook_once_per_registry_in_that_collection(
         );
     }
     assert_eq!(text(&mut agent, &realm, "log.length"), "0");
+
+    // The second and third parts of the requirement, in a registry of its own: while the host
+    // holds the job of a registry, a collection that frees a new target of it calls no hook;
+    // a job the host dropped leaves its cells, and the next collection that finds the registry
+    // reachable and no job of it held calls the hook once, though it freed nothing.
+    let (mut agent, realm) = settled();
+    run(&mut agent, &realm, PRELUDE);
+    run(
+        &mut agent,
+        &realm,
+        "var fr = new FinalizationRegistry(cb);\n\
+         (function () { fr.register({}, 'e'); })();",
+    );
+    collect(&mut agent);
+    assert_eq!(
+        agent.host().jobs.len(),
+        1,
+        "the host holds one job of the registry"
+    );
+    let held_calls = hook_calls(&agent);
+    run(
+        &mut agent,
+        &realm,
+        "(function () { fr.register({}, 'f'); })();",
+    );
+    collect(&mut agent);
+    collect(&mut agent);
+    assert_eq!(
+        hook_calls(&agent),
+        held_calls,
+        "no call while the host holds a job and a new target died"
+    );
+    assert_eq!(agent.host().jobs.len(), 1, "still the one job");
+    drop(take_jobs(&mut agent));
+    let dropped_calls = hook_calls(&agent);
+    collect(&mut agent);
+    if collect_mode() {
+        assert!(hook_calls(&agent) > dropped_calls, "offered again");
+    } else {
+        assert_eq!(
+            hook_calls(&agent),
+            dropped_calls + 1,
+            "once again after a dropped job, at a collection that freed nothing"
+        );
+    }
+    assert_eq!(
+        agent.host().jobs.len(),
+        1,
+        "one job for the cells the dropped one left"
+    );
+    collect(&mut agent);
+    assert_eq!(agent.host().jobs.len(), 1, "no second job while it is held");
+    for job in take_jobs(&mut agent) {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(drain_log(&mut agent, &realm), "e,f", "every cell, once");
 }
 
 /// HOST-87: three emptied cells, a callback that throws its argument when it is 2: `run_job`
@@ -667,16 +727,49 @@ fn cells_and_jobs_are_charged_before_they_are_made_and_credited_when_freed() {
         job + RESERVE_FLOOR
     );
 
-    // Steps (the bounds of the story): `unregister` spends one for each cell it visits, and a run
-    // of a cleanup job one for each cell it looks at, so a registry of `CELLS` more cells costs
-    // `CELLS` more steps in each.
-    run(
-        &mut probe,
-        &probe_realm,
-        "var empty = new FinalizationRegistry(function () {});",
+    // The same loop, without end of registrations above a small budget: Terminated, no panic.
+    let (_, _, _, reading) = warmed(limits());
+    let mut small = limits();
+    small.memory_bytes = reading + ROOM;
+    let (mut agent, _realm, script, again) = warmed(small);
+    assert_eq!(again, reading, "two agents made alike");
+    let base = agent.live_bytes().unwrap();
+    let outcome = agent.evaluate_script(&script).unwrap();
+    assert!(
+        matches!(outcome, HostOutcome::Terminated(Termination::MemoryBudget)),
+        "{REGISTRATIONS} cells above a room of {ROOM} bytes: {outcome:?}"
     );
-    let bare = steps_of(&mut probe, &probe_realm, "empty.unregister({});");
-    let full = steps_of(&mut probe, &probe_realm, "held.unregister({});");
+    collect(&mut agent);
+    collect(&mut agent);
+    assert_eq!(
+        agent.live_bytes().unwrap(),
+        base,
+        "the registry, its cells and their reservations were credited"
+    );
+    assert!(
+        agent.heap_bytes().unwrap() <= reading,
+        "heap_bytes() is back within the reading"
+    );
+}
+
+/// The step charge of the walks over the cells (`story:finalization-registry-and-cleanup-jobs`,
+/// "a step per cell"): `unregister` spends one for each cell it visits and a run of a cleanup job
+/// one for each cell it looks at, so a registry with `CELLS` more cells costs `CELLS` more steps
+/// in each. A walk that charges nothing reads the same steps at both sizes.
+#[test]
+fn the_walks_over_the_cells_charge_a_step_for_each_cell_they_visit() {
+    let (mut agent, realm) = settled();
+    run(
+        &mut agent,
+        &realm,
+        &format!(
+            "var held = new FinalizationRegistry(function () {{}}), target = {{}};\n\
+             var empty = new FinalizationRegistry(function () {{}});\n\
+             for (var i = 0; i <= {CELLS}; i++) held.register(target, i);"
+        ),
+    );
+    let bare = steps_of(&mut agent, &realm, "empty.unregister({});");
+    let full = steps_of(&mut agent, &realm, "held.unregister({});");
     assert!(
         full >= bare + CELLS,
         "unregister spent {bare} steps on no cell and {full} on {} cells",
@@ -700,36 +793,12 @@ fn cells_and_jobs_are_charged_before_they_are_made_and_credited_when_freed() {
         run_normal(agent, job);
         agent.last_entry_steps().unwrap()
     };
-    let few = cleanup_steps(&mut probe, &probe_realm, 0);
-    let many = cleanup_steps(&mut probe, &probe_realm, CELLS);
+    let few = cleanup_steps(&mut agent, &realm, 0);
+    let many = cleanup_steps(&mut agent, &realm, CELLS);
     assert!(
         many >= few + CELLS,
         "a cleanup spent {few} steps with one cell and {many} with {} cells",
         CELLS + 1
-    );
-
-    // The same loop, without end of registrations above a small budget: Terminated, no panic.
-    let (_, _, _, reading) = warmed(limits());
-    let mut small = limits();
-    small.memory_bytes = reading + ROOM;
-    let (mut agent, _realm, script, again) = warmed(small);
-    assert_eq!(again, reading, "two agents made alike");
-    let base = agent.live_bytes().unwrap();
-    let outcome = agent.evaluate_script(&script).unwrap();
-    assert!(
-        matches!(outcome, HostOutcome::Terminated(Termination::MemoryBudget)),
-        "{REGISTRATIONS} cells above a room of {ROOM} bytes: {outcome:?}"
-    );
-    collect(&mut agent);
-    collect(&mut agent);
-    assert_eq!(
-        agent.live_bytes().unwrap(),
-        base,
-        "the registry, its cells and their reservations were credited"
-    );
-    assert!(
-        agent.heap_bytes().unwrap() <= reading,
-        "heap_bytes() is back within the reading"
     );
 }
 
@@ -1774,4 +1843,1057 @@ fn last_entry_steps_of_a_job_count_every_cell() {
     let steps = agent.last_entry_steps().unwrap();
     assert!(steps >= 400, "a job over 400 cells reads {steps} steps");
     assert_eq!(text(&mut agent, &realm, "n"), "400");
+}
+
+// ---- The guard of a job, the cursor of a walk, the lost call, the budgets of a job ----
+
+thread_local! {
+    static NESTED_REALM: std::cell::Cell<Option<swell::RealmRef>> = const { std::cell::Cell::new(None) };
+    static INTERRUPT_HANDLE: std::cell::RefCell<Option<swell::InterruptHandle>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn gc_now_function(
+    cx: &mut swell::Cx<'_, TestHost>,
+    _call: swell::HostCall<'_>,
+) -> swell::Completion<Value> {
+    cx.request_collection();
+    Ok(Value::Undefined)
+}
+
+fn interrupt_now_function(
+    _cx: &mut swell::Cx<'_, TestHost>,
+    _call: swell::HostCall<'_>,
+) -> swell::Completion<Value> {
+    INTERRUPT_HANDLE.with(|handle| handle.borrow().as_ref().unwrap().interrupt());
+    Ok(Value::Undefined)
+}
+
+/// Parses and evaluates a small script through the `Cx`, as a host function of a callback may.
+fn eval_in_function(
+    cx: &mut swell::Cx<'_, TestHost>,
+    _call: swell::HostCall<'_>,
+) -> swell::Completion<Value> {
+    let realm = NESTED_REALM.with(|realm| realm.get()).unwrap();
+    let source = "var j = 0; for (var i = 0; i < 20; i++) j++; j";
+    let swell::Parsed::Parsed(script) = cx
+        .parse_script(realm, swell::Source::Utf8(source), None)
+        .unwrap()
+    else {
+        panic!("the nested script did not parse");
+    };
+    cx.evaluate_script(script).unwrap()
+}
+
+fn call_it_function(
+    cx: &mut swell::Cx<'_, TestHost>,
+    call: swell::HostCall<'_>,
+) -> swell::Completion<Value> {
+    cx.call(call.args[0], Value::Undefined, &[]).unwrap()
+}
+
+/// An agent and realm with the host functions `gcNow`, `interruptNow`, `evalIn` and `callIt`.
+fn world(limits: Limits) -> (Agent<TestHost>, Realm) {
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    support::script::define_function(&mut agent, &realm, "gcNow", 0, gc_now_function, false);
+    support::script::define_function(
+        &mut agent,
+        &realm,
+        "interruptNow",
+        0,
+        interrupt_now_function,
+        false,
+    );
+    support::script::define_function(&mut agent, &realm, "evalIn", 0, eval_in_function, false);
+    support::script::define_function(&mut agent, &realm, "callIt", 1, call_it_function, false);
+    let realm_ref = agent
+        .with_cx(&realm, |cx| cx.realm_ref(&realm).unwrap())
+        .unwrap();
+    NESTED_REALM.with(|slot| slot.set(Some(realm_ref)));
+    INTERRUPT_HANDLE.with(|slot| *slot.borrow_mut() = Some(agent.interrupt_handle()));
+    collect(&mut agent);
+    forget(&mut agent);
+    (agent, realm)
+}
+
+/// The scripted host of the tests below: its hook drops the job, or keeps it when `keep` is set.
+#[derive(Default)]
+struct DroppingState {
+    calls: usize,
+    keep: bool,
+    jobs: Vec<swell::Job>,
+    /// The bytes the hook asks the budget for when it is called, and what the budget answered.
+    ask: u64,
+    answers: Vec<bool>,
+    charges: Vec<swell::HostBytes>,
+}
+
+fn drops_or_keeps_the_job(cx: &mut swell::HookCx<'_, Scripted>, job: swell::Job) {
+    let ask = cx.host_mut().state_mut::<DroppingState>().ask;
+    let charge = if ask > 0 {
+        cx.charge_host_bytes(ask).ok()
+    } else {
+        None
+    };
+    let state = cx.host_mut().state_mut::<DroppingState>();
+    state.calls += 1;
+    if ask > 0 {
+        state.answers.push(charge.is_some());
+    }
+    state.charges.extend(charge);
+    if state.keep {
+        state.jobs.push(job);
+    }
+}
+
+const DROPPING_HOOKS: Hooks = Hooks {
+    host_enqueue_generic_job: ignores_the_job,
+    host_enqueue_timeout_job: ignores_the_timeout_job,
+    host_enqueue_finalization_registry_cleanup_job: drops_or_keeps_the_job,
+    host_load_imported_module: ignores_the_load,
+    host_system_utc_epoch_nanoseconds: epoch_zero,
+    ..Hooks::PROVIDED
+};
+
+fn number_of(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) -> f64 {
+    let Ok(swell::Parsed::Parsed(script)) =
+        agent.parse_script(realm, swell::Source::Utf8(source), None)
+    else {
+        panic!("{source} did not parse");
+    };
+    let HostOutcome::Normal(root) = agent.evaluate_script(&script).unwrap() else {
+        panic!("{source} did not complete");
+    };
+    match agent.with_cx(realm, |cx| cx.get(&root).unwrap()).unwrap() {
+        Value::Number(number) => number,
+        other => panic!("{source}: {other:?}"),
+    }
+}
+
+/// The job dropped inside the hook that received it. Each explicit collection calls
+/// the hook once (the guard is released by the drop, neither held nor offered twice), and a
+/// job kept after that runs every cell once.
+#[test]
+fn a_job_dropped_inside_its_hook_is_offered_again_once_per_collection() {
+    let mut agent = Agent::new(
+        Scripted::new(DroppingState::default(), DROPPING_HOOKS),
+        limits(),
+        support::host::seeds(),
+    )
+    .unwrap();
+    let Ok(HostOutcome::Normal(realm)) = support::host::create_realm(&mut agent, None, None) else {
+        panic!("create_realm did not answer Normal");
+    };
+    number_of(
+        &mut agent,
+        &realm,
+        "var log = [], fr = new FinalizationRegistry(function (h) { log.push(h); });\n\
+         (function () { fr.register({}, 1); fr.register({}, 2); })(); 0",
+    );
+    collect_scripted(&mut agent);
+    for round in 0..4 {
+        let before = agent.host().state::<DroppingState>().calls;
+        collect_scripted(&mut agent);
+        let after = agent.host().state::<DroppingState>().calls;
+        assert_eq!(after, before + 1, "round {round}: calls of the hook");
+    }
+    agent.host_mut().state_mut::<DroppingState>().keep = true;
+    collect_scripted(&mut agent);
+    collect_scripted(&mut agent);
+    let jobs = std::mem::take(&mut agent.host_mut().state_mut::<DroppingState>().jobs);
+    assert_eq!(jobs.len(), 1, "one kept job after two collections");
+    for job in jobs {
+        let outcome = agent.run_job(job).unwrap();
+        assert!(matches!(outcome, HostOutcome::Normal(())), "{outcome:?}");
+    }
+    assert_eq!(number_of(&mut agent, &realm, "log.length"), 2.0);
+    assert_eq!(number_of(&mut agent, &realm, "log[0] * 10 + log[1]"), 12.0);
+}
+
+/// A job of agent A given to agent B and dropped there: the guard of A's registry is
+/// released (A offers its cell again), and B's own roots are not disturbed.
+#[test]
+fn a_foreign_job_dropped_by_another_agent_releases_the_guard_of_its_maker() {
+    let (mut maker, realm) = settled();
+    run(&mut maker, &realm, PRELUDE);
+    run(
+        &mut maker,
+        &realm,
+        "var fr = new FinalizationRegistry(cb);\n(function () { fr.register({}, 'x'); })();",
+    );
+    collect(&mut maker);
+    let mut jobs = take_jobs(&mut maker);
+    assert_eq!(jobs.len(), 1);
+    let job = jobs.remove(0);
+    let (mut other, other_realm) = settled();
+    let own = other.global_object(&other_realm).unwrap();
+    assert_eq!(other.run_job(job).unwrap_err(), HostError::ForeignHandle);
+    collect(&mut other);
+    other.duplicate(&own).expect("the root of the other agent");
+    assert_eq!(text(&mut other, &other_realm, "typeof Object"), "function");
+    collect(&mut maker);
+    let jobs = take_jobs(&mut maker);
+    assert_eq!(jobs.len(), 1, "the maker offers the cell again");
+    for job in jobs {
+        run_normal(&mut maker, job);
+    }
+    assert_eq!(drain_log(&mut maker, &realm), "x");
+}
+
+/// A job the host keeps across many collections in which cells keep dying: no second
+/// hook call, bounded bytes, and the job then calls every cell once in registration order.
+#[test]
+fn a_job_held_across_many_collections_calls_every_cell_once_in_order() {
+    let rounds: usize = if collect_mode() { 12 } else { 200 };
+    let (mut agent, realm) = settled();
+    run(&mut agent, &realm, PRELUDE);
+    run(
+        &mut agent,
+        &realm,
+        "var i = 0, fr = new FinalizationRegistry(cb);\n(function () { fr.register({}, i++); })();",
+    );
+    collect(&mut agent);
+    let calls = hook_calls(&agent);
+    assert!(calls >= 1);
+    let mut early = 0;
+    for round in 0..rounds {
+        run(
+            &mut agent,
+            &realm,
+            "(function () { fr.register({}, i++); })();",
+        );
+        collect(&mut agent);
+        if round == 9.min(rounds - 1) {
+            early = agent.heap_bytes().unwrap();
+        }
+    }
+    assert_eq!(
+        hook_calls(&agent),
+        calls,
+        "no hook call while the host holds a job"
+    );
+    let late = agent.heap_bytes().unwrap();
+    assert!(
+        late <= early + 160 * rounds as u64,
+        "{early} bytes after 10 rounds, {late} after {rounds}"
+    );
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    let written = drain_log(&mut agent, &realm);
+    let numbers: Vec<usize> = written.split(',').map(|n| n.parse().unwrap()).collect();
+    assert!(numbers.len() > rounds, "{} calls", numbers.len());
+    assert!(
+        numbers.iter().enumerate().all(|(at, n)| at == *n),
+        "each cell once, in registration order: {written}"
+    );
+}
+
+/// The job run after `unregister` removed every emptied cell: no callback, the guard
+/// is released, and a later death is offered.
+#[test]
+fn a_job_run_after_unregister_removed_its_cells_releases_the_guard() {
+    let (mut agent, realm) = settled();
+    run(&mut agent, &realm, PRELUDE);
+    run(
+        &mut agent,
+        &realm,
+        "var tk = {}, fr = new FinalizationRegistry(cb);\n\
+         (function () { fr.register({}, 'a', tk); fr.register({}, 'b', tk); })();",
+    );
+    collect(&mut agent);
+    assert_eq!(
+        text(&mut agent, &realm, "String(fr.unregister(tk))"),
+        "true"
+    );
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(drain_log(&mut agent, &realm), "", "no callback ran");
+    run(
+        &mut agent,
+        &realm,
+        "(function () { fr.register({}, 'c'); })();",
+    );
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1, "the later death is offered");
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(drain_log(&mut agent, &realm), "c");
+}
+
+/// A job ended by `Terminated(MemoryBudget)`, the agent revived by room made: the
+/// cell is offered again exactly once, however many collections follow.
+#[test]
+fn a_memory_budget_job_is_offered_again_exactly_once() {
+    let mut agent = Agent::new(
+        Scripted::new(Kept::default(), SCRIPTED_HOOKS),
+        limits(),
+        support::host::seeds(),
+    )
+    .unwrap();
+    let Ok(HostOutcome::Normal(realm)) = support::host::create_realm(&mut agent, None, None) else {
+        panic!("create_realm did not answer Normal");
+    };
+    let Ok(swell::Parsed::Parsed(script)) = agent.parse_script(
+        &realm,
+        swell::Source::Utf8(
+            "var fr = new FinalizationRegistry(function () {});\n\
+             (function () { fr.register({}, 1); fr.register({}, 2); })();",
+        ),
+        None,
+    ) else {
+        panic!("no parse");
+    };
+    assert!(matches!(
+        agent.evaluate_script(&script).unwrap(),
+        HostOutcome::Normal(_)
+    ));
+    collect_scripted(&mut agent);
+    let job = agent
+        .host_mut()
+        .state_mut::<Kept>()
+        .jobs
+        .pop()
+        .expect("a job");
+    let used = agent.heap_bytes().unwrap();
+    let hold = agent
+        .with_cx(&realm, |cx| {
+            cx.charge_host_bytes(limits().memory_bytes - used).unwrap()
+        })
+        .unwrap();
+    let outcome = agent.run_job(job).unwrap();
+    assert!(
+        matches!(outcome, HostOutcome::Terminated(Termination::MemoryBudget)),
+        "{outcome:?}"
+    );
+    agent.credit_host_bytes(hold).unwrap();
+    for _ in 0..4 {
+        collect_scripted(&mut agent);
+    }
+    let jobs = &mut agent.host_mut().state_mut::<Kept>().jobs;
+    assert_eq!(jobs.len(), 1, "offered again exactly once");
+    let job = jobs.pop().unwrap();
+    let outcome = agent.run_job(job).unwrap();
+    assert!(matches!(outcome, HostOutcome::Normal(())), "{outcome:?}");
+    assert_eq!(agent.host().state::<Kept>().called, 2);
+    collect_scripted(&mut agent);
+    assert!(agent.host().state::<Kept>().jobs.is_empty());
+}
+
+/// `heap_bytes()` before the registry, after a job was made and dropped 100 times with
+/// a collection between, and after the registry is collected: no drop charges or credits.
+#[test]
+fn a_dropped_job_charges_and_credits_nothing_in_heap_bytes() {
+    let rounds = if collect_mode() { 8 } else { 100 };
+    let (mut agent, realm) = settled();
+    run(&mut agent, &realm, "var fr = null;");
+    let mut ends = Vec::new();
+    let mut base = 0;
+    for cycle in 0..2 {
+        for _ in 0..3 {
+            collect(&mut agent);
+        }
+        forget(&mut agent);
+        base = agent.heap_bytes().unwrap();
+        run(
+            &mut agent,
+            &realm,
+            "fr = new FinalizationRegistry(function () {});\n\
+             (function () { for (var i = 0; i < 4; i++) fr.register({}, i); })();",
+        );
+        for _ in 0..3 {
+            collect(&mut agent);
+            drop(take_jobs(&mut agent));
+        }
+        let steady = agent.heap_bytes().unwrap();
+        assert!(steady > base, "the registry is charged");
+        for round in 0..rounds {
+            collect(&mut agent);
+            let jobs = take_jobs(&mut agent);
+            assert_eq!(
+                jobs.len(),
+                1,
+                "cycle {cycle} round {round}: one job each time"
+            );
+            assert_eq!(
+                agent.heap_bytes().unwrap(),
+                steady,
+                "job made, round {round}"
+            );
+            drop(jobs);
+            assert_eq!(
+                agent.heap_bytes().unwrap(),
+                steady,
+                "job dropped, round {round}"
+            );
+        }
+        run(&mut agent, &realm, "fr = null;");
+        for _ in 0..3 {
+            collect(&mut agent);
+        }
+        forget(&mut agent);
+        ends.push(agent.heap_bytes().unwrap());
+    }
+    println!("base {base}, ends {ends:?}");
+    assert_eq!(
+        ends[0], ends[1],
+        "the reading after the registry went, twice"
+    );
+}
+
+/// `unregister` of live and dead cells before, at and after the cursor, from the
+/// callback of the cell at the cursor; no removed cell is called, every other once, in order.
+#[test]
+fn cursor_unregister_before_at_and_after_the_walk() {
+    let (mut agent, realm) = world(limits());
+    run(
+        &mut agent,
+        &realm,
+        "var log = [], o1 = {}, o2 = {}, tL1 = {}, tL2 = {}, tD1 = {}, tD3 = {}, tD2 = {};",
+    );
+    run(
+        &mut agent,
+        &realm,
+        "var fr = new FinalizationRegistry(function (h) {\n\
+           log.push(h);\n\
+           if (h === 'd1') {\n\
+             log.push('L1:' + fr.unregister(tL1)); log.push('D1:' + fr.unregister(tD1));\n\
+             log.push('L2:' + fr.unregister(tL2)); log.push('D3:' + fr.unregister(tD3));\n\
+           }\n\
+         });\n\
+         fr.register(o1, 'l1', tL1);\n\
+         (function () { fr.register({}, 'd1', tD1); })();\n\
+         fr.register(o2, 'l2', tL2);\n\
+         (function () { fr.register({}, 'd2', tD2); fr.register({}, 'd3', tD3); })();",
+    );
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(
+        drain_log(&mut agent, &realm),
+        "d1,L1:true,D1:false,L2:true,D3:true,d2"
+    );
+    let before = hook_calls(&agent);
+    collect(&mut agent);
+    collect(&mut agent);
+    assert_eq!(hook_calls(&agent), before, "nothing is offered again");
+    assert_eq!(
+        text(&mut agent, &realm, "String(fr.unregister(tD2))"),
+        "false"
+    );
+}
+
+/// A callback that registers cells whose targets die in a collection forced inside it,
+/// and one whose forced collection empties cells behind and ahead of the cursor.
+#[test]
+fn cursor_collections_forced_inside_the_callback() {
+    let (mut agent, realm) = world(limits());
+    run(
+        &mut agent,
+        &realm,
+        "var log = [], tx = {}, ty = {}, tz = {};\n\
+         var fr = new FinalizationRegistry(function (h) {\n\
+           log.push(h);\n\
+           if (h === 'a') {\n\
+             tx = null; ty = null; tz = null;\n\
+             fr.register({}, 'n1');\n\
+             gcNow(); for (var i = 0; i < 20; i++) { var junk = [i]; }\n\
+           }\n\
+         });\n\
+         fr.register(tx, 'x');\n\
+         (function () { fr.register({}, 'a'); })();\n\
+         fr.register(ty, 'y');\n\
+         (function () { fr.register({}, 'b'); })();\n\
+         fr.register(tz, 'z');",
+    );
+    collect(&mut agent);
+    let before = hook_calls(&agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(hook_calls(&agent), before, "no second job while one runs");
+    assert!(agent.host().jobs.is_empty());
+    let first = drain_log(&mut agent, &realm);
+    assert_eq!(
+        first, "a,y,b,z,n1",
+        "ahead of the cursor in this job, behind it left"
+    );
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1, "x was emptied behind the cursor");
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(drain_log(&mut agent, &realm), "x");
+    collect(&mut agent);
+    assert!(agent.host().jobs.is_empty());
+}
+
+/// A callback that drops the last reference to its registry and forces a collection:
+/// the job roots the registry, the walk ends normally, and the registry goes afterwards.
+#[test]
+fn cursor_callback_drops_its_registry_and_collects() {
+    let (mut agent, realm) = world(limits());
+    run(&mut agent, &realm, "var log = [], fr = null;");
+    for _ in 0..3 {
+        collect(&mut agent);
+    }
+    forget(&mut agent);
+    let mut ends = Vec::new();
+    for _ in 0..2 {
+        run(
+            &mut agent,
+            &realm,
+            "fr = new FinalizationRegistry(function (h) {\n\
+               log.push(h);\n\
+               if (h === 1) { fr = null; gcNow(); for (var i = 0; i < 20; i++) { var junk = [i]; } }\n\
+             });\n\
+             (function () { fr.register({}, 1); fr.register({}, 2); fr.register({}, 3); })();",
+        );
+        collect(&mut agent);
+        let jobs = take_jobs(&mut agent);
+        assert_eq!(jobs.len(), 1);
+        for job in jobs {
+            run_normal(&mut agent, job);
+        }
+        assert_eq!(drain_log(&mut agent, &realm), "1,2,3");
+        for _ in 0..3 {
+            collect(&mut agent);
+        }
+        forget(&mut agent);
+        ends.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(ends[0], ends[1], "the registry and its reserve went");
+}
+
+/// One callback function shared by two registries.
+#[test]
+fn cursor_one_callback_shared_by_two_registries() {
+    let (mut agent, realm) = world(limits());
+    run(
+        &mut agent,
+        &realm,
+        "var log = [], t1 = {}, t2 = {};\n\
+         function cb(h) { log.push(h); if (h === 'a1') log.push('u' + fr2.unregister(t2)); }\n\
+         var fr1 = new FinalizationRegistry(cb), fr2 = new FinalizationRegistry(cb);\n\
+         (function () { fr1.register({}, 'a1'); fr2.register({}, 'b1', t2); fr2.register({}, 'b2'); fr1.register({}, 'a2'); })();",
+    );
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 2);
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    let written = drain_log(&mut agent, &realm);
+    assert_eq!(written, "a1,utrue,a2,b2", "{written}");
+}
+
+/// A WeakRef and a registry cell of the same target in the same turn: the kept list
+/// keeps the target in the turn, and after the turn one collection clears both together.
+#[test]
+fn weak_ref_and_registry_cell_of_one_target() {
+    let (mut agent, realm) = world(limits());
+    run(&mut agent, &realm, PRELUDE);
+    let kept = text(
+        &mut agent,
+        &realm,
+        "var wr, fr = new FinalizationRegistry(cb);\n\
+         (function () { var t = {}; wr = new WeakRef(t); fr.register(t, 'h'); })();\n\
+         gcNow(); for (var i = 0; i < 20; i++) { var junk = [i]; }\n\
+         String(wr.deref() !== undefined)",
+    );
+    assert_eq!(kept, "true", "kept alive in the turn that made the WeakRef");
+    let in_turn = take_jobs(&mut agent);
+    assert!(
+        in_turn.is_empty(),
+        "no cell emptied while the target was kept"
+    );
+    collect(&mut agent);
+    assert_eq!(
+        text(&mut agent, &realm, "String(wr.deref() !== undefined)"),
+        "true",
+        "ClearKeptObjects has not run: no checkpoint yet"
+    );
+    assert!(
+        agent.host().jobs.is_empty(),
+        "the cell is not emptied before ClearKeptObjects"
+    );
+    assert!(matches!(
+        agent.perform_microtask_checkpoint().unwrap(),
+        HostOutcome::Normal(_)
+    ));
+    collect(&mut agent);
+    let gone = text(&mut agent, &realm, "String(wr.deref() === undefined)");
+    let jobs = take_jobs(&mut agent);
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    let written = drain_log(&mut agent, &realm);
+    assert_eq!(
+        (gone.as_str(), written.as_str()),
+        ("true", "h"),
+        "the WeakRef and the cell cleared in the same collection"
+    );
+}
+
+/// A target that is the key of a WeakMap whose value reaches the held value.
+#[test]
+fn weak_map_key_target_whose_value_reaches_the_held_value() {
+    let (mut agent, realm) = settled();
+    run(
+        &mut agent,
+        &realm,
+        "var log = [], wm = new WeakMap();\n\
+         var fr = new FinalizationRegistry(function (h) { log.push(h.name); });\n\
+         (function () { var t = {}, h = { name: 'held' }; wm.set(t, { back: h }); fr.register(t, h); })();",
+    );
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(drain_log(&mut agent, &realm), "held");
+}
+
+/// A registry marked only through a job root: its cells are called by that job, no
+/// new job is offered while it exists, and the registry goes after.
+#[test]
+fn registry_marked_only_by_its_job_root() {
+    let (mut agent, realm) = settled();
+    run(&mut agent, &realm, "var log = [], fr = null;");
+    let mut ends = Vec::new();
+    for _ in 0..2 {
+        run(
+            &mut agent,
+            &realm,
+            "fr = new FinalizationRegistry(function (h) { log.push(h); });\n\
+             (function () { fr.register({}, 'p'); fr.register({}, 'q'); })();",
+        );
+        collect(&mut agent);
+        let jobs = take_jobs(&mut agent);
+        assert_eq!(jobs.len(), 1);
+        run(&mut agent, &realm, "fr = null;");
+        for _ in 0..3 {
+            collect(&mut agent);
+        }
+        assert!(
+            agent.host().jobs.is_empty(),
+            "no second job for the rooted registry"
+        );
+        for job in jobs {
+            run_normal(&mut agent, job);
+        }
+        assert_eq!(drain_log(&mut agent, &realm), "p,q");
+        for _ in 0..3 {
+            collect(&mut agent);
+        }
+        forget(&mut agent);
+        ends.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(ends[0], ends[1]);
+}
+
+/// An interrupt set before the job ends it before any cell is taken.
+#[test]
+fn an_interrupt_set_before_the_job_loses_no_cell() {
+    let (mut agent, realm) = world(limits());
+    run(&mut agent, &realm, PRELUDE);
+    run(
+        &mut agent,
+        &realm,
+        "var fr = new FinalizationRegistry(cb);\n\
+         (function () { fr.register({}, 'a'); fr.register({}, 'b'); fr.register({}, 'c'); })();",
+    );
+    collect(&mut agent);
+    let mut jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    agent.interrupt_handle().interrupt();
+    let outcome = agent.run_job(jobs.remove(0)).unwrap();
+    assert!(
+        matches!(outcome, HostOutcome::Terminated(Termination::Interrupted)),
+        "{outcome:?}"
+    );
+    assert_eq!(drain_log(&mut agent, &realm), "");
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1, "offered again");
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(drain_log(&mut agent, &realm), "a,b,c");
+}
+
+/// An interrupt set during a callback ends the job with the rest of the cells kept.
+#[test]
+fn an_interrupt_set_during_a_callback_ends_the_job_and_keeps_the_rest() {
+    let (mut agent, realm) = world(limits());
+    run(
+        &mut agent,
+        &realm,
+        "var log = [];\n\
+         var fr = new FinalizationRegistry(function (h) { log.push(h); if (h === 'a') interruptNow(); });\n\
+         (function () { fr.register({}, 'a'); fr.register({}, 'b'); fr.register({}, 'c'); })();",
+    );
+    collect(&mut agent);
+    let mut jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    let outcome = agent.run_job(jobs.remove(0)).unwrap();
+    assert!(
+        matches!(outcome, HostOutcome::Terminated(Termination::Interrupted)),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        drain_log(&mut agent, &realm),
+        "a",
+        "the rest was not called"
+    );
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1, "the rest is offered again");
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    assert_eq!(drain_log(&mut agent, &realm), "b,c");
+}
+
+/// A callback that enters nested scripts through a host function spends from the job's
+/// one budget and does not reset it.
+#[test]
+fn nested_entries_in_a_callback_spend_from_the_one_budget() {
+    let mut small = limits();
+    small.steps_per_entry = 2_000;
+    let (mut agent, realm) = world(small);
+    run(
+        &mut agent,
+        &realm,
+        "var n = 0, o = {};\n\
+         var fr = new FinalizationRegistry(function () { n++; evalIn(); });",
+    );
+    for _ in 0..3 {
+        run(
+            &mut agent,
+            &realm,
+            "for (var i = 0; i < 20; i++) fr.register(o, i);",
+        );
+    }
+    run(&mut agent, &realm, "o = null;");
+    collect(&mut agent);
+    let mut jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    let outcome = agent.run_job(jobs.remove(0)).unwrap();
+    let steps = agent.last_entry_steps().unwrap();
+    let called = text(&mut agent, &realm, "n");
+    assert!(
+        matches!(outcome, HostOutcome::Terminated(Termination::StepBudget)),
+        "{outcome:?}: {called} callbacks, {steps} steps, the budget is 2000"
+    );
+    assert!(steps <= 2_000, "{steps} steps");
+    let called: usize = called.parse().unwrap();
+    assert!((1..60).contains(&called), "{called} callbacks of 60");
+}
+
+/// The depth of re-entries inside a callback is that of a call from a script.
+#[test]
+fn reentry_depth_inside_a_callback_is_that_of_a_call() {
+    let mut small = limits();
+    small.reentry_depth = 20;
+    let (mut agent, realm) = world(small);
+    run(
+        &mut agent,
+        &realm,
+        "var depth = 0, maxd = 0;\n\
+         function f() { depth++; if (depth > maxd) maxd = depth; try { callIt(f); } catch (e) {} depth--; }\n\
+         var fr = new FinalizationRegistry(function () { f(); });",
+    );
+    let plain: i64 = text(&mut agent, &realm, "f(); maxd").parse().unwrap();
+    run(
+        &mut agent,
+        &realm,
+        "maxd = 0; (function () { fr.register({}, 1); })();",
+    );
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    for job in jobs {
+        run_normal(&mut agent, job);
+    }
+    let inside: i64 = text(&mut agent, &realm, "maxd").parse().unwrap();
+    println!("depth reached: script {plain}, callback {inside}");
+    assert!(
+        (plain - inside).abs() <= 1,
+        "script {plain}, callback {inside}"
+    );
+}
+
+/// The three cuts between the removal of a cell and the callback's first instruction.
+/// A step budget swept over small values: no cell is called twice and each cut job loses at most
+/// the one cell it removed.
+fn step_budget_sweep(steps: u64) -> Option<(usize, usize, usize)> {
+    let mut small = limits();
+    small.steps_per_entry = steps;
+    let (mut agent, realm) = world(small);
+    let normal = |outcome: HostOutcome<swell::Root>| matches!(outcome, HostOutcome::Normal(_));
+    if !normal(support::script::eval(
+        &mut agent,
+        &realm,
+        "var log = [], fr = new FinalizationRegistry(function (h) { log.push(h); });",
+    )) {
+        return None;
+    }
+    for i in 0..3 {
+        let source = format!("(function () {{ fr.register({{}}, {i}); }})();");
+        if !normal(support::script::eval(&mut agent, &realm, &source)) {
+            return None;
+        }
+    }
+    let mut cut = 0;
+    for _ in 0..8 {
+        collect(&mut agent);
+        let jobs = take_jobs(&mut agent);
+        if jobs.is_empty() {
+            break;
+        }
+        for job in jobs {
+            if !matches!(agent.run_job(job).unwrap(), HostOutcome::Normal(())) {
+                cut += 1;
+            }
+        }
+    }
+    let Outcome::Normal(shown) = eval_text(&mut agent, &realm, "log.join()") else {
+        return None;
+    };
+    let shown = shown.trim_matches('"').to_string();
+    let numbers: Vec<usize> = shown.split(',').filter_map(|n| n.parse().ok()).collect();
+    let mut unique = numbers.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(
+        unique.len(),
+        numbers.len(),
+        "steps {steps}: a cell called twice: {shown}"
+    );
+    Some((numbers.len(), cut, 3 - numbers.len()))
+}
+
+#[test]
+fn a_step_budget_cut_loses_at_most_the_cell_it_removed() {
+    let values: Vec<u64> = if collect_mode() {
+        (8..60).step_by(6).collect()
+    } else {
+        (8..60).step_by(2).collect()
+    };
+    let mut lost_any = false;
+    for steps in values {
+        let Some((called, cut, lost)) = step_budget_sweep(steps) else {
+            continue;
+        };
+        println!("steps_per_entry {steps}: called {called}, jobs cut {cut}, cells lost {lost}");
+        assert!(
+            lost <= cut,
+            "steps {steps}: {lost} cells lost by {cut} cut jobs"
+        );
+        lost_any |= lost > 0;
+    }
+    println!("a cut lost a cell somewhere in the sweep: {lost_any}");
+}
+
+/// A callback that is a revoked proxy: the call after the removal throws a TypeError
+/// the callback did not produce, and the cell is gone (the draft's own order).
+#[test]
+fn a_revoked_proxy_callback_loses_a_cell_per_job() {
+    let (mut agent, realm) = world(limits());
+    run(
+        &mut agent,
+        &realm,
+        "var r = Proxy.revocable(function () {}, {}), fr = new FinalizationRegistry(r.proxy);\n\
+         (function () { fr.register({}, 1); fr.register({}, 2); fr.register({}, 3); })();\n\
+         r.revoke();",
+    );
+    let mut throws = 0;
+    for _ in 0..6 {
+        collect(&mut agent);
+        let jobs = take_jobs(&mut agent);
+        if jobs.is_empty() {
+            break;
+        }
+        for job in jobs {
+            if matches!(agent.run_job(job).unwrap(), HostOutcome::Throw(_)) {
+                throws += 1;
+            }
+        }
+    }
+    println!("revoked proxy callback: {throws} throwing jobs for 3 cells");
+    assert_eq!(
+        throws, 3,
+        "a throw the callback did not produce, one cell each"
+    );
+}
+
+/// The job's steps with an `unregister` in each callback, as a count at n and 4n.
+fn steps_with_unregister_inside(cells: usize) -> u64 {
+    let (mut agent, realm) = settled();
+    run(
+        &mut agent,
+        &realm,
+        "var n = 0, toks = [], fr = new FinalizationRegistry(function (h) { n++; fr.unregister(toks[h]); });",
+    );
+    run(
+        &mut agent,
+        &realm,
+        &format!(
+            "(function () {{ for (var i = 0; i < {cells}; i++) {{ var t = {{}}; toks.push(t); fr.register({{}}, i, t); }} }})();"
+        ),
+    );
+    collect(&mut agent);
+    let jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    let mut steps = 0;
+    for job in jobs {
+        run_normal(&mut agent, job);
+        steps += agent.last_entry_steps().unwrap();
+    }
+    assert_eq!(text(&mut agent, &realm, "n"), cells.to_string());
+    steps
+}
+
+/// A job whose callbacks each call `unregister` costs steps that grow with the square of the
+/// cells: the running job keeps the removed cells behind its cursor until it ends, and each call
+/// visits them (the doc of `finalization_registry_unregister`). The two counts read, 60 cells
+/// 4,980 steps and 240 cells 63,120, are pinned as an upper bound of the form
+/// `steps(4n) <= 17 * steps(n)`: a change to cubic (64 times) is red, a change to linear is not.
+#[test]
+fn cleanup_steps_with_unregister_inside_the_callbacks_are_at_most_quadratic() {
+    let n: usize = if collect_mode() { 6 } else { 60 };
+    let small = steps_with_unregister_inside(n);
+    let large = steps_with_unregister_inside(4 * n);
+    println!("{n} cells with unregister: {small} steps; 4x: {large} steps");
+    let bound = |cells: usize| u64::try_from(3 * cells * cells + 80 * cells).unwrap();
+    assert!(small <= bound(n), "{small} steps for {n} cells");
+    assert!(large <= bound(4 * n), "{large} steps for {} cells", 4 * n);
+    assert!(
+        large <= 17 * small,
+        "4x the cells cost {large} steps after {small}: more than quadratic"
+    );
+}
+
+/// The memory budget refused while the callback's frame is made, swept over the room
+/// left at the start of the job: no cell is called twice, and each job cut loses at most the one
+/// cell it removed.
+fn memory_budget_sweep(room: u64) -> (usize, bool, String) {
+    let (mut agent, realm) = world(limits());
+    run(
+        &mut agent,
+        &realm,
+        "var seen = [0, 0, 0], fr = new FinalizationRegistry(function (h) { seen[h]++; });\n\
+         (function () { fr.register({}, 0); fr.register({}, 1); fr.register({}, 2); })();",
+    );
+    collect(&mut agent);
+    let mut jobs = take_jobs(&mut agent);
+    assert_eq!(jobs.len(), 1);
+    let used = agent.heap_bytes().unwrap();
+    let hold = agent
+        .with_cx(&realm, |cx| {
+            cx.charge_host_bytes(limits().memory_bytes - used - room)
+                .unwrap()
+        })
+        .unwrap();
+    let outcome = agent.run_job(jobs.remove(0)).unwrap();
+    let cut = !matches!(outcome, HostOutcome::Normal(()));
+    agent.credit_host_bytes(hold).unwrap();
+    for _ in 0..4 {
+        collect(&mut agent);
+        for job in take_jobs(&mut agent) {
+            run_normal(&mut agent, job);
+        }
+    }
+    let seen = text(&mut agent, &realm, "seen.join()");
+    let called = seen.split(',').filter(|n| *n == "1").count();
+    assert!(
+        seen.split(',').all(|n| n == "0" || n == "1"),
+        "room {room}: a cell called twice: {seen}"
+    );
+    (called, cut, seen)
+}
+
+#[test]
+fn a_memory_budget_cut_loses_at_most_the_cell_it_removed() {
+    let step = if collect_mode() { 96 } else { 32 };
+    let mut lost_any = false;
+    for room in (0..=1_024).step_by(step) {
+        let (called, cut, seen) = memory_budget_sweep(room);
+        let lost = 3 - called;
+        println!("room {room}: job cut {cut}, called {called}, seen {seen}");
+        assert!(
+            lost <= usize::from(cut),
+            "room {room}: {lost} cells lost, cut {cut}"
+        );
+        lost_any |= lost > 0;
+    }
+    println!("a memory cut lost a cell somewhere in the sweep: {lost_any}");
+}
+
+/// A collection that frees 300 KB and empties a cell calls the hook after the sweep and its
+/// answered. A hook called before the sweep would be refused. The 300 KB are a property of the
+/// target, so one collection frees both and the room is already taken: that collection (the
+/// explicit one in the default mode, the first safe point after `t = null` with a collection at
+/// every safe point) is the one that calls the hook, in both modes. (With the string held apart,
+/// a safe point between the two assignments of one statement frees the target alone, and the
+/// hook is refused whatever its place.)
+/// both modes.
+#[test]
+fn the_hook_runs_after_the_sweep_and_its_credits() {
+    let mut agent = Agent::new(
+        Scripted::new(DroppingState::default(), DROPPING_HOOKS),
+        limits(),
+        support::host::seeds(),
+    )
+    .unwrap();
+    let Ok(HostOutcome::Normal(realm)) = support::host::create_realm(&mut agent, None, None) else {
+        panic!("create_realm did not answer Normal");
+    };
+    number_of(
+        &mut agent,
+        &realm,
+        "var t = { junk: 'x'.repeat(300000) }, fr = new FinalizationRegistry(function () {});\n\
+         fr.register(t, 1); 0",
+    );
+    collect_scripted(&mut agent);
+    let used = agent.heap_bytes().unwrap();
+    let hold = agent
+        .with_cx(&realm, |cx| {
+            cx.charge_host_bytes(limits().memory_bytes - used - 64 * 1024)
+                .unwrap()
+        })
+        .unwrap();
+    {
+        let state = agent.host_mut().state_mut::<DroppingState>();
+        state.ask = 128 * 1024;
+        state.keep = true;
+        state.answers.clear();
+    }
+    number_of(&mut agent, &realm, "t = null; 0");
+    collect_scripted(&mut agent);
+    let state = agent.host_mut().state_mut::<DroppingState>();
+    assert_eq!(
+        state.answers,
+        [true],
+        "the budget answered the hook after the sweep"
+    );
+    assert_eq!(state.jobs.len(), 1);
+    state.charges.clear();
+    agent.credit_host_bytes(hold).unwrap();
 }
