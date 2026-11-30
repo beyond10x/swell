@@ -431,7 +431,8 @@ fn room_for(scripts: &[&str]) -> u64 {
 /// every safe point and the budgets are lower), the run ends in the result, a `RangeError` of an
 /// array buffer the budget refuses, or `Terminated(MemoryBudget)`, never in another outcome; the
 /// agent stays `Alive`, and after a collection the next entry runs, or ends in the memory budget
-/// where the budget is the room the realm needs for it.
+/// where the budget is the room the realm needs for it. The points reach both sides: at least
+/// one refusal (a `RangeError` or the memory budget) and at least one completion.
 ///
 /// The probe of the base and every agent of the sweep leave free slots in the arena of Strings
 /// (`support::host::leave_free_string_slots`) for the Strings the reading of an outcome makes
@@ -481,6 +482,10 @@ fn sweep(which: &str, script: &str, points: &[u64]) {
     }
     println!("sweep {which}: {ended}");
     assert!(bad.is_empty(), "{bad:?}");
+    assert!(
+        ended.contains('N') && (ended.contains('M') || ended.contains('R')),
+        "sweep {which}: {ended} does not reach both a refusal and a completion"
+    );
 }
 
 /// The budgets of a sweep by mode, in KiB over the room of the realm. The default mode's lie
@@ -491,12 +496,17 @@ fn points(default: &[u64], collect: &[u64]) -> Vec<u64> {
     chosen.to_vec()
 }
 
+/// In the default mode the run of `from` holds its garbage (2,500 iterator results) until a
+/// collection, which waits for 1 MiB of garbage or the live bytes, whichever is more: the run
+/// first fits between 1,024 and 1,536 KiB over the room of the realm, and between 1,536 and
+/// 2,048 KiB at 1,024 host functions of `task test-realm-sizes`. The points up to 480 KiB never
+/// reached a completion there; 4,096 KiB reaches one at every size the lane runs.
 #[test]
 fn memory_budgets_end_from_over_an_array_in_the_result_or_the_budget() {
     sweep(
         "array",
         "'' + Int8Array.from(new Array(2500)).length",
-        &points(&[16, 128, 240, 272, 480], &[16, 96]),
+        &points(&[16, 128, 480, 1024, 1536, 2048, 4096], &[16, 96]),
     );
 }
 

@@ -459,7 +459,9 @@ fn a_map_filled_in_a_loop_ends_at_the_memory_budget_and_collect_credits_it() {
 /// readings are printed. In the collect mode the lane `slow` adds 700 ([`counted`]; on the
 /// build node 10,000 ran past 60 s, 2,000 took 34 s, 1,000 22 s in the lane and 700 10 s) and
 /// the gate 100: an entry not charged leaves the reading short by 32 bytes per entry, and a
-/// table not credited keeps its bytes after the collection, at any count.
+/// table not credited keeps its bytes after the collection, at any count. Its claim is the
+/// charge and the credit; the reuse of slots is held by the tests that run inside
+/// `support::host::assert_the_runs_reuse_their_slots`.
 #[test]
 fn a_set_of_10000_keys_is_charged_and_credited() {
     let count: u64 = if collect_mode() {

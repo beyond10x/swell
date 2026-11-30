@@ -519,7 +519,9 @@ fn an_unreachable_weak_ref_is_swept_and_its_slots_are_reused() {
 
 /// `request_collection` twice makes one collection and leaves no flag behind: a later
 /// `with_cx` call whose closure makes garbage keeps it; a request made by a host function that
-/// then ends the run in a termination, or throws, is served by the end of the entry.
+/// then ends the run in a termination, or throws, is served by the end of the entry. It reads
+/// `live_bytes()`: its claim is the collection served, not the reuse of slots, which the tests
+/// that run inside `support::host::assert_the_runs_reuse_their_slots` hold.
 #[test]
 fn a_request_is_served_once_and_not_lost() {
     let (mut agent, realm) = world(Limits {
