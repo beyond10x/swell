@@ -54,11 +54,11 @@ printf '%s\n' '#!/bin/sh' \
   'fi' \
   'all="swell::main deep::on_any_stack|swell::main deep::on_the_promised_stack|swell::main plain::outside_the_stack"' \
   'extra=$(sed -n "s/^  TEST_OPT0_TESTS: //p" Taskfile.yml | tr " " "\n" | paste -d " " - - | tr "\n" "|")' \
-  'if [ "$2" = list ] && [ "$fmt" = json-pretty ]; then' \
+  'if [ "$2" = list ] && [ "$fmt" = json-pretty ] && [ -z "$cfg" ]; then' \
   '  printf "{\n  \"test-count\": %s,\n  \"rust-suites\": {\n" "$(printf "%s\n" "$all|$extra" | tr "|" "\n" | grep -c " ")"' \
   '  printf "%s\n" "$all|$extra" | tr "|" "\n" | while read -r bin test; do' \
   '    [ -n "$bin" ] || continue' \
-  '    [ "$bin" = "${last:-}" ] || printf "    \"%s\": {\n      \"binary-id\": \"%s\",\n      \"testcases\": {\n" "$bin" "$bin"' \
+  '    if [ "$bin" != "${last:-}" ]; then b=$(printf "%s" "$bin" | tr ":" "_"); mkdir -p target/stub-bins; [ -e "target/stub-bins/$b" ] || : > "target/stub-bins/$b"; printf "    \"%s\": {\n      \"binary-id\": \"%s\",\n      \"binary-path\": \"%s/target/stub-bins/%s\",\n      \"testcases\": {\n" "$bin" "$bin" "$(pwd)" "$b"; fi' \
   '    last=$bin' \
   '    printf "        \"%s\": {\n          \"kind\": \"test\",\n          \"ignored\": false,\n          \"filter-match\": {\n            \"status\": \"matches\"\n          }\n        },\n" "$test"' \
   '  done' \
@@ -78,7 +78,7 @@ printf '%s\n' '#!/bin/sh' \
   '      only) [ "$named" = no ] || echo "$bin $test" ;;' \
   '      not) [ "$named" = yes ] || echo "$bin $test" ;;' \
   '    esac' \
-  '  done' \
+  '  done | if [ "$fmt" = json-pretty ]; then mkdir -p target/stub-bins && awk -v bindir="$(pwd)/target/stub-bins" -f "$(dirname "$0")/oneline-json.awk"; else cat; fi' \
   '  exit 0' \
   'fi' \
   'printf "run profile %s guard %s\n" "$profile" "${SWELL_NO_STACK_TESTS:-unset}" >> "$STUB_LOG"' \
@@ -93,6 +93,7 @@ printf '%s\n' '#!/bin/sh' \
   'fi' \
   'exit 0' > "$dir/bin/cargo" || fail "cannot write the stub cargo"
 chmod +x "$dir/bin/cargo"
+cp tests/gate/fixtures/oneline-json.awk "$dir/bin/" || fail "cannot copy tests/gate/fixtures/oneline-json.awk"
 
 run="$dir/run"
 mkdir -p "$run/crates/swell/tests/support" "$run/crates/swell/src" "$run/.out" "$run/.config" || fail "cannot make $run"
@@ -128,7 +129,7 @@ printf 'mod deep;\nmod plain;\nmod realm_padding;\nmod support;\n' > "$run/crate
 # 1. The profile's test as the rule prints it "other".
 printf '%s\n' '#[test]' 'fn the_profile_keeps_debug_assertions_and_overflow_checks_on() {' '    assert!(cfg!(debug_assertions));' '}' > "$run/crates/swell/tests/realm_padding.rs"
 : > "$dir/stub-other.log"
-STUB_LOG="$root/$dir/stub-other.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/other.out" 2>&1 ||
+STUB_LOG="$root/$dir/stub-other.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/other.out" 2>&1 ||
   fail "task test exited non-zero with the profile's test printed other ($dir/other.out)"
 grep -qxF "swell::main $profile_test" "$run/.out/test-list-opt1.txt" ||
   fail "the harness: the list of the run at opt-level 1 does not hold the profile's test ($run/.out/test-list-opt1.txt)"
@@ -136,7 +137,7 @@ grep -qxF "swell::main $profile_test" "$run/.out/test-list-opt1.txt" ||
 # 2. The profile's test printed "stack": it would run at opt-level 0.
 printf '%s\n' '#[test]' 'fn the_profile_keeps_debug_assertions_and_overflow_checks_on() {' '    let _ = stack_with_room(1 << 20);' '    assert!(cfg!(debug_assertions));' '}' > "$run/crates/swell/tests/realm_padding.rs"
 : > "$dir/stub-stack.log"
-STUB_LOG="$root/$dir/stub-stack.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/stack.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-stack.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/stack.out" 2>&1 &&
   fail "task test exited 0 with the profile's test out of the run at opt-level 1 (it is in $(grep -c "$profile_test" "$run/.out/test-list-opt0.txt") line(s) of the list of the run at opt-level 0); nothing holds debug assertions and overflow checks in the run at opt-level 1 ($dir/stack.out)"
 grep -qF "$profile_test" "$dir/stack.out" ||
   fail "task test did not name the profile's test out of the run at opt-level 1 ($dir/stack.out)"
@@ -145,7 +146,7 @@ grep -qF "$profile_test" "$dir/stack.out" ||
 # 3. A macro writes the profile's test: the rule does not print it, the binary holds it.
 printf '%s\n' 'macro_rules! profile_test {' '    ($name:ident) => {' '        #[test]' '        fn $name() {' '            assert!(cfg!(debug_assertions));' '        }' '    };' '}' 'profile_test!(the_profile_keeps_debug_assertions_and_overflow_checks_on);' > "$run/crates/swell/tests/realm_padding.rs"
 : > "$dir/stub-macro.log"
-STUB_LOG="$root/$dir/stub-macro.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/macro.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-macro.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/macro.out" 2>&1 &&
   fail "task test exited 0 with the profile's test written by a macro, out of the run at opt-level 1 ($dir/macro.out)"
 grep -qF "test: swell::main $profile_test is not in the run at opt-level 1" "$dir/macro.out" ||
   fail "task test did not name the profile's test written by a macro ($dir/macro.out)"
@@ -157,7 +158,7 @@ sed "s/|swell::main $profile_test\"/|swell::main realm_padding::inner::the_profi
 grep -qF 'realm_padding::inner::' "$dir/bin/cargo" || fail "the stub does not list the nested profile's test"
 printf '%s\n' 'mod inner {' '    #[test]' '    fn the_profile_keeps_debug_assertions_and_overflow_checks_on() {' '        assert!(cfg!(debug_assertions));' '    }' '}' > "$run/crates/swell/tests/realm_padding.rs"
 : > "$dir/stub-nested.log"
-STUB_LOG="$root/$dir/stub-nested.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/nested.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-nested.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/nested.out" 2>&1 &&
   fail "task test exited 0 with the profile's test in a nested mod, out of the run at opt-level 1 ($dir/nested.out)"
 grep -qF "test: swell::main $profile_test is not in the run at opt-level 1" "$dir/nested.out" ||
   fail "task test did not name the profile's test in a nested mod ($dir/nested.out)"
@@ -170,7 +171,7 @@ sed "s/|swell::main realm_padding::inner::the_profile_keeps_debug_assertions_and
 grep -qF "${profile_test}_in_collect" "$dir/bin/cargo" || fail "the stub does not list the renamed profile's test"
 printf '%s\n' '#[test]' 'fn the_profile_keeps_debug_assertions_and_overflow_checks_on_in_collect() {' '    assert!(cfg!(debug_assertions));' '}' > "$run/crates/swell/tests/realm_padding.rs"
 : > "$dir/stub-renamed.log"
-STUB_LOG="$root/$dir/stub-renamed.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/renamed.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-renamed.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/renamed.out" 2>&1 &&
   fail "task test exited 0 with the profile's test renamed in its Rust file only ($dir/renamed.out)"
 grep -qF "test: swell::main $profile_test is not in the run at opt-level 1" "$dir/renamed.out" ||
   fail "task test did not name the profile's test renamed in its Rust file only ($dir/renamed.out)"
@@ -184,7 +185,7 @@ sed "s/|swell::main ${profile_test}_in_collect\"/\"/" "$dir/bin/cargo" > "$dir/b
 grep -qF "$profile_test" "$dir/bin/cargo" && fail "the stub still lists the profile's test"
 printf '%s\n' '#[test]' '#[ignore]' 'fn the_profile_keeps_debug_assertions_and_overflow_checks_on() {' '    assert!(cfg!(debug_assertions));' '}' > "$run/crates/swell/tests/realm_padding.rs"
 : > "$dir/stub-ignored.log"
-STUB_LOG="$root/$dir/stub-ignored.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/ignored.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-ignored.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/ignored.out" 2>&1 &&
   fail "task test exited 0 with the profile's test ignored ($dir/ignored.out)"
 grep -qF "test: swell::main $profile_test is not in the run at opt-level 1" "$dir/ignored.out" ||
   fail "task test did not name the ignored profile's test ($dir/ignored.out)"
