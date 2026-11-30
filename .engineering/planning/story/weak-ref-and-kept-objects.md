@@ -48,7 +48,7 @@ scope:
   path: crates/test262/tests/fixtures/gc
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 22
+revision: 23
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:00:42Z", actor: "human:operator", revision: 21, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:00:42Z", actor: "human:operator", revision: 22, executor: "agent:coordinator"}
@@ -107,3 +107,33 @@ The 31 cases of `docs/plan/slice-16/story-weak-ref.cases.txt` pass in every mode
 ## Out of scope
 
 `FinalizationRegistry`, the cleanup job, `run_job` and the hook call from `collect` (`story:finalization-registry-and-cleanup-jobs`); the two cases that need typed arrays and the four that name both globals (`story:slice-16-conformance-close`); a way for a host function to run a collection inside the call (`Cx::request_collection` answers at the next safe point; design question in the report); `WeakMap` and `WeakSet` (slice 9); `FinalizationRegistry.prototype.cleanupSome` (not in the pinned test262 or the specification).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `weakref` (`impl/weakref`, two commits `0809754e`
+and `aff8d5b8` on the base `88b4acdf`), read by one adversary pass and by the
+coordinator.
+
+- `crates/swell/src/object/weak_ref.rs` (new): the WeakRef record with its target, the
+  agent's [[KeptAlive]] list (a set keyed by the target, charged before it grows) and the
+  root site of the list.
+- `crates/swell/src/builtins/weak_ref.rs` (new): `%WeakRef%` and
+  `%WeakRef.prototype.deref%`. The constructor and every `deref()` that finds a target
+  add the target to the list; one step per call.
+- `crates/swell/src/heap/collect.rs`: the list is the seventh root site; after the mark
+  phase and the ephemeron fixpoint, a marked WeakRef whose target is not marked gets an
+  empty target.
+- `crates/swell/src/host/jobs.rs`: ClearKeptObjects at the normal return of a microtask
+  checkpoint, only when no builtin activation is running and no proxy trap is on the
+  stack. A checkpoint a host function makes inside a running script, call or job leaves
+  the list. A termination and a nested checkpoint do not clear it.
+- `Cx::request_collection` (`crates/swell/src/host/mod.rs`): a flag, served at the next
+  safe point of the running entry or at the end of the outermost entry; the call never
+  collects.
+- `crates/test262/src/host.rs`: `$262.gc` calls `Cx::request_collection`.
+- `conformance/host/requirements.txt`: HOST-89 and HOST-131 name a test each.
+- Tests: `crates/swell/tests/builtins_weak_ref.rs` (419 lines),
+  `crates/swell/tests/builtins_weak_ref_checkpoints.rs` (645 lines, 16 tests, 15 of them
+  from the pass), lib tests in `object/weak_ref.rs` and `heap/collect.rs`, three runner
+  fixtures under `crates/test262/tests/fixtures/gc/`.
+- The part run of the story: `passed 901 bound 901 B 870 F 31 R 0`.

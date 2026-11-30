@@ -18,7 +18,7 @@ scope:
   path: crates/swell/tests/builtins_string.rs
 - confidence: cited
   path: crates/swell/tests/fixtures/realm_places.txt
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:17Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:18Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
@@ -80,3 +80,36 @@ The six IsHTMLDDA cases under `test/annexB/built-ins/String/prototype/` (`story:
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `strescape` (`impl/strescape`, two commits `37d6ba63`
+and `8b6746c3` on the base `c4a79e4a`), read by one adversary pass and by the
+coordinator.
+
+- `crates/swell/src/builtins/string/html.rs` (new): `HtmlBuiltin` with 14 variants, the
+  thirteen HTML methods and `Substr`; `StringBuiltin::Html` carries it and
+  `Agent::run_string_html_builtin` runs it. Nothing in `run_builtin` or in
+  `object/builtin_function.rs` changes.
+- `Agent::exact_builder(length)` is a new `pub(crate)` helper the story does not list: it
+  throws a `RangeError` past `string_length` and ends in a memory-budget termination
+  before a unit is copied. CreateHTML and `escape` use it.
+- `crates/swell/src/builtins/global.rs`: `GlobalBuiltin::Escape` and `Unescape`.
+  `%escape%` and `%unescape%` are two `Intrinsic` variants after `BigIntPrototype`, held
+  as two fields of `UriFunctions`, so `Intrinsics` has no new field.
+- Key order of `String.prototype`: the older groups, then `substr`, the thirteen HTML
+  methods in clause order, then `trimLeft` and `trimRight`, which are the function
+  objects of `trimStart` and `trimEnd`.
+- Steps: a code unit that `escape`, `unescape` and the attribute value of CreateHTML read
+  is charged before the copy; every unit written is charged by the builder.
+- The realm gains 16 places. `trimLeft` and `trimRight` are no place of their own: the
+  walk lists a function once.
+- Tests: the story counts 1; the unit has 27 in `crates/swell/tests/builtins_string.rs`
+  (2 of its own for the limit and the step charge, 25 from the adversary's cases, which
+  pin the text of every new function against models written from the clauses) and the
+  library test of the group modules, which takes `html::` in.
+- The story's line numbers had moved; every anchor was found by name.
+- The pre-state of `check.sh` over a copy of the base run prints 280 `failing` lines (one
+  per run, two modes), where the story says 140.
+- The part run of the story, on `8b6746c3`: `test262-slice 18 140 280 0 0 140 140 0 0`,
+  `passed 140 bound 140 B 0 F 140 R 0`.

@@ -483,7 +483,9 @@ fn collect_stmt(ast: &Ast, id: StmtId, c: &mut Collect, m: &Meter<'_>) {
             _ => None,
         },
         Some(Stmt::ForIn(f)) => {
-            if let ForInTarget::Var(DeclKind::Var, target) = &f.target {
+            if let ForInTarget::Var(DeclKind::Var, target) | ForInTarget::VarInit(target, _) =
+                &f.target
+            {
                 for name in target.names() {
                     c.var(m, &name.name);
                 }

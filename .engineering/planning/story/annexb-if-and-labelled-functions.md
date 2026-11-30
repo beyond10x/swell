@@ -38,7 +38,7 @@ scope:
   path: crates/test262/tests/fixtures/refused
 - confidence: inferred
   path: crates/test262/tests/run.rs
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:15Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:15Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
@@ -116,3 +116,38 @@ The var binding of B.3.2 and B.3.3 (`story:annexb-function-code-hoisting`, `stor
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `iflabel` (`impl/iflabel`, two commits `65201fc3` and
+`ed86a7b4` on the base `3efb58d3`), read by one adversary pass and by the coordinator.
+
+- The clause of an `if` that is a plain function declaration, in non-strict code, is a
+  `Stmt::Block` holding that one `Stmt::FunctionDeclaration`. A labelled function
+  declaration is the declaration itself: `Parser::label_drop` in `parser/statement.rs`
+  drops the `Stmt::Labelled` nodes of the chain.
+- The label stack is `Parser::labels: Vec<(u32, usize)>`. It is not saved and restored
+  at a function body, a static block and a module, as the story writes: a label counts
+  as enclosing only when the length of `outer_yields` recorded with it equals the
+  current one. Nothing of `function.rs` or `class.rs` changes.
+- The node of a dropped label stays in the arena as a `Stmt::Empty` that no list
+  reaches, its name credited: one node per dropped label, charged like any node.
+- The duplicate-label check is the parser's for a dropped label. The checks of a label
+  `yield` in a generator body and `await` in an async function body before a function
+  declaration are not taken:
+  `story:a-yield-or-await-label-before-a-function-declaration-is-an-early-error`.
+- `crates/syntax/src/error.rs` is untouched: `SyntaxError::refused` stays `pub(crate)`
+  and `hold` still calls it, where the story asks for a `pub` constructor with a unit
+  test. On this base the `using` and `await using` declarations are still held.
+- `crates/test262/tests/fixtures/refused/` is gone; its nesting and early-error cases
+  moved to `fixtures/parse-errors/`. A new tree `fixtures/held/` (two cases with
+  `await using` in an async function body) holds the runner's refused run, and
+  `crates/test262/tests/parts.rs` reads it.
+- The test of HOST-164 counts the refusals through `parse_script`, direct `eval`,
+  `Function` and indirect `eval` on the held source.
+- The task file names two tests of `crates/test262/tests/run.rs` by name; their names
+  keep "refusal" and their doc comments say what they hold now.
+- Tests: `swell-syntax` 187 to 194; the engine's `main` 2300 to 2303; `swell-test262`
+  101 to 99; one library test of `count_refusal`.
+- The part run of the story, on `65201fc3`: `test262-slice 18 1 1 0 0 1 1 0 0`,
+  `passed 1 bound 1 B 0 F 1 R 0`. It was not run again on `ed86a7b4`.

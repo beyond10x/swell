@@ -17,7 +17,8 @@
 //! (`story:string-transform-and-compare-methods`); those of slice 5 in `replace.rs`
 //! (`story:string-replace-replace-all-and-split`) and `pattern.rs`, `match` and `search`
 //! (`story:regexp-symbol-methods-and-string-match-search`) and `matchAll`
-//! (`story:regexp-match-all-and-escape`). Their keys follow the keys of this
+//! (`story:regexp-match-all-and-escape`); those of Annex B in `html.rs`
+//! (`story:annexb-string-and-escape-functions`). Their keys follow the keys of this
 //! file on `%String%` and `%String.prototype%`, in that order of the groups. Every method of
 //! `String.prototype` but `toString` and `valueOf` starts with [`Agent::this_string`]. This
 //! file also has CodePointAt (`#sec-codepointat`) and UTF16EncodeCodePoint
@@ -32,6 +33,7 @@ use alloc::format;
 use alloc::vec::Vec;
 
 pub(crate) mod access;
+pub(crate) mod html;
 pub(crate) mod pattern;
 pub(crate) mod replace;
 pub(crate) mod transform;
@@ -69,6 +71,8 @@ pub(crate) enum StringBuiltin {
     Replace(replace::ReplaceBuiltin),
     /// A builtin of the group `pattern.rs`.
     Pattern(pattern::PatternBuiltin),
+    /// A builtin of the group `html.rs`.
+    Html(html::HtmlBuiltin),
 }
 
 /// The code units of a String being built, charged by their capacity while the builder lives.
@@ -281,7 +285,8 @@ impl<H: Host> Agent<H> {
     /// `%String%` (22.1.1) with `String.prototype.constructor`, `indexOf`, `toString` and
     /// `valueOf`; then the methods of each group on both, and the groups' data properties
     /// keyed by a well-known symbol on `%String.prototype%`, the groups in the order `access`,
-    /// `transform`, `replace`, `pattern`.
+    /// `transform`, `replace`, `pattern`, `html`; then `trimLeft` and `trimRight`, the function
+    /// objects of `trimStart` and `trimEnd` (B.2.2.15 and B.2.2.16).
     pub(crate) fn create_string_constructor(
         &mut self,
         making: Making,
@@ -361,6 +366,27 @@ impl<H: Host> Agent<H> {
                 },
                 |id| BuiltinId::String(StringBuiltin::Pattern(id)),
             )?;
+            self.define_group_methods(
+                making,
+                object,
+                if on_prototype {
+                    html::PROTOTYPE_METHODS
+                } else {
+                    html::CONSTRUCTOR_METHODS
+                },
+                |id| BuiltinId::String(StringBuiltin::Html(id)),
+            )?;
+        }
+        // B.2.2.15 and B.2.2.16: "The property "trimLeft" ... is the same function object as
+        // the initial value of the "trimStart" property" (and "trimRight" and "trimEnd"), so
+        // each has the "name" of the function it aliases.
+        for (alias, original) in [("trimLeft", "trimStart"), ("trimRight", "trimEnd")] {
+            let original = self.name_key(original)?;
+            // The method `transform` has just defined, read before any code runs.
+            let Value::Object(function) = self.get(string_prototype, original)? else {
+                return Err(self.fault());
+            };
+            self.define_builtin_property(string_prototype, alias, Value::Object(function))?;
         }
         self.define_symbol_data(making, string_prototype, &access::prototype_symbol_data())?;
         self.define_symbol_data(
@@ -405,6 +431,9 @@ impl<H: Host> Agent<H> {
             }
             StringBuiltin::Pattern(id) => {
                 self.run_string_pattern_builtin(id, function, this, args, new_target)
+            }
+            StringBuiltin::Html(id) => {
+                self.run_string_html_builtin(id, function, this, args, new_target)
             }
         }
     }
@@ -564,7 +593,7 @@ impl<H: Host> Agent<H> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CodePoint, StringBuilder, StringBuiltin, access, code_point_at, pattern, replace,
+        CodePoint, StringBuilder, StringBuiltin, access, code_point_at, html, pattern, replace,
         transform, utf16_encode_code_point,
     };
     use crate::builtins::group_testing::{GroupMethod, check_group_keys, group_methods};
@@ -581,7 +610,7 @@ mod tests {
 
     /// The order of keys of `String` and `String.prototype` (`story:builtin-group-modules`):
     /// the keys of the base in the base's order, then the keys of the groups `access`,
-    /// `transform`, `replace` and `pattern`, and nothing else, each a method of its group that
+    /// `transform`, `replace`, `pattern` and `html`, and nothing else, each a method of its group that
     /// runs through its function object.
     #[test]
     fn every_group_module_installs_and_runs_through_its_constructor() {
@@ -603,6 +632,9 @@ mod tests {
             group_methods(pattern::CONSTRUCTOR_METHODS, |i| {
                 BuiltinId::String(StringBuiltin::Pattern(i))
             }),
+            group_methods(html::CONSTRUCTOR_METHODS, |i| {
+                BuiltinId::String(StringBuiltin::Html(i))
+            }),
         ]
         .concat();
         let prototype_groups: Vec<GroupMethod> = [
@@ -618,8 +650,22 @@ mod tests {
             group_methods(pattern::PROTOTYPE_METHODS, |i| {
                 BuiltinId::String(StringBuiltin::Pattern(i))
             }),
+            group_methods(html::PROTOTYPE_METHODS, |i| {
+                BuiltinId::String(StringBuiltin::Html(i))
+            }),
         ]
         .concat();
+        // `trimLeft` and `trimRight` come after the groups and are the function objects of
+        // `trimStart` and `trimEnd` (so their "name" is not their key): each is checked to be
+        // the same value and taken off before the keys of the groups are checked.
+        for (alias, original) in [("trimLeft", "trimStart"), ("trimRight", "trimEnd")] {
+            let alias = agent.name_key(alias).unwrap();
+            let original = agent.name_key(original).unwrap();
+            let function = agent.get(prototype, original).unwrap();
+            assert!(matches!(function, Value::Object(_)));
+            assert_eq!(agent.get(prototype, alias), Ok(function));
+            agent.delete_property_or_throw(prototype, alias).unwrap();
+        }
         check_group_keys(
             &mut agent,
             constructor,

@@ -43,6 +43,7 @@ mod expression;
 mod function;
 mod resolve;
 mod statement;
+mod tail;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -751,6 +752,13 @@ pub(crate) enum Task {
     /// [`Instruction::SetStrict`] and sets [`Compiler::strict`] (the code of a class in
     /// non-strict code, `class.rs`).
     Strict(bool, Span),
+    /// Pushes the value of an expression that stands in tail position of a `return`
+    /// ([`Compiler::tail_expression`], `tail.rs`): [`Task::Expr`] with the calls in tail position
+    /// as `Tail*` instructions.
+    TailExpr(ExprId),
+    /// A region in which no call is in tail position starts (`true`) or ends (`false`)
+    /// ([`Compiler::tail_blocker_raise`], [`Compiler::tail_blocker_lower`]).
+    TailBlocker(bool),
     /// A handler table entry, its labels bound by then; its strictness is that of the place
     /// where the task runs ([`Compiler::strict`]).
     Handler {
@@ -817,6 +825,13 @@ pub(crate) struct Compiler<'a, 'm> {
     tasks: Vec<Task>,
     /// The optional chains being compiled, innermost last.
     chains: Vec<Chain>,
+    /// Whether a `return` of the template can end in a tail call (`tail.rs`): true only for a
+    /// function that is no async function (an async generator included) and no derived
+    /// constructor, and no field initializer or static block; false for a script, eval code and
+    /// module code. A sync generator stays false by the `Control::Finally` entry of its body.
+    pub(crate) tail_allowed: bool,
+    /// The regions open in which no call is in tail position ([`Compiler::tail_blocked`]).
+    pub(crate) tail_blockers: u32,
     /// The names of the slots of each environment `PushNamedEnv` and `PushLexicalEnv` make.
     pub(crate) scopes: Vec<Vec<SlotName>>,
     /// Of a generator template: the local slot of its generator object. Its `return` ends in
@@ -996,6 +1011,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
             next_key: 0,
             tasks: Vec::new(),
             chains: Vec::new(),
+            tail_allowed: false,
+            tail_blockers: 0,
             scopes: Vec::new(),
             generator: None,
             asynchronous: None,
@@ -1243,6 +1260,18 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     self.set_strict(strict, span)?;
                     continue;
                 }
+                Task::TailExpr(id) => {
+                    self.m.visit()?;
+                    self.tail_expression(id)?
+                }
+                Task::TailBlocker(raise) => {
+                    if raise {
+                        self.tail_blocker_raise();
+                    } else {
+                        self.tail_blocker_lower();
+                    }
+                    continue;
+                }
                 Task::Handler {
                     kind,
                     start,
@@ -1430,14 +1459,12 @@ impl<'a, 'm> Compiler<'a, 'm> {
         self.exit_jump_to(kind, target, span)
     }
 
-    /// A `?.` of the innermost chain: the value on top is `undefined` or `null` exactly when it
-    /// is loosely equal to `null` (`#sec-islooselyequal`), and then the chain short-circuits.
+    /// A `?.` of the innermost chain: when the value on top is `undefined` or `null`, tested by
+    /// `JumpIfNullish` (strict: an Object with [[IsHTMLDDA]] is loosely equal to `null` and is
+    /// neither, `#sec-IsHTMLDDA-internal-slot`), the chain short-circuits; the value stays.
     fn chain_check(&mut self, depth: u32, span: Span) -> Result<(), CompileError> {
         let stub = self.label();
-        self.emit(Instruction::Dup, span)?;
-        self.emit(Instruction::Null, span)?;
-        self.emit(Instruction::Eq, span)?;
-        self.emit(Instruction::JumpIfTrue(stub), span)?;
+        self.emit(Instruction::JumpIfNullish(stub), span)?;
         let m = self.m;
         let chain = self
             .chains

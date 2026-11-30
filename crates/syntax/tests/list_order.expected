@@ -6,8 +6,8 @@
 2p	S	4:25 continue to undefined label b ;; 5:15 continue to label b, which labels no iteration statement ;; 6:1 break outside of a loop or switch
 3	S	2:10 continue to undefined label a ;; 4:7 break to undefined label b ;; 5:7 break to undefined label q
 3p	S	5:10 continue to undefined label a ;; 7:7 break to undefined label b ;; 8:7 break to undefined label q
-4	S	1:4 labelled function declaration is not supported before slice 18
-4p	S	4:4 labelled function declaration is not supported before slice 18
+4	S	1:24 break to undefined label l ;; 3:7 break to undefined label l
+4p	S	4:24 break to undefined label l ;; 6:7 break to undefined label l
 5	S	2:10 continue to undefined label lbl2 ;; 3:7 break to undefined label lbl3
 5p	S	5:10 continue to undefined label lbl2 ;; 6:7 break to undefined label lbl3
 6	S	2:5 duplicate lexical declaration of a ;; 3:5 lexical declaration of a conflicts with a var or function declaration ;; 5:5 lexical declaration of b conflicts with a var or function declaration
@@ -54,10 +54,10 @@
 26p	S	4:1 use strict directive in a function whose parameter list is not simple
 27	S	1:30 duplicate __proto__ property in an object literal ;; 2:12 duplicate lexical declaration of z
 27p	S	4:30 duplicate __proto__ property in an object literal ;; 5:12 duplicate lexical declaration of z
-28	S	2:9 HTML-like comment is not supported before slice 18
-28p	S	5:9 HTML-like comment is not supported before slice 18
-29	S	1:7 HTML-like comment is not supported before slice 18
-29p	S	4:7 HTML-like comment is not supported before slice 18
+28	S	3:5 duplicate lexical declaration of a ;; 4:12 duplicate lexical declaration of b
+28p	S	6:5 duplicate lexical declaration of a ;; 7:12 duplicate lexical declaration of b
+29	S	2:12 duplicate lexical declaration of a ;; 4:5 duplicate lexical declaration of a
+29p	S	5:12 duplicate lexical declaration of a ;; 7:5 duplicate lexical declaration of a
 30	M	1:1 unexpected token <
 30p	M	4:1 unexpected token <
 31	S	1:15 duplicate private name #x ;; 2:21 private name #y is not declared in an enclosing class ;; 3:12 duplicate lexical declaration of q
@@ -132,8 +132,8 @@
 65p	S	5:26 lexical declaration of f conflicts with a var or function declaration ;; 6:12 duplicate lexical declaration of z
 66	S	1:29 continue to label b, which labels no iteration statement ;; 2:12 duplicate lexical declaration of z
 66p	S	4:29 continue to label b, which labels no iteration statement ;; 5:12 duplicate lexical declaration of z
-67	S	1:8 function declaration as an if clause is not supported before slice 18
-67p	S	4:8 function declaration as an if clause is not supported before slice 18
+67	S	2:8 class declaration as the body of a statement
+67p	S	5:8 class declaration as the body of a statement
 68	S	1:11 function declaration as the body of a statement
 68p	S	4:11 function declaration as the body of a statement
 69	S	1:4 labelled generator declaration

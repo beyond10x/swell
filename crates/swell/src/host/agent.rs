@@ -270,6 +270,13 @@ pub struct Agent<H: Host> {
     /// A run ended in `Terminated(MemoryBudget)`: the next safe point collects, so that what
     /// that run left unreachable does not hold the budget the next entry needs (HOST-70).
     pub(crate) collect_pending: bool,
+    /// The host asked for a collection (`Cx::request_collection`): the next safe point of the
+    /// running entry takes it, and the end of the outermost entry when no safe point came first
+    /// (`Agent::end_entry`).
+    pub(crate) collect_requested: bool,
+    /// The agent's [[KeptAlive]] list (`#sec-addtokeptobjects`, `#sec-clear-kept-objects`),
+    /// `object/weak_ref.rs`.
+    pub(crate) kept_alive: crate::object::weak_ref::KeptAlive,
     /// The refusals of a later slice's construct the agent raised ([`Agent::refusals`]).
     pub(crate) refusals: u64,
     /// The site of the throw that unwinds in the running entry, with the thrown value, which is
@@ -391,6 +398,10 @@ impl<H: Host> Agent<H> {
             evaluation_terminated: false,
             module_walks: 0,
             collect_pending: false,
+            collect_requested: false,
+            kept_alive: crate::object::weak_ref::KeptAlive::new(
+                swell_num::siphash::SipBuildHasher::new(&seeds.hash_key),
+            ),
             refusals: 0,
             throw_site: None,
             throw_sites: 0,
@@ -713,6 +724,15 @@ impl<H: Host> Agent<H> {
     /// scripts handed out as `ScriptRef`s in it are no longer held. No error site is kept: the
     /// entries that answer one set it after this (decision 13).
     pub(crate) fn end_entry(&mut self) {
+        // A collection the host asked for (`Cx::request_collection`) that no safe point of the
+        // entry took runs now, so that it has run when the entry answers; a stale handle found
+        // by it faults the agent.
+        if self.collect_requested && self.state == AgentState::Alive {
+            self.collect_requested = false;
+            if self.collect_now().is_err() {
+                self.fault();
+            }
+        }
         self.clear_error_sites();
         self.scoped_scripts.clear();
         self.scoped_modules.clear();
@@ -1569,9 +1589,11 @@ impl<H: Host> Agent<H> {
         self.heap.roots.drain();
         if cfg!(feature = "collect-every-safe-point")
             || self.collect_pending
+            || self.collect_requested
             || self.heap.collection_due()
         {
             self.collect_pending = false;
+            self.collect_requested = false;
             self.collect_now()?;
         }
         Ok(())
@@ -1609,4 +1631,33 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
         mark.push(Item::Module(module));
     }
     super::jobs::trace_roots(agent, mark);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::host::hooks::test_host::{agent_with, limits};
+
+    /// HOST-164, "one more per refusal": no source is refused any more, so the arm that counts
+    /// is shown with literal messages. A message that names a construct and a slice is a
+    /// refusal and is counted; a grammar error, the nesting limit and a text that only looks
+    /// like a refusal are not.
+    #[test]
+    fn count_refusal_counts_the_message_of_a_refusal_and_no_other() {
+        let mut agent = agent_with(limits());
+        assert_eq!(agent.refusals(), 0);
+        agent.count_refusal("using declaration is not supported before slice 15");
+        assert_eq!(agent.refusals(), 1);
+        agent.count_refusal("a construct is not supported before slice 7");
+        assert_eq!(agent.refusals(), 2);
+        for message in [
+            "unexpected token )",
+            "duplicate label L",
+            "nesting deeper than parser_nesting (100)",
+            " is not supported before slice 2",
+            "x is not supported before slice 2a",
+        ] {
+            agent.count_refusal(message);
+            assert_eq!(agent.refusals(), 2, "{message}");
+        }
+    }
 }

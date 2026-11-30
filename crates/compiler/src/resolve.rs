@@ -1413,6 +1413,7 @@ impl<'a, 'm> Resolver<'a, 'm> {
                 if matches!(
                     f.target,
                     ForInTarget::Var(_, BindingTarget::Identifier(_))
+                        | ForInTarget::VarInit(BindingTarget::Identifier(_), _)
                 )
         )
     }
@@ -1550,6 +1551,23 @@ impl<'a, 'm> Resolver<'a, 'm> {
                         }
                         ForInTarget::Var(_, BindingTarget::Pattern(p)) => {
                             self.work.push(Walk::Expr(p.pattern))
+                        }
+                        // `for (var a = init in object)`: the initializer is evaluated first
+                        // (`#sec-initializers-in-forin-statement-heads`), and an anonymous
+                        // function in it takes the name `a` as a declarator's does.
+                        ForInTarget::VarInit(BindingTarget::Identifier(name), init) => {
+                            self.occur(Site::ForInVar(id), &name.name);
+                            if let Some(func) = self.anonymous_function(*init) {
+                                let given = self.m.utf16(&name.name)?;
+                                self.m.charge(map_entry_bytes::<FunctionId, Vec<u16>>())?;
+                                self.given_names.insert(func, given);
+                            }
+                            self.work.push(Walk::Expr(*init));
+                        }
+                        ForInTarget::VarInit(BindingTarget::Pattern(_), _) => {
+                            return Err(malformed(
+                                "a pattern with an initializer in a for-in head",
+                            ));
                         }
                         ForInTarget::Expression(e) => self.work.push(Walk::Expr(*e)),
                     }

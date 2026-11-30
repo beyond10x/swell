@@ -24,10 +24,15 @@ rm -rf "$dir" && mkdir -p "$dir" || fail "cannot make $dir"
 [ -s "$engines" ] || fail "no $engines to copy"
 
 check() {
-  task -d . -t taskfiles/site.yml site-data-check SITE_DATA_OUT="$dir/out" "$@"
+  task -d . -t taskfiles/site.yml site-data-check SITE_DATA_OUT="$dir/out" SITE_DATA_FILE="$dir/status.json" "$@"
 }
 
-cp "$engines" "$dir/engines.json" || fail "cannot copy $engines"
+# The unchanged copies of engines.json and of the status file it is read with are made here, as
+# task site-data writes them, not copied from $engines: the committed files are current only at a
+# commit whose inputs did not move since, which site-data-check in the gate holds; this script
+# holds that the check refuses each defect.
+task -d . -t taskfiles/site.yml site-data SITE_DATA_OUT="$dir/made" SITE_DATA_FILE="$dir/status.json" SITE_DATA_ENGINES="$dir/engines.json" > "$dir/made.out" 2>&1 ||
+  fail "task site-data could not write the unchanged copies ($dir/made.out)"
 check SITE_DATA_ENGINES="$dir/engines.json" > "$dir/unplanted.out" 2>&1 ||
   fail "site-data-check refused the unchanged copy of $engines ($dir/unplanted.out)"
 grep -q "^site-data-check: $dir/engines.json equals its regeneration from " "$dir/unplanted.out" ||
@@ -46,7 +51,7 @@ grep -q "^site-data-check: $dir/typed.json differs from its regeneration at line
   fail "site-data-check did not name line $line, the planted one ($dir/typed.out)"
 
 # A file cut short: the last line removed.
-sed '$d' "$engines" > "$dir/short.json" || fail "cannot plant the short copy"
+sed '$d' "$dir/engines.json" > "$dir/short.json" || fail "cannot plant the short copy"
 if check SITE_DATA_ENGINES="$dir/short.json" > "$dir/short.out" 2>&1; then
   fail "site-data-check accepted a copy of $engines without its last line ($dir/short.out)"
 fi

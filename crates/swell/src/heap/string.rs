@@ -173,6 +173,7 @@ pub(crate) enum HeapString {
 
 impl HeapString {
     /// Kind site of the collector: a String holds no handle.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("heap/string.rs HeapString::trace");
     }

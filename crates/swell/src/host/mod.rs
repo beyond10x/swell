@@ -44,7 +44,8 @@ use crate::value::{
 };
 
 /// The kind of an error object (20.5.5, `#sec-native-error-types-used-in-this-standard`,
-/// `Error`, and `AggregateError`, `#sec-aggregate-error-objects`), for `new_error`. Its variants
+/// `Error`, `AggregateError`, `#sec-aggregate-error-objects`, and `SuppressedError`,
+/// `#sec-suppressederror-objects`), for `new_error`. Its variants
 /// follow a list of the draft that grows, so it is `#[non_exhaustive]`: a `match` outside swell
 /// has a wildcard arm (`docs/design/host-interface.md`, "The kind of an AggregateError, and kinds
 /// to come").
@@ -59,6 +60,7 @@ pub enum ErrorKind {
     TypeError,
     UriError,
     AggregateError,
+    SuppressedError,
 }
 
 impl ErrorKind {
@@ -84,6 +86,7 @@ impl ErrorKind {
             ErrorKind::TypeError => "TypeError",
             ErrorKind::UriError => "URIError",
             ErrorKind::AggregateError => "AggregateError",
+            ErrorKind::SuppressedError => "SuppressedError",
         }
     }
 }
@@ -306,6 +309,7 @@ impl<H: Host> Agent<H> {
                     brand: spec.brand,
                     data,
                     error_kind: spec.error_kind,
+                    is_html_dda: false,
                 }),
             );
             match self.heap.new_object(record, owned) {
@@ -955,6 +959,31 @@ impl<H: Host> Cx<'_, H> {
         }))
     }
 
+    /// A host function of `realm` as [`Cx::new_host_function`] makes it (not a constructor),
+    /// with an [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`, B.3.6): `typeof`
+    /// answers `"undefined"` for it, ToBoolean `false`, and `==` with `null` or `undefined`
+    /// `true`; it is an ordinary function in every other operation. Its byte charge is that of
+    /// the same function without the slot.
+    pub fn new_html_dda_function(
+        &mut self,
+        realm: RealmRef,
+        name: &str,
+        length: u32,
+        steps: HostFn<H>,
+        data: Option<Box<dyn HostData>>,
+    ) -> Result<Completion<ObjectRef>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        agent.host_realm(realm.handle).map_err(host_error)?;
+        Ok(agent.running().and_then(|()| {
+            let function =
+                agent.create_host_function(realm.handle, name, length, steps, false, data)?;
+            agent.hand_out(Value::Object(function));
+            agent.set_host_function_html_dda(function)?;
+            Ok(function)
+        }))
+    }
+
     /// O.[[GetPrototypeOf]]()
     /// (`#sec-ordinary-object-internal-methods-and-internal-slots-getprototypeof`), the prototype
     /// handed out. For an object without overrides it runs no code.
@@ -1141,6 +1170,17 @@ impl<H: Host> Cx<'_, H> {
             let key = agent.key_of(key)?;
             agent.delete_property_or_throw(object, key)
         });
+        Ok(hand_out_throw(agent, completion))
+    }
+
+    /// DetachArrayBuffer (`#sec-detacharraybuffer`) of `buffer` with no key.
+    pub fn detach_array_buffer(&mut self, buffer: ObjectRef) -> Result<Completion<()>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        agent.check_object(buffer)?;
+        let completion = agent
+            .begin()
+            .and_then(|()| agent.host_detach_array_buffer(buffer));
         Ok(hand_out_throw(agent, completion))
     }
 
@@ -1360,7 +1400,9 @@ impl<H: Host> Cx<'_, H> {
     /// (HOST-193), each entry's scope inside the host function's, which keeps what it was handed
     /// before. A termination is the run's, sticky until the outermost entry ends; an entry that
     /// calls into code re-enters above the caller's frames, counted against `reentry_depth` as
-    /// every call from a host function is.
+    /// every call from a host function is. Only a checkpoint made from `with_cx`, with no host
+    /// function running, performs ClearKeptObjects at its end; one made from a host function
+    /// inside a running entry runs its jobs and leaves the list of kept objects.
     pub fn perform_microtask_checkpoint(&mut self) -> Completion<CheckpointReport> {
         let agent = &mut *self.agent;
         agent.running()?;
@@ -1369,6 +1411,16 @@ impl<H: Host> Cx<'_, H> {
         }
         agent.begin()?;
         agent.checkpoint()
+    }
+
+    /// Ask for a full collection (`$262.gc` of the test262 host, `docs/design/host-interface.md`,
+    /// section 18). The collection runs at the next safe point of the running entry, or at the
+    /// end of the outermost entry when no safe point comes first: a collection inside this
+    /// call would free what the host function's own caller still holds unrooted. It spends no
+    /// step, runs no code and calls no hook; several requests before that point make one
+    /// collection.
+    pub fn request_collection(&mut self) {
+        self.agent.collect_requested = true;
     }
 
     /// NewPromiseCapability(%Promise%) (`#sec-newpromisecapability`) of the current realm of

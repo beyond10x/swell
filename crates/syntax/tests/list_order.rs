@@ -3,8 +3,11 @@
 //! and its boxes changed (`StmtNode` 56 bytes, `HeapBytes for Stmt`).
 //!
 //! The expected answers of `list_order.expected` are the base's `715be40c`: the file is
-//! written by a run on the base with the marker file `tests/list_order.base` present. A run
-//! without the marker compares with it, and fails when it is missing.
+//! written by a run on the base with the marker file `tests/list_order.base` present, except
+//! the entries 4, 28, 29 and 67 (each also padded), which the base refused as not supported
+//! before slice 18 (a labelled function declaration, an HTML-like comment, a function declaration
+//! as an `if` clause): they are the answers of the wave head `f76a26cc`, read for their order. A
+//! run without the marker compares with the file, and fails when it is missing.
 
 use std::path::PathBuf;
 
