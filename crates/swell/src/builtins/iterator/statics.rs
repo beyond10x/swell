@@ -401,7 +401,9 @@ fn close_one<H: Host>(
 /// `openIters` of the zip `helper` in reverse order, then over `extra` (the `inputIter` that
 /// comes first in the list of `needClosing`). A step is charged for each element, since an
 /// iterator without `return` calls nothing. A termination is answered at once: `return` is not
-/// called after it.
+/// called after it. `Agent::iterator_close` answers a termination untouched too, so the guard
+/// below changes no `return`; it stands because the step charge of the loop below could end in
+/// a termination of another kind and replace the first one.
 fn close_all<H: Host>(
     agent: &mut Agent<H>,
     helper: ObjectRef,
