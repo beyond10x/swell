@@ -127,7 +127,10 @@ tasks:
       setup step before the tests). A test step whose cargo log has a Compiling line fails,
       naming the build task that builds what it compiled (task compile-check). The doc tests
       are the exception: rustdoc compiles them when it runs them, so test-doc's seconds hold
-      that compilation.
+      that compilation. build-tests takes the lists of the step test last (task test-split), so
+      no cargo nextest list runs inside the clock either. The collect mode runs in the gate only
+      the tests COLLECT_GATE_FILTER keeps (task test-collect), and the lane slow runs all of
+      them (task slow-test-collect).
 
       Right after gate-time-start, before the first test step, the gate prints the machine it
       runs on, one line "gate-runner: <n> cores, <cpu>, <memory>, sh is <sh>" (task slow-runner
@@ -192,11 +195,13 @@ tasks:
     desc: The lane slow. The full runs the gate does not make; the forge runs it when a source of the expected file changed.
     summary: |
       The lane slow: the full runs the gate does not make, each compared with the committed file
-      the gate reads in their place, or the full counts of tests the gate runs a part of. Five:
+      the gate reads in their place, or the full counts of tests the gate runs a part of. Six:
       slow-test262, the full test262 run compared byte for byte with
       conformance/test262/expected.txt, and the digest of its sources checked against
       conformance/test262/expected.digest; slow-tests, the tests with a gate count at their
-      full counts; test-realm-sizes, the tests of swell that read the realm's room with each
+      full counts; slow-test-collect, the tests of swell's collect mode that the gate's
+      test-collect leaves out and slow-tests does not run, and the doc tests of that mode;
+      test-realm-sizes, the tests of swell that read the realm's room with each
       realm padded by k host functions for several k, in the default mode (its stack tests at
       opt-level 0, the others at opt-level 1) and with a collection at every safe point (the
       profile collect, opt-level 1) at each k, on builds the lane made before; and
@@ -269,6 +274,10 @@ tasks:
         vars: {SLOW_COLLECT: lane}
       - task: gate-time
         vars: {STEP: slow-tests, LABEL: slow-time}
+      - task: slow-test-collect
+        vars: {SLOW_COLLECT: lane}
+      - task: gate-time
+        vars: {STEP: slow-test-collect, LABEL: slow-time}
       - task: test-realm-sizes
       - task: gate-time
         vars: {STEP: test-realm-sizes, LABEL: slow-time}
@@ -722,6 +731,90 @@ tasks:
         if: '[ -f .out/slow-tests-collect-opt1.status ]'
         vars: {STEP: slow-tests-collect-opt1, PREFIX: 'slow-tests collect-every-safe-point opt-level 1: ', LOG: .out/slow-tests-collect-opt1.log, STATUS: .out/slow-tests-collect-opt1.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1'}
 
+  slow-test-collect:
+    desc: The lane slow's part of the collect mode. Run, with a collection at every safe point, the tests of swell::main that slow-tests does not run, at their gate counts, and the doc tests of swell in that mode.
+    summary: |
+      The lane slow's part of the collect mode (story
+      the-gate-test-steps-end-within-their-budget-on-a-loaded-node). The gate's step
+      test-collect runs only the tests COLLECT_GATE_FILTER keeps (taskfiles/collect-mode.yml
+      says which and why); with this part the lane runs every test of the collect mode:
+        - the library's unit tests: slow-tests, at their full counts (its library part);
+        - the tests of swell::main in the modules whose file reads SWELL_FULL_COUNTS or calls
+          stack_with_room: slow-tests, at their full counts (its collect parts at opt-level 0
+          and 1);
+        - every other test of swell::main: this part, at the gate's counts, as the gate's
+          test-collect ran them before.
+      It finds those modules as slow-tests does, by the same two greps over
+      crates/swell/tests/*.rs, and in the lane (SLOW_COLLECT=lane, after slow-tests) it fails
+      with "slow-test-collect: the modules of slow-tests' collect mode (.out/slow-tests-collect.filter)
+      differ from this part's: <terms>" when the terms slow-tests wrote differ from its own as a
+      set, so a test the two parts would both leave out is named instead of lost, and with
+      "slow-test-collect: slow-tests ran no library tests in the collect mode ..." when
+      .out/slow-tests-collect.lib is empty (slow-tests runs the library's tests in that mode
+      only while a file under crates/swell/src reads SWELL_FULL_COUNTS).
+
+      Runs "cargo nextest run <COLLECT_MAIN> -E 'binary_id(swell::main) & not (<terms>)'" with
+      RUSTFLAGS from COLLECT_RUSTFLAGS and SWELL_FULL_COUNTS unset, so that the tests run at
+      their gate counts on the lane's build collect (slow-collect-start; the library reads the
+      variable only in its unit tests, which that build does not compile, so the build is the
+      same with it or without it): every test in a process of its own, terminated at 60 s and
+      counted failed (.config/nextest.toml), the stack tests at opt-level 1 as the gate's
+      test-collect runs them, without NO_STACK_TESTS. It prints "slow-test-collect: <b> test
+      binaries: <p> passed, <f> failed, <i> ignored" and its ten slowest (nextest-report); in
+      the lane a cargo Compiling line in its log fails it, naming the build collect of
+      slow-collect-start. Then the doc tests of swell in the collect mode, which the gate's
+      test-doc left to the lane: "cargo test --locked -p swell --features
+      collect-every-safe-point --config .cargo/collect-profile.toml --profile collect --doc"
+      into .out/slow-test-collect-doc.log, printed as "slow-test-collect doc: <n> test suites:
+      <p> passed, <f> failed, <i> ignored" (taskfiles/doc-tests.awk); it fails when cargo
+      fails, a test fails or no "test result:" line is printed. Run alone, it builds what it
+      runs.
+    silent: true
+    vars:
+      SLOW_COLLECT: '{{.SLOW_COLLECT | default ""}}'
+    env:
+      RUSTFLAGS: '{{.COLLECT_RUSTFLAGS}}'
+    cmds:
+      - mkdir -p .out
+      - rm -f .out/slow-test-collect.status
+      - |
+        terms=""
+        for f in $(grep -l -e SWELL_FULL_COUNTS -e stack_with_room crates/swell/tests/*.rs | LC_ALL=C sort); do
+          stem=${f##*/}
+          stem=${stem%.rs}
+          [ "$stem" = main ] && continue
+          terms="$terms${terms:+ | }(binary_id(swell::main) & test(/^$stem::/))"
+        done
+        if [ '{{.SLOW_COLLECT}}' = lane ]; then
+          set_of() { printf '%s\n' "$1" | awk '{ n = split($0, t, / \| /); for (i = 1; i <= n; i++) if (t[i] != "") print t[i] }' | LC_ALL=C sort; }
+          if [ "$(set_of "$terms")" != "$(set_of "$(cat .out/slow-tests-collect.filter 2>/dev/null)")" ]; then
+            echo "slow-test-collect: the modules of slow-tests' collect mode (.out/slow-tests-collect.filter) differ from this part's: $terms"
+            exit 1
+          fi
+          if [ ! -s .out/slow-tests-collect.lib ]; then
+            echo "slow-test-collect: slow-tests ran no library tests in the collect mode (.out/slow-tests-collect.lib is empty: no file under crates/swell/src reads SWELL_FULL_COUNTS), and this part runs none either"
+            exit 1
+          fi
+        fi
+        if [ -n "$terms" ]; then filter="binary_id(swell::main) & not ($terms)"; else filter="binary_id(swell::main)"; fi
+        unset SWELL_FULL_COUNTS
+        status=0
+        cargo nextest run {{.COLLECT_MAIN}} -E "$filter" > .out/slow-test-collect.log 2>&1 || status=$?
+        echo "$status" > .out/slow-test-collect.status
+      - task: nextest-report
+        vars: {STEP: slow-test-collect, PREFIX: 'slow-test-collect: ', LOG: .out/slow-test-collect.log, STATUS: .out/slow-test-collect.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1'}
+      - |
+        [ '{{.SLOW_COLLECT}}' = lane ] || exit 0
+        LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*[A-Za-z]//g" .out/slow-test-collect.log | LC_ALL=C awk '
+          /^ *Compiling [^ ]+ v[0-9]/ { n++; names = names (n > 1 ? ", " : "") $2 }
+          END { if (n) { printf "slow-test-collect: compiled %d crate(s), which the build collect of slow-collect-start builds before the run: %s (.out/slow-test-collect.log)\n", n, names; exit 1 } }
+        '
+      - |
+        log=.out/slow-test-collect-doc.log
+        status=0; cargo test --locked -p swell --features collect-every-safe-point {{.COLLECT_CONFIG}} --profile collect --doc > "$log" 2>&1 || status=$?
+        if [ "$status" -ne 0 ]; then cat "$log"; fi
+        awk -v status="$status" -v label='slow-test-collect doc' -f taskfiles/doc-tests.awk "$log"
+
   build-realm-sizes:
     desc: Build, without running them, the binaries test-realm-sizes runs, the test profile, TEST_OPT1_ARGS and the profile collect with the feature collect-every-safe-point; in the lane they are built already.
     summary: |
@@ -1019,7 +1112,9 @@ tasks:
       the SITE_DATA_ ones (taskfiles/site.yml, included flat) and TEST_RUSTFLAGS and
       TEST_NEXTEST_ARGS (taskfiles/realm-places.yml, included flat; the steps that read them
       refuse a value that is not the file's, task test-vars-check) and the lane's COLLECT_MAIN,
-      COLLECT_RUSTFLAGS, SLOW_COLLECT_WAIT and NO_STACK_TESTS and the step test's
+      COLLECT_RUSTFLAGS, SLOW_COLLECT_WAIT and NO_STACK_TESTS, the step test-collect's
+      COLLECT_GATE_FILTER (taskfiles/collect-mode.yml, which test-collect holds to its line)
+      and the step test's
       TEST_OPT1_ARGS, TEST_OPT1_PROFILE_TEST and TEST_OPT0_TESTS (the top of this file; the
       steps test and build-tests refuse a value of those three and of NO_STACK_TESTS that is
       not the file's, task test-opt1-vars-check) always show, with their defaults; any other name on the line was
@@ -1059,7 +1154,7 @@ tasks:
         GATE_RUNNER_ENV GATE_TEST_BUILD_JSON
         TEST_RUSTFLAGS TEST_NEXTEST_ARGS
         PERF_BIN PERF_BASE_BIN
-        COLLECT_MAIN COLLECT_RUSTFLAGS SLOW_COLLECT_WAIT NO_STACK_TESTS
+        COLLECT_MAIN COLLECT_GATE_FILTER COLLECT_RUSTFLAGS SLOW_COLLECT_WAIT NO_STACK_TESTS
         TEST_OPT1_ARGS
         TEST_OPT1_PROFILE_TEST
         TEST_OPT0_TESTS
@@ -1470,6 +1565,8 @@ tasks:
       - task: build-faults
       - task: build-conform-engine
       - task: build-test262-runner
+      - task: test-split
+        vars: {SPLIT_RUN: '', SPLIT_FILTER: '', SPLIT_ARGS: '', SPLIT_OPT1_TARGETS: '', SPLIT_EXCLUDE: '', SPLIT_FULL_COUNTS: '', SPLIT_BUILT_BY: ''}
 
   build-test262-runner:
     desc: Build the release runner of test262 as the task test262 runs it; in the gate before gate-time-start, for the planted scripts of gate-selftest run after it, and in the lane slow inside the clock of slow-test262, before the background builds.
@@ -1596,8 +1693,8 @@ tasks:
       - task: test-opt1-vars-check
         vars: {STEP: test}
       - mkdir -p .out
-      - task: test-split
-        vars: {SPLIT_RUN: '', SPLIT_FILTER: '', SPLIT_ARGS: '', SPLIT_OPT1_TARGETS: '', SPLIT_EXCLUDE: '', SPLIT_FULL_COUNTS: '', SPLIT_BUILT_BY: ''}
+      - task: test-split-check
+        vars: {SPLIT_RUN: ''}
       - |
         rm -f .out/test-opt1-junit.xml target/nextest/default/junit.xml
         status=0
@@ -1610,10 +1707,12 @@ tasks:
       - task: test-sum
 
   test-split:
-    desc: Internal. Write the two nextest configurations of a run split by opt-level (the step test's, or a run of the lane slow named by SPLIT_RUN with its filter SPLIT_FILTER) from the stack rule, the packages of TEST_OPT1_ARGS and TEST_OPT0_TESTS, and fail, naming the test, when cargo nextest list puts a test of the run in not exactly one part.
+    desc: Internal. Write the two nextest configurations of a run split by opt-level (the step test's, or a run of the lane slow named by SPLIT_RUN with its filter SPLIT_FILTER) from the stack rule, the packages of TEST_OPT1_ARGS and TEST_OPT0_TESTS, take the lists of cargo nextest list, and (test-split-check) fail, naming the test, when they put a test of the run in not exactly one part.
     summary: |
-      Internal, a command of the step test (story
-      gate-test-steps-hold-the-budget-on-the-slower-runner, items 3 and 5). Runs
+      Internal, the last command of build-tests, before gate-time-start, for the step test
+      (story gate-test-steps-hold-the-budget-on-the-slower-runner, items 3 and 5; story
+      the-gate-test-steps-end-within-their-budget-on-a-loaded-node, cut 1: the lists leave the
+      clock, and the step test reads them in task test-split-check). Runs
       taskfiles/realm-room-tests.awk -v rule=stack over crates/swell/tests/support/*.rs and every
       crates/swell/tests/*.rs but main.rs into .out/test-stack.txt, and writes two copies of
       .config/nextest.toml with one default-filter line after [profile.default]:
@@ -1636,10 +1735,17 @@ tasks:
       workspace without a filter (TEST_NEXTEST_ARGS) as --message-format json-pretty into
       .out/test-list-all.json, whose tests that match (an ignored test does not) it writes into
       .out/test-list-all.txt and whose count of binaries and of tests (the ignored ones among
-      them) into .out/test-list-all.count, for test-sum; and with --message-format oneline into
-      .out/test-list-opt1.txt (TEST_OPT1_ARGS with the first configuration) and
-      .out/test-list-opt0.txt (TEST_NEXTEST_ARGS with the second), each line "<binary> <test>";
-      a list that fails is printed with its log. It prints "test: <binary> <test> is in neither
+      them) into .out/test-list-all.count, for test-sum; and as json-pretty into
+      .out/test-list-opt1.json (TEST_OPT1_ARGS with the first configuration) and
+      .out/test-list-opt0.json (TEST_NEXTEST_ARGS with the second), whose tests that match go
+      to .out/test-list-opt1.txt and .out/test-list-opt0.txt, each line "<binary> <test>"; the
+      path of each binary of each of the three lists goes to .out/test-list-bins.txt as "<list>
+      <path>", which test-split-check reads to refuse a list older than a binary it lists, and
+      a list that names the path of not every binary fails here; a list that fails is printed
+      with its log. A run of the lane takes the lists of its parts with --message-format
+      oneline, as before, and writes no paths. Then test-split-check (called here for a run of
+      the lane, and by the step test inside the clock for the gate's split) prints "test:
+      <binary> <test> is in neither
       run" or "... is in both runs" for each test of the workspace's list that is not in
       exactly one of the two, "test: <binary> <test> is in a run but not in the workspace's
       list" for a name of a run that list lacks, "test: TEST_OPT0_TESTS names <binary> <test>,
@@ -1653,8 +1759,9 @@ tasks:
       at opt-level 1, <m> at opt-level 0", n and m the lines of the two lists (an ignored test
       is in neither: n plus m is p plus f of test-sum's line). The lists run with RUSTFLAGS from TEST_RUSTFLAGS, as the build and the runs do (a task's env
       does not reach the tasks it calls, so this task sets its own), and a list whose log has a
-      cargo Compiling line fails naming build-tests (task compile-check): a list that built
-      would build inside the clock. The planted scripts
+      cargo Compiling line fails, "test: the list compiled <n> crate(s), which build-tests
+      builds before it: <crates> (<log>)": a list that builds was taken with other
+      flags than the runs build with. The planted scripts
       tests/gate/test-runs-each-test-once-at-one-opt-level.sh,
       tests/gate/test-runs-each-test-of-a-moved-binary-once.sh,
       tests/gate/test-lists-and-summed-line-count-the-same-tests.sh,
@@ -1818,7 +1925,34 @@ tasks:
           if [ "$status" -ne 0 ]; then cat "$out.log" "$out.raw"; echo "$p: cargo nextest list $* failed, exit $status"; exit 1; fi
           LC_ALL=C sed "s/$esc\[[0-9;]*[A-Za-z]//g" "$out.raw" | LC_ALL=C awk 'NF == 2' > "$out"
         }
-        rm -f "$o-list-all.count"
+        jsonread() {
+          LC_ALL=C awk -v count="$3" -v p="$p" -v file="$1" -v bins="$4" '
+            /^  "test-count": [0-9]+,?$/ { total = $2 + 0; seen = 1; next }
+            /^      "binary-id": "[^"]*",?$/ { bin = $2; gsub(/[",]/, "", bin); nb++; next }
+            /^      "binary-path": "[^"]*",?$/ { path = $0; sub(/^ *"binary-path": "/, "", path); sub(/",?$/, "", path); if (bins != "") print file " " path >> bins; np++; next }
+            /^        "[^"]*": \{$/ { name = $0; sub(/^ *"/, "", name); sub(/": \{$/, "", name); cand = 1; next }
+            cand && /^          "kind": "test",?$/ { cases++; incase = 1; cand = 0; next }
+            { cand = 0 }
+            incase && /^            "status": "matches",?$/ { print bin " " name; incase = 0; next }
+            incase && /^            "status": / { incase = 0; next }
+            END {
+              if (!seen || !nb || cases != total) { printf "%s: cannot read the JSON of cargo nextest list (%s): %d binaries, %d test cases against a test-count of %d\n", p, file, nb, cases, total; exit 1 }
+              if (bins != "" && np != nb) { printf "%s: the JSON of cargo nextest list (%s) names the path of %d of its %d binaries; the step reads each path to refuse a list older than a binary it lists\n", p, file, np, nb; exit 1 }
+              if (count != "") printf "%d %d\n", nb, total > count
+            }
+          ' "$1" > "$2" || { tail -n 1 "$2"; exit 1; }
+        }
+        jlisted() {
+          out=$1
+          shift
+          status=0
+          cargo nextest list --message-format json-pretty "$@" > "${out%.txt}.json" 2> "$out.log" || status=$?
+          if [ "$status" -ne 0 ]; then cat "$out.log" "${out%.txt}.json"; echo "$p: cargo nextest list --message-format json-pretty $* failed, exit $status"; exit 1; fi
+          jsonread "${out%.txt}.json" "$out" "" "$o-list-bins.txt"
+        }
+        bins=
+        [ -n "$run" ] || bins=$o-list-bins.txt
+        rm -f "$o-list-all.count" "$o-list-bins.txt" "$o-list-all.json" "$o-list-opt1.json" "$o-list-opt0.json"
         status=0
         if [ -n "$exclude" ]; then
           # shellcheck disable=SC2086
@@ -1828,44 +1962,88 @@ tasks:
           cargo nextest list --message-format json-pretty $args "$@" > "$o-list-all.json" 2> "$o-list-all.txt.log" || status=$?
         fi
         if [ "$status" -ne 0 ]; then cat "$o-list-all.txt.log" "$o-list-all.json"; echo "$p: cargo nextest list --message-format json-pretty $args failed, exit $status"; exit 1; fi
-        LC_ALL=C awk -v count="$o-list-all.count" -v p="$p" -v file="$o-list-all.json" '
-          /^  "test-count": [0-9]+,?$/ { total = $2 + 0; seen = 1; next }
-          /^      "binary-id": "[^"]*",?$/ { bin = $2; gsub(/[",]/, "", bin); bins++; next }
-          /^        "[^"]*": \{$/ { name = $0; sub(/^ *"/, "", name); sub(/": \{$/, "", name); cand = 1; next }
-          cand && /^          "kind": "test",?$/ { cases++; incase = 1; cand = 0; next }
-          { cand = 0 }
-          incase && /^            "status": "matches",?$/ { print bin " " name; incase = 0; next }
-          incase && /^            "status": / { incase = 0; next }
-          END {
-            if (!seen || !bins || cases != total) { printf "%s: cannot read the JSON of cargo nextest list (%s): %d binaries, %d test cases against a test-count of %d\n", p, file, bins, cases, total; exit 1 }
-            printf "%d %d\n", bins, total > count
-          }
-        ' "$o-list-all.json" > "$o-list-all.txt" || { tail -n 1 "$o-list-all.txt"; exit 1; }
-        # shellcheck disable=SC2086
-        listed "$o-list-opt1.txt" $opt1 --config-file "$(pwd)/$o-opt1-nextest.toml" "$@"
-        # shellcheck disable=SC2086
-        listed "$o-list-opt0.txt" $args --config-file "$(pwd)/$o-opt0-nextest.toml" "$@"
-      - task: compile-check
-        if: '[ -z "{{.SPLIT_RUN}}" ]'
-        vars: {STEP: test, LOG: .out/test-list-all.txt.log, BUILT_BY: build-tests}
-      - task: compile-check
-        if: '[ -z "{{.SPLIT_RUN}}" ]'
-        vars: {STEP: test, LOG: .out/test-list-opt1.txt.log, BUILT_BY: build-tests}
-      - task: compile-check
-        if: '[ -z "{{.SPLIT_RUN}}" ]'
-        vars: {STEP: test, LOG: .out/test-list-opt0.txt.log, BUILT_BY: build-tests}
+        jsonread "$o-list-all.json" "$o-list-all.txt" "$o-list-all.count" "$bins"
+        if [ -n "$run" ]; then
+          # shellcheck disable=SC2086
+          listed "$o-list-opt1.txt" $opt1 --config-file "$(pwd)/$o-opt1-nextest.toml" "$@"
+          # shellcheck disable=SC2086
+          listed "$o-list-opt0.txt" $args --config-file "$(pwd)/$o-opt0-nextest.toml" "$@"
+        else
+          # shellcheck disable=SC2086
+          jlisted "$o-list-opt1.txt" $opt1 --config-file "$(pwd)/$o-opt1-nextest.toml"
+          # shellcheck disable=SC2086
+          jlisted "$o-list-opt0.txt" $args --config-file "$(pwd)/$o-opt0-nextest.toml"
+        fi
       - |
         run={{shellQuote .SPLIT_RUN}}
         by={{shellQuote (.SPLIT_BUILT_BY | default "")}}
-        [ -n "$run" ] && [ -n "$by" ] || exit 0
+        [ -n "$run" ] || by='build-tests'
+        [ -n "$by" ] || exit 0
+        p=${run:-test}
         esc=$(printf '\033')
         bad=0
-        for log in ".out/$run-list-all.txt.log" ".out/$run-list-opt1.txt.log" ".out/$run-list-opt0.txt.log"; do
-          LC_ALL=C sed "s/$esc\[[0-9;]*[A-Za-z]//g" "$log" | LC_ALL=C awk -v p="$run" -v by="$by" -v file="$log" '
+        for log in ".out/$p-list-all.txt.log" ".out/$p-list-opt1.txt.log" ".out/$p-list-opt0.txt.log"; do
+          LC_ALL=C sed "s/$esc\[[0-9;]*[A-Za-z]//g" "$log" | LC_ALL=C awk -v p="$p" -v by="$by" -v file="$log" '
             /^ *Compiling [^ ]+ v[0-9]/ { n++; names = names (n > 1 ? ", " : "") $2 }
             END { if (n) { printf "%s: the list compiled %d crate(s), which %s builds before it: %s (%s)\n", p, n, by, names, file; exit 1 } }
           ' || bad=1
         done
+        exit "$bad"
+      - task: test-split-check
+        if: '[ -n "{{.SPLIT_RUN}}" ]'
+        vars: {SPLIT_RUN: '{{.SPLIT_RUN}}'}
+
+  test-split-check:
+    desc: Internal. Fail, naming the test, when the lists test-split took put a test of the run in not exactly one part; in the gate's step test, first refuse a list older than a test binary it lists.
+    summary: |
+      Internal. The check of task test-split, a task of its own so that the gate's step test
+      reads the lists the build phase took (story
+      the-gate-test-steps-end-within-their-budget-on-a-loaded-node, cut 1). build-tests calls
+      test-split last, before gate-time-start: it writes the two nextest configurations and
+      takes the three lists of cargo nextest list as JSON (.out/test-list-all.json,
+      .out/test-list-opt1.json, .out/test-list-opt0.json; their tests in .out/test-list-*.txt
+      and the path of each binary each lists in .out/test-list-bins.txt), so that no cargo
+      nextest list runs inside the clock. The step test calls this task first, with SPLIT_RUN
+      empty: it fails, before any test runs, naming the file, when a list or the file of paths
+      is missing or a list names no binary path ("run build-tests, which takes the lists"),
+      and naming the binary and the list when a test binary a list names is missing or newer
+      than that list: a binary built after the list may hold other tests than the list reads
+      (tests/gate/test-runs-each-test-once-at-one-opt-level.sh, case 5). A run of the lane
+      (SPLIT_RUN slow-tests or realm-sizes) takes its lists in test-split right before this
+      check, which test-split calls then, and reads no binary path.
+      Then the check of test-split as before: "<p>: <binary> <test> is in neither run" or "...
+      is in both runs" for each test of the list without a filter that is not in exactly one
+      of the two, a name of a run that list lacks, a pair of TEST_OPT0_TESTS the list does not
+      hold or that is not in the run at opt-level 0, and TEST_OPT1_PROFILE_TEST not in the run
+      at opt-level 1; otherwise it prints "<p>: swell::main <a> at opt-level 1, <b> at opt-level
+      0" and "<p>: <n> tests at opt-level 1, <m> at opt-level 0".
+    vars:
+      SPLIT_RUN: '{{.SPLIT_RUN | default ""}}'
+    silent: true
+    cmds:
+      - |
+        run={{shellQuote .SPLIT_RUN}}
+        [ -z "$run" ] || exit 0
+        o=.out/test
+        bins=$o-list-bins.txt
+        for f in "$o-list-all.json" "$o-list-opt1.json" "$o-list-opt0.json" "$o-list-all.txt" "$o-list-opt1.txt" "$o-list-opt0.txt" "$o-list-all.count" "$bins"; do
+          [ -f "$f" ] || { echo "test: no $f; build-tests takes the lists of the step before gate-time-start (task test-split): run build-tests"; exit 1; }
+        done
+        bad=0
+        for f in "$o-list-all.json" "$o-list-opt1.json" "$o-list-opt0.json"; do
+          n=$(awk -v f="$f" '$1 == f { n++ } END { print n + 0 }' "$bins")
+          [ "$n" -gt 0 ] || { echo "test: $bins names no test binary of $f; build-tests takes the lists of the step before gate-time-start (task test-split): run build-tests"; bad=1; }
+        done
+        [ "$bad" -eq 0 ] || exit 1
+        while read -r f path; do
+          if [ ! -e "$path" ]; then
+            echo "test: $path, a test binary $f lists, is missing: run build-tests, which builds the binaries and then takes the lists"
+            bad=1
+          elif [ "$path" -nt "$f" ]; then
+            echo "test: $path, a test binary $f lists, is newer than the list: it may hold other tests than the list reads; run build-tests, which builds the binaries and then takes the lists"
+            bad=1
+          fi
+        done < "$bins"
         exit "$bad"
       - |
         run={{shellQuote .SPLIT_RUN}}
@@ -1946,26 +2124,26 @@ tasks:
         [ "$ok" -eq 1 ]
 
   test-doc:
-    desc: Run the doc tests of the workspace, and those of swell with the collector run at every safe point, with warnings denied, and print the summed counts.
+    desc: Run the doc tests of the workspace with warnings denied and print the summed counts; those of the collect mode run in the lane slow.
     summary: |
-      Run the doc tests of the workspace, which cargo-nextest does not run, and those of swell
-      with the feature collect-every-safe-point (the doc tests of the step test-collect), with
-      warnings denied, and print the summed counts.
+      Run the doc tests of the workspace, which cargo-nextest does not run, with warnings denied,
+      and print the summed counts.
 
-      Runs "cargo test --workspace --locked --doc" into .out/test-doc.log and "cargo test
-      --locked -p swell --features collect-every-safe-point --config .cargo/collect-profile.toml
-      --profile collect --doc" into .out/test-doc-collect.log, in the profile collect of the
-      step test-collect (taskfiles/collect-mode.yml, whose variable COLLECT_CONFIG gives the
-      --config flag), whose library build-collect makes; a log is printed when its cargo
-      fails. The lines printed sum the
-      "test result:" lines of each as "test-doc: <n> test suites: <p> passed, <f> failed, <i>
-      ignored" and "test-doc collect-every-safe-point: <n> test suites: ...". It fails when
-      cargo fails, a test fails, or a run prints no "test result:" line. The libraries the doc
-      tests link are built before the clock, by build-tests and build-collect; each log fails
-      the step when it has a cargo Compiling line, naming that task (task compile-check). The
-      doc tests themselves rustdoc compiles as it runs them, inside the step: they print no
-      Compiling line, and no build task can make them ahead (cargo refuses --no-run with
-      --doc).
+      Runs "cargo test --workspace --locked --doc" into .out/test-doc.log; the log is printed
+      when cargo fails. The line printed sums its "test result:" lines as "test-doc: <n> test
+      suites: <p> passed, <f> failed, <i> ignored" (taskfiles/doc-tests.awk). It fails when
+      cargo fails, a test fails, or the run prints no "test result:" line. The libraries the
+      doc tests link are built before the clock, by build-tests; the log fails the step when it
+      has a cargo Compiling line, naming that task (task compile-check). The doc tests
+      themselves rustdoc compiles as it runs them, inside the step: they print no Compiling
+      line, and no build task can make them ahead (cargo refuses --no-run with --doc).
+
+      The doc tests of swell with the feature collect-every-safe-point run in the lane slow
+      (task slow-test-collect), not here (story
+      the-gate-test-steps-end-within-their-budget-on-a-loaded-node): swell's doc tests are the
+      compile_fail type checks of crates/swell/src/compile_fail.rs and their twins that compile,
+      whose answer a collection at a safe point cannot change, and that line took 3.6 of the
+      test steps' CPU seconds on the build node.
     env:
       RUSTFLAGS: '{{.TEST_RUSTFLAGS}}'
     silent: true
@@ -1974,38 +2152,12 @@ tasks:
         vars: {STEP: test-doc}
       - mkdir -p .out
       - |
-        bad=0
-        for mode in default collect; do
-          if [ "$mode" = default ]; then
-            log=.out/test-doc.log; label=test-doc
-            status=0; cargo test --workspace --locked --doc > "$log" 2>&1 || status=$?
-          else
-            log=.out/test-doc-collect.log; label="test-doc collect-every-safe-point"
-            status=0; cargo test --locked -p swell --features collect-every-safe-point {{.COLLECT_CONFIG}} --profile collect --doc > "$log" 2>&1 || status=$?
-          fi
-          if [ "$status" -ne 0 ]; then cat "$log"; fi
-          awk -v status="$status" -v label="$label" '
-            /^test result: / {
-              suites++
-              for (i = 1; i < NF; i++) {
-                count = $i
-                gsub(/[^0-9]/, "", count)
-                if ($(i + 1) ~ /^passed/) passed += count
-                if ($(i + 1) ~ /^failed/) failed += count
-                if ($(i + 1) ~ /^ignored/) ignored += count
-              }
-            }
-            END {
-              print label ": " suites+0 " test suites: " passed+0 " passed, " failed+0 " failed, " ignored+0 " ignored"
-              if (status != 0 || failed > 0 || suites == 0) exit 1
-            }
-          ' "$log" || bad=1
-        done
-        exit "$bad"
+        log=.out/test-doc.log
+        status=0; cargo test --workspace --locked --doc > "$log" 2>&1 || status=$?
+        if [ "$status" -ne 0 ]; then cat "$log"; fi
+        awk -v status="$status" -v label=test-doc -f taskfiles/doc-tests.awk "$log"
       - task: compile-check
         vars: {STEP: test-doc, LOG: .out/test-doc.log, BUILT_BY: build-tests}
-      - task: compile-check
-        vars: {STEP: test-doc collect-every-safe-point, LOG: .out/test-doc-collect.log, BUILT_BY: build-collect}
 
   gate-selftest:
     desc: Run every planted-defect script of tests/gate/ in the environment of the forge's runner and fail when one does not refuse its defect or writes colour; the lane slow runs it, the gate checks the digest of its sources.

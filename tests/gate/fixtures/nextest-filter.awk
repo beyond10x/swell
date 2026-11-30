@@ -21,7 +21,8 @@
 #
 # mode oneline prints "<binary-id> <test>" for each test that matches; json prints the form of
 # "cargo nextest list --message-format json-pretty" the task test-split reads, every test
-# considered with the status "matches" or "mismatch"; run prints the matching tests as
+# considered with the status "matches" or "mismatch", and with -v bindir=<dir> the path
+# <dir>/<binary-id with each ":" as "_"> of each binary; run prints the matching tests as
 # oneline does. A filterset it cannot read ends it with exit 2 and a line on stderr.
 function die(m) { printf "error: the stub's filter cannot read the filterset: %s\n", m > "/dev/stderr"; failed = 1; exit 2 }
 function newnode(t) { nodes++; type[nodes] = t; nk[nodes] = 0; return nodes }
@@ -132,7 +133,11 @@ END {
     bin = tb[i]; name = tn[i]; pkg = tp[i]
     m = (!droot || ev(droot)) && (!eroot || ev(eroot))
     if (mode == "json") {
-      if (bin != last) printf "    \"%s\": {\n      \"binary-id\": \"%s\",\n      \"testcases\": {\n", bin, bin
+      if (bin != last) {
+        printf "    \"%s\": {\n      \"binary-id\": \"%s\",\n", bin, bin
+        if (bindir != "") { path = bin; gsub(/:/, "_", path); printf "      \"binary-path\": \"%s/%s\",\n", bindir, path }
+        printf "      \"testcases\": {\n"
+      }
       last = bin
       printf "        \"%s\": {\n          \"kind\": \"test\",\n          \"ignored\": false,\n          \"filter-match\": {\n            \"status\": \"%s\"\n          }\n        },\n", name, (m ? "matches" : "mismatch")
     } else if (m) print bin " " name

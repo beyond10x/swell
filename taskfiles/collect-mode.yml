@@ -2,21 +2,59 @@ version: '3'
 
 vars:
   COLLECT_CONFIG: --config .cargo/collect-profile.toml
+  COLLECT_GATE_FILTER: ((binary_id(swell) & test(/^heap::/)) | test(/^tracing::/) | test(/collect|surviv|weak|finaliz|sweep|garbage|safe_point|trace|root|kept|held|holds/)) & not (test(=object::builtin_function::tests::holders_give_the_kept_stack_back_its_room_across_a_call) | test(=object::string::tests::the_step_totals_of_the_sites_held_across_a_call_are_unchanged))
 
 tasks:
   test-collect:
-    desc: Run every test of swell but the doc tests through cargo-nextest with the collector run at every safe point and warnings denied, and print the summed counts and the ten slowest tests.
+    desc: Run the tests of swell that COLLECT_GATE_FILTER keeps through cargo-nextest with the collector run at every safe point and warnings denied, and print the summed counts and the ten slowest tests; the lane slow runs the others.
     summary: |
-      Run every test of swell but the doc tests through cargo-nextest with the collector run at
-      every safe point and warnings denied, and print the summed counts and the ten slowest
-      tests (engine design, decisions 4 and 13: the mode that finds a missing root). The doc
-      tests of this mode run in the step test-doc.
+      Run the tests of swell that COLLECT_GATE_FILTER keeps through cargo-nextest with the
+      collector run at every safe point and warnings denied, and print the summed counts and
+      the ten slowest tests (engine design, decisions 4 and 13: the mode that finds a missing
+      root). The lane slow runs every test of the mode (task slow-test-collect says where each
+      runs), and the doc tests of this mode.
+
+      The rule (story the-gate-test-steps-end-within-their-budget-on-a-loaded-node):
+      COLLECT_GATE_FILTER, a nextest filterset at the top of this file, keeps the tests a
+      collection can change the answer of, by three terms:
+        - the library's unit tests of the collector, those under heap::;
+        - the module tracing of swell::main (by its path alone: a term binary_id(<id>) that
+          names no binary of the build fails cargo nextest, and only the library is in every
+          build of the package);
+        - every test of swell whose name (its module path included, so the modules collect,
+          builtins_weak_collections, builtins_weak_ref and builtins_weak_ref_checkpoints) holds
+          collect, surviv, weak, finaliz, sweep, garbage, safe_point, trace, root, kept, held
+          or holds;
+      but two library tests of the kept stack's room that took 1.4 to 2.2 s each in the mode,
+      against the gate's 2 s for a test of this step, named in the filterset after "not"
+      (holders_give_the_kept_stack_back_its_room_across_a_call and
+      the_step_totals_of_the_sites_held_across_a_call_are_unchanged): they run in the lane,
+      with every other test of the library.
+      A new test that proves what a collection keeps, frees or clears is named so that it holds
+      one of those words, or lies in one of those modules; the gate's collect run then holds
+      it. Every test of the mode runs in the lane, whatever its name. With every test of the
+      mode the step took 134 CPU seconds of the test steps' 294 on the build node at a load of
+      about 32 on 32 cores (the step test 143, test-doc 7.5); the rule keeps 289 of the 2,784
+      tests, 15.1 of their 116.7 CPU seconds as measured before
+      builtins_object::a_lookup_through_fresh_proxies_survives_collections was cut from 4.7 to
+      under 1. Three collector defects planted on 2026-11-30 each failed a test the rule keeps:
+      a level of the __lookupGetter__ walk held only in a local across a call that allocates
+      (builtins_object::a_lookup_through_fresh_proxies_survives_collections and two more), a
+      bound function's trace that skips its bound arguments
+      (builtins_function::bound_target_this_and_arguments_survive_collect), and a WeakMap whose
+      dead keys the pass after marking does not clear (twelve tests of heap::collect::tests and
+      object::weak_collection::tests, builtins_weak_ref_checkpoints::clearing_matrix and
+      builtins_weak_collections::weak_maps_filled_and_dropped_leave_the_ledger_where_it_was).
 
       Runs "cargo nextest run --locked -p swell --features collect-every-safe-point --config
-      .cargo/collect-profile.toml --cargo-profile collect --profile default" over the library
-      and every integration test of the package, with RUSTFLAGS="-D warnings", as the task test
-      does: every test in a process of its own, terminated at 60 s and counted failed
-      (.config/nextest.toml). The profile collect is the test profile at opt-level 1 (story
+      .cargo/collect-profile.toml --cargo-profile collect --profile default -E
+      <COLLECT_GATE_FILTER>" over the library and the integration tests of the package, with
+      RUSTFLAGS="-D warnings", as the task test does: every test in a process of its own,
+      terminated at 60 s and counted failed (.config/nextest.toml). First, before cargo runs, it
+      fails with "test-collect: COLLECT_GATE_FILTER=<value> is not the value <this file> defines
+      (<its value>); ..." when the value is empty or not its line here: go-task lets a value
+      from the command line or the environment win, which would run other tests under the same
+      lines. The profile collect is the test profile at opt-level 1 (story
       gate-test-steps-fit-four-cores): the mode runs the collector at every safe point, and at
       opt-level 0 its tests took 56 % of the CPU seconds of the gate's test steps (63 to 64 %
       of those without gate-selftest), and the step took 57.9 s of the 127.9 s of the forge's
@@ -24,7 +62,7 @@ tasks:
       .cargo/collect-profile.toml, not in Cargo.toml or .cargo/config.toml, which are sources of
       the digest of the test262 counts (taskfiles/test262.yml); build-collect checks that file.
       The flag that names it is the variable COLLECT_CONFIG of this file, used by test-collect,
-      build-collect and the collect line of test-doc alike.
+      build-collect and the doc tests of the mode in slow-test-collect alike.
       The lane slow runs the stack tests of this mode at opt-level 0 (task slow-tests). The log
       is .out/test-collect.log; it is printed when nextest fails. The line printed is
       "test-collect: <b> test binaries: <p> passed, <f> failed, <i> ignored", then ten lines
@@ -33,14 +71,23 @@ tasks:
       collect-every-safe-point), when a test fails, and when no test ran. Its binaries are
       built before the clock by build-collect; it fails when its log has a cargo Compiling
       line, naming build-collect (task compile-check).
+      tests/gate/test-collect-runs-the-tests-of-its-rule.sh holds the rule's use.
     env:
       RUSTFLAGS: -D warnings
     silent: true
     cmds:
+      - |
+        file={{shellQuote .TASKFILE_DIR}}/collect-mode.yml
+        defined=$(sed -n 's/^  COLLECT_GATE_FILTER: //p' "$file" 2>/dev/null || true)
+        given={{shellQuote .COLLECT_GATE_FILTER}}
+        if [ -z "$given" ] || [ "$given" != "$defined" ]; then
+          echo "test-collect: COLLECT_GATE_FILTER=$given is not the value $file defines ($defined); the step takes it from that line only, not from the command line or the environment"
+          exit 1
+        fi
       - mkdir -p .out
       - |
         status=0
-        cargo nextest run --locked -p swell --features collect-every-safe-point {{.COLLECT_CONFIG}} --cargo-profile collect --profile default > .out/test-collect.log 2>&1 || status=$?
+        cargo nextest run --locked -p swell --features collect-every-safe-point {{.COLLECT_CONFIG}} --cargo-profile collect --profile default -E {{shellQuote .COLLECT_GATE_FILTER}} > .out/test-collect.log 2>&1 || status=$?
         echo "$status" > .out/test-collect.status
       - task: nextest-report
         vars: {STEP: test-collect, PREFIX: 'test-collect: ', LOG: .out/test-collect.log, STATUS: .out/test-collect.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1', BUILT_BY: build-collect}
@@ -52,8 +99,8 @@ tasks:
       run --no-run" with the step's arguments ("--locked -p swell --features
       collect-every-safe-point --config .cargo/collect-profile.toml --cargo-profile collect
       --profile default") and RUSTFLAGS="-D warnings", into .out/build-collect.log. The library
-      of swell it builds with the feature is the one the step test-doc's
-      collect-every-safe-point doc tests link. A step of build-tests, before gate-time-start, so
+      of swell it builds with the feature is the one the doc tests of the mode link (they run in
+      the lane, task slow-test-collect). A step of build-tests, before gate-time-start, so
       that test-collect compiles nothing inside its timed step (nextest-report fails it when its
       log has a Compiling line).
 

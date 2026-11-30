@@ -1238,7 +1238,9 @@ p(t(function () { return OP.__lookupSetter__.call(Object.create(rv.proxy), "k");
 
 /// A walk through fresh Proxies that nothing else holds, each trap making garbage: with a
 /// collection at every safe point (feature `collect-every-safe-point`) every level is still alive
-/// when the walk reads its prototype after its [[GetOwnProperty]] trap ran.
+/// when the walk reads its prototype after its [[GetOwnProperty]] trap ran. A level held by
+/// nothing dies at the first safe point of its walk, so a chain of 10 levels shows a lost level as
+/// a chain of 50 did; with 50 the test took 3.8 s in the gate's collect mode, over its 2 s.
 #[test]
 fn a_lookup_through_fresh_proxies_survives_collections() {
     expect_script(
@@ -1250,15 +1252,15 @@ function make(n) {
     getPrototypeOf: function () { junk(); return n > 0 ? make(n - 1) : { get k() { return 1; } }; }
   });
 }
-p(typeof OP.__lookupGetter__.call(make(50), "k"));
-p(typeof OP.__lookupSetter__.call(make(50), "k"));
+p(typeof OP.__lookupGetter__.call(make(10), "k"));
+p(typeof OP.__lookupSetter__.call(make(10), "k"));
 function make2(n) {
   return new Proxy({}, {
     getOwnPropertyDescriptor: function (tg, k) { junk(); return undefined; },
     getPrototypeOf: function () { junk(); return n > 0 ? make2(n - 1) : null; }
   });
 }
-p(OP.__lookupGetter__.call(make2(50), "k"));
+p(OP.__lookupGetter__.call(make2(10), "k"));
 p(typeof (1).__lookupGetter__({ toString: function () { junk(); return "__proto__"; } }));
 Object.defineProperty(Number.prototype, "zz", { get: gf, configurable: true });
 p((1).__lookupGetter__({ toString: function () { junk(); return "zz"; } }) === gf);

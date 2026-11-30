@@ -9,14 +9,18 @@
 # (--cargo-profile, -p, --workspace, --test, --lib, --features, --config-file with its
 # default-filter line, -E, --ignore-default-filter, --message-format):
 # - cargo nextest list: the tests that match, one "<binary-id> <test>" per line, or the JSON of
-#   --message-format json-pretty;
+#   --message-format json-pretty, which names each binary's path, an empty file
+#   target/stub-bins/<binary-id with each ":" as "_"> made when it is missing;
 # - cargo nextest run: a Starting and a Summary line over the tests that match, a PASS line per
 #   test and a JUnit file target/nextest/default/junit.xml; with no test it says so and exits 4,
 #   as cargo-nextest does;
 # - cargo nextest run --no-run: a Finished line;
 # - cargo build --locked --release -p swell-test262 (the release runner of test262, the lane's
 #   build-test262-runner), these arguments only: a Finished line, and one line "runner build
-#   rustflags=[<RUSTFLAGS>] args: <arguments>" in STUB_LOG.
+#   rustflags=[<RUSTFLAGS>] args: <arguments>" in STUB_LOG;
+# - cargo test ... --doc: one line "test result: ok. 1 passed; ..." and one line "doc
+#   features=<f> full=[<SWELL_FULL_COUNTS>] rustflags=[<RUSTFLAGS>] args: <arguments>" in
+#   STUB_LOG.
 # Each other call appends one line to STUB_LOG (default /dev/null): "<what> profile=<p>
 # features=<f> full=[<SWELL_FULL_COUNTS>] guard=[<SWELL_NO_STACK_TESTS>]
 # rustflags=[<RUSTFLAGS>] incremental=[<CARGO_INCREMENTAL>] config=<file name or none>
@@ -41,7 +45,18 @@ if [ "$*" = "build --locked --release -p swell-test262" ]; then
   echo "    Finished \`release\` profile [optimized] target(s) in 0.00s" >&2
   exit 0
 fi
-[ "$1" = nextest ] || { echo "stub cargo: only cargo nextest is planted, not cargo $*" >&2; exit 2; }
+if [ "$1" = test ]; then
+  case " $* " in
+    *" --doc "*)
+      feat=none prev=""
+      for a in "$@"; do [ "$prev" = --features ] && feat=$a; prev=$a; done
+      echo "doc features=$feat full=[${SWELL_FULL_COUNTS:-unset}] rustflags=[${RUSTFLAGS:-}] args: $*" >> "$log"
+      echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      exit 0
+      ;;
+  esac
+fi
+[ "$1" = nextest ] || { echo "stub cargo: only cargo nextest and cargo test --doc are planted, not cargo $*" >&2; exit 2; }
 cmd=$2
 shift 2
 profile=test norun=0 cfg="" expr="" fmt=human pkgs="" ws=0 targets="" feat="" ignore=0 prev=""
@@ -92,7 +107,15 @@ mode=oneline
 [ "$cmd" = run ] && mode=run
 mkdir -p .out
 got=.out/stub-cargo-$$.txt
-LC_ALL=C awk -v mode="$mode" -v expr="$expr" -v pkgs="$pkgs" -v ws="$ws" -v targets="$targets" -v feat="$feat" -v ignore="$ignore" \
+bindir=
+if [ "$mode" = json ]; then
+  bindir=$(pwd)/target/stub-bins
+  mkdir -p "$bindir" || exit 2
+  for b in $(awk 'NF >= 2 { print $1 }' "$STUB_TESTS" | LC_ALL=C sort -u | tr ':' '_'); do
+    [ -e "$bindir/$b" ] || : > "$bindir/$b"
+  done
+fi
+LC_ALL=C awk -v mode="$mode" -v bindir="$bindir" -v expr="$expr" -v pkgs="$pkgs" -v ws="$ws" -v targets="$targets" -v feat="$feat" -v ignore="$ignore" \
   -f "$here/nextest-filter.awk" "${cfg:-/dev/null}" "$STUB_TESTS" > "$got" || { rm -f "$got"; exit 2; }
 if [ "$cmd" = list ]; then
   if [ "$mode" = oneline ] && [ "$profile" = collect ]; then

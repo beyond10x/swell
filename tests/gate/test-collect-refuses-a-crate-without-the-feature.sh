@@ -16,9 +16,11 @@
 # builds it: its root manifest is the real one's [workspace.package], [workspace.lints] and
 # [profile] sections under its own [workspace]; its crates/swell/Cargo.toml is the real one's
 # [package] and [lints] sections, without dependencies, targets or features. Its Cargo.lock is
-# made for it (cargo generate-lockfile --offline). Its lib.rs has one passing test. The task
-# runs in the planted workspace (task -d), with the real taskfiles/collect-mode.yml and
-# taskfiles/nextest.yml, the real .config/nextest.toml and the real .cargo/collect-profile.toml
+# made for it (cargo generate-lockfile --offline). Its lib.rs has one passing test, named so
+# that the rule of test-collect (COLLECT_GATE_FILTER, taskfiles/collect-mode.yml) keeps it.
+# The task runs in the planted workspace (task -d), with the real taskfiles/collect-mode.yml
+# and taskfiles/nextest.yml, the real .config/nextest.toml and the real
+# .cargo/collect-profile.toml
 # (the profile collect the step builds and runs in).
 
 # The same output from task, cargo and ess on any machine: no colour, and no "::error" line
@@ -73,7 +75,7 @@ pub fn one() -> u32 {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn one_is_one() {
+    fn one_survives_a_collection() {
         assert_eq!(super::one(), 1);
     }
 }
