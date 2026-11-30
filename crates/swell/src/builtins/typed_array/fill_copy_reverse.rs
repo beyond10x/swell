@@ -12,6 +12,10 @@
 //! it swaps, each before the bytes are touched; `copyWithin` moves its bytes with
 //! [`Agent::copy_data_block_bytes`], which charges one step for each 64 bytes and moves them
 //! as `memmove` does.
+//!
+//! The array is kept for the length of the steps; the activation of the call already holds `this`
+//! and the arguments across the conversions, so no test can turn that keep red, and it stands for
+//! the day a safe point moves.
 
 use swell_num::element::{ElementType, encode_bigint, encode_number};
 
@@ -50,7 +54,9 @@ impl<H: Host> Agent<H> {
     ) -> Completion<Value> {
         // 1. Let obj be the this value. 2. Let taRecord be ? ValidateTypedArray(obj, seq-cst).
         let witness = self.validate_typed_array(this)?;
-        // The array is held while the steps run script.
+        // The array is held while the steps run script. The activation of the call already holds
+        // `this` and the arguments, so no test can turn this keep red; it stands for the day a
+        // safe point moves.
         let mark = self.keep(Value::Object(witness.object));
         let answer = match id {
             FillCopyReverseBuiltin::CopyWithin => copy_within_steps(self, witness, args),
@@ -99,6 +105,9 @@ fn copy_within_steps<H: Host>(
         // elementSize. The array is in bounds, so none of the products leaves the buffer.
         let size = witness.array.element.size();
         let offset = witness.array.byte_offset;
+        // Unreachable by any script: the indices are at most `length`, the array is in bounds,
+        // so `length × size + offset` is at most the length of the buffer and the products and
+        // sums here neither saturate nor overflow; the fault guards a broken invariant.
         let to_byte = offset.checked_add(target_index.saturating_mul(size));
         let from_byte = offset.checked_add(start_index.saturating_mul(size));
         let (Some(to_byte), Some(from_byte)) = (to_byte, from_byte) else {
@@ -178,6 +187,8 @@ fn fill_steps<H: Host>(
     let mut index = start_index;
     while index < end_index {
         agent.charge_steps(1)?;
+        // Unreachable by any script: the array is in bounds and no script ran since, so the sum
+        // is at most the length of the buffer; the fault guards a broken invariant.
         let written = index
             .checked_mul(size)
             .and_then(|bytes_in| bytes_in.checked_add(witness.array.byte_offset))
@@ -209,6 +220,9 @@ fn reverse_steps<H: Host>(agent: &mut Agent<H>, witness: TypedArrayWitness) -> C
     for lower in 0..middle {
         agent.charge_steps(1)?;
         let upper = length - lower - 1;
+        // Unreachable by any script: the array is in bounds and no script ran since, so every
+        // product and sum below is at most the length of the buffer; the fault guards a broken
+        // invariant.
         let low_at = lower
             .checked_mul(size)
             .and_then(|at| at.checked_add(offset));
