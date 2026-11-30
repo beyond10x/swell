@@ -1,4 +1,4 @@
-//! Adversary cases over the typed arrays of `story:typed-array-ground`, in script: handles across
+//! Cases over the typed arrays of `story:typed-array-ground`, in script: handles across
 //! safe points, a resizable buffer and the witness, the ordinary paths that meet a typed array
 //! and the clauses of the constructors. Every script answers the list of its failed checks, empty
 //! when all held. Run also with the feature `collect-every-safe-point`.
@@ -10,8 +10,10 @@ use support::host::{agent, realm as new_realm};
 use support::script::{Outcome, eval_text};
 use swell::AgentState;
 
-/// The prelude: `eq` records a failed check, `thr` names what a function throws, `run` answers
-/// the failed checks of a function.
+/// The prelude: `THIN` is true when every safe point collects, where a run is some hundred times
+/// slower: a case that loops over a list of keys or names then takes the first of them; `eq`
+/// records a failed check, `thr` names what a function throws, `run` answers the failed checks of
+/// a function.
 const PRELUDE: &str = "var F = [];
 function eq(n, a, b) { if (!Object.is(a, b)) { F.push(n + ': got ' + String(a) + ', want ' + String(b)); } }
 function thr(f) { try { f(); return 'none'; } catch (e) { return e === null || typeof e !== 'object' ? 'thrown ' + String(e) : e.constructor.name; } }
@@ -27,7 +29,14 @@ fn all_hold(cases: &[(&str, &str)]) {
     let mut agent = agent().unwrap();
     let realm = new_realm(&mut agent);
     assert_eq!(
-        eval_text(&mut agent, &realm, PRELUDE),
+        eval_text(
+            &mut agent,
+            &realm,
+            &format!(
+                "var THIN = {};\n{PRELUDE}",
+                cfg!(feature = "collect-every-safe-point")
+            )
+        ),
         Outcome::Normal("\"ready\"".to_string())
     );
     let mut report = Vec::new();
@@ -42,18 +51,17 @@ fn all_hold(cases: &[(&str, &str)]) {
     assert!(report.is_empty(), "\n{}", report.join("\n"));
 }
 
-/// Item 1: handles across safe points. A prototype that a getter of NewTarget answers fresh each
-/// time is the prototype of the result; the BigInts a read makes survive to the caller.
+/// A prototype that a getter of NewTarget answers fresh each time is the prototype of the result,
+/// in every argument form (the handle is kept across the safe points of the conversions).
 #[test]
-fn adversary_handles_across_safe_points() {
-    all_hold(&[
-        (
-            "fresh prototype from a getter, no argument, a primitive, a typed array",
-            "var made = [];
+fn a_fresh_prototype_from_a_getter_is_the_prototype_of_the_result() {
+    all_hold(&[(
+        "fresh prototype from a getter, no argument, a primitive, a typed array",
+        "var made = [];
              var nt = new Proxy(function () {}, { get(t, k, r) {
                if (k === 'prototype') { var p = { n: made.length }; made.push(p); return p; }
                return Reflect.get(t, k, r); } });
-             for (var i = 0; i < 6; i++) {
+             for (var i = 0; i < (THIN ? 2 : 6); i++) {
                var a = Reflect.construct(Uint8Array, [1 << 10], nt);
                eq('proto length ' + i, Object.getPrototypeOf(a), made[made.length - 1]);
                eq('n ' + i, a.n, made.length - 1);
@@ -71,10 +79,15 @@ fn adversary_handles_across_safe_points() {
                eq('proto buffer ' + i, Object.getPrototypeOf(f), made[made.length - 1]);
                eq('buffer len ' + i, len(f), 6);
              }",
-        ),
-        (
-            "a BigInt element reaches the caller from every read",
-            "var b = new BigInt64Array([1n, -2n, 3n]);
+    )]);
+}
+
+/// A BigInt element reaches the caller from every read.
+#[test]
+fn a_bigint_element_reaches_the_caller_from_every_read() {
+    all_hold(&[(
+        "a BigInt element reaches the caller from every read",
+        "var b = new BigInt64Array([1n, -2n, 3n]);
              var s = []; for (var x of b) { s.push(x); }
              eq('for of', s.join(), '1,-2,3');
              eq('entries', Array.from(b.entries()).join(), '0,1,1,-2,2,3');
@@ -88,41 +101,106 @@ fn adversary_handles_across_safe_points() {
              eq('from iterable', new BigUint64Array(new Set([1n, 2n]))[1], 2n);
              eq('spread', [...b].join(), '5,-2,3');
              var [p, q] = b; eq('destructure', p + q, 3n);",
-        ),
-        (
-            "a getter that answers a fresh String or object for each element",
-            "var like = { length: 50 };
-             for (var i = 0; i < 50; i++) { (function (i) { Object.defineProperty(like, i,
+    )]);
+}
+
+/// A getter that answers a fresh String or object for each element.
+#[test]
+fn a_getter_that_answers_a_fresh_value_for_each_element_is_converted() {
+    all_hold(&[(
+        "a getter that answers a fresh String or object for each element",
+        "var n = THIN ? 20 : 50; var like = { length: n };
+             for (var i = 0; i < n; i++) { (function (i) { Object.defineProperty(like, i,
                { get() { return { valueOf() { return String(i) + '0'; } }; } }); })(i); }
              var t = new Uint16Array(like);
-             eq('a', t[49], 490);
+             eq('a', t[n - 1], (n - 1) * 10);
              var like2 = { length: 20 };
              for (var i = 0; i < 20; i++) { (function (i) { Object.defineProperty(like2, i,
                { get() { return 'x'.repeat(i) + '1'; } }); })(i); }
              var t2 = new Float64Array(like2);
              eq('b', t2[0], 1); eq('c', Number.isNaN(t2[3]), true);",
-        ),
+    )]);
+}
+
+/// A failing element leaves nothing kept.
+#[test]
+fn a_failing_element_leaves_nothing_kept() {
+    all_hold(&[
         (
             "a failing element leaves nothing kept",
             "var big = new Array(300).fill(1);
              big[150] = { valueOf() { throw new RangeError('boom'); } };
-             for (var i = 0; i < 4; i++) {
+             for (var i = 0; i < (THIN ? 2 : 4); i++) {
                eq('iterable ' + i, thr(function () { new Uint8Array(big); }), 'RangeError');
                eq('arraylike ' + i, thr(function () { new Uint8Array({ length: 300, get 150() { throw new RangeError('x'); } }); }), 'RangeError');
                eq('bigint ' + i, thr(function () { new BigInt64Array([1n, 2]); }), 'TypeError');
                eq('typed ' + i, thr(function () { new BigInt64Array(new Uint8Array(4)); }), 'TypeError');
              }",
         ),
-        (
-            "the list of an iterable and the iterator stay alive while a valueOf or a getter runs script",
-            "function busy() { var s = 0; for (var i = 0; i < 6; i++) { s += i; } return s; }
+    ]);
+}
+
+/// `busy` runs script, and `many` holds eight objects whose `valueOf` runs it: the elements of the
+/// cases below, which read them while a collection may run at each safe point.
+const BUSY_AND_MANY: &str = "function busy() { var s = 0; for (var i = 0; i < 6; i++) { s += i; } return s; }
              var many = [];
-             for (var i = 0; i < 8; i++) { (function (i) { many.push({ valueOf() { busy(); return i + 1; } }); })(i); }
-             eq('array of objects', j(new Uint8Array(many)), '1,2,3,4,5,6,7,8');
-             eq('set of objects', j(new Float64Array(new Set(many))), '1,2,3,4,5,6,7,8');
-             eq('map keys', j(new Int16Array(new Map(many.map(function (o) { return [o, 0]; })).keys())), '1,2,3,4,5,6,7,8');
-             eq('generator of objects', j(new Uint32Array((function* () { for (var k = 0; k < 8; k++) { yield many[k]; } })())), '1,2,3,4,5,6,7,8');
-             eq('bigint objects', j(new BigInt64Array(many.map(function (o, k) { return { valueOf() { busy(); return BigInt(k); } }; }))), '0,1,2,3,4,5,6,7');
+             for (var i = 0; i < 8; i++) { (function (i) { many.push({ valueOf() { busy(); return i + 1; } }); })(i); }";
+
+/// The list of an array stays alive while a valueOf runs script.
+#[test]
+fn the_list_of_an_array_stays_alive_while_a_value_of_runs_script() {
+    all_hold(&[(
+        "an array of objects",
+        &format!(
+            "{BUSY_AND_MANY}
+             eq('array of objects', j(new Uint8Array(many)), '1,2,3,4,5,6,7,8');"
+        ),
+    )]);
+}
+
+/// The list of a Set stays alive while a valueOf runs script.
+#[test]
+fn the_list_of_a_set_stays_alive_while_a_value_of_runs_script() {
+    all_hold(&[(
+        "a Set of objects",
+        &format!(
+            "{BUSY_AND_MANY}
+             eq('set of objects', j(new Float64Array(new Set(many))), '1,2,3,4,5,6,7,8');"
+        ),
+    )]);
+}
+
+/// The list of the keys of a Map stays alive while a valueOf runs script.
+#[test]
+fn the_list_of_the_keys_of_a_map_stays_alive_while_a_value_of_runs_script() {
+    all_hold(&[(
+        "the keys of a Map of objects",
+        &format!(
+            "{BUSY_AND_MANY}
+             eq('map keys', j(new Int16Array(new Map(many.map(function (o) {{ return [o, 0]; }})).keys())), '1,2,3,4,5,6,7,8');"
+        ),
+    )]);
+}
+
+/// The iterator of a generator and the BigInts made by objects stay alive while script runs.
+#[test]
+fn the_iterator_of_a_generator_and_bigint_objects_stay_alive_while_script_runs() {
+    all_hold(&[(
+        "a generator of objects and BigInt objects",
+        &format!(
+            "{BUSY_AND_MANY}
+             eq('generator of objects', j(new Uint32Array((function* () {{ for (var k = 0; k < 8; k++) {{ yield many[k]; }} }})())), '1,2,3,4,5,6,7,8');
+             eq('bigint objects', j(new BigInt64Array(many.map(function (o, k) {{ return {{ valueOf() {{ busy(); return BigInt(k); }} }}; }}))), '0,1,2,3,4,5,6,7');"
+        ),
+    )]);
+}
+
+/// A fresh iterator whose results have getters that run script, and a `next` that deletes itself.
+#[test]
+fn a_fresh_iterator_and_a_next_that_deletes_itself_stay_alive_while_getters_run_script() {
+    all_hold(&[(
+        "an iterator made at each call, and a next the record holds",
+        "function busy() { var s = 0; for (var i = 0; i < 6; i++) { s += i; } return s; }
              var src = { [Symbol.iterator]() { return { n: 0, next() {
                var k = this.n++;
                return k < 6 ? { done: false, get value() { busy(); return k + 1; } } : { done: true, get value() { busy(); } }; } }; } };
@@ -134,23 +212,58 @@ fn adversary_handles_across_safe_points() {
                  return this.n++ < 6 ? { done: false, get value() { busy(); return 7; } } : { done: true }; };
                return o; } };
              var r = thr(function () { new Uint8Array(src2); });
-             eq('a next that deletes itself is the one called every step', [r, calls].join(), 'none,7');
-             var src3 = { [Symbol.iterator]() { return { n: 0, get next() { var self = this; return function () {
-               return self.n++ < 5 ? { done: false, get value() { busy(); return 2; } } : { done: true }; }; } }; } };
-             eq('a next from a getter is read once and kept', j(new Uint8Array(src3)), '2,2,2,2,2');
-             var P = { next() { var k = this.n++;
-               return k < 6 ? { done: false, get value() { busy(); return k + 10; } } : { done: true }; } };
-             var src4 = { [Symbol.iterator]() { var it = Object.create(P); it.n = 0; return it; } };
-             eq('an iterator that only the record holds', j(new Uint8Array(src4)), '10,11,12,13,14,15');
-             var src5 = { get [Symbol.iterator]() { return function () { var it = Object.create(P); it.n = 0; return it; }; } };
-             eq('a method that only the getter answered', j(new Uint8Array(src5)), '10,11,12,13,14,15');",
-        ),
-    ]);
+             eq('a next that deletes itself is the one called every step', [r, calls].join(), 'none,7');",
+    )]);
 }
 
-/// Item 3: the witness over a resizable buffer: each state of the buffer, each operation.
+/// A `next` read from a getter once stays alive while getters run script.
 #[test]
-fn adversary_a_resizable_buffer_through_the_witness() {
+fn a_next_read_from_a_getter_stays_alive_while_getters_run_script() {
+    all_hold(&[(
+        "a next from a getter",
+        "function busy() { var s = 0; for (var i = 0; i < 6; i++) { s += i; } return s; }
+             var src3 = { [Symbol.iterator]() { return { n: 0, get next() { var self = this; return function () {
+               return self.n++ < 5 ? { done: false, get value() { busy(); return 2; } } : { done: true }; }; } }; } };
+             eq('a next from a getter is read once and kept', j(new Uint8Array(src3)), '2,2,2,2,2');",
+    )]);
+}
+
+/// The source of the iterator pair `P` and the iterators made from it, which only the record of the
+/// call holds.
+const ITERATOR_FROM_THE_PROTOTYPE: &str = "function busy() { var s = 0; for (var i = 0; i < 6; i++) { s += i; } return s; }
+             var P = { next() { var k = this.n++;
+               return k < 6 ? { done: false, get value() { busy(); return k + 10; } } : { done: true }; } };";
+
+/// An iterator that only the record holds stays alive while getters run script.
+#[test]
+fn an_iterator_that_only_the_record_holds_stays_alive_while_getters_run_script() {
+    all_hold(&[(
+        "an iterator from the prototype",
+        &format!(
+            "{ITERATOR_FROM_THE_PROTOTYPE}
+             var src4 = {{ [Symbol.iterator]() {{ var it = Object.create(P); it.n = 0; return it; }} }};
+             eq('an iterator that only the record holds', j(new Uint8Array(src4)), '10,11,12,13,14,15');"
+        ),
+    )]);
+}
+
+/// A method that only the getter answered stays alive while getters run script.
+#[test]
+fn a_method_that_only_a_getter_answered_stays_alive_while_getters_run_script() {
+    all_hold(&[(
+        "a method from a getter",
+        &format!(
+            "{ITERATOR_FROM_THE_PROTOTYPE}
+             var src5 = {{ get [Symbol.iterator]() {{ return function () {{ var it = Object.create(P); it.n = 0; return it; }}; }} }};
+             eq('a method that only the getter answered', j(new Uint8Array(src5)), '10,11,12,13,14,15');"
+        ),
+    )]);
+}
+
+/// The lengths, byte lengths and offsets of five arrays over a resizable buffer in each state of the
+/// buffer (the witness record).
+#[test]
+fn the_lengths_of_arrays_over_a_resizable_buffer_in_each_state_of_the_buffer() {
     all_hold(&[
         (
             "lengths in each state of the buffer",
@@ -169,6 +282,13 @@ fn adversary_a_resizable_buffer_through_the_witness() {
              rab.resize(16); eq('16 again', st(), '12/12/4 7/14/2 8/8/4 0/0/16 0/0/8');
              rab.resize(40); eq('40', st(), '36/36/4 19/38/2 8/8/4 24/24/16 0/0/8');",
         ),
+    ]);
+}
+
+/// Each operation on an array that is out of bounds and back.
+#[test]
+fn each_operation_on_an_array_that_is_out_of_bounds_and_back() {
+    all_hold(&[
         (
             "each operation on an array that is out of bounds and back",
             "var rab = new ArrayBuffer(16, { maxByteLength: 16 });
@@ -198,6 +318,13 @@ fn adversary_a_resizable_buffer_through_the_witness() {
              eq('back', [fx[0], fx.length, fx.byteOffset, lt[7]].join(), '104,8,4,0');
              eq('write did nothing', u8[4], 104);",
         ),
+    ]);
+}
+
+/// A valueOf that shrinks or detaches the buffer: no write, no fault.
+#[test]
+fn a_value_of_that_shrinks_or_detaches_the_buffer_writes_nothing() {
+    all_hold(&[
         (
             "a valueOf that shrinks or detaches the buffer: no write, no fault",
             "var rab = new ArrayBuffer(16, { maxByteLength: 16 });
@@ -222,9 +349,15 @@ fn adversary_a_resizable_buffer_through_the_witness() {
              Reflect.set(s, 1, { valueOf() { buf2.resize(1); return 1; } }, s);
              eq('set receiver', s.length, 0);",
         ),
-        (
-            "the Array Iterator after the array goes out of bounds, and after it ended",
-            "var rab = new ArrayBuffer(8, { maxByteLength: 16 });
+    ]);
+}
+
+/// The Array Iterator after the array goes out of bounds, and after it ended.
+#[test]
+fn the_array_iterator_after_the_array_goes_out_of_bounds_and_after_it_ended() {
+    all_hold(&[(
+        "the Array Iterator after the array goes out of bounds, and after it ended",
+        "var rab = new ArrayBuffer(8, { maxByteLength: 16 });
              var fx = new Uint8Array(rab, 4, 4), lt = new Uint8Array(rab);
              var it = fx.values(); it.next();
              rab.resize(6);
@@ -251,7 +384,13 @@ fn adversary_a_resizable_buffer_through_the_witness() {
              var b3 = new ArrayBuffer(4); var it3 = new Uint8Array(b3).entries(); it3.next();
              b3.transfer();
              eq('detached next', thr(function () { it3.next(); }), 'TypeError');",
-        ),
+    )]);
+}
+
+/// Prevent extensions, freeze and seal.
+#[test]
+fn prevent_extensions_freeze_and_seal_over_a_fixed_and_a_resizable_buffer() {
+    all_hold(&[
         (
             "prevent extensions, freeze and seal",
             "var rab = new ArrayBuffer(8, { maxByteLength: 16 });
@@ -279,6 +418,13 @@ fn adversary_a_resizable_buffer_through_the_witness() {
              var det = new ArrayBuffer(4); var dt = new Uint8Array(det, 0, 2); det.transfer();
              eq('detached fixed length', pe(dt), true);",
         ),
+    ]);
+}
+
+/// A detached buffer makes an array out of bounds, also when it is empty or at offset 0.
+#[test]
+fn a_detached_buffer_makes_an_array_out_of_bounds_also_when_it_is_empty() {
+    all_hold(&[
         (
             "a detached buffer makes an array out of bounds, also when it is empty or at offset 0",
             "var b = new ArrayBuffer(8); var z = new Uint8Array(b, 0, 0); b.transfer();
@@ -303,9 +449,10 @@ fn adversary_a_resizable_buffer_through_the_witness() {
     ]);
 }
 
-/// Item 4: the ordinary paths that meet a typed array.
+/// A typed array as the prototype of an ordinary object: `for in`, get, `in`, and a set that
+/// is invalid or valid.
 #[test]
-fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
+fn a_typed_array_as_the_prototype_of_an_ordinary_object() {
     all_hold(&[
         (
             "a typed array as the prototype of an ordinary object",
@@ -325,6 +472,13 @@ fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
              eq('strict invalid set', (function () { 'use strict'; try { o[9] = 1; return 'none'; } catch (e) { return e.constructor.name; } })(), 'none');
              var oo = Object.create(o); eq('two deep', [oo[0], oo[1], oo[9], 2 in oo].join(), '10,5,,true');",
         ),
+    ]);
+}
+
+/// A typed array as the prototype of an Array.
+#[test]
+fn a_typed_array_as_the_prototype_of_an_array() {
+    all_hold(&[
         (
             "a typed array as the prototype of an Array",
             "var u = new Uint8Array([10, 20, 30]);
@@ -337,9 +491,17 @@ fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
              b[3] = 6; eq('append at an invalid index', [b.length, b[3]].join(), '3,');
              var ks = []; for (var k in a) { ks.push(k); } eq('for in', ks.join(), '1,0,2');",
         ),
+    ]);
+}
+
+/// A polluted Object.prototype is never reached by a canonical numeric key.
+#[test]
+fn a_polluted_object_prototype_is_never_reached_by_a_canonical_numeric_key() {
+    all_hold(&[
         (
             "a polluted Object.prototype is never reached by a canonical numeric key",
             "var keys = ['1.5', '-0', 'Infinity', '-Infinity', 'NaN', '1e+21', '1e-7', '4294967295', '9007199254740992', '-1', '5', '-1.7976931348623157e+308', '1.7976931348623157e+308'];
+             if (THIN) { keys = keys.slice(0, 4).concat(keys.slice(-2)); }
              var u = new Uint8Array(3);
              for (var i = 0; i < keys.length; i++) { Object.defineProperty(Object.prototype, keys[i], { value: 'P', configurable: true, writable: true }); }
              var o = Object.create(u), a = []; Object.setPrototypeOf(a, u);
@@ -353,11 +515,19 @@ fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
              }
              for (var i = 0; i < keys.length; i++) { delete Object.prototype[keys[i]]; }",
         ),
+    ]);
+}
+
+/// Canonical and not canonical numeric strings.
+#[test]
+fn canonical_and_not_canonical_numeric_strings_as_keys() {
+    all_hold(&[
         (
             "canonical and not canonical numeric strings",
             "var u = new Uint8Array(2);
              var canon = ['-0', '1.5', 'Infinity', '-Infinity', 'NaN', '1e+21', '1e-7', '4294967295', '9007199254740992', '-1', '2', '1e+300', '-1.7976931348623157e+308', '-5e-324', '123456789012345680000', '0.1'];
              var plain = ['1.0', '+1', '01', '1e3', '0.0000001', '1234567890123456789012345', '9007199254740993', '0x1', ' 1', '1 ', '-', 'I', 'N', 'Inf', 'nan', '1e+', '.5', '5.', '-00', '1e21', '-0.0'];
+             if (THIN) { canon = [canon[0], canon[1], canon[4], canon[7], canon[12]]; plain = [plain[0], plain[1], plain[5], plain[6], plain[10], plain[12]]; }
              for (var i = 0; i < canon.length; i++) { u[canon[i]] = 9; }
              eq('canonical stores nothing', Object.getOwnPropertyNames(u).join(), '0,1');
              for (var i = 0; i < plain.length; i++) { u[plain[i]] = i; }
@@ -371,6 +541,13 @@ fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
                eq('canon gopd ' + canon[i], Object.getOwnPropertyDescriptor(u, canon[i]), undefined); }
              eq('delete plain', Reflect.deleteProperty(u, '1.0'), true);",
         ),
+    ]);
+}
+
+/// The interpreter's own paths for an index key.
+#[test]
+fn the_interpreters_own_paths_for_an_index_key() {
+    all_hold(&[
         (
             "the interpreter's own paths for an index key",
             "var u = new Uint8Array([10, 20, 30]);
@@ -394,6 +571,13 @@ fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
              eq('strict delete', (function () { 'use strict'; try { delete u[0]; return 'none'; } catch (e) { return e.constructor.name; } })(), 'TypeError');
              eq('strict delete oob', (function () { 'use strict'; try { delete u[10]; return 'none'; } catch (e) { return e.constructor.name; } })(), 'none');",
         ),
+    ]);
+}
+
+/// Library functions that meet a typed array.
+#[test]
+fn library_functions_that_meet_a_typed_array() {
+    all_hold(&[
         (
             "library functions that meet a typed array",
             "var u = new Uint8Array([10, 20, 30]);
@@ -422,6 +606,13 @@ fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
              eq('getOwnPropertyDescriptors', Object.getOwnPropertyDescriptors(u)[1].value, 20);
              eq('structured keys', Object.keys(Object.getOwnPropertyDescriptors(u)).join(), '0,1,2,b,a,1.0');",
         ),
+    ]);
+}
+
+/// A Proxy over a typed array with no traps.
+#[test]
+fn a_proxy_over_a_typed_array_with_no_traps() {
+    all_hold(&[
         (
             "a Proxy over a typed array with no traps",
             "var u = new Uint8Array([10, 20, 30]);
@@ -443,6 +634,13 @@ fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
              eq('isExtensible', Reflect.isExtensible(u), false);
              eq('toString', Object.prototype.toString.call(p), '[object Object]');",
         ),
+    ]);
+}
+
+/// Each field of a descriptor a typed array refuses or takes.
+#[test]
+fn each_field_of_a_descriptor_a_typed_array_refuses_or_takes() {
+    all_hold(&[
         (
             "each field of a descriptor a typed array refuses or takes",
             "var u = new Uint8Array(2);
@@ -467,9 +665,10 @@ fn adversary_the_ordinary_paths_that_meet_a_typed_array() {
     ]);
 }
 
-/// Item 5: the constructor's clauses, their order, and the shape.
+/// The prototype of NewTarget is read after ToIndex of a primitive length and before the
+/// conversions of an object argument; a failing ToIndex reads nothing.
 #[test]
-fn adversary_the_constructor_clauses_and_their_order() {
+fn the_prototype_is_read_after_to_index_and_before_an_object_argument() {
     all_hold(&[
         (
             "order: ToIndex of a primitive before the prototype, the prototype before an object",
@@ -496,6 +695,13 @@ fn adversary_the_constructor_clauses_and_their_order() {
              Reflect.construct(Uint8Array, [ab, { valueOf() { log.push('offset'); return 0; } }, { valueOf() { log.push('length'); return 2; } }], nt);
              eq('buffer order', log.join(), 'prototype,offset,length');",
         ),
+    ]);
+}
+
+/// Iterator against length, null and not callable iterators.
+#[test]
+fn the_iterator_wins_over_the_length_and_a_null_or_bad_iterator_is_read_as_the_clause_says() {
+    all_hold(&[
         (
             "iterator against length, null and not callable iterators",
             "var both = { length: 5, [Symbol.iterator]: function* () { yield 1; yield 2; } };
@@ -521,6 +727,13 @@ fn adversary_the_constructor_clauses_and_their_order() {
              eq('iterator returns close? no', thr(function () { new Uint8Array({ [Symbol.iterator]() { return { n: 0, next() { return this.n++ < 3 ? { done: false, value: { valueOf() { throw new SyntaxError(); } } } : { done: true }; }, return() { count++; return {}; } }; } }); }), 'SyntaxError');
              eq('return not called: the list is read to the end first', count, 0);",
         ),
+    ]);
+}
+
+/// A typed array argument ignores its iterator; a Proxy and a DataView.
+#[test]
+fn a_typed_array_argument_ignores_its_iterator_but_a_proxy_and_a_data_view_do_not() {
+    all_hold(&[
         (
             "a typed array argument ignores its iterator; a Proxy and a DataView",
             "var t = new Uint8Array([1, 2, 3]);
@@ -538,6 +751,13 @@ fn adversary_the_constructor_clauses_and_their_order() {
                eq('dataview', new Uint8Array(new DataView(new ArrayBuffer(4))).length, 0);
              }",
         ),
+    ]);
+}
+
+/// An ArrayBuffer whose offset or length valueOf detaches or resizes it.
+#[test]
+fn a_buffer_whose_offset_or_length_value_of_detaches_or_resizes_it() {
+    all_hold(&[
         (
             "an ArrayBuffer whose offset or length valueOf detaches or resizes it",
             "var b = new ArrayBuffer(8);
@@ -563,6 +783,13 @@ fn adversary_the_constructor_clauses_and_their_order() {
              eq('fixed not multiple with length', new Uint16Array(fx, 0, 3).length, 3);
              eq('resizable not multiple ok', new Uint16Array(new ArrayBuffer(7, { maxByteLength: 8 })).length, 3);",
         ),
+    ]);
+}
+
+/// Offset and length checks.
+#[test]
+fn the_offset_and_length_checks_of_the_buffer_form() {
+    all_hold(&[
         (
             "offset and length checks",
             "var b = new ArrayBuffer(8);
@@ -587,6 +814,13 @@ fn adversary_the_constructor_clauses_and_their_order() {
              eq('offset at end for tracking', new Uint8Array(new ArrayBuffer(4, { maxByteLength: 8 }), 4).length, 0);
              eq('offset multiple but tracking buffer odd', new Uint16Array(new ArrayBuffer(5, { maxByteLength: 8 }), 2).length, 1);",
         ),
+    ]);
+}
+
+/// A source typed array that is out of bounds or of the other content type.
+#[test]
+fn a_source_typed_array_that_is_out_of_bounds_or_of_the_other_content_type() {
+    all_hold(&[
         (
             "a source typed array that is out of bounds or of the other content type",
             "var rab = new ArrayBuffer(8, { maxByteLength: 8 });
@@ -608,6 +842,14 @@ fn adversary_the_constructor_clauses_and_their_order() {
              var sub = new Float32Array(new Float64Array([1.5, 2.5e40, -0, NaN, 16777217]));
              eq('f64 to f32', [sub[0], sub[1], Object.is(sub[2], -0), sub[3], sub[4]].join(), '1.5,Infinity,true,NaN,16777216');",
         ),
+    ]);
+}
+
+/// `%TypedArray%` is no function to call or construct, a subclass and a NewTarget whose prototype
+/// is not an object.
+#[test]
+fn the_typed_array_intrinsic_a_subclass_and_a_new_target_with_another_prototype() {
+    all_hold(&[
         (
             "%TypedArray%, subclassing, new.target of another realm, shape",
             "var TA = Object.getPrototypeOf(Uint8Array);
@@ -627,7 +869,21 @@ fn adversary_the_constructor_clauses_and_their_order() {
              eq('null prototype falls to the default', Object.getPrototypeOf(other), Uint8Array.prototype);
              var nt2 = function () {}.bind(); nt2.prototype = 5;
              eq('number prototype', Object.getPrototypeOf(Reflect.construct(Int8Array, [1], nt2)), Int8Array.prototype);
+             ",
+        ),
+    ]);
+}
+
+/// The twelve constructors: the descriptors of the global, `BYTES_PER_ELEMENT`, `prototype`,
+/// `constructor` and `length`, and their own names.
+#[test]
+fn the_twelve_constructors_have_the_properties_the_spec_gives() {
+    all_hold(&[
+        (
+            "the descriptors of the constructors",
+            "var TA = Object.getPrototypeOf(Uint8Array);
              var names = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'];
+             if (THIN) { names = [names[0], names[7], names[10]]; }
              names.forEach(function (n) {
                var C = globalThis[n];
                var d = Object.getOwnPropertyDescriptor(globalThis, n);
@@ -645,6 +901,18 @@ fn adversary_the_constructor_clauses_and_their_order() {
                eq(n + ' length', [C.length, C.name].join(), '3,' + n);
                var dl = Object.getOwnPropertyDescriptor(C, 'length'); eq(n + ' length desc', [dl.writable, dl.enumerable, dl.configurable].join(), 'false,false,true');
              });
+             ",
+        ),
+    ]);
+}
+
+/// The accessors of `%TypedArray%.prototype`, `@@toStringTag`, `@@species` and a detached array.
+#[test]
+fn the_accessors_of_the_prototype_the_tag_and_the_species_have_the_shape_the_spec_gives() {
+    all_hold(&[
+        (
+            "the accessors of %TypedArray%.prototype",
+            "var TA = Object.getPrototypeOf(Uint8Array);
              var ts = Object.getOwnPropertyDescriptor(TA.prototype, Symbol.toStringTag);
              eq('toStringTag', [ts.set, ts.enumerable, ts.configurable, ts.get.length, ts.get.name].join(), ',false,true,0,get [Symbol.toStringTag]');
              eq('toStringTag other this', [ts.get.call({}), ts.get.call(null), ts.get.call(undefined), ts.get.call(new ArrayBuffer(1)), ts.get.call(new Proxy(new Uint8Array(1), {}))].join(), ',,,,');

@@ -1037,7 +1037,8 @@ fn a_budget_near_the_base_ends_a_compile_loop_as_a_new_regexp_loop_does() {
     let n = mode_count(400, 40);
     let measure = |script: &str| -> u64 {
         let (mut agent, realm) = agent_and_realm(limits());
-        let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); {script}");
+        let setup =
+            format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); var i = 0; {script}");
         assert_eq!(
             eval_text(&mut agent, &realm, &setup),
             Outcome::Normal("0".to_string())
@@ -1061,7 +1062,7 @@ fn a_budget_near_the_base_ends_a_compile_loop_as_a_new_regexp_loop_does() {
     let mut ends = Vec::new();
     for body in &loops {
         let (mut agent, realm) = agent_and_realm(bounded);
-        let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); 0");
+        let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); var i = 0; 0");
         assert_eq!(
             eval_text(&mut agent, &realm, &setup),
             Outcome::Normal("0".to_string())

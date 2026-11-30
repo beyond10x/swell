@@ -1,5 +1,5 @@
-//! Adversary cases over the helpers of `create.rs` that only unit tests call, against the
-//! clauses of the pinned draft (`#sec-validatetypedarray`, `#sec-typedarraycreatefromconstructor`,
+//! Cases over the helpers of `create.rs` that only unit tests call, against the clauses of the
+//! pinned draft (`#sec-validatetypedarray`, `#sec-typedarraycreatefromconstructor`,
 //! `#sec-typedarrayspeciescreate`, `#sec-typedarray-create-same-type`, `#sec-getvaluefrombuffer`,
 //! `#sec-setvalueinbuffer`, `#sec-numerictorawbytes`, `#sec-rawbytestonumeric`).
 
@@ -61,7 +61,7 @@ fn throws<T: core::fmt::Debug>(
 /// out-of-bounds array; a length-tracking array at an offset equal to the buffer's length is in
 /// bounds, with length 0.
 #[test]
-fn adversary_validate_typed_array_follows_its_clauses() {
+fn validate_typed_array_follows_its_clauses() {
     let (mut agent, realm) = agent_with_realm();
     enter(&mut agent, &realm);
     for source in [
@@ -76,10 +76,7 @@ fn adversary_validate_typed_array_follows_its_clauses() {
     ] {
         let value = js(&mut agent, &realm, source);
         let answer = agent.validate_typed_array(value);
-        assert!(
-            throws(&mut agent, answer, ErrorKind::TypeError),
-            "{source}"
-        );
+        assert!(throws(&mut agent, answer, ErrorKind::TypeError), "{source}");
     }
     for value in [
         Value::Undefined,
@@ -88,7 +85,10 @@ fn adversary_validate_typed_array_follows_its_clauses() {
         Value::Boolean(true),
     ] {
         let answer = agent.validate_typed_array(value);
-        assert!(throws(&mut agent, answer, ErrorKind::TypeError), "{value:?}");
+        assert!(
+            throws(&mut agent, answer, ErrorKind::TypeError),
+            "{value:?}"
+        );
     }
     let detached = js(
         &mut agent,
@@ -140,7 +140,7 @@ fn adversary_validate_typed_array_follows_its_clauses() {
 /// length check of a single Number argument, the content type check of species create only, the
 /// species getter and the `constructor` property.
 #[test]
-fn adversary_create_from_constructor_and_species_create_follow_their_clauses() {
+fn create_from_constructor_and_species_create_follow_their_clauses() {
     let (mut agent, realm) = agent_with_realm();
     enter(&mut agent, &realm);
     js(
@@ -166,11 +166,18 @@ fn adversary_create_from_constructor_and_species_create_follow_their_clauses() {
     let big = ctor(&mut agent, "Big");
     let detached = ctor(&mut agent, "Detached");
     let four = Value::Number(4.0);
-    for (name, constructor) in [("not a typed array", non_ta), ("out of bounds", oob), ("detached", detached)] {
+    for (name, constructor) in [
+        ("not a typed array", non_ta),
+        ("out of bounds", oob),
+        ("detached", detached),
+    ] {
         let answer = agent.typed_array_create_from_constructor(constructor, &[four]);
         assert!(throws(&mut agent, answer, ErrorKind::TypeError), "{name}");
         let answer = agent.typed_array_create_from_constructor(constructor, &[]);
-        assert!(throws(&mut agent, answer, ErrorKind::TypeError), "{name}, no argument");
+        assert!(
+            throws(&mut agent, answer, ErrorKind::TypeError),
+            "{name}, no argument"
+        );
     }
     // A single Number argument: shorter is a TypeError, as long and longer are accepted.
     let answer = agent.typed_array_create_from_constructor(short, &[four]);
@@ -182,7 +189,11 @@ fn adversary_create_from_constructor_and_species_create_follow_their_clauses() {
         agent.keep(Value::Object(made));
     }
     // Zero length asked: an array of length 0 is as long as the length.
-    assert!(agent.typed_array_create_from_constructor(short, &[Value::Number(0.0)]).is_ok());
+    assert!(
+        agent
+            .typed_array_create_from_constructor(short, &[Value::Number(0.0)])
+            .is_ok()
+    );
     // A single argument that is not a Number, and two arguments: no length check.
     let text = js(&mut agent, &realm, "'4'");
     for args in [
@@ -193,17 +204,26 @@ fn adversary_create_from_constructor_and_species_create_follow_their_clauses() {
         vec![],
     ] {
         assert!(
-            agent.typed_array_create_from_constructor(short, &args).is_ok(),
+            agent
+                .typed_array_create_from_constructor(short, &args)
+                .is_ok(),
             "{args:?}"
         );
     }
     // A constructor of the other content type is no error of the create function.
-    assert!(agent.typed_array_create_from_constructor(big, &[four]).is_ok());
+    assert!(
+        agent
+            .typed_array_create_from_constructor(big, &[four])
+            .is_ok()
+    );
     // A constructor that answers a primitive: `new` answers the object it makes, so this is fine
     // for the constructor and not a typed array.
     let primitive = ctor(&mut agent, "Primitive");
     let answer = agent.typed_array_create_from_constructor(primitive, &[four]);
-    assert!(throws(&mut agent, answer, ErrorKind::TypeError), "primitive answer");
+    assert!(
+        throws(&mut agent, answer, ErrorKind::TypeError),
+        "primitive answer"
+    );
 
     // Species create.
     let exemplar = object(&mut agent, &realm, "ex");
@@ -220,11 +240,17 @@ fn adversary_create_from_constructor_and_species_create_follow_their_clauses() {
     set_species(&mut agent, "{ return Exact; }");
     let made = agent.typed_array_species_create(exemplar, &[four]).unwrap();
     agent.keep(Value::Object(made));
-    assert_eq!(agent.typed_array_record(made).unwrap().array_length, Some(4));
+    assert_eq!(
+        agent.typed_array_record(made).unwrap().array_length,
+        Some(4)
+    );
     // The content type check belongs to species create.
     set_species(&mut agent, "{ return Big; }");
     let answer = agent.typed_array_species_create(exemplar, &[four]);
-    assert!(throws(&mut agent, answer, ErrorKind::TypeError), "content type");
+    assert!(
+        throws(&mut agent, answer, ErrorKind::TypeError),
+        "content type"
+    );
     js(
         &mut agent,
         &realm,
@@ -232,38 +258,68 @@ fn adversary_create_from_constructor_and_species_create_follow_their_clauses() {
     );
     let bigs = object(&mut agent, &realm, "bigs0");
     let answer = agent.typed_array_species_create(bigs, &[four]);
-    assert!(throws(&mut agent, answer, ErrorKind::TypeError), "content type the other way");
+    assert!(
+        throws(&mut agent, answer, ErrorKind::TypeError),
+        "content type the other way"
+    );
     // The species getter throws, answers undefined or null (the default constructor), or
     // answers a non-constructor.
     set_species(&mut agent, "{ throw new RangeError('species'); }");
     let answer = agent.typed_array_species_create(exemplar, &[four]);
-    assert!(throws(&mut agent, answer, ErrorKind::RangeError), "throwing getter");
+    assert!(
+        throws(&mut agent, answer, ErrorKind::RangeError),
+        "throwing getter"
+    );
     for species in ["{ return undefined; }", "{ return null; }"] {
         set_species(&mut agent, species);
         let made = agent.typed_array_species_create(exemplar, &[four]).unwrap();
         agent.keep(Value::Object(made));
         let record = agent.typed_array_record(made).unwrap();
-        assert_eq!((record.element, record.array_length), (ElementType::Uint8, Some(4)), "{species}");
+        assert_eq!(
+            (record.element, record.array_length),
+            (ElementType::Uint8, Some(4)),
+            "{species}"
+        );
     }
-    for species in ["{ return {}; }", "{ return 5; }", "{ return () => 1; }", "{ return 'x'; }"] {
+    for species in [
+        "{ return {}; }",
+        "{ return 5; }",
+        "{ return () => 1; }",
+        "{ return 'x'; }",
+    ] {
         set_species(&mut agent, species);
         let answer = agent.typed_array_species_create(exemplar, &[four]);
-        assert!(throws(&mut agent, answer, ErrorKind::TypeError), "{species}");
+        assert!(
+            throws(&mut agent, answer, ErrorKind::TypeError),
+            "{species}"
+        );
     }
     // `constructor` undefined: the default constructor of the exemplar's type; a non-object
     // (null included) is a TypeError.
-    js(&mut agent, &realm, "Object.defineProperty(ex, 'constructor', { value: undefined, configurable: true }); 0");
+    js(
+        &mut agent,
+        &realm,
+        "Object.defineProperty(ex, 'constructor', { value: undefined, configurable: true }); 0",
+    );
     let made = agent.typed_array_species_create(exemplar, &[four]).unwrap();
     agent.keep(Value::Object(made));
-    assert_eq!(agent.typed_array_record(made).unwrap().element, ElementType::Uint8);
+    assert_eq!(
+        agent.typed_array_record(made).unwrap().element,
+        ElementType::Uint8
+    );
     for constructor in ["null", "5", "'s'", "true", "Symbol()"] {
         js(
             &mut agent,
             &realm,
-            &format!("Object.defineProperty(ex, 'constructor', {{ value: {constructor}, configurable: true }}); 0"),
+            &format!(
+                "Object.defineProperty(ex, 'constructor', {{ value: {constructor}, configurable: true }}); 0"
+            ),
         );
         let answer = agent.typed_array_species_create(exemplar, &[four]);
-        assert!(throws(&mut agent, answer, ErrorKind::TypeError), "constructor {constructor}");
+        assert!(
+            throws(&mut agent, answer, ErrorKind::TypeError),
+            "constructor {constructor}"
+        );
     }
     // A species constructor that detaches the exemplar: the result is still accepted (the
     // clause reads no bound of the exemplar after the construction).
@@ -277,13 +333,16 @@ fn adversary_create_from_constructor_and_species_create_follow_their_clauses() {
     let ex2 = object(&mut agent, &realm, "ex2");
     let made = agent.typed_array_species_create(ex2, &[four]).unwrap();
     agent.keep(Value::Object(made));
-    assert_eq!(agent.typed_array_record(made).unwrap().array_length, Some(4));
+    assert_eq!(
+        agent.typed_array_record(made).unwrap().array_length,
+        Some(4)
+    );
 }
 
 /// TypedArrayCreateSameType: the intrinsic constructor of the exemplar's type of the current realm,
 /// never `exemplar.constructor`, a replaced global or a species.
 #[test]
-fn adversary_create_same_type_uses_the_intrinsic_of_the_current_realm() {
+fn create_same_type_uses_the_intrinsic_of_the_current_realm() {
     let (mut agent, realm) = agent_with_realm();
     enter(&mut agent, &realm);
     js(
@@ -300,9 +359,14 @@ fn adversary_create_same_type_uses_the_intrinsic_of_the_current_realm() {
     let same = agent.typed_array_create_same_type(exemplar, 5).unwrap();
     agent.keep(Value::Object(same));
     let record = agent.typed_array_record(same).unwrap();
-    assert_eq!((record.element, record.array_length), (ElementType::Int16, Some(5)));
+    assert_eq!(
+        (record.element, record.array_length),
+        (ElementType::Int16, Some(5))
+    );
     let intrinsic = agent
-        .current_intrinsic(Intrinsic::TypedArrayConstructorPrototype(ElementType::Int16))
+        .current_intrinsic(Intrinsic::TypedArrayConstructorPrototype(
+            ElementType::Int16,
+        ))
         .unwrap();
     assert_eq!(agent.get_prototype_of(same).unwrap(), Some(intrinsic));
     // A length of 0 and a length that the budget refuses.
@@ -319,12 +383,16 @@ fn adversary_create_same_type_uses_the_intrinsic_of_the_current_realm() {
     let made = agent.typed_array_create_same_type(in_a, 3).unwrap();
     agent.keep(Value::Object(made));
     let proto_b = agent
-        .current_intrinsic(Intrinsic::TypedArrayConstructorPrototype(ElementType::Uint8))
+        .current_intrinsic(Intrinsic::TypedArrayConstructorPrototype(
+            ElementType::Uint8,
+        ))
         .unwrap();
     assert_eq!(agent.get_prototype_of(made).unwrap(), Some(proto_b));
     enter(&mut agent, &realm);
     let proto_a = agent
-        .current_intrinsic(Intrinsic::TypedArrayConstructorPrototype(ElementType::Uint8))
+        .current_intrinsic(Intrinsic::TypedArrayConstructorPrototype(
+            ElementType::Uint8,
+        ))
         .unwrap();
     assert_ne!(proto_a, proto_b);
 }
@@ -332,7 +400,9 @@ fn adversary_create_same_type_uses_the_intrinsic_of_the_current_realm() {
 /// A fresh buffer of `length` bytes, kept.
 fn buffer(agent: &mut Agent<NoHooks>, length: u64) -> ObjectRef {
     let constructor = agent.current_intrinsic(Intrinsic::ArrayBuffer).unwrap();
-    let buffer = agent.allocate_array_buffer(constructor, length, None).unwrap();
+    let buffer = agent
+        .allocate_array_buffer(constructor, length, None)
+        .unwrap();
     agent.keep(Value::Object(buffer));
     buffer
 }
@@ -353,7 +423,7 @@ fn number(value: Value) -> f64 {
 /// SetValueInBuffer then GetValueFromBuffer for each type and each byte order: the bytes written
 /// by hand and the value read back (NumericToRawBytes, RawBytesToNumeric).
 #[test]
-fn adversary_values_of_the_buffer_in_both_byte_orders() {
+fn values_of_the_buffer_in_both_byte_orders() {
     let (mut agent, realm) = agent_with_realm();
     enter(&mut agent, &realm);
     let _ = &realm;
@@ -388,50 +458,160 @@ fn adversary_values_of_the_buffer_in_both_byte_orders() {
         (ElementType::Int16, -1.0, &[0xff, 0xff], -1.0),
         (ElementType::Uint16, 65537.0, &[1, 0], 1.0),
         (ElementType::Uint16, -1.0, &[0xff, 0xff], 65535.0),
-        (ElementType::Int32, 2_147_483_648.0, &[0, 0, 0, 0x80], -2_147_483_648.0),
+        (
+            ElementType::Int32,
+            2_147_483_648.0,
+            &[0, 0, 0, 0x80],
+            -2_147_483_648.0,
+        ),
         (ElementType::Int32, 4_294_967_296.0, &[0, 0, 0, 0], 0.0),
-        (ElementType::Int32, 9_007_199_254_740_994.0, &[2, 0, 0, 0], 2.0),
+        (
+            ElementType::Int32,
+            9_007_199_254_740_994.0,
+            &[2, 0, 0, 0],
+            2.0,
+        ),
         (ElementType::Int32, -1.0, &[0xff; 4], -1.0),
         (ElementType::Int32, nan, &[0; 4], 0.0),
         (ElementType::Int32, f64::INFINITY, &[0; 4], 0.0),
         (ElementType::Int32, -0.0, &[0; 4], 0.0),
         (ElementType::Uint32, -1.0, &[0xff; 4], 4_294_967_295.0),
         (ElementType::Uint32, 4_294_967_297.0, &[1, 0, 0, 0], 1.0),
-        (ElementType::Uint32, 2_147_483_648.0, &[0, 0, 0, 0x80], 2_147_483_648.0),
+        (
+            ElementType::Uint32,
+            2_147_483_648.0,
+            &[0, 0, 0, 0x80],
+            2_147_483_648.0,
+        ),
         (ElementType::Float32, 1.5, &[0, 0, 0xc0, 0x3f], 1.5),
-        (ElementType::Float32, 16_777_217.0, &[0, 0, 0x80, 0x4b], 16_777_216.0),
+        (
+            ElementType::Float32,
+            16_777_217.0,
+            &[0, 0, 0x80, 0x4b],
+            16_777_216.0,
+        ),
         // A tie to even, and a value above the tie by less than a float32 can see.
-        (ElementType::Float32, 1.0 + 2f64.powi(-24), &[0, 0, 0x80, 0x3f], 1.0),
-        (ElementType::Float32, 1.0 + 2f64.powi(-24) + 2f64.powi(-50), &[1, 0, 0x80, 0x3f], 1.000_000_119_209_289_6),
-        (ElementType::Float32, 1e300, &[0, 0, 0x80, 0x7f], f64::INFINITY),
+        (
+            ElementType::Float32,
+            1.0 + 2f64.powi(-24),
+            &[0, 0, 0x80, 0x3f],
+            1.0,
+        ),
+        (
+            ElementType::Float32,
+            1.0 + 2f64.powi(-24) + 2f64.powi(-50),
+            &[1, 0, 0x80, 0x3f],
+            1.000_000_119_209_289_6,
+        ),
+        (
+            ElementType::Float32,
+            1e300,
+            &[0, 0, 0x80, 0x7f],
+            f64::INFINITY,
+        ),
         (ElementType::Float32, -0.0, &[0, 0, 0, 0x80], -0.0),
         (ElementType::Float32, nan, &[0, 0, 0xc0, 0x7f], nan),
         (ElementType::Float32, 1e-46, &[0, 0, 0, 0], 0.0),
-        (ElementType::Float64, 1.5, &[0, 0, 0, 0, 0, 0, 0xf8, 0x3f], 1.5),
-        (ElementType::Float64, nan, &[0, 0, 0, 0, 0, 0, 0xf8, 0x7f], nan),
-        (ElementType::Float64, -0.0, &[0, 0, 0, 0, 0, 0, 0, 0x80], -0.0),
+        (
+            ElementType::Float64,
+            1.5,
+            &[0, 0, 0, 0, 0, 0, 0xf8, 0x3f],
+            1.5,
+        ),
+        (
+            ElementType::Float64,
+            nan,
+            &[0, 0, 0, 0, 0, 0, 0xf8, 0x7f],
+            nan,
+        ),
+        (
+            ElementType::Float64,
+            -0.0,
+            &[0, 0, 0, 0, 0, 0, 0, 0x80],
+            -0.0,
+        ),
         (ElementType::Float16, 1.5, &[0x00, 0x3e], 1.5),
         (ElementType::Float16, 65504.0, &[0xff, 0x7b], 65504.0),
         (ElementType::Float16, 65519.0, &[0xff, 0x7b], 65504.0),
         (ElementType::Float16, 65520.0, &[0x00, 0x7c], f64::INFINITY),
         (ElementType::Float16, 1e10, &[0x00, 0x7c], f64::INFINITY),
-        (ElementType::Float16, f64::NEG_INFINITY, &[0x00, 0xfc], f64::NEG_INFINITY),
+        (
+            ElementType::Float16,
+            f64::NEG_INFINITY,
+            &[0x00, 0xfc],
+            f64::NEG_INFINITY,
+        ),
         (ElementType::Float16, -0.0, &[0x00, 0x80], -0.0),
         (ElementType::Float16, nan, &[0x00, 0x7e], nan),
         // Subnormals: 2^-24 is the least, 2^-14 the least normal.
-        (ElementType::Float16, 2f64.powi(-24), &[0x01, 0x00], 2f64.powi(-24)),
+        (
+            ElementType::Float16,
+            2f64.powi(-24),
+            &[0x01, 0x00],
+            2f64.powi(-24),
+        ),
         (ElementType::Float16, 2f64.powi(-25), &[0x00, 0x00], 0.0),
-        (ElementType::Float16, 2f64.powi(-25) + 2f64.powi(-60), &[0x01, 0x00], 2f64.powi(-24)),
-        (ElementType::Float16, 3.0 * 2f64.powi(-25), &[0x02, 0x00], 2f64.powi(-23)),
-        (ElementType::Float16, 1023.0 * 2f64.powi(-24), &[0xff, 0x03], 1023.0 * 2f64.powi(-24)),
-        (ElementType::Float16, 2f64.powi(-14), &[0x00, 0x04], 2f64.powi(-14)),
-        (ElementType::Float16, 1023.5 * 2f64.powi(-24), &[0x00, 0x04], 2f64.powi(-14)),
+        (
+            ElementType::Float16,
+            2f64.powi(-25) + 2f64.powi(-60),
+            &[0x01, 0x00],
+            2f64.powi(-24),
+        ),
+        (
+            ElementType::Float16,
+            3.0 * 2f64.powi(-25),
+            &[0x02, 0x00],
+            2f64.powi(-23),
+        ),
+        (
+            ElementType::Float16,
+            1023.0 * 2f64.powi(-24),
+            &[0xff, 0x03],
+            1023.0 * 2f64.powi(-24),
+        ),
+        (
+            ElementType::Float16,
+            2f64.powi(-14),
+            &[0x00, 0x04],
+            2f64.powi(-14),
+        ),
+        (
+            ElementType::Float16,
+            1023.5 * 2f64.powi(-24),
+            &[0x00, 0x04],
+            2f64.powi(-14),
+        ),
         // Ties at the half precision: to even, and above a tie by less than a float32 sees.
-        (ElementType::Float16, 1.0 + 2f64.powi(-11), &[0x00, 0x3c], 1.0),
-        (ElementType::Float16, 1.0 + 3.0 * 2f64.powi(-11), &[0x02, 0x3c], 1.0 + 2f64.powi(-9)),
-        (ElementType::Float16, 1.0 + 2f64.powi(-11) + 2f64.powi(-40), &[0x01, 0x3c], 1.0 + 2f64.powi(-10)),
-        (ElementType::Float16, 1.0 + 2f64.powi(-11) - 2f64.powi(-40), &[0x00, 0x3c], 1.0),
-        (ElementType::Float16, 0.1, &[0x66, 0x2e], 0.099_975_585_937_5),
+        (
+            ElementType::Float16,
+            1.0 + 2f64.powi(-11),
+            &[0x00, 0x3c],
+            1.0,
+        ),
+        (
+            ElementType::Float16,
+            1.0 + 3.0 * 2f64.powi(-11),
+            &[0x02, 0x3c],
+            1.0 + 2f64.powi(-9),
+        ),
+        (
+            ElementType::Float16,
+            1.0 + 2f64.powi(-11) + 2f64.powi(-40),
+            &[0x01, 0x3c],
+            1.0 + 2f64.powi(-10),
+        ),
+        (
+            ElementType::Float16,
+            1.0 + 2f64.powi(-11) - 2f64.powi(-40),
+            &[0x00, 0x3c],
+            1.0,
+        ),
+        (
+            ElementType::Float16,
+            0.1,
+            &[0x66, 0x2e],
+            0.099_975_585_937_5,
+        ),
     ];
     let same = |a: f64, b: f64| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
     for &(element, written, little, read) in cases {
@@ -450,8 +630,16 @@ fn adversary_values_of_the_buffer_in_both_byte_orders() {
                 expected,
                 "{element:?} {written:?} little_endian {little_endian}"
             );
-            assert_eq!(bytes(&agent, buf, 0, 4), [0xaa; 4], "wrote before the index");
-            assert_eq!(bytes(&agent, buf, 4 + size, 4), [0xaa; 4], "wrote past the element");
+            assert_eq!(
+                bytes(&agent, buf, 0, 4),
+                [0xaa; 4],
+                "wrote before the index"
+            );
+            assert_eq!(
+                bytes(&agent, buf, 4 + size, 4),
+                [0xaa; 4],
+                "wrote past the element"
+            );
             let value = number(
                 agent
                     .get_value_from_buffer(buf, 4, element, little_endian)
@@ -487,7 +675,7 @@ fn adversary_values_of_the_buffer_in_both_byte_orders() {
 
 /// The BigInt types: the 64 bits of a value modulo 2^64, in both byte orders.
 #[test]
-fn adversary_bigint_values_of_the_buffer() {
+fn bigint_values_of_the_buffer() {
     let (mut agent, realm) = agent_with_realm();
     enter(&mut agent, &realm);
     let buf = buffer(&mut agent, 16);
@@ -526,12 +714,18 @@ fn adversary_bigint_values_of_the_buffer() {
                 if !little_endian {
                     want.reverse();
                 }
-                assert_eq!(bytes(&agent, buf, 8, 8), want, "{index} {element_type:?} {little_endian}");
+                assert_eq!(
+                    bytes(&agent, buf, 8, 8),
+                    want,
+                    "{index} {element_type:?} {little_endian}"
+                );
                 assert_eq!(bytes(&agent, buf, 0, 8), [0x55; 8]);
                 let read = agent
                     .get_value_from_buffer(buf, 8, element_type, little_endian)
                     .unwrap();
-                let Value::BigInt(read) = read else { panic!("{read:?}") };
+                let Value::BigInt(read) = read else {
+                    panic!("{read:?}")
+                };
                 let bits = u64::from_le_bytes(*expected);
                 let want = if element_type == ElementType::BigInt64 {
                     BigInt::from_i64(bits.cast_signed()).unwrap()
@@ -539,7 +733,11 @@ fn adversary_bigint_values_of_the_buffer() {
                     BigInt::from_u64(bits).unwrap()
                 };
                 let got = agent.heap.bigint(read).unwrap();
-                assert_eq!(got.is_negative(), want.is_negative(), "{index} {element_type:?}");
+                assert_eq!(
+                    got.is_negative(),
+                    want.is_negative(),
+                    "{index} {element_type:?}"
+                );
                 assert_eq!(got.limbs(), want.limbs(), "{index} {element_type:?}");
             }
         }
@@ -579,7 +777,7 @@ fn element_of(agent: &mut Agent<NoHooks>, list: ObjectRef) -> Value {
 /// A byte index past the block, an index that overflows, a detached buffer: a fault or a refusal,
 /// never a panic.
 #[test]
-fn adversary_a_byte_index_past_the_block_is_a_fault() {
+fn a_byte_index_past_the_block_is_a_fault() {
     for (index, element) in [
         (8_usize, ElementType::Uint8),
         (7, ElementType::Uint16),
@@ -601,12 +799,20 @@ fn adversary_a_byte_index_past_the_block_is_a_fault() {
             Value::Number(1.0)
         };
         let answer = agent.set_value_in_buffer(buf, index, element, value, true);
-        assert_eq!(answer, Err(Abrupt::Terminated(Termination::EngineFault)), "set {index} {element:?}");
+        assert_eq!(
+            answer,
+            Err(Abrupt::Terminated(Termination::EngineFault)),
+            "set {index} {element:?}"
+        );
         let (mut agent, realm) = agent_with_realm();
         enter(&mut agent, &realm);
         let buf = buffer(&mut agent, 8);
         let answer = agent.get_value_from_buffer(buf, index, element, true);
-        assert_eq!(answer, Err(Abrupt::Terminated(Termination::EngineFault)), "get {index} {element:?}");
+        assert_eq!(
+            answer,
+            Err(Abrupt::Terminated(Termination::EngineFault)),
+            "get {index} {element:?}"
+        );
     }
     let (mut agent, realm) = agent_with_realm();
     enter(&mut agent, &realm);
@@ -620,7 +826,7 @@ fn adversary_a_byte_index_past_the_block_is_a_fault() {
 /// RelativeStart and RelativeEnd: the values of the clause, `undefined` with its default, a
 /// `valueOf` that throws.
 #[test]
-fn adversary_relative_index_follows_its_clause() {
+fn relative_index_follows_its_clause() {
     let (mut agent, realm) = agent_with_realm();
     enter(&mut agent, &realm);
     let n = Value::Number;
@@ -650,7 +856,12 @@ fn adversary_relative_index_follows_its_clause() {
         (Value::Undefined, 0, 0, 0),
         (Value::Null, 10, 7, 0),
         (Value::Boolean(true), 10, 7, 1),
-        (n(9_007_199_254_740_991.0), 9_007_199_254_740_991, 0, 9_007_199_254_740_991),
+        (
+            n(9_007_199_254_740_991.0),
+            9_007_199_254_740_991,
+            0,
+            9_007_199_254_740_991,
+        ),
         (n(-9_007_199_254_740_991.0), 9_007_199_254_740_991, 0, 0),
         (n(-4.0), 9_007_199_254_740_991, 0, 9_007_199_254_740_987),
     ] {
@@ -671,7 +882,11 @@ fn adversary_relative_index_follows_its_clause() {
     ] {
         let value = js(&mut agent, &realm, source);
         let answer = agent.relative_index(value, 10, 0);
-        let kind = if source.starts_with("({") { ErrorKind::RangeError } else { ErrorKind::TypeError };
+        let kind = if source.starts_with("({") {
+            ErrorKind::RangeError
+        } else {
+            ErrorKind::TypeError
+        };
         assert!(throws(&mut agent, answer, kind), "{source}");
     }
 }
@@ -679,24 +894,49 @@ fn adversary_relative_index_follows_its_clause() {
 /// `typed_array_element_get` and `typed_array_element_set` with an index at and past the length,
 /// and a value whose conversion shrinks the buffer.
 #[test]
-fn adversary_the_element_helpers_at_and_past_the_length() {
+fn the_element_helpers_at_and_past_the_length() {
     let (mut agent, realm) = agent_with_realm();
     enter(&mut agent, &realm);
     let ta = object(&mut agent, &realm, "new Uint8Array([1, 2, 3])");
     let big = object(&mut agent, &realm, "new BigInt64Array([1n, 2n])");
     for index in [0_usize, 2] {
-        assert_eq!(agent.typed_array_element_get(ta, index), Ok(Value::Number(index as f64 + 1.0)));
+        assert_eq!(
+            agent.typed_array_element_get(ta, index),
+            Ok(Value::Number(index as f64 + 1.0))
+        );
     }
     for index in [3_usize, 4, 1 << 40, usize::MAX] {
-        assert_eq!(agent.typed_array_element_get(ta, index), Ok(Value::Undefined), "{index}");
-        assert_eq!(agent.typed_array_element_get(big, index), Ok(Value::Undefined), "{index}");
-        assert_eq!(agent.typed_array_element_set(ta, index, Value::Number(9.0)), Ok(()), "{index}");
+        assert_eq!(
+            agent.typed_array_element_get(ta, index),
+            Ok(Value::Undefined),
+            "{index}"
+        );
+        assert_eq!(
+            agent.typed_array_element_get(big, index),
+            Ok(Value::Undefined),
+            "{index}"
+        );
+        assert_eq!(
+            agent.typed_array_element_set(ta, index, Value::Number(9.0)),
+            Ok(()),
+            "{index}"
+        );
     }
-    assert_eq!(agent.typed_array_element_set(ta, 2, Value::Number(300.0)), Ok(()));
-    assert_eq!(agent.typed_array_element_get(ta, 2), Ok(Value::Number(44.0)));
+    assert_eq!(
+        agent.typed_array_element_set(ta, 2, Value::Number(300.0)),
+        Ok(())
+    );
+    assert_eq!(
+        agent.typed_array_element_get(ta, 2),
+        Ok(Value::Number(44.0))
+    );
     // A write whose conversion throws leaves the array as it was, and one for an index past the
     // length still converts.
-    let thrower = js(&mut agent, &realm, "({ valueOf() { throw new RangeError('x'); } })");
+    let thrower = js(
+        &mut agent,
+        &realm,
+        "({ valueOf() { throw new RangeError('x'); } })",
+    );
     let answer = agent.typed_array_element_set(ta, 7, thrower);
     assert!(throws(&mut agent, answer, ErrorKind::RangeError));
     let answer = agent.typed_array_element_set(big, 0, Value::Number(1.0));
