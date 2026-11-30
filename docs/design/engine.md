@@ -2550,6 +2550,21 @@ reachable only through the value of an entry with an unmarked key is cleared), t
 hooks. The list is emptied by a microtask checkpoint that returns normally with no synchronous
 execution under way, which credits its table at once (`host-interface.md`, sections 11 and 18).
 
+**FinalizationRegistry and its cleanup jobs.** Added on 2026-11-30 for slice 16. A registry is
+a boxed kind (`object/finalization_registry.rs`) whose cells are a `ChargedVec`; the bytes of
+the one `Job` a registry may have, its root slot and its one-job guard are charged with the
+registry and credited when the sweep frees it, so a collection allocates nothing for a job.
+The clearing of the cells is the `AfterMark::RegistryCells` variant of the one list of passes
+after marking: `release` empties the cells whose target is unmarked and sets the registry's
+`emptied` flag, and `collect` counts the flagged registries in the same walk. The stale-handle
+check of the registries is a read-only prepass (`Arena::all_marked_ok`) that runs only when
+the mark phase traced a registry. The hooks are called after the sweep
+(`Agent::enqueue_cleanup_jobs`), for the registries in slot order. A cleanup job is one
+outermost entry with one step budget (`Agent::entry_with`; `Agent::begin` does not reset the
+steps inside it); its walk is one forward cursor over the cells with the removed cells left
+as tombstones and one closing pass, so a job costs steps in the count of cells plus the count
+of callbacks (`host-interface.md`, sections 11 and 18).
+
 **Host-held values.** The host holds values through a root table: a `Root` is an index and
 generation into it, released explicitly or when its owner drops it. Values the host keeps inside
 its own objects (decision 9) are traced, not rooted.
