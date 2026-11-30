@@ -3,7 +3,7 @@ version: '3'
 vars:
   COLLECT_CONFIG: --config .cargo/collect-profile.toml
   COLLECT_GATE_FILTER: ((binary_id(swell) & test(/^heap::/)) | test(/^tracing::|^tagged_templates::/) | test(/collect|surviv|weak|finaliz|sweep|garbage|safe_point|trace|root|kept|keeps|held|holds|freed|alive|await|eval_|evals_|eval:|_eval$|_evals$/)) & not (test(=object::builtin_function::tests::holders_give_the_kept_stack_back_its_room_across_a_call) | test(=object::string::tests::the_step_totals_of_the_sites_held_across_a_call_are_unchanged))
-  COLLECT_GATE_COUNT: '711'
+  COLLECT_GATE_COUNT: '716'
 
 tasks:
   test-collect:

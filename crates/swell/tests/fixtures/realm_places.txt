@@ -475,6 +475,8 @@ global.AsyncDisposableStack.prototype.disposeAsync
 global.AsyncDisposableStack.prototype.disposed get
 global.AsyncDisposableStack.prototype.move
 global.AsyncDisposableStack.prototype.use
+global.Int8Array.[[Prototype]].from
+global.Int8Array.[[Prototype]].of
 global.Int8Array.[[Prototype]][Symbol(Symbol.species)] get
 global.Uint8Array.prototype.setFromBase64
 global.Uint8Array.prototype.setFromHex
