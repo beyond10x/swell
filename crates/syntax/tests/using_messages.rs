@@ -58,37 +58,25 @@ fn hold_message_and_place() {
     check(
         script,
         &[
-            (
-                "{\n  using a = null;\n}",
-                "using declaration is not supported before slice 15 @2:3",
-            ),
-            (
-                "async function f() {\n  await using a = null;\n}",
-                "await using declaration is not supported before slice 15 @2:3",
-            ),
+            ("{\n  using a = null;\n}", "ok"),
+            ("async function f() {\n  await using a = null;\n}", "ok"),
             (
                 "async function f() { using a = null; await using b = null; }",
-                "using declaration is not supported before slice 15 @1:22",
+                "ok",
             ),
             (
                 "async function f() { await using a = null; using b = null; }",
-                "await using declaration is not supported before slice 15 @1:22",
+                "ok",
             ),
-            (
-                "for (using x of []) ;",
-                "using declaration is not supported before slice 15 @1:6",
-            ),
-            (
-                "for (using x = null;;) break;",
-                "using declaration is not supported before slice 15 @1:6",
-            ),
+            ("for (using x of []) ;", "ok"),
+            ("for (using x = null;;) break;", "ok"),
             (
                 "async function f() { for await (await using x of []) ; }",
-                "await using declaration is not supported before slice 15 @1:33",
+                "ok",
             ),
             (
                 "async function f() { for (await using x = null;;) break; }",
-                "await using declaration is not supported before slice 15 @1:27",
+                "ok",
             ),
             (
                 "{ using a = null; } { using b; }",
@@ -110,14 +98,8 @@ fn binding_names() {
     check(
         script,
         &[
-            (
-                "{ using eval = null; }",
-                "using declaration is not supported*",
-            ),
-            (
-                "{ using arguments = null; }",
-                "using declaration is not supported*",
-            ),
+            ("{ using eval = null; }", "ok"),
+            ("{ using arguments = null; }", "ok"),
             ("function* g() { { using yield = null; } }", "*"),
         ],
     );
@@ -130,18 +112,9 @@ fn binding_names() {
             ("{ using implements = null; }", "*"),
             ("{ using yield = null; }", "*"),
             ("{ using let = null; }", "*"),
-            (
-                "{ using await = null; }",
-                "using declaration is not supported*",
-            ),
-            (
-                "{ using of = null; }",
-                "using declaration is not supported*",
-            ),
-            (
-                "{ using async = null; }",
-                "using declaration is not supported*",
-            ),
+            ("{ using await = null; }", "ok"),
+            ("{ using of = null; }", "ok"),
+            ("{ using async = null; }", "ok"),
         ],
     );
     // the starred answers above must be errors that are not the hold
@@ -173,18 +146,9 @@ fn line_terminators() {
             ("var using, x; using\rx = 1", "ok"),
             ("var using, x; using\r\nx = 1", "ok"),
             ("var using, x; using/*\u{2028}*/x = 1", "ok"),
-            (
-                "{ using\u{00a0}x = null; }",
-                "using declaration is not supported*",
-            ),
-            (
-                "{ using\u{2003}x = null; }",
-                "using declaration is not supported*",
-            ),
-            (
-                "{ using/**/x = null; }",
-                "using declaration is not supported*",
-            ),
+            ("{ using\u{00a0}x = null; }", "ok"),
+            ("{ using\u{2003}x = null; }", "ok"),
+            ("{ using/**/x = null; }", "ok"),
             (
                 "async function f() { var using, x; await using\u{2028}x = 1 }",
                 "ok",
@@ -193,14 +157,8 @@ fn line_terminators() {
                 "async function f() { await\u{2028}using x = 1 }",
                 "unexpected*",
             ),
-            (
-                "async function f() { await using\u{00a0}x = null }",
-                "await using declaration is not supported*",
-            ),
-            (
-                "for (using of\u{2028}= 1;;) break;",
-                "using declaration is not supported*",
-            ),
+            ("async function f() { await using\u{00a0}x = null }", "ok"),
+            ("for (using of\u{2028}= 1;;) break;", "ok"),
             ("for (using\u{2028}of []) ;", "ok"),
         ],
     );
@@ -262,38 +220,20 @@ fn for_heads() {
     check(
         script,
         &[
-            (
-                "for (using using of []) ;",
-                "using declaration is not supported*",
-            ),
-            (
-                "for (using x of using) ;",
-                "using declaration is not supported*",
-            ),
-            (
-                "for (using \\u006ff of []) ;",
-                "using declaration is not supported*",
-            ),
+            ("for (using using of []) ;", "ok"),
+            ("for (using x of using) ;", "ok"),
+            ("for (using \\u006ff of []) ;", "ok"),
             ("for (us\\u0069ng of of [0]) ;", "ok"),
             ("for (us\\u0069ng x of []) ;", "unexpected*"),
-            (
-                "for (using await of []) ;",
-                "using declaration is not supported*",
-            ),
+            ("for (using await of []) ;", "ok"),
             ("async function f() { for (using await of []) ; }", "*"),
             (
                 "for (using x of []) using y = null;",
                 "a using declaration is not allowed here*",
             ),
-            (
-                "for (using x of []) { using x = null; }",
-                "using declaration is not supported*",
-            ),
+            ("for (using x of []) { using x = null; }", "ok"),
             ("for (using x of []) { var x; }", "*"),
-            (
-                "for (using x of []) { let x; }",
-                "using declaration is not supported*",
-            ),
+            ("for (using x of []) { let x; }", "ok"),
             ("for (using x = null;;) { var x; }", "*"),
             ("for (using x = null, y = null;;) { var y; }", "*"),
         ],
@@ -315,18 +255,9 @@ fn for_heads() {
 fn module_entries() {
     let m = |text: &str| first(parse_module(&units(text), options()));
     for (text, expected) in [
-        (
-            "using x = null;",
-            "using declaration is not supported before slice 15 @1:1",
-        ),
-        (
-            "await using x = null;",
-            "await using declaration is not supported before slice 15 @1:1",
-        ),
-        (
-            "export default 1;\nawait using x = null;",
-            "await using declaration is not supported before slice 15 @2:1",
-        ),
+        ("using x = null;", "ok"),
+        ("await using x = null;", "ok"),
+        ("export default 1;\nawait using x = null;", "ok"),
         (
             "{ await using x = null; using y; }",
             "missing initializer in a using declaration",

@@ -15,14 +15,20 @@ mod async_generator_methods;
 mod async_generators;
 #[cfg(any(not(test_modules), test_modules = "async_methods"))]
 mod async_methods;
+#[cfg(any(not(test_modules), test_modules = "await_using_declarations"))]
+mod await_using_declarations;
 #[cfg(any(not(test_modules), test_modules = "bigint_arithmetic"))]
 mod bigint_arithmetic;
 #[cfg(any(not(test_modules), test_modules = "bigint_comparison"))]
 mod bigint_comparison;
 #[cfg(any(not(test_modules), test_modules = "bigint_values"))]
 mod bigint_values;
+#[cfg(any(not(test_modules), test_modules = "block_function_tables"))]
+mod block_function_tables;
 #[cfg(any(not(test_modules), test_modules = "block_functions"))]
 mod block_functions;
+#[cfg(any(not(test_modules), test_modules = "block_functions_global"))]
+mod block_functions_global;
 #[cfg(any(not(test_modules), test_modules = "budgets"))]
 mod budgets;
 #[cfg(any(not(test_modules), test_modules = "builtins_array"))]
@@ -37,12 +43,18 @@ mod builtins_array_iteration;
 mod builtins_array_mutation;
 #[cfg(any(not(test_modules), test_modules = "builtins_array_search"))]
 mod builtins_array_search;
+#[cfg(any(not(test_modules), test_modules = "builtins_async_disposable_stack"))]
+mod builtins_async_disposable_stack;
 #[cfg(any(not(test_modules), test_modules = "builtins_bigint"))]
 mod builtins_bigint;
 #[cfg(any(not(test_modules), test_modules = "builtins_bigint_json_and_number"))]
 mod builtins_bigint_json_and_number;
 #[cfg(any(not(test_modules), test_modules = "builtins_boolean"))]
 mod builtins_boolean;
+#[cfg(any(not(test_modules), test_modules = "builtins_data_view"))]
+mod builtins_data_view;
+#[cfg(any(not(test_modules), test_modules = "builtins_disposable_stack"))]
+mod builtins_disposable_stack;
 #[cfg(any(not(test_modules), test_modules = "builtins_error_is_error"))]
 mod builtins_error_is_error;
 #[cfg(any(not(test_modules), test_modules = "builtins_function"))]
@@ -53,8 +65,18 @@ mod builtins_function_source;
 mod builtins_global;
 #[cfg(any(not(test_modules), test_modules = "builtins_global_this"))]
 mod builtins_global_this;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_consumers"))]
+mod builtins_iterator_consumers;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_consumers_draft"))]
+mod builtins_iterator_consumers_draft;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterator_ground"))]
 mod builtins_iterator_ground;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_lazy"))]
+mod builtins_iterator_lazy;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_lazy_draft"))]
+mod builtins_iterator_lazy_draft;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_statics"))]
+mod builtins_iterator_statics;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterators"))]
 mod builtins_iterators;
 #[cfg(any(not(test_modules), test_modules = "builtins_json"))]
@@ -159,10 +181,14 @@ mod eval_stack;
 mod exponentiation;
 #[cfg(any(not(test_modules), test_modules = "faults"))]
 mod faults;
+#[cfg(any(not(test_modules), test_modules = "finalization_registry"))]
+mod finalization_registry;
 #[cfg(any(not(test_modules), test_modules = "for_await"))]
 mod for_await;
 #[cfg(any(not(test_modules), test_modules = "for_of"))]
 mod for_of;
+#[cfg(any(not(test_modules), test_modules = "free_slot_helpers"))]
+mod free_slot_helpers;
 #[cfg(any(not(test_modules), test_modules = "frontend_ledger"))]
 mod frontend_ledger;
 #[cfg(any(not(test_modules), test_modules = "fuzz"))]
@@ -199,6 +225,8 @@ mod language;
 mod lexical_declarations;
 #[cfg(any(not(test_modules), test_modules = "limits_scripts"))]
 mod limits_scripts;
+#[cfg(any(not(test_modules), test_modules = "list_steps"))]
+mod list_steps;
 #[cfg(any(not(test_modules), test_modules = "math_platform"))]
 mod math_platform;
 #[cfg(any(not(test_modules), test_modules = "math_random"))]
@@ -276,6 +304,38 @@ mod termination;
 mod top_level_await;
 #[cfg(any(not(test_modules), test_modules = "tracing"))]
 mod tracing;
+#[cfg(any(not(test_modules), test_modules = "typed_array_budgets"))]
+mod typed_array_budgets;
+#[cfg(any(not(test_modules), test_modules = "typed_array_callbacks"))]
+mod typed_array_callbacks;
+#[cfg(any(not(test_modules), test_modules = "typed_array_fill_copy_reverse"))]
+mod typed_array_fill_copy_reverse;
+#[cfg(any(not(test_modules), test_modules = "typed_array_find"))]
+mod typed_array_find;
+#[cfg(any(not(test_modules), test_modules = "typed_array_limits"))]
+mod typed_array_limits;
+#[cfg(any(not(test_modules), test_modules = "typed_array_map_filter"))]
+mod typed_array_map_filter;
+#[cfg(any(not(test_modules), test_modules = "typed_array_memory_budgets"))]
+mod typed_array_memory_budgets;
+#[cfg(any(not(test_modules), test_modules = "typed_array_scripts"))]
+mod typed_array_scripts;
+#[cfg(any(not(test_modules), test_modules = "typed_array_search"))]
+mod typed_array_search;
+#[cfg(any(not(test_modules), test_modules = "typed_array_set"))]
+mod typed_array_set;
+#[cfg(any(not(test_modules), test_modules = "typed_array_slice_subarray"))]
+mod typed_array_slice_subarray;
+#[cfg(any(not(test_modules), test_modules = "typed_array_sort_copies"))]
+mod typed_array_sort_copies;
+#[cfg(any(not(test_modules), test_modules = "typed_array_values"))]
+mod typed_array_values;
+#[cfg(any(not(test_modules), test_modules = "uint8_array_base64"))]
+mod uint8_array_base64;
+#[cfg(any(not(test_modules), test_modules = "using_declarations"))]
+mod using_declarations;
+#[cfg(any(not(test_modules), test_modules = "using_scope_exits"))]
+mod using_scope_exits;
 #[cfg(any(not(test_modules), test_modules = "values"))]
 mod values;
 #[cfg(any(not(test_modules), test_modules = "yield_star"))]

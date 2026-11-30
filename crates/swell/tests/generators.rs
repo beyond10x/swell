@@ -141,6 +141,13 @@ fn return_and_throw_complete_a_suspended_start_generator_without_running_it() {
     let returned = parse(&mut agent, &realm, "g.return(1); 0;");
     let answered = parse(&mut agent, &realm, "done.return(1); 0;");
     let thrown = parse(&mut agent, &realm, "try { h.throw(1); } catch (e) {} 0;");
+    // The same calls once on generators of their own, garbage at the collection below: their
+    // records leave free slots for the records of the readings, which then grow no arena the
+    // realm leaves full (the `throw` grew one by 57,344 bytes at 64 host functions of `task
+    // test-realm-sizes`, more than the frame it credits). The readings take no collection.
+    let warm = "var w1 = gen(), w2 = gen(), w3 = gen(); w3.return(0); w1.return(1); \
+                w3.return(1); try { w2.throw(1); } catch (e) {} w1 = w2 = w3 = undefined; 0;";
+    assert_eq!(eval_text(&mut agent, &realm, warm), zero());
     assert_eq!(evaluate(&mut agent, &realm, &make), zero());
     agent.collect().unwrap();
     let before = agent.heap_bytes().unwrap();
@@ -538,7 +545,7 @@ fn resume_setup() -> String {
 
 /// A generator suspended at a `yield` inside a `try` with a `finally`, with [`LOCALS`] local
 /// slots, made by the first entry; `ending` ends the second entry in `termination` while it is
-/// suspended. Then (item 5): its `finally` did not run, `heap_bytes()` still holds its frame
+/// suspended. Then (item 5): its `finally` did not run, `live_bytes()` still holds its frame
 /// (the `next` that completes it, in a later entry, lowers the reading by at least
 /// [`FRAME_FLOOR`]; each reading follows a `collect()`, and `g` stays reachable, so no sweep
 /// frees the generator or its frame), and the later entry gets its next value.
@@ -559,12 +566,15 @@ fn resumes_after(
         "before = ranFinally; result = g.next(); second = result.value;\n\
          secondDone = result.done; endDone = g.next().done; result = null; 0;",
     );
+    // `live_bytes()`, not `heap_bytes()`: the later entry makes the objects of its answers, and
+    // where the realm's size has an arena at its capacity that entry grows it by tens of KiB,
+    // which `heap_bytes()` keeps charged and which would hide the frame's bytes that come back.
     agent.collect().unwrap();
-    let suspended = agent.heap_bytes().unwrap();
+    let suspended = agent.live_bytes().unwrap();
     assert_eq!(evaluate(agent, realm, &resume), zero());
     agent.collect().unwrap();
-    let completed = agent.heap_bytes().unwrap();
-    println!("heap_bytes after {termination:?}: {suspended} suspended, {completed} completed");
+    let completed = agent.live_bytes().unwrap();
+    println!("live_bytes after {termination:?}: {suspended} suspended, {completed} completed");
     assert!(
         suspended.saturating_sub(completed) >= FRAME_FLOOR,
         "{suspended} -> {completed}"

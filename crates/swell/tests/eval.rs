@@ -458,44 +458,40 @@ fn fault(_cx: &mut Cx<'_, support::host::TestHost>, _call: HostCall<'_>) -> Comp
     Ok(Value::Object(STALE.with(Cell::get).unwrap()))
 }
 
-/// A source the parser holds until `await using` has its story (slice 15, `HOLDS` of
-/// `swell_syntax`): the parse answers it as one refusal.
+/// The source the parser held until `story:await-using-declarations-run` (slice 15, `HOLDS` of
+/// `swell_syntax`): it parses and runs now, so no source is refused.
 const HELD: &str = "async function g() { await using x = null; }";
 
-/// HOST-164 (section 13, "A count of refusals"):`refusals()` reads 0 on a new agent and one
-/// more for each refusal the engine raises, caught or not, through each entry: `parse_script`
-/// of `HELD` (an `await using` declaration, held until its story), and `eval`, `Function` and an
-/// indirect `eval` of it caught by the script. A function declaration as an if clause and a
-/// labelled one are parsed since `story:annexb-if-and-labelled-functions`, so they move
-/// nothing; a grammar error and the nesting limit are no refusals either. The count is a `u64`
-/// read after the agent faulted too.
+/// HOST-164 (section 13, "A count of refusals"): `refusals()` reads 0 on a new agent and one
+/// more for each refusal the engine raises, caught or not. `HOLDS` is empty since the last hold,
+/// the `await using` declaration, was lifted, so no source is a refusal and the count stays 0
+/// through each entry: `parse_script`, `eval`, `Function` and an indirect `eval` of the source
+/// that was held, a function declaration as an if clause and a labelled one (parsed since
+/// `story:annexb-if-and-labelled-functions`), a grammar error and the nesting limit. The arm that
+/// counts a message of a refusal is held by the library test
+/// `count_refusal_counts_the_message_of_a_refusal_and_no_other`. The count is a `u64` read after
+/// the agent faulted too.
 #[test]
 fn host_164_refusals_counts_every_refusal_caught_or_not() {
     let mut agent = agent_with(limits()).unwrap();
     let realm = realm(&mut agent);
     assert_eq!(agent.refusals(), 0);
-    let Outcome::Errors(errors) = eval_text(&mut agent, &realm, HELD) else {
-        panic!("{HELD} parsed");
-    };
-    assert_eq!(errors.len(), 1);
-    assert_eq!(agent.refusals(), 1);
-    for (source, after) in [
-        (format!("try {{ eval(\"{HELD}\"); }} catch (e) {{}}"), 2),
-        (
-            format!("try {{ Function(\"{HELD}\"); }} catch (e) {{}} void 0;"),
-            3,
-        ),
-        (
-            format!("try {{ (0, eval)(\"{HELD}\"); }} catch (e) {{}}"),
-            4,
-        ),
+    assert_eq!(
+        eval_text(&mut agent, &realm, HELD),
+        Outcome::Normal("undefined".to_string())
+    );
+    assert_eq!(agent.refusals(), 0);
+    for source in [
+        format!("try {{ eval(\"{HELD}\"); }} catch (e) {{}}"),
+        format!("try {{ Function(\"{HELD}\"); }} catch (e) {{}} void 0;"),
+        format!("try {{ (0, eval)(\"{HELD}\"); }} catch (e) {{}}"),
     ] {
         assert_eq!(
             eval_text(&mut agent, &realm, &source),
             Outcome::Normal("undefined".to_string()),
             "{source}"
         );
-        assert_eq!(agent.refusals(), after, "{source}");
+        assert_eq!(agent.refusals(), 0, "{source}");
     }
     for source in [
         "if (0) function f() {}",
@@ -509,7 +505,7 @@ fn host_164_refusals_counts_every_refusal_caught_or_not() {
             Outcome::Normal("undefined".to_string()),
             "{source}"
         );
-        assert_eq!(agent.refusals(), 4, "{source}");
+        assert_eq!(agent.refusals(), 0, "{source}");
     }
     assert!(matches!(
         eval_text(&mut agent, &realm, "var;"),
@@ -532,7 +528,7 @@ fn host_164_refusals_counts_every_refusal_caught_or_not() {
     );
     assert_eq!(
         agent.refusals(),
-        4,
+        0,
         "grammar errors and nesting are no refusals"
     );
 
@@ -559,7 +555,7 @@ fn host_164_refusals_counts_every_refusal_caught_or_not() {
     );
     assert_eq!(agent.state(), AgentState::Faulted);
     let count: u64 = agent.refusals();
-    assert_eq!(count, 4);
+    assert_eq!(count, 0);
 }
 
 /// `reentry_depth` through `eval`: with `reentry_depth` 16, a getter that evaluates

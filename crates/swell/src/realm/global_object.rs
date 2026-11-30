@@ -18,6 +18,8 @@
 //! global object itself is made by InitializeHostDefinedRealm or given by the host's setup
 //! closure (`realm/mod.rs`).
 
+use swell_num::element::ElementType;
+
 use super::intrinsics::Intrinsic;
 use crate::heap::arena::Handle;
 use crate::host::agent::Agent;
@@ -107,7 +109,62 @@ impl<H: Host> Agent<H> {
             ("WeakRef", Intrinsic::WeakRef),
             ("BigInt", Intrinsic::BigInt),
             ("Iterator", Intrinsic::Iterator),
+            ("DataView", Intrinsic::DataView),
             ("ArrayBuffer", Intrinsic::ArrayBuffer),
+            ("DisposableStack", Intrinsic::DisposableStack),
+            ("FinalizationRegistry", Intrinsic::FinalizationRegistry),
+            // The constructor property `AsyncDisposableStack` (27.4.1,
+            // `#sec-asyncdisposablestack-constructor`) of slice 15
+            // (`story:async-disposable-stack`).
+            ("AsyncDisposableStack", Intrinsic::AsyncDisposableStack),
+            (
+                "Int8Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Int8),
+            ),
+            (
+                "Uint8Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Uint8),
+            ),
+            (
+                "Uint8ClampedArray",
+                Intrinsic::TypedArrayConstructor(ElementType::Uint8Clamped),
+            ),
+            (
+                "Int16Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Int16),
+            ),
+            (
+                "Uint16Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Uint16),
+            ),
+            (
+                "Int32Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Int32),
+            ),
+            (
+                "Uint32Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Uint32),
+            ),
+            (
+                "Float16Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Float16),
+            ),
+            (
+                "Float32Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Float32),
+            ),
+            (
+                "Float64Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Float64),
+            ),
+            (
+                "BigInt64Array",
+                Intrinsic::TypedArrayConstructor(ElementType::BigInt64),
+            ),
+            (
+                "BigUint64Array",
+                Intrinsic::TypedArrayConstructor(ElementType::BigUint64),
+            ),
         ] {
             let value = self.intrinsic(realm, which)?;
             let key = self.name_key(name)?;

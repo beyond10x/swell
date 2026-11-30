@@ -42,6 +42,7 @@ pub mod disasm;
 mod expression;
 mod function;
 mod resolve;
+mod resources;
 mod statement;
 mod tail;
 
@@ -59,9 +60,9 @@ use swell_syntax::ledger::{Ledger, Meter, Stop, Unlimited, map_entry_bytes};
 use swell_syntax::{Module, Script};
 
 use crate::bytecode::{
-    Code, FunctionTemplate, Handler, HandlerKind, ImportBinding, IndirectExport, Instruction,
-    LexicalName, LocalExport, ModuleCode, ModuleFunction, ModuleImportName, ModuleRequest,
-    SlotName, TAG_FIRST_JUMP, TAG_RETURN,
+    AnnexBEntry, Code, FunctionTemplate, Handler, HandlerKind, ImportBinding, IndirectExport,
+    Instruction, LexicalName, LocalExport, ModuleCode, ModuleFunction, ModuleImportName,
+    ModuleRequest, SlotName, TAG_FIRST_JUMP, TAG_RETURN,
 };
 use crate::resolve::{Binding, LexicalPlace, Resolution, Site};
 
@@ -321,13 +322,24 @@ fn compile_charged(
             )?;
         }
     }
+    // The block-level function declarations of the top code that B.3.2.2 and B.3.2.3 may give a
+    // `var` binding: the bit of an entry is its index here, the operand of its `AnnexBStore`.
+    let mut annex_b = m.with_capacity(script.scope.annex_b.len())?;
+    for candidate in &script.scope.annex_b {
+        m.visit()?;
+        let name = constants.string_str(&candidate.name, m)?;
+        annex_b.push(AnnexBEntry {
+            function: candidate.function.0,
+            name,
+        });
+    }
     let mut scopes = body.scopes;
     let eval_scope = if resolution.eval_env.is_empty() {
         None
     } else {
         let index =
             u32::try_from(scopes.len()).map_err(|_| CompileError::TooMany("environments"))?;
-        let names = statement::slot_names(&mut constants, &resolution.eval_env, m)?;
+        let names = statement::slot_names(&mut constants, &resolution.eval_env, false, m)?;
         m.push(&mut scopes, names)?;
         Some(index)
     };
@@ -346,6 +358,7 @@ fn compile_charged(
         function_declarations,
         lexical,
         eval_scope,
+        annex_b,
         template_sites: constants.template_sites,
         module: None,
         charged: 0,
@@ -408,6 +421,7 @@ fn compile_module_charged(module: &Module, m: &Meter<'_>) -> Result<Code, Compil
         function_declarations: Vec::new(),
         lexical: Vec::new(),
         eval_scope: None,
+        annex_b: Vec::new(),
         template_sites: constants.template_sites,
         module: Some(module_code),
         charged: 0,
@@ -769,6 +783,12 @@ pub(crate) enum Task {
         items: u32,
         envs: u32,
     },
+    /// A scope that holds `using` declarations starts here ([`Compiler::resources_open`],
+    /// `resources.rs`): the resource list is pushed and the region whose exits dispose it opens;
+    /// the flag is set for a scope whose disposal awaits.
+    ResourcesOpen(Span, bool),
+    /// The scope [`Task::ResourcesOpen`] opened ends here ([`Compiler::resources_close`]).
+    ResourcesClose(Span),
 }
 
 /// What a short-circuited optional chain leaves on the stack
@@ -832,6 +852,8 @@ pub(crate) struct Compiler<'a, 'm> {
     pub(crate) tail_allowed: bool,
     /// The regions open in which no call is in tail position ([`Compiler::tail_blocked`]).
     pub(crate) tail_blockers: u32,
+    /// The scopes with `using` declarations that are open, innermost last (`resources.rs`).
+    resources: Vec<resources::ResourceScope>,
     /// The names of the slots of each environment `PushNamedEnv` and `PushLexicalEnv` make.
     pub(crate) scopes: Vec<Vec<SlotName>>,
     /// Of a generator template: the local slot of its generator object. Its `return` ends in
@@ -1013,6 +1035,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             chains: Vec::new(),
             tail_allowed: false,
             tail_blockers: 0,
+            resources: Vec::new(),
             scopes: Vec::new(),
             generator: None,
             asynchronous: None,
@@ -1137,10 +1160,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// Runs the statements `body` and every task they expand to, in order: a task per statement
     /// goes on the task stack, whose growth is charged first, with no list of its own.
     pub(crate) fn run(&mut self, body: &[StmtId]) -> Result<(), CompileError> {
-        let base = self.tasks.len();
-        self.m.grow_by(&mut self.tasks, body.len())?;
-        self.tasks.extend(body.iter().rev().map(|s| Task::Stmt(*s)));
-        self.run_from(base)
+        for statement in body {
+            let base = self.tasks.len();
+            self.m.grow_by(&mut self.tasks, 1)?;
+            self.tasks.push(Task::Stmt(*statement));
+            self.run_from(base)?;
+        }
+        Ok(())
     }
 
     /// Runs the tasks `tasks`, in order, and every task they expand to, as [`Compiler::run`]
@@ -1223,19 +1249,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     continue;
                 }
                 Task::PopControl(key) => {
-                    match (self.control.pop(), key) {
-                        (Some(Control::Finally { returns, jumps, .. }), Some(key)) => {
-                            self.m.charge(map_entry_bytes::<u32, Exits>())?;
-                            self.finished.insert(key, Exits { returns, jumps });
-                        }
-                        (Some(Control::Finally { jumps, .. }), None) => {
-                            release_jumps(self.m, jumps)
-                        }
-                        (Some(Control::Loop { labels, .. } | Control::Label { labels, .. }), _) => {
-                            self.m.release(labels)
-                        }
-                        (Some(Control::Switch { .. }) | None, _) => {}
-                    }
+                    self.pop_control(key)?;
                     continue;
                 }
                 Task::Jump(kind, label, span) => {
@@ -1288,11 +1302,36 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     })?;
                     continue;
                 }
+                Task::ResourcesOpen(span, asynchronous) => {
+                    self.resources_open(span, asynchronous)?;
+                    continue;
+                }
+                Task::ResourcesClose(span) => {
+                    self.resources_close(span)?;
+                    continue;
+                }
             };
             self.m.grow_by(&mut self.tasks, expanded.len())?;
             self.tasks.extend(expanded.drain().rev());
             drop(expanded);
             self.m.check()?;
+        }
+        Ok(())
+    }
+
+    /// [`Task::PopControl`]: the innermost control entry ends; the exits of a `finally` block are
+    /// kept under `key` for its dispatch ([`Compiler::finally_dispatch`]).
+    pub(crate) fn pop_control(&mut self, key: Option<u32>) -> Result<(), CompileError> {
+        match (self.control.pop(), key) {
+            (Some(Control::Finally { returns, jumps, .. }), Some(key)) => {
+                self.m.charge(map_entry_bytes::<u32, Exits>())?;
+                self.finished.insert(key, Exits { returns, jumps });
+            }
+            (Some(Control::Finally { jumps, .. }), None) => release_jumps(self.m, jumps),
+            (Some(Control::Loop { labels, .. } | Control::Label { labels, .. }), _) => {
+                self.m.release(labels)
+            }
+            (Some(Control::Switch { .. }) | None, _) => {}
         }
         Ok(())
     }

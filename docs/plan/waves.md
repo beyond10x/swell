@@ -616,6 +616,8 @@ of slice 12 start when `dynamic-import` has landed. The joined order is the tabl
 | 1 | `tail-calls-replace-the-frame` | the four `Tail*` instructions; the compiler's tail position from the syntax (`tail.rs`, with the named functions the compile of `using` calls); `replace_frame` in the interpreter (`interp/tail.rs`), with steps, `frame_depth`, `memory_bytes` and the interrupt honoured; HOST-226 to HOST-228; three tests of earlier slices kept to their subject; the 35 cases (34 failing today) and the guard list |
 | 2 | `slice-17-conformance-close` | the close of the slice: the section `sec-tail-position-calls` and its omission lines in `sections.txt`, section 12, `expected.txt` and `expected.digest`, the passing cases of later slices taken in |
 
+Delivered on 2026-11-30 in wave big-4 (`docs/plan/wave-big-4.md`, the row of the unit `close17`): all 35 cases of the slice pass in all 35 runs (`test262-slice 17 35 35 0 0 35 35 0 0`); no case moved to a later slice and none came in; the section `sec-tail-position-calls` has two omission lines (a builtin as the callee of a tail call, a tail call in a frame made by `new`); no host requirement is pending for slice 17.
+
 On `main` at `ce8b09cb`: 1 of the 35 cases passes (`test262-slice 17 35 35 0 0 35 1 34 0`), and no host requirement is pending for the slice (`grep -c 'pending slice 17$' conformance/host/requirements.txt` prints `0`); no refusal in `crates/syntax/src` or `crates/compiler/src` names slice 17, and no entry of "What later slices take over" names it.
 
 For the coordinator, at the join:
@@ -735,3 +737,25 @@ The counts are the lines `test262-slice 20`, `21` and `x-stage3` of
 `conformance/test262/expected.txt`. No epic of these three exists yet, and no story of
 wave big-4 builds any part of them. The 112 cases of concurrent agents (`$262.agent`,
 open item B) are not part of this word.
+
+## Release `0.13.0` inside wave big-4
+
+The operator's typed word of 2026-11-30, 11:12 CET, to the question whether the next release
+is cut at the next join of wave big-4 or only when slices 13 to 19 are all closed: "A". A
+was: release `0.13.0` at the join that holds slices 13, 15, 16 and 18; slices 14 and 19
+follow in `0.14.0`.
+
+- The join of the release holds: every unit of slice 13 corrected and merged; the unit of
+  `story:the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm` and the unit
+  of `story:the-bindings-realm-ceiling-counts-records-and-holds-at-every-size-of-the-realm`
+  (without them the lane `slow` is red); `story:await-using-declarations-run`; the closes
+  of slices 13, 15, 16 and 18.
+- The release is cut as `docs/releasing.md` says: from `main`, after the pull request of
+  the wave branch at that join is merged, with a green `check` run and a green lane `slow`
+  on its commit. The tag is made on the operator's order by the session that decides for
+  the operator.
+- Not in `0.13.0`: slice 14 (`SharedArrayBuffer`, `Atomics`, the job commands of the ESS
+  target) and slice 19 (the five `staging-reread-*` stories). The unit of
+  `story:shared-array-buffer`, built ahead on slice 13's ground, is merged after the
+  release's join; `HOST-123` stays `pending slice 14` in `0.13.0`.
+- The wave branch goes on after the release with slices 14 and 19.

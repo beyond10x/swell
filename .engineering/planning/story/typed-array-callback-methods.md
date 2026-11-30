@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/callbacks.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_callbacks.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:21Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:21Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,29 @@ The runner passes every run, in every mode, of the 240 cases of the list, with `
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tacallback` (`impl/tacallback`: `f2c95280`, the
+correction `e1562373` and the corrected ground taken in `3aa7b6f3`, on the base `faebee43`),
+read by one adversary pass and by the coordinator.
+
+- `every`, `some`, `forEach`, `reduce` and `reduceRight` of `%TypedArray%.prototype`, in
+  `builtins/typed_array/callbacks.rs`, installed in that order. The realm gains 5 places.
+- A walk charges one step an element beside the callback's own (4 steps an element with
+  the callback of the test). `reduce` and `reduceRight` without an initial value charge
+  one step for the element they take as the accumulator: over 64 elements the walk with
+  an initial value costs 4 steps more than the walk without.
+- The story names one test; the unit has 11 in `crates/swell/tests/typed_array_callbacks.rs`
+  (three of its own, the adversary's fourteen adopted as eight in the correction). The
+  collect rule keeps three of them.
+- The walk to the step budget takes 2^16 elements under 2^12 steps in both modes (the
+  story's 2^22 under 2^20 took 30 s with a collection at every safe point), and one test
+  walks all seven forms.
+- Two keeps no test can hold: the typed array (the activation's `this` is traced) and the
+  accumulator (no safe point lies between a callback's answer and the next call, and every
+  callee roots its arguments before its first safe point). They stay for the day a safe
+  point moves; the module's doc comment says so.
+- A NaN with a payload does not keep the payload through the ground's element read and
+  write; the clause leaves it to the implementation.
+- The part run of the story: all 240 cases of the list pass.

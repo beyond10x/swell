@@ -44,6 +44,7 @@
 
 pub(crate) mod array;
 pub(crate) mod array_buffer;
+pub(crate) mod async_disposable_stack;
 pub(crate) mod async_function;
 pub(crate) mod async_generator;
 pub(crate) mod async_iteration;
@@ -51,7 +52,9 @@ pub(crate) mod bigint;
 pub(crate) mod boolean;
 pub(crate) mod data_view;
 pub(crate) mod date;
+pub(crate) mod disposable_stack;
 pub(crate) mod error;
+pub(crate) mod finalization_registry;
 pub(crate) mod function;
 pub(crate) mod generator;
 pub(crate) mod global;

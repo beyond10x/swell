@@ -8,7 +8,8 @@
 # No test runs and nothing is built: the harness of
 # tests/gate/test-refuses-a-caller-value-of-its-run-at-opt-level-1.sh (a tree of its own, a
 # stub cargo first on PATH) without crates/swell/tests/support/host.rs.
-# 1. task test exits non-zero, prints a line "test: ..." of its own that says why, and the stub
+# 1. task test-split test (the build phase takes the lists) exits non-zero, prints a line
+#    "test: ..." of its own that says why, and the stub
 #    ran no test.
 # Run from the repository root: sh tests/gate/test-says-why-it-fails-when-the-stack-rule-has-no-support-file.sh
 unset CI GITHUB_ACTIONS FORCE_COLOR CLICOLOR_FORCE CARGO_TARGET_DIR SWELL_FULL_COUNTS SWELL_NO_STACK_TESTS SWELL_NO_GUARD
@@ -91,7 +92,7 @@ printf '#[test]\nfn the_profile_keeps_debug_assertions_and_overflow_checks_on() 
 
 rm -f "$run/crates/swell/tests/support/host.rs"
 : > "$dir/stub-empty.log"
-STUB_LOG="$root/$dir/stub-empty.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/empty.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-empty.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/empty.out" 2>&1 &&
   fail "task test exited 0 with no file in crates/swell/tests/support/ ($dir/empty.out)"
 grep -q '^test: ' "$dir/empty.out" ||
   fail "task test failed without a line of its own: $(head -n 2 "$dir/empty.out" | tr '\n' ';') ($dir/empty.out)"

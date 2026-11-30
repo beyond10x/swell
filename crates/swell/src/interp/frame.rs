@@ -28,9 +28,12 @@ use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
 use crate::module::ScriptOrModule;
 use crate::object::property::Key;
+use crate::ops::disposal::trace_resources;
 use crate::ops::iteration::IteratorRecord;
 use crate::script::Compiled;
 use crate::value::{ObjectRef, Value};
+
+use super::using::DisposalScope;
 
 /// An entry of the operand stack: a language value, or one of the five engine entries of the
 /// bytecode (`swell_compiler::bytecode`, "Values on the operand stack").
@@ -51,6 +54,9 @@ pub(crate) enum Entry {
     /// The Iterator Record of a for-of statement (`GetIterator`), boxed so the entry stays as
     /// large as it was (`interp/for_of.rs`).
     Iterator(Box<IteratorRecord>),
+    /// The resource list of a scope that holds `using` declarations (`PushResources`), boxed
+    /// so the entry stays as large as it was (`interp/using.rs`).
+    Resources(Box<DisposalScope>),
     /// The tag of a completion record (`Tag`).
     Tag(u32),
 }
@@ -73,7 +79,11 @@ impl Entry {
             Entry::Reference(true) => Some(NameReference::Global),
             Entry::DeclarativeReference(env) => Some(NameReference::Declarative(env)),
             Entry::ObjectReference(object) => Some(NameReference::Object(object)),
-            Entry::Value(_) | Entry::Enumerator(_) | Entry::Iterator(_) | Entry::Tag(_) => None,
+            Entry::Value(_)
+            | Entry::Enumerator(_)
+            | Entry::Iterator(_)
+            | Entry::Resources(_)
+            | Entry::Tag(_) => None,
         }
     }
 }
@@ -175,6 +185,13 @@ pub(crate) struct Enumerator {
     pub(crate) chain: ChargedVec<ObjectRef>,
 }
 
+/// The Annex B bits of a frame (`Frame::annex_b`): bit `i` of `words` (word `i / 64`, bit
+/// `i % 64`) is set when `Code::annex_b[i]` got a `var` binding. A struct of its own, so that a
+/// frame holds the 8 bytes of a pointer to it and not the 24 of a vector.
+pub(crate) struct AnnexBBits {
+    pub(crate) words: Vec<u64>,
+}
+
 /// One ECMAScript code execution context.
 pub(crate) struct Frame {
     /// The code of the script the frame runs code of.
@@ -230,6 +247,13 @@ pub(crate) struct Frame {
     /// The bytes charged for the frame, the key lists of the enumerators and the Iterator
     /// Records on its operand stack, credited when it is popped.
     pub(crate) charged: u64,
+    /// The Annex B.3.2.2 and B.3.2.3 bits of script and eval code: bit `i` is set when the
+    /// block-level function declaration `Code::annex_b[i]` got a `var` binding, which its
+    /// `AnnexBStore { index: i }` then stores to (`Agent::enable_annex_b`); empty, and no bit
+    /// set, for every other frame. Boxed so that the field takes the eight bytes of a pointer in
+    /// every frame, `None` until `enable_annex_b` sets the first bit: the box and its words are
+    /// charged to the frame (`charged`) when they are made and when they grow.
+    pub(crate) annex_b: Option<Box<AnnexBBits>>,
 }
 
 /// Which [[Construct]] a frame runs (`#sec-ecmascript-function-objects-construct-argumentslist-newtarget`;
@@ -306,6 +330,12 @@ impl Frame {
                     mark.object(record.iterator);
                     mark.value(record.next_method);
                 }
+                Entry::Resources(scope) => {
+                    trace_resources(&scope.resources, mark);
+                    if let Some(progress) = &scope.progress {
+                        progress.trace(mark);
+                    }
+                }
                 Entry::DeclarativeReference(env) => mark.push(Item::Environment(*env)),
                 Entry::ObjectReference(object) => mark.object(*object),
                 Entry::Reference(_) | Entry::Tag(_) => {}
@@ -357,5 +387,178 @@ mod tests {
         use super::Constructed;
         use crate::value::ObjectRef;
         assert_eq!(size_of::<Constructed>(), size_of::<Option<ObjectRef>>());
+    }
+
+    /// `AnnexBStore` (B.3.2.2, B.3.2.3) of the one block function of `{ function g() {} }`, run in
+    /// a script frame by hand: with the frame's bit clear it stores nothing, with it set
+    /// (`Agent::enable_annex_b`) it stores into the frame's VariableEnvironment: a property of
+    /// the global object when `var_env` is `None`, a binding of the record otherwise. The bits
+    /// grow by words, the growth charged to the frame.
+    #[test]
+    fn annex_b_store_writes_the_variable_environment_only_when_its_bit_is_set() {
+        use super::{Constructed, Frame};
+        use crate::env::{Bound, NameReference};
+        use crate::heap::arena::Handle;
+        use crate::host::agent::Agent;
+        use crate::host::hooks::test_host::{NoHooks, agent_with_realm, enter};
+        use crate::module::ScriptOrModule;
+        use crate::{Parsed, Source};
+        use alloc::vec;
+
+        // The record is made inside, after the last safe point before the frame holds it: a
+        // collection at every safe point frees a record nothing holds.
+        fn run(
+            agent: &mut Agent<NoHooks>,
+            script: Handle,
+            record: bool,
+            set: bool,
+        ) -> Option<Handle> {
+            let var_env = record.then(|| agent.new_environment(None, 0, None).unwrap());
+            let (realm, compiled) = agent.script_parts(script).unwrap();
+            let count = usize::try_from(compiled.code.locals).unwrap();
+            let strict = compiled.code.strict;
+            let frame = Frame {
+                compiled,
+                template: None,
+                pc: 0,
+                stack: vec![],
+                locals: vec![SlotValue::Value(Value::Undefined); count],
+                env: None,
+                var_env,
+                pushed_envs: 0,
+                this: Value::Undefined,
+                function: None,
+                new_target: None,
+                realm,
+                script: ScriptOrModule::script(script),
+                strict,
+                completion: Value::Undefined,
+                constructed: Constructed::None,
+                charged: 0,
+                annex_b: None,
+            };
+            let entered = agent.enter_code(None).unwrap();
+            let result = agent.run_frame(
+                frame,
+                |agent| {
+                    if set { agent.enable_annex_b(0) } else { Ok(()) }
+                },
+            );
+            agent.leave_code(entered);
+            assert!(result.is_ok(), "the script did not complete: {result:?}");
+            var_env
+        }
+
+        let (mut agent, realm) = agent_with_realm();
+        let source = "{ function g() { return 7; } }";
+        let script = match agent.parse_script(&realm, Source::Utf8(source), None) {
+            Ok(Parsed::Parsed(script)) => script,
+            other => panic!("{source:?} did not parse: {other:?}"),
+        };
+        enter(&mut agent, &realm);
+        let handle = agent.heap.roots.get_script(&script.0).unwrap();
+        let (realm_handle, compiled) = agent.script_parts(handle).unwrap();
+        assert_eq!(compiled.code.annex_b.len(), 1);
+        let key = compiled.keys[compiled.code.annex_b[0].name as usize];
+        let global = agent.global_binding_object(realm_handle).unwrap();
+
+        run(&mut agent, handle, false, false);
+        assert!(!agent.has_property(global, key).unwrap());
+        let record = run(&mut agent, handle, true, false).unwrap();
+        assert!(agent.bound(record, key).unwrap().is_none());
+
+        let record = run(&mut agent, handle, true, true).unwrap();
+        assert!(matches!(
+            agent.bound(record, key).unwrap(),
+            Some(Bound::Added(_))
+        ));
+        let stored = agent
+            .name_value(NameReference::Declarative(record), realm_handle, key, false)
+            .unwrap();
+        assert!(matches!(stored, Some(Value::Object(_))), "{stored:?}");
+        assert!(!agent.has_property(global, key).unwrap());
+
+        run(&mut agent, handle, false, true);
+        assert!(agent.has_property(global, key).unwrap());
+        assert!(matches!(agent.get(global, key), Ok(Value::Object(_))));
+    }
+
+    /// `Agent::enable_annex_b` charges what it makes: the vector's header when the frame's box
+    /// is made (`None` until then, so a frame without a bit has no cost beyond its pointer) and
+    /// eight bytes for each word the bits grow by, to the heap accounting and to the frame's
+    /// `charged`; a growth the budget does not leave room for (one byte short) is refused with
+    /// nothing charged and nothing grown; `pop_frame` credits it all.
+    #[test]
+    fn enable_annex_b_charges_the_box_and_the_words_and_pop_frame_credits_them() {
+        use super::{Constructed, Frame};
+        use crate::host::hooks::test_host::{agent_with_realm, enter};
+        use crate::module::ScriptOrModule;
+        use crate::{Parsed, Source};
+        use alloc::vec;
+
+        let (mut agent, realm) = agent_with_realm();
+        let source = "{ function g() {} }";
+        let script = match agent.parse_script(&realm, Source::Utf8(source), None) {
+            Ok(Parsed::Parsed(script)) => script,
+            other => panic!("{source:?} did not parse: {other:?}"),
+        };
+        enter(&mut agent, &realm);
+        let handle = agent.heap.roots.get_script(&script.0).unwrap();
+        let (realm_handle, compiled) = agent.script_parts(handle).unwrap();
+        let frame = Frame {
+            compiled,
+            template: None,
+            pc: 0,
+            stack: vec![],
+            locals: vec![],
+            env: None,
+            var_env: None,
+            pushed_envs: 0,
+            this: Value::Undefined,
+            function: None,
+            new_target: None,
+            realm: realm_handle,
+            script: ScriptOrModule::script(handle),
+            strict: false,
+            completion: Value::Undefined,
+            constructed: Constructed::None,
+            charged: 0,
+            annex_b: None,
+        };
+        agent.push_frame(frame);
+        let before = agent.heap.accounting.used();
+        let header = u64::try_from(size_of::<super::AnnexBBits>()).unwrap();
+        assert!(agent.top_frame().unwrap().annex_b.is_none());
+
+        // Bit 70 is in the second word: the box and two words.
+        agent.enable_annex_b(70).unwrap();
+        assert_eq!(agent.heap.accounting.used() - before, header + 16);
+        assert_eq!(agent.top_frame().unwrap().charged, header + 16);
+
+        // A bit of a word that exists costs nothing.
+        agent.enable_annex_b(1).unwrap();
+        assert_eq!(agent.heap.accounting.used() - before, header + 16);
+        let top = agent.top_frame().unwrap();
+        assert_eq!(
+            top.annex_b.as_ref().map(|bits| bits.words.as_slice()),
+            Some(&[2, 1 << 6][..])
+        );
+
+        // Bit 130 is in the third word: eight bytes more.
+        agent.enable_annex_b(130).unwrap();
+        assert_eq!(agent.heap.accounting.used() - before, header + 24);
+        assert_eq!(agent.top_frame().unwrap().charged, header + 24);
+
+        // The fourth word with a limit one byte short: refused, nothing charged, nothing grown.
+        let used = agent.heap.accounting.used();
+        agent.heap.accounting.set_limit(used + 7);
+        assert!(agent.enable_annex_b(200).is_err());
+        assert_eq!(agent.heap.accounting.used(), used);
+        let top = agent.top_frame().unwrap();
+        assert_eq!(top.charged, header + 24);
+        assert_eq!(top.annex_b.as_ref().map(|bits| bits.words.len()), Some(3));
+
+        agent.pop_frame().unwrap();
+        assert_eq!(agent.heap.accounting.used(), before);
     }
 }

@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/set.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_set.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:26Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:26Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,33 @@ The runner passes every run, in every mode, of the 102 cases of the list, with `
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `taset` (`impl/taset`: `248fac08`, the correction
+`4fe30076` and the corrected ground taken in `d02d8569`, on the base `faebee43`), read by
+one adversary pass and by the coordinator.
+
+- `set` of `%TypedArray%.prototype`, in `builtins/typed_array/set.rs`. The realm gains 1
+  place.
+- The stub's runner is `run_typed_array_set_builtin` (the story says `run_set_builtin`,
+  which is the Set collection's); `install(agent, making, target)` has the form of the
+  ground's stub.
+- The array-like loop charges one step an element, before the read; the story's test runs
+  2^22 elements under a step budget of 2^18.
+- A source of the same element type (and of the two 64-bit integer types) is a byte copy
+  in the way of `memmove`, one step for each 64 bytes, and makes no clone.
+- A source of another type converts element by element, one step each. One on the
+  target's own buffer is cloned first, as step 16 of the clause says: its bytes are
+  charged to the memory budget before the clone is made (one step for each 64 bytes), and
+  a clone the budget refuses is a `RangeError` the script can catch, with the agent alive.
+- A String or a Boolean written into a BigInt target makes no BigInt record (the ground's
+  element write); the unit's BigInt test holds it for every kind of source.
+- The unit has 17 tests in `crates/swell/tests/typed_array_set.rs`; the rule of the gate's
+  collect step keeps two of them (653 tests on the unit's branch).
+- Two keeps are held by no test (of the target, of an element's value across its
+  conversion): the calls that could collect root the same handles. The module's doc
+  comment says so. The keep of the object ToObject makes of a primitive source is held by
+  a test with a collection at every safe point.
+- `typed_array_element_set` in `create.rs` loses its mark `expect(dead_code)`.
+- The part run of the story reads `passed 3114 bound 3114 B 3012 F 102 R 0`.

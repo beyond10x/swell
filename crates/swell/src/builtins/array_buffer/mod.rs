@@ -69,9 +69,9 @@ const PROTOTYPE_METHODS: &[Method<ArrayBufferBuiltin>] = &[
 fn is_view(kind: &ObjectKind) -> bool {
     let _ = kind;
     // typed arrays
-    let typed = false;
+    let typed = matches!(kind, ObjectKind::TypedArray(_));
     // DataView
-    let data = false;
+    let data = matches!(kind, ObjectKind::DataView(_));
     typed || data
 }
 

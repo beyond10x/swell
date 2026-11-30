@@ -149,6 +149,27 @@ impl SlotNames {
             .map(Vec::as_slice)
     }
 
+    /// Whether slot `slot` holds a name of the parameter of a `catch` clause: the record is "the
+    /// Environment Record for a Catch clause" (B.3.4), which EvalDeclarationInstantiation passes
+    /// over. The mark is in the compiled table of names, so a record carries no byte for it.
+    pub(crate) fn is_catch_parameter(&self, slot: u32) -> bool {
+        let NameTable::Scope { template, index } = self.table else {
+            return false;
+        };
+        let code = &self.compiled.code;
+        let scopes = match template {
+            Some(t) => code
+                .functions
+                .get(usize::try_from(t).unwrap_or(usize::MAX))
+                .map(|template| &template.scopes),
+            None => Some(&code.scopes),
+        };
+        scopes
+            .and_then(|scopes| scopes.get(usize::try_from(index).ok()?))
+            .and_then(|names| names.get(usize::try_from(slot).ok()?))
+            .is_some_and(|name| name.is_catch_parameter())
+    }
+
     /// The scan of [`SlotNames::find`], counting the names it compares in `visited`.
     fn scan(&self, key: Key, visited: &mut usize) -> Option<(u32, SlotKind)> {
         let code = &self.compiled.code;

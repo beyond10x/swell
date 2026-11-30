@@ -1,8 +1,8 @@
 // Written for the tests of swell-test262.
 /*---
 description: >
-  A case whose source holds a construct the parser still holds (an `await using` declaration,
-  slice 15) fails, and the run is a refused run.
+  A case whose source holds an `await using` declaration, which the parser held until slice 15,
+  parses and runs, and the run passes; it is no refused run.
 flags: [noStrict]
 ---*/
 

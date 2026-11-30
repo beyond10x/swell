@@ -46,7 +46,9 @@ pub(crate) mod bound_function;
 pub(crate) mod builtin_function;
 pub(crate) mod class_constructor;
 pub(crate) mod collection;
+pub(crate) mod data_view;
 pub(crate) mod ecmascript_function;
+pub(crate) mod finalization_registry;
 pub(crate) mod generator;
 pub(crate) mod host_overrides;
 pub(crate) mod invariants;
@@ -59,6 +61,7 @@ pub(crate) mod property;
 pub(crate) mod proxy;
 pub(crate) mod regexp;
 pub(crate) mod string;
+pub(crate) mod typed_array;
 pub(crate) mod weak_collection;
 pub(crate) mod weak_ref;
 
@@ -78,6 +81,7 @@ use async_function::AsyncActivation;
 use async_generator::AsyncGenerator;
 use bound_function::BoundFunction;
 use builtin_function::BuiltinFunction;
+use data_view::DataView;
 use ecmascript_function::EcmascriptFunction;
 use generator::Generator;
 use module_namespace::ModuleNamespace;
@@ -87,6 +91,7 @@ use property::{Descriptor, Key, Properties, Property, Room, sort_indices};
 use proxy::ProxyObject;
 use regexp::RegExpObject;
 use string::StringObject;
+use typed_array::TypedArray;
 
 /// The bytes of a list of `count` property keys: what every list of keys is charged.
 pub(crate) fn key_list_bytes(count: usize) -> u64 {
@@ -253,6 +258,10 @@ pub(crate) enum ObjectKind {
     /// A WeakRef instance (26.1.4), with [[WeakRefTarget]] in a box of its kind,
     /// `story:weak-ref-and-kept-objects` (`object/weak_ref.rs`).
     WeakRef(alloc::boxed::Box<weak_ref::WeakRefData>),
+    /// A FinalizationRegistry instance (26.2.4), with [[Realm]], [[CleanupCallback]] and
+    /// [[Cells]] in a box, `story:finalization-registry-and-cleanup-jobs`
+    /// (`object/finalization_registry.rs`).
+    FinalizationRegistry(alloc::boxed::Box<finalization_registry::FinalizationRegistry>),
     /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
     /// `story:module-namespace-objects` (`object/module_namespace.rs`).
     ModuleNamespace(ModuleNamespace),
@@ -260,9 +269,15 @@ pub(crate) enum ObjectKind {
     /// in a box of its kind, `story:iterator-constructor-helper-objects-and-from`
     /// (`builtins/iterator/helper.rs`).
     IteratorHelper(alloc::boxed::Box<crate::builtins::iterator::helper::IteratorHelper>),
+    /// A DataView instance (25.3.4), with [[ViewedArrayBuffer]], [[ByteLength]] and [[ByteOffset]]
+    /// in a box of its kind, `story:data-view-ground` (`object/data_view.rs`).
+    DataView(alloc::boxed::Box<DataView>),
     /// An ArrayBuffer instance (25.1.5), with [[ArrayBufferData]] and the rest in a box of its
     /// kind, `story:array-buffer` (`object/array_buffer.rs`).
     ArrayBuffer(alloc::boxed::Box<ArrayBuffer>),
+    /// A TypedArray (10.4.5), with [[ViewedArrayBuffer]], [[ByteOffset]] and the rest in a box
+    /// of its kind, `story:typed-array-ground` (`object/typed_array.rs`).
+    TypedArray(alloc::boxed::Box<TypedArray>),
 }
 
 /// Which kind an object is, for the dispatch.
@@ -290,9 +305,12 @@ pub(crate) enum KindTag {
     Proxy,
     WeakCollection,
     WeakRef,
+    FinalizationRegistry,
     ModuleNamespace,
     IteratorHelper,
+    DataView,
     ArrayBuffer,
+    TypedArray,
 }
 
 impl ObjectRecord {
@@ -342,9 +360,12 @@ impl ObjectRecord {
             ObjectKind::Proxy(proxy) => proxy.trace(mark),
             ObjectKind::WeakCollection(table) => table.trace(mark),
             ObjectKind::WeakRef(data) => data.trace(mark),
+            ObjectKind::FinalizationRegistry(registry) => registry.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
             ObjectKind::IteratorHelper(helper) => helper.trace(mark),
+            ObjectKind::DataView(view) => view.trace(mark),
             ObjectKind::ArrayBuffer(buffer) => buffer.trace(mark),
+            ObjectKind::TypedArray(array) => array.trace(mark),
         }
     }
 
@@ -375,9 +396,12 @@ impl ObjectRecord {
             ObjectKind::Proxy(_) => KindTag::Proxy,
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
             ObjectKind::WeakRef(_) => KindTag::WeakRef,
+            ObjectKind::FinalizationRegistry(_) => KindTag::FinalizationRegistry,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
             ObjectKind::IteratorHelper(_) => KindTag::IteratorHelper,
+            ObjectKind::DataView(_) => KindTag::DataView,
             ObjectKind::ArrayBuffer(_) => KindTag::ArrayBuffer,
+            ObjectKind::TypedArray(_) => KindTag::TypedArray,
         }
     }
 }
@@ -530,6 +554,7 @@ impl<H: Host> Agent<H> {
             // 10.4.6.4: true. The ordinary method clears [[Extensible]] and answers true too;
             // the namespace's [[IsExtensible]] answers false without reading the flag.
             KindTag::ModuleNamespace => Ok(true),
+            KindTag::TypedArray => self.typed_array_prevent_extensions(object),
             KindTag::Host => self.host_prevent_extensions(object),
             _ => self.ordinary_prevent_extensions(object),
         }
@@ -549,6 +574,7 @@ impl<H: Host> Agent<H> {
             KindTag::Arguments => self.arguments_get_own_property(object, key),
             KindTag::Proxy => self.proxy_get_own_property(object, key),
             KindTag::ModuleNamespace => self.namespace_get_own_property(object, key),
+            KindTag::TypedArray => self.typed_array_get_own_property(object, key),
             KindTag::Host => self.host_get_own_property(object, key),
             _ => self.ordinary_get_own_property(object, key),
         }
@@ -568,6 +594,7 @@ impl<H: Host> Agent<H> {
             KindTag::Arguments => self.arguments_define_own_property(object, key, descriptor),
             KindTag::Proxy => self.proxy_define_own_property(object, key, descriptor),
             KindTag::ModuleNamespace => self.namespace_define_own_property(object, key, descriptor),
+            KindTag::TypedArray => self.typed_array_define_own_property(object, key, descriptor),
             KindTag::Host => self.host_define_own_property(object, key, descriptor),
             _ => self.ordinary_define_own_property(object, key, descriptor),
         }
@@ -578,6 +605,7 @@ impl<H: Host> Agent<H> {
         match self.kind_of(object)? {
             KindTag::Proxy => self.proxy_has_property(object, key),
             KindTag::ModuleNamespace => self.namespace_has_property(object, key),
+            KindTag::TypedArray => self.typed_array_has_property(object, key),
             KindTag::Host => self.host_has_property(object, key),
             _ => self.ordinary_has_property(object, key),
         }
@@ -596,6 +624,7 @@ impl<H: Host> Agent<H> {
             // 10.4.6.8. OrdinaryGet over the namespace's [[GetOwnProperty]] gives the same value,
             // error and steps: an export is a data property and the prototype is null.
             KindTag::ModuleNamespace => self.namespace_get(object, key, receiver),
+            KindTag::TypedArray => self.typed_array_get(object, key, receiver),
             KindTag::Host => self.host_get(object, key, receiver),
             _ => self.ordinary_get(object, key, receiver),
         }
@@ -614,6 +643,7 @@ impl<H: Host> Agent<H> {
             KindTag::Proxy => self.proxy_set(object, key, value, receiver),
             // 10.4.6.9: false.
             KindTag::ModuleNamespace => Ok(false),
+            KindTag::TypedArray => self.typed_array_set(object, key, value, receiver),
             KindTag::Host => self.host_set(object, key, value, receiver),
             _ => self.ordinary_set(object, key, value, receiver),
         }
@@ -627,6 +657,7 @@ impl<H: Host> Agent<H> {
             KindTag::Array => self.array_delete(object, key),
             KindTag::Proxy => self.proxy_delete(object, key),
             KindTag::ModuleNamespace => self.namespace_delete(object, key),
+            KindTag::TypedArray => self.typed_array_delete(object, key),
             KindTag::Host => self.host_delete(object, key),
             _ => self.ordinary_delete(object, key),
         }
@@ -642,6 +673,7 @@ impl<H: Host> Agent<H> {
             KindTag::Array => self.array_own_property_keys(object),
             KindTag::Proxy => self.proxy_own_property_keys(object),
             KindTag::ModuleNamespace => self.namespace_own_property_keys(object),
+            KindTag::TypedArray => self.typed_array_own_property_keys(object),
             KindTag::Host => self.host_own_property_keys(object),
             _ => self.ordinary_own_property_keys(object),
         }

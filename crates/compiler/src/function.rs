@@ -162,7 +162,7 @@ pub(crate) fn compile_function(
             crate::class::default_derived_constructor(&mut c, info.locals, f.span)?;
         }
         (None, _, None) => {
-            c.run(&f.body)?;
+            c.run_body(&f.body, f.span)?;
             c.emit(Instruction::Undefined, f.span)?;
             c.emit_return(f.span)?;
         }
@@ -219,7 +219,7 @@ fn generator_body(c: &mut Compiler<'_, '_>, f: &Function, slot: u32) -> Result<(
             closes: false,
         },
     )?;
-    c.run(&f.body)?;
+    c.run_body(&f.body, f.span)?;
     c.emit(Instruction::Undefined, span)?;
     c.exit_return(span)?;
     if let Some(Control::Finally { jumps, .. }) = c.control.pop() {
@@ -275,7 +275,7 @@ fn async_body(
     start: Label,
 ) -> Result<(), CompileError> {
     let span = f.span;
-    c.run(&f.body)?;
+    c.run_body(&f.body, f.span)?;
     c.emit(Instruction::Undefined, span)?;
     c.exit_return(span)?;
     let rejected = c.label();
@@ -315,7 +315,7 @@ fn async_generator_body(
     let (items, envs) = (c.items, c.envs);
     let start = c.label();
     c.bind(start)?;
-    c.run(&f.body)?;
+    c.run_body(&f.body, f.span)?;
     c.emit(Instruction::Undefined, span)?;
     c.exit_return(span)?;
     let rejected = c.label();

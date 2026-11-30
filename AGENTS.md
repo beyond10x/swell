@@ -385,7 +385,8 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
   `determinism::host_133_same_calls_same_hooks_same_outcomes` takes 1.65 s alone in collect
   mode (300 steps per entry, 5 squares), and the `language` scripts run in 47 parts of at
   most 1.36 s. The parts read no room of the realm, so `taskfiles/realm-room-tests.awk`
-  leaves them to the gate's `test-collect`; `test-realm-sizes` does not run them. A file of
+  leaves them to the lane's part `slow-test-collect` (no word of the gate's collect rule is in
+  their names); `test-realm-sizes` does not run them. A file of
   `crates/swell/tests/language/` other than a script `*.js` fails
   `language::the_language_directory_holds_only_scripts_the_parts_run`. A test whose count in
   collect mode is made smaller for the bound keeps the earlier count under
@@ -723,8 +724,28 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
   evaluates to also runs the tests of `swell-test262` (`docs/plan/unit-invariants.md`). No test
   takes more than 15 s in the gate at this machine's load: a test whose cost is its count has
   a gate count and its full count under `SWELL_FULL_COUNTS=1`.
-- `test-collect` runs every test of `crates/swell` with the feature
-  `collect-every-safe-point`: a value held across a safe point without a root fails there.
+- `test-collect` runs, with the feature `collect-every-safe-point`, the tests of
+  `crates/swell` that the rule `COLLECT_GATE_FILTER` of `taskfiles/collect-mode.yml` keeps
+  (651 of them on 2026-11-30): a value held across a safe point without a root fails there.
+  The rule keeps the library's tests under `heap::`, the modules `tracing` and
+  `tagged_templates`, and every test whose full name holds `collect`, `surviv`, `weak`,
+  `finaliz`, `sweep`, `garbage`, `safe_point`, `trace`, `root`, `kept`, `keeps`, `held`,
+  `holds`, `freed`, `alive` or `await`, or `eval` as a word of its own; two library tests of
+  the kept stack's room are left out by name. Every other test runs in that mode in the
+  lane `slow` (`slow-tests` and `slow-test-collect`), so the lane runs all of them.
+- A test that proves what a collection keeps, frees or clears carries one of those words in
+  its name, lies in one of those modules, or is a library test under `heap::`. The step
+  fails when fewer than `COLLECT_GATE_COUNT` tests pass and prints both numbers: a change
+  that adds such tests runs `slot --fetch taskfiles/collect-mode.yml task
+  collect-gate-count` and commits the line, and nothing lowers the count without a diff of
+  that line. Of ten collector faults planted on 2026-11-30, nine fail a test the rule
+  keeps (`story:the-gate-test-steps-end-within-their-budget-on-a-loaded-node`).
+- The step `test` reads three lists of tests that `build-tests` takes before the clock
+  starts (`test-split`), each with the size and the time of change of its binary;
+  `test-split-check` refuses a list that is missing or whose binary differs. Inside the
+  clock a step calls cargo only as `cargo nextest run`, `cargo test --workspace --locked
+  --doc` and `cargo run --locked --manifest-path conformance/ess/Cargo.toml`
+  (`tests/gate/fixtures/clock.awk`).
 - A lib test that compares the plain loop on and off (`interp/plain.rs`) is compiled only
   without the feature `collect-every-safe-point`: with a collection at every safe point the
   plain loop runs nothing, and
@@ -1184,6 +1205,15 @@ session coordinates; this section is its procedure, taken from how surf is run
   `Math.random` to every realm without that run, and two tests that made a String between
   two readings of `heap_bytes()`, or read an answer as a String in a room of 39,310 bytes,
   met the arena of Strings growing by 53,248 bytes. The same command failed here.
+  The rule for such a test (2026-11-30): a test whose budget, heap reading or sweep depends
+  on what the realm holds takes its base from a probe that ran the same setup and parsed
+  every script the agent parses later (`support::host::realm_room` in
+  `crates/swell/tests/support/host.rs`, in the library `test_host::room_of`), or reads
+  `live_bytes()` where the arenas keep their capacity and then also checks that the runs
+  reuse their slots (`support::host::assert_the_runs_reuse_their_slots`); never a constant
+  fitted to one size of the realm. A probe never runs the work whose leak the test catches:
+  it takes only the free room that work grew (`heap_bytes()` less `live_bytes()`). `task
+  test-realm-sizes` proves the test at every size of the lane.
   The lane states its bound (the operator, 2026-11-26): 900 s for `task slow` on the forge
   and 600 s for each of its parts. Its last step `slow-time-sum` (`taskfiles/gate-time.yml`,
   whose defaults `SLOW_LANE_BUDGET` and `SLOW_PART_BUDGET` are the one place of both) prints
@@ -1284,7 +1314,8 @@ session coordinates; this section is its procedure, taken from how surf is run
   parts (`run_builtin_part_a` to `run_builtin_part_e`, each `#[inline(never)]`) and makes one
   call; a route through a builtin passes at most 736 bytes of dispatch in `stack-debug`. A new
   group of `BuiltinId` goes into the last part while that part holds fewer than nine groups
-  (part e, the last, holds two: `DynamicImport` and `BigInt`; part d holds nine), and into a
+  (part e, the last, holds eight, from `DynamicImport` to `AsyncDisposableStack`; part d holds
+  nine), and into a
   new part after that; a part's match names every variant and has no `_` arm.
 - **Quota is shared with surf's session.** Prefer fewer, longer units to many short ones, and
   keep every unit resumable (a brief file, a worktree, a report form): a sub-agent cut off by a

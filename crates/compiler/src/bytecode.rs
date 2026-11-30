@@ -651,6 +651,45 @@ pub enum Instruction {
     /// tag: for a completion of [`TAG_THROW`] nothing; otherwise a throw of `r` for an `rtag` of
     /// [`TAG_THROW`], and a `TypeError` when `r` is not an Object.
     AsyncIteratorClosed,
+    /// `[..] -> [.., r]`: the DisposeCapability of a scope that holds `using` declarations,
+    /// created when the scope is entered (`#sec-block-runtime-semantics-evaluation`, "Let
+    /// disposeCapability be NewDisposeCapability()"): an empty resource list `r`, an entry of
+    /// the operand stack for the whole scope, under what the scope's code pushes.
+    PushResources,
+    /// `[.., r, v] -> [.., r, v]`: AddDisposableResource (`#sec-adddisposableresource`) of the
+    /// value `v` to the list `r` under it, with the hint `sync-dispose` for `false` and
+    /// `async-dispose` for `true`: null and undefined add nothing for `sync-dispose`, any other
+    /// value without a dispose method is a `TypeError`. It follows the evaluation of the
+    /// initializer of a `using` binding and precedes the binding's initialization
+    /// (`#sec-let-and-const-declarations-runtime-semantics-evaluation`).
+    AddDisposable(bool),
+    /// `[r, v, tag] -> [r, v, tag]`: DisposeResources (`#sec-disposeresources`) of the list `r`
+    /// with the completion record `v`, `tag` (a throw for [`TAG_THROW`], any other tag is a
+    /// completion that is no throw): the methods run in reverse order, and a throw of a method
+    /// replaces `v` and `tag` with a throw, as a SuppressedError of it and the pending throw
+    /// when one is pending. A termination ends the run at once. It stands where the block of a
+    /// `finally` would, at the entry the scope's exits go to.
+    DisposeResources,
+    /// `[r, v, tag] -> [r, v, tag]`: the start of DisposeResources (`#sec-disposeresources`) for
+    /// a scope that holds an `await using` declaration: the list `r` and the completion record
+    /// `v`, `tag` (a throw for [`TAG_THROW`], any other tag a completion that is no throw) become
+    /// the progress of the async disposal, which the entry `r` of the scope holds until the
+    /// disposal ends. No method runs yet.
+    DisposeAsyncBegin,
+    /// `[r, v, tag] -> [r, v, tag, x]`, or to the target `done` with `[r, v, tag]`: the next round
+    /// of the async disposal of the list `r`. It runs methods in reverse order until one must be
+    /// awaited and pushes the value `x` to await (the result of the method, or undefined for
+    /// the await of a scope with a resource that has no method), which the [`Instruction::Await`]
+    /// after it awaits; or the list is over, the progress dropped, and the completion DisposeResources
+    /// returns stands as `v`, `tag` (a throw of a method replaced the pending one), at `done`. A
+    /// termination of a method ends the run at once.
+    DisposeAsyncNext(u32),
+    /// `[r, v, tag, r2, tag2] -> [r, v, tag]`: the settlement of the await `x` of the round before:
+    /// `r2` is what it fulfilled with, or, for [`TAG_THROW`] as `tag2`, the reason it rejected
+    /// with. A rejection of the result of a method is a throw of that method, chained into the
+    /// pending throw as a SuppressedError over it. The throw of PromiseResolve in the await arrives
+    /// here the same way, through a handler whose region is the [`Instruction::Await`] alone.
+    DisposeAsyncResume,
     /// `[v] -> `: throws `v`.
     Throw,
     /// Throws a `SyntaxError` of the current realm with the message `strings[k]`: evaluating a
@@ -1018,6 +1057,21 @@ pub enum Instruction {
     ImportCall {
         options: bool,
     },
+    /// `[v] -> []`: the copy of Annex B.3.2.2 and B.3.2.3 for script and eval code
+    /// (`#sec-web-compat-globaldeclarationinstantiation`,
+    /// `#sec-web-compat-evaldeclarationinstantiation`), placed where the block-level function
+    /// declaration `Code::annex_b[index]` is evaluated, with the value of its block binding
+    /// loaded before it. It pops `v`. When bit `index` of the running frame's `annex_b` bits
+    /// is on (the instantiation sets the bit of each declaration that got a `var` binding, and
+    /// of no other), it stores `v` into the variable environment as
+    /// `SetMutableBinding(F, v, false)` of the VariableEnvironment of the running execution
+    /// context; with the bit off it does nothing else. It never looks `F` up from the block: a
+    /// block, `catch` or `with` between the declaration and the variable environment does not
+    /// see the store. A function's own code never has it: the compiler resolves the `var`
+    /// binding statically and stores with `SetLocal` or `SetEnv`.
+    AnnexBStore {
+        index: u32,
+    },
 }
 
 impl Instruction {
@@ -1033,6 +1087,7 @@ impl Instruction {
             | Instruction::IteratorStep(t)
             | Instruction::AsyncIteratorStep(t)
             | Instruction::AsyncIteratorClose(t)
+            | Instruction::DisposeAsyncNext(t)
             | Instruction::JumpIfTag { target: t, .. }
             | Instruction::DelegateStep(t)
             | Instruction::JumpIfDelegateDone(t)
@@ -1156,6 +1211,11 @@ impl Instruction {
             | Instruction::GetAsyncIterator
             | Instruction::AsyncIteratorNext
             | Instruction::AsyncIteratorClosed
+            | Instruction::PushResources
+            | Instruction::AddDisposable(_)
+            | Instruction::DisposeResources
+            | Instruction::DisposeAsyncBegin
+            | Instruction::DisposeAsyncResume
             | Instruction::Throw
             | Instruction::ThrowSyntaxError(_)
             | Instruction::ThrowReferenceError(_)
@@ -1195,7 +1255,9 @@ impl Instruction {
             | Instruction::AsyncGeneratorReturn(_)
             | Instruction::AsyncGeneratorReject(_)
             | Instruction::AsyncDelegateYield(_) => None,
-            Instruction::ImportMeta | Instruction::ImportCall { .. } => None,
+            Instruction::ImportMeta
+            | Instruction::ImportCall { .. }
+            | Instruction::AnnexBStore { .. } => None,
             Instruction::Argument(_)
             | Instruction::RestArguments(_)
             | Instruction::PushVarEnv(_) => None,
@@ -1246,6 +1308,7 @@ impl Instruction {
             Instruction::IteratorStep(_) => Instruction::IteratorStep(t),
             Instruction::AsyncIteratorStep(_) => Instruction::AsyncIteratorStep(t),
             Instruction::AsyncIteratorClose(_) => Instruction::AsyncIteratorClose(t),
+            Instruction::DisposeAsyncNext(_) => Instruction::DisposeAsyncNext(t),
             Instruction::JumpIfTag { tag, .. } => Instruction::JumpIfTag { tag, target: t },
             Instruction::JumpIfNotUndefined(_) => Instruction::JumpIfNotUndefined(t),
             Instruction::JumpIfNullish(_) => Instruction::JumpIfNullish(t),
@@ -1300,14 +1363,16 @@ pub struct Handler {
 
 /// The name of a slot of an environment the code makes ([`Instruction::PushNamedEnv`],
 /// [`Instruction::PushLexicalEnv`], the record of eval code): a `strings` index, and whether the
-/// binding is a `let` or `const` one, and `const`. Four bytes, as the index alone was.
+/// binding is a `let` or `const` one, and `const`, and whether it is a name of the parameter of a
+/// `catch` clause. Four bytes, as the index alone was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotName(u32);
 
 impl SlotName {
     const LEXICAL: u32 = 1 << 31;
     const CONSTANT: u32 = 1 << 30;
-    const INDEX: u32 = SlotName::CONSTANT - 1;
+    const CATCH: u32 = 1 << 29;
+    const INDEX: u32 = SlotName::CATCH - 1;
 
     /// The slot name of a `var` binding or a `catch` parameter named `strings[name]`; `None`
     /// when the index needs the bits of the marks.
@@ -1323,6 +1388,19 @@ impl SlotName {
             SlotName::LEXICAL
         };
         (name <= SlotName::INDEX).then_some(SlotName(name | marks))
+    }
+
+    /// The same name marked as bound by the parameter of a `catch` clause: the record that holds
+    /// it is "the Environment Record for a Catch clause" that B.3.4 and EvalDeclarationInstantiation
+    /// pass over, whatever the form of the parameter (a name, or a pattern whose names are `let`
+    /// like).
+    pub fn catch_parameter(self) -> SlotName {
+        SlotName(self.0 | SlotName::CATCH)
+    }
+
+    /// Whether the name is bound by the parameter of a `catch` clause.
+    pub fn is_catch_parameter(self) -> bool {
+        self.0 & SlotName::CATCH != 0
     }
 
     /// The `strings` index of the name.
@@ -1512,6 +1590,12 @@ pub struct Code {
     /// PerformEval makes for its lexical bindings (`#sec-performeval`, steps 17 to 19), when one
     /// of them lives there; `None` otherwise.
     pub eval_scope: Option<u32>,
+    /// Of script and eval code: the block-level function declarations of the top code that
+    /// B.3.2.2 and B.3.2.3 may give a `var` binding ([`AnnexBEntry`], one per declaration in
+    /// source order, those of nested functions excluded); the index of an entry is the operand
+    /// of the [`Instruction::AnnexBStore`] of its declaration and the number of its bit in the
+    /// frame's `annex_b` bits. Empty for a module.
+    pub annex_b: Vec<AnnexBEntry>,
     /// The site table: each tagged template of the code, its functions' included, numbered as
     /// the compile step reaches it ([`Instruction::TemplateObject`] names the number), with its
     /// template strings (`docs/design/engine.md`, decision 4, "Template objects", item 1).
@@ -1525,6 +1609,16 @@ pub struct Code {
     /// the code takes them over (the engine's script record owns them) or credits them when it
     /// drops the code.
     pub charged: usize,
+}
+
+/// A block-level function declaration of script or eval code that may get a `var` binding
+/// ([`Code::annex_b`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnnexBEntry {
+    /// The declaration's function, as a [`Code::functions`] index.
+    pub function: u32,
+    /// Its name F, as a [`Code::strings`] index.
+    pub name: u32,
 }
 
 /// The kind of a slot of a module environment ([`ModuleCode::slots`]), which says how
@@ -1728,6 +1822,7 @@ impl Code {
             buffer(&self.var_names),
             buffer(&self.function_declarations),
             buffer(&self.lexical),
+            buffer(&self.annex_b),
             self.template_sites
                 .iter()
                 .fold(buffer(&self.template_sites), |sum, site| {

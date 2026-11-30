@@ -2099,7 +2099,9 @@ fn refused_memory_leaves_the_agent_usable() {
         };
         let (mut agent, realm) = agent_and_realm(roomy);
         assert_eq!(eval_text(&mut agent, &realm, setup), normal("1"));
+        agent.collect().unwrap();
         assert_eq!(eval_text(&mut agent, &realm, filler), normal("1"));
+        agent.collect().unwrap();
         let script = support::script::parse(&mut agent, &realm, &assignment);
         let before = agent.heap_bytes().unwrap();
         let outcome = agent.evaluate_script(&script).unwrap();
@@ -2115,6 +2117,7 @@ fn refused_memory_leaves_the_agent_usable() {
             normal("1"),
             "{operation}: setup"
         );
+        agent.collect().unwrap();
         let after_setup = agent.heap_bytes().unwrap();
         assert_eq!(
             eval_text(&mut agent, &realm, filler),
@@ -2122,6 +2125,7 @@ fn refused_memory_leaves_the_agent_usable() {
             "{operation}: filler, budget {}, before {before}, record {record}, after the setup {after_setup}",
             tight.memory_bytes
         );
+        agent.collect().unwrap();
         let script = support::script::parse(&mut agent, &realm, &assignment);
         let mut readings = Vec::new();
         for _ in 0..2 {
@@ -2166,7 +2170,9 @@ fn the_temporary_of_string_to_bigint_is_held() {
     };
     let (mut agent, realm) = agent_and_realm(roomy);
     assert_eq!(eval_text(&mut agent, &realm, &setup), normal("1"));
+    agent.collect().unwrap();
     assert_eq!(eval_text(&mut agent, &realm, filler), normal("1"));
+    agent.collect().unwrap();
     let script = support::script::parse(&mut agent, &realm, "b = BigInt(s); 1");
     let before = agent.heap_bytes().unwrap();
     let outcome = agent.evaluate_script(&script).unwrap();
@@ -2179,7 +2185,9 @@ fn the_temporary_of_string_to_bigint_is_held() {
     println!("before {before}, record {record}, units {units}, temporary {temporary}");
     let (mut agent, realm) = agent_and_realm(tight);
     assert_eq!(eval_text(&mut agent, &realm, &setup), normal("1"));
+    agent.collect().unwrap();
     assert_eq!(eval_text(&mut agent, &realm, filler), normal("1"));
+    agent.collect().unwrap();
     let script = support::script::parse(&mut agent, &realm, "b = BigInt(s); 1");
     let outcome = agent.evaluate_script(&script).unwrap();
     assert!(

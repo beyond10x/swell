@@ -13,7 +13,7 @@ scope:
   path: crates/swell/src/builtins/iterator/consumers.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_iterator_consumers.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:55Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:55Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
@@ -64,3 +64,36 @@ The five lazy helpers (`story:iterator-lazy-helpers`); `Iterator.concat`, `Itera
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `itercons` (`impl/itercons`: `ee3309f5`, the correction
+`56dfc36d` and the wave branch taken in `63d8d17a`, on the base `22d28595`), read by one
+adversary pass and by the coordinator.
+
+- `METHODS` lists the seven entries in the order of the clauses of the pinned draft (every,
+  find, forEach, includes, reduce, some, toArray), not in the story's order. The order shows
+  only in the order of the own keys of `%Iterator.prototype%`.
+- `includes` with `+Infinity` as `skippedElements` reads the iterator to its end and answers
+  false with no call of `return`, as the pinned clause and the case
+  `includes/skipped-elements-positive-infinity.js` have it. The story's sentence says the walk
+  ends "after the iterator is closed".
+- `toArray` builds the Array while it reads, one CreateDataPropertyOrThrow for each value, and
+  not a List with CreateArrayFromList at the end. No code of the script sees the Array before
+  it is answered. An endless iterator ends in `Terminated(MemoryBudget)`.
+- Each loop charges one step a round beside the steps of the calls of `next` and of the
+  callback. The tests pin it as a difference against the Array method of the same name: 1 step
+  an element for five loops, 2 for the first read of `reduce` with no initial value.
+- [[Iterator]] of the record is not kept: the activation of the call holds the this value.
+  [[NextMethod]] is kept until the call returns, and the value `find` answers is kept while
+  `return` runs.
+- The tests: 27 in `builtins_iterator_consumers.rs` and `builtins_iterator_consumers_draft.rs`.
+  The second file runs a reference written in script from the pinned draft beside each method
+  and compares the log of reads and calls.
+- The walk of the realm has 440 places with the unit (seven more).
+- `builtins_iterator_statics::a_chunk_buffer_is_charged_to_the_memory_budget` is red with the
+  unit in the mode with a collection at every safe point: its room of 8 KiB is fitted to the
+  realm's size. It is the work of
+  `story:the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm`.
+- Not run by the unit after its correction: `task test-realm-sizes`, the gate and a full run of
+  test262.

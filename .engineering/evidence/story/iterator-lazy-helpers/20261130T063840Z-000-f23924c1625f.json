@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T06:38:40Z",
+  "actor": "human:operator",
+  "artifact": "story:iterator-lazy-helpers",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:iterlazy-coordinator-read",
+    "review": "review-result:iterlazy-coordinator-read",
+    "outcome": "no-op"
+  }
+}

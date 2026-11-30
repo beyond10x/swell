@@ -13,7 +13,7 @@ scope:
   path: crates/swell/src/builtins/iterator/statics.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_iterator_statics.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:54Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:54Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -68,3 +68,35 @@ The lazy helpers and the consumers (`story:iterator-lazy-helpers`, `story:iterat
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `iterzip` (`impl/iterzip`: `1f138825`, the correction
+`33005a8d` and the wave branch taken in `f27d3095`, on the base `2c23fbee`), read by one
+adversary pass and by the coordinator.
+
+- The story says `windows` takes an options object; the pinned draft and test262 give
+  `windows(windowSize [, undersized])` with a String `"only-full"` or `"allow-partial"`.
+  Built to the draft.
+- The story says the closure of `concat` keeps its inner iterator in
+  [[UnderlyingIterators]]; the draft's list is empty for `concat`. A `return` on a concat
+  that did not start closes nothing.
+- A zip closes every iterator still open, not only those stepped in the round: the story's
+  test that counted 149 closes counts 199.
+- `zip` and `zipKeyed` read `options` as an object or undefined (GetOptionsObject); any
+  other value is a TypeError.
+- The state of the five helpers is `StaticsState` in the helper's record, traced by the
+  collector; each list of it is a `ChargedVec`. `chunks` and `windows` take a size up to
+  2^32 - 1 and their buffer grows to that size and no further.
+- The termination guard at the top of `close_all` is redundant with `iterator_close` for
+  the calls and stays for the step charge of the loop under it.
+- `helper.rs`: the `expect(dead_code)` on `make_iterator_helper` is removed.
+- Step pins: 0 steps beyond a loop in script for a round of `zip`, `zipKeyed`, `chunks`
+  and `windows`, 3 for an empty iterable of `concat`; each pin is a difference of two
+  sizes against the same difference of the loop.
+- Tests: 15 in `crates/swell/tests/builtins_iterator_statics.rs` (the story's and the
+  adversary's cases, adopted in the correction); five draft cases are ignored with a
+  collection at every safe point.
+- The realm gains 5 places; `%Iterator.prototype%` gains 2 keys.
+- The part run of the story: 201 of 203 cases pass; the two `result-is-iterator.js` cases
+  of `zip` and `zipKeyed` need `drop` of `story:iterator-lazy-helpers`.

@@ -1,0 +1,48 @@
+script locals 0
+  declare 0
+  0000 0:0 LoadCompletion
+  0001 0:0 Return
+
+function 0 declaration "f" length 3 locals 6
+  params local 0, local 1, local 2
+  0000 3:3 PushResources
+  0001 4:15 GetLocal 0
+  0002 4:11 AddDisposable sync
+  0003 4:11 SetLocal 3
+  0004 4:11 Pop
+  0005 5:15 GetLocal 1
+  0006 5:11 AddDisposable sync
+  0007 5:11 SetLocal 4
+  0008 5:11 Pop
+  0009 6:5 Undefined
+  0010 6:5 GetLocal 2
+  0011 6:5 Call 0
+  0012 6:5 Pop
+  0013 3:3 Undefined
+  0014 3:3 Tag 0
+  0015 3:3 DisposeResources
+  0016 3:3 EndFinally
+  0017 3:3 Pop
+  0018 8:12 PushResources
+  0019 9:15 GetLocal 0
+  0020 9:11 AddDisposable sync
+  0021 9:11 SetLocal 5
+  0022 9:11 Pop
+  0023 10:5 Undefined
+  0024 10:5 Tag 3
+  0025 10:5 Jump 0028
+  0026 8:12 Undefined
+  0027 8:12 Tag 0
+  0028 8:12 DisposeResources
+  0029 8:12 JumpIfTag 3 0032
+  0030 8:12 EndFinally
+  0031 8:12 Jump 0035
+  0032 8:12 Pop
+  0033 8:12 Pop
+  0034 8:12 Jump 0037
+  0035 8:12 Pop
+  0036 8:3 LoopJump 0018
+  0037 2:1 Undefined
+  0038 2:1 Return
+  finally 0001..0013 -> 0015 items 1 envs 0
+  finally 0019..0026 -> 0028 items 1 envs 0

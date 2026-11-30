@@ -302,6 +302,8 @@ binds every later allocation of a data block (the `grow` of a shared buffer in s
 
 **HOST-231** (ecma262:sec-createbytedatablock) `resize`, `transfer` and `transferToFixedLength` of a buffer to a length larger than what is left of the memory budget throw a `RangeError` the script can catch, nothing stays charged, the buffer keeps its length, and the agent stays `Alive`. [slice 13]
 
+**HOST-232** (ecma262:sec-allocatetypedarraybuffer) `new Uint8Array(n)`, and every typed array constructor given a length, whose byte length is larger than what is left of the memory budget throws a `RangeError` the script can catch, and the agent stays `Alive`. The room is what is left for the bytes the script sizes (the byte length of the buffer); a record of the engine that does not fit, such as the typed array's own object, which the script does not size, ends the run in `Terminated(MemoryBudget)`. The test holds both sides: a byte length over the room throws the `RangeError`, and a byte length that fits while the record does not ends in `Terminated(MemoryBudget)`. No constant of the engine sets the boundary. [slice 13]
+
 **HOST-12** (swell:D2) With `memory_bytes` 0, `create_realm` answers `Terminated(MemoryBudget)` and the agent stays `Alive`. [slice 1]
 
 **HOST-169** (swell:D2) With `memory_bytes` enough for a flat source's copy and its script record but not for its tree, `parse_script` of that source answers `Parsed::Terminated(MemoryBudget)`, and `heap_bytes()` then reads what it read before the call. [slice 6]
@@ -1204,6 +1206,14 @@ entry and does not count on what the run left.
 
 **HOST-208** (swell:D10) A built-in async function cut by a termination leaves its promise pending for good: the script `var p = Array.fromAsync({ length: 2, 0: 0, get 1() { for (;;) {} } }); p` answers `Normal` with the promise p; the next checkpoint answers `Terminated(StepBudget)`; `promise_state` of p reads `Pending` after it and after a later checkpoint, which answers `Normal` with both counts 0. And the script `var q = Array.fromAsync({ length: 1, 0: new Promise(function (r) { globalThis.res = r; }) }); q`, then the script `for (;;) {}`, which ends in `Terminated(StepBudget)`, then the script `res(3)` and a checkpoint fulfil q with an array whose element 0 is 3. [slice 10]
 
+**HOST-280** (swell:D6) A termination (step budget, memory budget, depth or interrupt) that ends a call to an Iterator helper's `next` or `return`, or the call into the underlying iterator or callback that the helper made, runs no `return` method of any underlying iterator and no other script; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-281** (swell:D6) A termination (step budget, memory budget, depth or interrupt) inside `DisposableStack.prototype.dispose`, or inside a dispose method that it calls, ends the call with that termination and runs no further dispose method and no other script; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-283** (swell:D6) A termination (step budget, memory budget, depth or interrupt) that occurs while a `using` scope is exited, in the disposal itself or in a dispose method it calls, ends the run with that termination: no further dispose method of the scope runs and no handler of the program (a `catch`, a `finally`, an outer `using` scope) is entered; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-282** (swell:D6) A termination (step budget, memory budget, depth or interrupt) while `AsyncDisposableStack.prototype.disposeAsync` runs, in its steps or in a dispose method it called, ends the run with that termination, runs no further dispose method and no other script, and leaves the promise the call returned pending; `state()` then reads what any other termination leaves. [slice 15]
+
 ## 11. Jobs and the microtask checkpoint
 
 **Promise jobs stay in the agent, in one FIFO microtask queue that also takes host microtasks,
@@ -1294,6 +1304,38 @@ fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Self>, job
 performs its "host-defined steps for reporting the error" (`ecma262:sec-weakref-host-hooks`).
 A dropped `Job` releases its roots. The test262 runner answers `host_enqueue_timeout_job` by
 running the job when the queue is otherwise empty (`engine.md` decision 11).
+
+Added on 2026-11-30 with slice 16, the cleanup job. `run_job` of a cleanup job runs
+CleanupFinalizationRegistry as one outermost entry in the job's realm, with one step budget:
+the walk over the cells and every callback it calls spend from the same `steps_per_entry`, and
+`last_entry_steps()` after the job reads their sum. A job over more cells than the budget
+allows ends `Terminated(StepBudget)`; the cells not yet called stay (section 18). Each emptied
+cell is removed before its callback is called; a callback that throws ends the job with `Throw`
+and the cells behind it stay for a later job (HOST-87). The callbacks of one job run in
+registration order; a cell that a collection empties behind the walk during the job waits for
+the next job. `run_job` answers `Normal(())`, `Throw`, `Terminated`, `Err(ForeignHandle)` for
+a job of another agent and `Err(StaleHandle)` for a job whose realm was released. `run_job` of
+a cleanup job calls neither `host_prepare_to_run_job` nor `host_clean_up_after_job`: those are
+the host's side of "queue a global task", and the host calls what it needs around `run_job`
+itself.
+
+Added on 2026-11-30 with slice 14, the generic and the timeout job. `run_job` of a token the
+engine handed to `host_enqueue_generic_job` or `host_enqueue_timeout_job` runs it as one
+outermost entry in the token's realm with one step budget, and spends one step of it before
+anything else: a budget of 0 leaves the promise pending. A generic job fulfils its promise with
+"ok" or "timed-out". A token whose realm was released answers `Err(StaleHandle)` and runs
+nothing; a token of another agent answers `Err(ForeignHandle)` and leaves both root tables as
+they were (HOST-154). `Cx` and `HookCx` have no `run_job` (HOST-88, HOST-151): the tokens are
+run on the `Agent` alone. A termination cuts a job where it stands, as it cuts any entry
+(HOST-208 has the same for a built-in async function). For a generic job: the answer is the
+termination; the token is spent; the agent stays `Alive`; the promise is settled or pending,
+never anything between; the reactions that reached `host_enqueue_promise_job` are the first of
+the promise's list, in its order and each once, and the rest of the list is not run; the token's
+root is released. A host that needs every reaction gives the job's entry a step budget above the
+count of reactions. One generic token for each promise is the caller's duty (`Atomics.waitAsync`
+makes a promise for each waiter): a second token of a promise the first one fulfilled ends, when
+the host runs it, in `Terminated(EngineFault)` and faults the agent. No caller makes a token
+before `story:atomics-wait-notify-and-wait-async`.
 
 **A host microtask's realm.** Added on 2026-11-23 for slice 10. A host microtask runs with a
 realm, as every entry does (decision 7): the realm it was queued with is the current realm of
@@ -1825,12 +1867,29 @@ function's record is charged before it is made with the boxes of its steps and o
 the sweep that frees the function credits them. A host function costs at most
 `HOST_FUNCTION_LIVE_BYTES` = 576 bytes of `live_bytes()` plus its data, a property definition
 `PROPERTY_LIVE_BYTES` = 448; a realm of 300 host functions and 40 host objects with 600
-definitions raises `heap_bytes()` by at most `BINDINGS_REALM_HEAP_BYTES` = 506,112, arena growth
-included (a host object: decision 15). Each is a public constant of `host/limits.rs`; a test
-compares the values written here with the constants. Each value is the rise the test
+definitions raises `live_bytes()` by at most `BINDINGS_REALM_LIVE_BYTES` = 330,240 (a host
+object: decision 15), both readings after two collections with every binding rooted. The
+bindings of that ceiling are the test's: 287 members spread over 13 interface prototype objects
+(at most 24 definitions on one), 273 properties over 27 other host objects and 14 definitions
+on the global; an object that takes more follows `PROPERTY_LIVE_BYTES` and the rule below (the
+287 members on one object and the 273 properties on one other raise the rise to 337,540 and
+343,812). A
+property list and its index map grow by doubling, so an object that takes definitions past 64,
+128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or 50,176 bytes, each step twice the
+one before. The ceiling covers the steps up to 256 and the global's list up to 512 entries: it
+holds while the global holds fewer than 499 own properties at the first reading; at 499 to 512
+the rise read 337,408, over it by 7,168, and is at most the value plus 50,176. The rise of
+`heap_bytes()` has no constant: an arena doubles when it is full, so that rise is the bytes of
+the new records plus the free room the last doublings left, and the realm `create_realm` made
+sets the size of a doubling (read on 2026-11-30 at a realm of 440 places: 398,621 on the realm
+alone, 534,941 with it padded by 200 host functions; records of that day, not claims about a
+later engine). No bound of the rise of `heap_bytes()` can be computed from two readings; a host
+that sets `memory_bytes` for its bindings reads `heap_bytes()` after it built them once, in an
+agent without that budget. Each is a public constant of `host/limits.rs`; a test compares the
+values written here with the constants. Each value is the rise the test
 `tests/host_objects.rs` measures plus an eighth, rounded up to a multiple of 64, as the
-constants' doc comments say. A release that raises a ceiling names it under the changelog's
-Host interface heading. Steps: making a host function or a host object spends no step and leaves
+constants' doc comments say. A release that raises a ceiling names it under the
+changelog's Host interface heading. Steps: making a host function or a host object spends no step and leaves
 the counter of the running entry unchanged; defining a property that does not compact spends
 none; `set_prototype_of` spends one per object on the new prototype's chain; a call of a host
 function spends one step at its entry besides the instructions of the call, which is 2 fewer than
@@ -1851,7 +1910,7 @@ a call of a script function with an empty body, and what the host charges with
 
 **HOST-186** (swell:D14) After a realm's setup, `new_host_function` with a name of at most 32 code units and data of a `T` raises `live_bytes()` by at most `HOST_FUNCTION_LIVE_BYTES` plus `size_of::<T>()`, and by the same amount for each further function of the same name length and type; `new_host_object` with data of a `T` by at most `HOST_OBJECT_LIVE_BYTES` plus `size_of::<T>()`; 300 definitions of new properties on one host object by at most 300 × `PROPERTY_LIVE_BYTES`; once the host drops them and `collect` ran twice, `live_bytes()` reads its value from before them. [slice 6]
 
-**HOST-187** (swell:D14) A realm with 300 host functions and 40 host objects whose properties are defined in `with_cx` raises `heap_bytes()`, from its reading after `create_realm` and before the first `with_cx`, by at most `BINDINGS_REALM_HEAP_BYTES`; with the baseline `last_entry_steps()` read after a `with_cx` whose last call began an entry (a `define_property_or_throw`, which reads 0 after it), a `with_cx` of only `new_host_function` or only `new_host_object` calls leaves `last_entry_steps()` unchanged; `set_prototype_of` with a new prototype whose chain has k objects reads k; three of its host functions, bound after the `heap_bytes()` reading as the global data properties `f0`, `f150` and `f299`, make the scripts `f0()`, `f150()` and `f299()` spend the same `last_entry_steps()`, which is 2 less than that of the script `g()` of a script function `g` with an empty body; once the realm's roots are dropped and `collect` ran twice, `live_bytes()` reads its value from before `create_realm` (the three bindings are properties of the realm's global and go with it), and building the same realm again, with the same bindings and the same scripts as the first build, leaves `heap_bytes()` after its scripts at most where the first build's scripts left it. [slice 6]
+**HOST-187** (swell:D14) A realm with 300 host functions and 40 host objects whose properties are defined in `with_cx` (287 members spread over 13 interface prototype objects, at most 24 definitions on one, 273 properties spread over 27 other host objects, and 14 definitions on the global, whose own properties at the first reading are fewer than 499) raises `live_bytes()`, from its reading after `create_realm` and two collections and before the first `with_cx`, to its reading after the last definition and two collections with every host function, every host object and the global rooted, by at most `BINDINGS_REALM_LIVE_BYTES`; one more collection reads that second value again, and every host function can be called and every host object read through the root the host holds after the readings; the ceiling is of that spread and of that window: a property list and its index map grow by doubling, so a list that passes 64, 128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or 50,176 bytes, which the ceiling covers up to 256 and, for the global's list, up to 512 entries, so that the global at 499 to 512 own properties at the first reading, or the 287 members on one prototype object and the 273 properties on one other, raise `live_bytes()` over the ceiling and by at most the ceiling plus the step of the list, and an object that takes more definitions follows `PROPERTY_LIVE_BYTES` and that rule (the rise of `heap_bytes()` has no bound: the arenas double and the realm sets the size of a doubling); with the baseline `last_entry_steps()` read after a `with_cx` whose last call began an entry (a `define_property_or_throw`, which reads 0 after it), a `with_cx` of only `new_host_function` or only `new_host_object` calls leaves `last_entry_steps()` unchanged; `set_prototype_of` with a new prototype whose chain has k objects reads k; three of its host functions, bound after the `heap_bytes()` reading as the global data properties `f0`, `f150` and `f299`, make the scripts `f0()`, `f150()` and `f299()` spend the same `last_entry_steps()`, which is 2 less than that of the script `g()` of a script function `g` with an empty body; once the realm's roots are dropped and `collect` ran twice, `live_bytes()` reads its value from before `create_realm` (the three bindings are properties of the realm's global and go with it), and building the same realm again, with the same bindings and the same scripts as the first build, leaves `heap_bytes()` after its scripts at most where the first build's scripts left it. [slice 6]
 
 ## 15. Host objects: brand, host data, `trace`, overrides
 
@@ -2285,9 +2344,9 @@ then the mechanism.
 **`collect` runs a full collection at the call. The collector's roots are those of `engine.md`
 decision 4, the host's roots and the agent's [[KeptAlive]] list. When a collection empties a
 cell of a FinalizationRegistry, the engine calls `host_enqueue_finalization_registry_cleanup_job`
-once for that registry in that collection. Collections at other times start only at safe
-points, triggered by bytes allocated, never by time.** The timing of `WeakRef` clearing beyond
-what the draft fixes is completed by slice 16.
+at most once for that registry in that collection, after the sweep. Collections at other
+times start only at safe points, triggered by bytes allocated, never by time.** The timing
+of `WeakRef` clearing beyond what the draft fixes is completed by slice 16.
 
 Why: the draft leaves the choice open: "Let enqueueCleanup be an implementation-defined choice
 of either true or false." (`ecma262:sec-weakref-execution`); choosing true each time keeps
@@ -2295,6 +2354,35 @@ cleanup deterministic. Neither ClearKeptObjects nor cleanup "may interrupt synch
 ECMAScript execution" (`ecma262:sec-weakref-processing-model`), so `collect` runs no code. A
 `deref`ed target is kept: "it adds the target to a list that will point strongly at the target
 until ClearKeptObjects is called" (`ecma262:sec-addtokeptobjects`).
+
+Added on 2026-11-30 with slice 16, the order of a collection: mark; the weak tables; the
+targets of WeakRefs and the cells of FinalizationRegistries cleared when their target is
+unmarked; the sweep; then the hooks. `host_enqueue_finalization_registry_cleanup_job` is called
+after the sweep, never inside the passes, for each reachable registry that has a cell with an
+empty target and that the host holds no job of, in the registries' slot order. The `Job` it
+receives holds a root of the registry, so the registry lives until the job is dropped or run.
+The collection allocates nothing for the calls: the bytes of the one job a registry may have
+are charged with the registry.
+
+A registry has at most one job at a time. While the host holds a job of a registry (neither
+run nor dropped), no collection calls the hook for that registry again, whatever dies
+meanwhile; the job, when run, calls the callback for every cell that is empty by then,
+including cells a later collection emptied. A job that is dropped without being run, a job
+whose callback threw, and a job that ended `Terminated` leave the cells they did not take in
+the registry. The next collection that finds the registry reachable and the host holding no
+job of it hands the host a new job for them, with no further target having to die. A registry
+nothing reaches is swept with its cells and calls nothing.
+
+A cell is removed before its callback is called, which is the order of the draft's
+CleanupFinalizationRegistry (remove, then `? HostCallJobCallback`). So a job cut by the step
+budget or the memory budget between the removal and the callback's first instruction, and a
+callback that cannot be called (a revoked Proxy), lose that one cell: never more than one for a
+job, and no cell is called twice.
+
+`unregister` inside callbacks: a running job keeps the cells removed behind its cursor until
+it ends, so an `unregister` in every callback also visits those, and the steps of such a job
+grow with the square of the cells (60 cells 4,980 steps, 240 cells 63,120). The charge follows
+the work.
 
 Added on 2026-11-30 with slice 16: `Cx::request_collection(&mut self)` asks the agent for a
 collection at its next safe point; if the entry ends first, the collection runs at the end of
@@ -2313,7 +2401,7 @@ impl<H: Host> Agent<H> {
 
 **HOST-129** (ecma262:sec-weakref-processing-model) `collect` runs no ECMAScript code and calls no hook other than `host_enqueue_finalization_registry_cleanup_job`. [slice 1]
 
-**HOST-130** (ecma262:sec-weakref-execution) After `collect` frees a target registered with a FinalizationRegistry, `host_enqueue_finalization_registry_cleanup_job` has been called exactly once for that registry in that collection. [slice 16]
+**HOST-130** (ecma262:sec-weakref-execution) After `collect` frees a target registered with a FinalizationRegistry that is still reachable, `host_enqueue_finalization_registry_cleanup_job` has been called for that registry in that collection at most once, and exactly once when the host holds no job of that registry; a job the host dropped, or one that ended in a throw or a termination, leaves its cells, and the next collection that finds the registry reachable and no job of it held calls the hook once for them, whether or not it freed a target. [slice 16]
 
 **HOST-131** (ecma262:sec-addtokeptobjects) A target returned by `deref()` survives every `collect` until the next checkpoint returns, even when nothing else reaches it. [slice 16]
 

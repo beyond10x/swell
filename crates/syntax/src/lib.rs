@@ -244,9 +244,8 @@ impl Module {
 /// errors of the module (those of every statement in strict mode code, and those of
 /// `#sec-module-semantics-static-semantics-early-errors`, `#sec-imports-static-semantics-early-errors`
 /// and `#sec-exports-static-semantics-early-errors`) are all reported in source order, and a
-/// construct the parse holds (a line of [`HOLDS`]: the `using` and `await using` declarations
-/// of slice 15 until their run stories lift them) is refused at its first token once the
-/// module parsed with no early error. `import()` (`Expr::ImportCall`) and `import.meta`
+/// construct the parse holds (a line of [`HOLDS`], none now) is refused at its first token once
+/// the module parsed with no early error. `import()` (`Expr::ImportCall`) and `import.meta`
 /// (`Expr::ImportMeta`) parse, and a top-level `await` sets [`Module::top_level_await`].
 pub fn parse_module(source: &[u16], options: ParseOptions) -> Result<Module, Vec<SyntaxError>> {
     parse_module_with(source, options, &mut Unlimited).map_err(Failure::into_errors)
@@ -390,8 +389,8 @@ pub fn parse_eval<'a>(
 /// [`parse_eval`] charged to `ledger` (the module's documentation). The ContainsArguments error
 /// of [`EvalContext::in_class_field_initializer`] is answered before a refusal the parser held in
 /// the eval code, as the parser's rule on holds orders every error before a held refusal
-/// (the field `held` of the parser, set by the construct of a line of `HOLDS`: a `using`
-/// declaration is one until its run story; `import.meta` in eval code is the SyntaxError
+/// (the field `held` of the parser, set by the construct of a line of `HOLDS`, none now;
+/// `import.meta` in eval code is the SyntaxError
 /// "import.meta outside a module"), so such eval code counts no refusal.
 pub fn parse_eval_with<'a>(
     source: &[u16],
@@ -621,7 +620,7 @@ fn analyse_parsed(
     meter: &Meter<'_>,
 ) -> Result<Script, Failure> {
     let mut ast = parsed.ast;
-    let errors = early::check(
+    let (errors, annex_b) = early::check(
         &ast,
         &parsed.body,
         parsed.strict,
@@ -637,7 +636,8 @@ fn analyse_parsed(
     if let Some(refusal) = parsed.held {
         return Err(Failure::Errors(vec![refusal]));
     }
-    let scope = scope::analyse(&mut ast, &parsed.body, meter);
+    let mut scope = scope::analyse(&mut ast, &parsed.body, meter);
+    attach_annex_b(&mut ast, &mut scope, annex_b, meter);
     Ok(Script {
         body: parsed.body,
         strict: parsed.strict,
@@ -645,4 +645,33 @@ fn analyse_parsed(
         ast,
         charged: 0,
     })
+}
+
+/// Moves the Annex B.3.2 candidates `found` ([`early::check`]) into the `annex_b` list of the
+/// scope each stands in: that of the script or eval code, `scope`, or that of the function
+/// around it. Each list is charged as it grows; what `found` held is credited once it is
+/// empty (the names go with their entries, which the scopes hold from now on).
+fn attach_annex_b(
+    ast: &mut Ast,
+    scope: &mut Scope,
+    mut found: Vec<early::AnnexBCandidate>,
+    m: &Meter<'_>,
+) {
+    for (owner, entry) in found.drain(..) {
+        let list = match owner {
+            None => &mut scope.annex_b,
+            Some(id) => match ast.functions.get_mut(id.0 as usize) {
+                Some(f) => &mut f.scope.annex_b,
+                None => continue,
+            },
+        };
+        if m.push(list, entry).is_err() {
+            break;
+        }
+    }
+    m.credit(
+        found
+            .capacity()
+            .saturating_mul(size_of::<early::AnnexBCandidate>()),
+    );
 }

@@ -385,7 +385,30 @@ fn group_by_over_an_endless_iterable_ends_at_the_memory_budget() {
     // parse within the room of the collect mode. `grouped` counts the elements the callback saw,
     // a Number stored in a global the first script made, so the count makes nothing.
     let endless = "Map.groupBy(endless(function (i) { return i; }), function (v) { grouped = v + 1; return v; });";
+    // In the collect mode the first script makes no objects (each costs collections), so the host
+    // leaves the arena of objects the free slots the room can fill: where the arena stands at its
+    // capacity depends on the size of the realm, and a run that meets its growth first ends at
+    // the budget after a few elements. A group is one object (its Array), and the room holds at
+    // most room / (the bytes one group keeps) of them; the bytes are read here, in an agent of
+    // its own at this size of the realm, from a grouping of 16 elements, so that a group made
+    // cheaper or dearer by the engine moves no constant of the test.
+    let slots = if collect_mode() {
+        let (mut turn_agent, turn_realm) = agent_and_realm(|_| {});
+        let bytes = support::host::bytes_kept_by_a_turn(
+            &mut turn_agent,
+            &turn_realm,
+            "var xs = [], kept; for (var j = 0; j < 16; j++) xs.push(j);",
+            "kept = Map.groupBy(xs, function (v) { return v; });",
+            16,
+        );
+        usize::try_from(room / bytes).unwrap()
+    } else {
+        0
+    };
     let warmed = |agent: &mut Agent<TestHost>, realm: &Realm| {
+        if collect_mode() {
+            support::host::leave_free_object_slots(agent, realm, slots);
+        }
         assert_eq!(
             eval_text(agent, realm, &warm),
             Outcome::Normal("8".to_string())
