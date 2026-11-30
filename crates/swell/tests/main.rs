@@ -163,6 +163,8 @@ mod eval_stack;
 mod exponentiation;
 #[cfg(any(not(test_modules), test_modules = "faults"))]
 mod faults;
+#[cfg(any(not(test_modules), test_modules = "finalization_registry"))]
+mod finalization_registry;
 #[cfg(any(not(test_modules), test_modules = "for_await"))]
 mod for_await;
 #[cfg(any(not(test_modules), test_modules = "for_of"))]

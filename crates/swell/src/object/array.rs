@@ -163,7 +163,8 @@ fn holds_indices_in_its_list(kind: &ObjectKind) -> bool {
         | ObjectKind::ArrayBuffer(_)
         | ObjectKind::DisposableStack(_)
         // A DataView's methods are all ordinary (`#sec-properties-of-dataview-instances`).
-        | ObjectKind::DataView(_) => true,
+        | ObjectKind::DataView(_)
+        | ObjectKind::FinalizationRegistry(_) => true,
     }
 }
 

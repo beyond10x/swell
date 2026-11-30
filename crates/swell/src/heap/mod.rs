@@ -336,6 +336,11 @@ pub(crate) struct Heap {
     /// vector's capacity.
     #[cfg(test)]
     pub(crate) collect_allocations: u64,
+    /// The counting build: the walks over the marked records that the registries of
+    /// `story:finalization-registry-and-cleanup-jobs` made in all collections so far; a heap
+    /// whose marking reached no registry adds none.
+    #[cfg(test)]
+    pub(crate) registry_walks: u64,
     /// The counting build: the most entries the last collection's worklists held at once.
     #[cfg(test)]
     pub(crate) collect_peak_work: usize,
@@ -377,6 +382,8 @@ impl Heap {
             trigger_bytes: MIN_TRIGGER_BYTES,
             #[cfg(test)]
             collect_allocations: 0,
+            #[cfg(test)]
+            registry_walks: 0,
             #[cfg(test)]
             collect_peak_work: 0,
             #[cfg(test)]

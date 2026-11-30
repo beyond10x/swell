@@ -48,6 +48,7 @@ pub(crate) mod class_constructor;
 pub(crate) mod collection;
 pub(crate) mod data_view;
 pub(crate) mod ecmascript_function;
+pub(crate) mod finalization_registry;
 pub(crate) mod generator;
 pub(crate) mod host_overrides;
 pub(crate) mod invariants;
@@ -255,6 +256,10 @@ pub(crate) enum ObjectKind {
     /// A WeakRef instance (26.1.4), with [[WeakRefTarget]] in a box of its kind,
     /// `story:weak-ref-and-kept-objects` (`object/weak_ref.rs`).
     WeakRef(alloc::boxed::Box<weak_ref::WeakRefData>),
+    /// A FinalizationRegistry instance (26.2.4), with [[Realm]], [[CleanupCallback]] and
+    /// [[Cells]] in a box, `story:finalization-registry-and-cleanup-jobs`
+    /// (`object/finalization_registry.rs`).
+    FinalizationRegistry(alloc::boxed::Box<finalization_registry::FinalizationRegistry>),
     /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
     /// `story:module-namespace-objects` (`object/module_namespace.rs`).
     ModuleNamespace(ModuleNamespace),
@@ -295,6 +300,7 @@ pub(crate) enum KindTag {
     Proxy,
     WeakCollection,
     WeakRef,
+    FinalizationRegistry,
     ModuleNamespace,
     IteratorHelper,
     DataView,
@@ -348,6 +354,7 @@ impl ObjectRecord {
             ObjectKind::Proxy(proxy) => proxy.trace(mark),
             ObjectKind::WeakCollection(table) => table.trace(mark),
             ObjectKind::WeakRef(data) => data.trace(mark),
+            ObjectKind::FinalizationRegistry(registry) => registry.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
             ObjectKind::IteratorHelper(helper) => helper.trace(mark),
             ObjectKind::DataView(view) => view.trace(mark),
@@ -382,6 +389,7 @@ impl ObjectRecord {
             ObjectKind::Proxy(_) => KindTag::Proxy,
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
             ObjectKind::WeakRef(_) => KindTag::WeakRef,
+            ObjectKind::FinalizationRegistry(_) => KindTag::FinalizationRegistry,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
             ObjectKind::IteratorHelper(_) => KindTag::IteratorHelper,
             ObjectKind::DataView(_) => KindTag::DataView,
