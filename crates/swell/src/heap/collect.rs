@@ -571,6 +571,7 @@ mod tests {
     use crate::module::ModuleRecord;
     use crate::object::arguments::ArgumentsObject;
     use crate::object::array::Array;
+    use crate::object::array_buffer::ArrayBuffer;
     use crate::object::async_builtin::AsyncBuiltinActivation;
     use crate::object::async_function::AsyncActivation;
     use crate::object::async_generator::AsyncGenerator;
@@ -638,6 +639,7 @@ mod tests {
         "object/weak_ref.rs WeakRef::trace",
         "object/module_namespace.rs ModuleNamespace::trace",
         "object/data_view.rs DataView::trace",
+        "object/array_buffer.rs ArrayBuffer::trace",
         "realm/mod.rs RealmRecord::trace",
         "env/global.rs RealmGlobalEnv::trace",
         "env/mod.rs EnvironmentRecord::trace",
@@ -785,6 +787,17 @@ mod tests {
         objects.push(
             heap.objects
                 .allocate(ObjectRecord::new(None, data_view), 0)
+                .unwrap(),
+        );
+        // An ArrayBuffer holds its detach key: undefined here.
+        let array_buffer = ObjectKind::ArrayBuffer(Box::new(ArrayBuffer {
+            data: None,
+            max_byte_length: None,
+            detach_key: Value::Undefined,
+        }));
+        objects.push(
+            heap.objects
+                .allocate(ObjectRecord::new(None, array_buffer), 0)
                 .unwrap(),
         );
         let array = heap.objects.get_mut(objects[1]).unwrap();
