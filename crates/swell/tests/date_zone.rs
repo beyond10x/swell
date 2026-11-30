@@ -1214,17 +1214,36 @@ fn sized(local: &IsoDateTime) -> Vec<i128> {
 /// million instants under a budget of 512 KiB over the realm's room end the entry in
 /// `Terminated(MemoryBudget)` with no offset call, and the next entry runs. A list that fits is
 /// credited when it is dropped: a list of more than half the room left is answered three times
-/// in a row. The budget is over the room of a probe's realm (`support::host::realm_room`): a
-/// budget of 1 MiB left 238 KiB at 400 host functions of `task test-realm-sizes`.
+/// in a row. The budget is over the room of a probe that parsed the three scripts of the test
+/// (`support::host::realm_room`), as the agent does before the first: a budget of 1 MiB over the
+/// bare realm left 238 KiB at 400 host functions of `task test-realm-sizes`, and the parses grow
+/// an arena once where the realm leaves it full.
 #[test]
 fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
+    const SCRIPTS: [&str; 3] = [
+        "new Date(2020, 0, 1);",
+        "new Date(0).getUTCHours();",
+        "new Date(2020, 0, 1).getTime();",
+    ];
     let mut budget = limits();
-    budget.memory_bytes = support::host::realm_room(|_, _| {}).bytes + (1 << 19);
+    budget.memory_bytes = support::host::realm_room(|agent, realm| {
+        for source in SCRIPTS {
+            support::script::parse(agent, realm, source);
+        }
+    })
+    .bytes
+        + (1 << 19);
     let mut agent = agent_with(budget).unwrap();
     agent.host_mut().zone_epochs = Some(a_million);
     let realm = realm(&mut agent);
+    let [million, hours, source] =
+        SCRIPTS.map(|source| support::script::parse(&mut agent, &realm, source));
+    let answer = |agent: &mut Agent<TestHost>, script: &swell::Script| {
+        let outcome = agent.evaluate_script(script).unwrap();
+        describe(agent, &realm, outcome)
+    };
     assert_eq!(
-        eval_text(&mut agent, &realm, "new Date(2020, 0, 1);"),
+        answer(&mut agent, &million),
         Outcome::Terminated(Termination::MemoryBudget)
     );
     assert_eq!(
@@ -1234,18 +1253,11 @@ fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
             format!("{ZONE_EPOCHS} UTC 2020-01-01T00:00:00.000")
         ]
     );
-    assert_eq!(
-        eval_text(&mut agent, &realm, "new Date(0).getUTCHours();"),
-        normal("0")
-    );
+    assert_eq!(answer(&mut agent, &hours), normal("0"));
 
     agent.host_mut().zone_epochs = Some(sized);
     LENGTH.with(|length| length.set(1));
-    let source = "new Date(2020, 0, 1).getTime();";
-    assert_eq!(
-        eval_text(&mut agent, &realm, source),
-        normal("1577836800000")
-    );
+    assert_eq!(answer(&mut agent, &source), normal("1577836800000"));
     // The room is read after that run and a collection, and each round starts after a
     // collection: a round's records then take the slots the run before left free, and none
     // grows an arena the realm leaves full (by 114,688 bytes at 11 host functions of `task
@@ -1260,7 +1272,7 @@ fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
     for round in 0..3 {
         agent.collect().unwrap();
         assert_eq!(
-            eval_text(&mut agent, &realm, source),
+            answer(&mut agent, &source),
             normal("1577836800000"),
             "round {round}, {length} instants, {used} bytes used before"
         );

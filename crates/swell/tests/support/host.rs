@@ -576,6 +576,30 @@ pub fn bytes_kept_by_a_turn(
     bytes
 }
 
+/// Runs `work` six times in `agent`, each run followed by a collection, and checks that
+/// `heap_bytes()` after the third run and after the sixth are equal. The first runs grow the
+/// arenas to what a run's garbage needs and the arenas keep that capacity; a later run takes the
+/// slots the one before freed. A heap that frees a slot and never hands it out again grows an
+/// arena every few runs, which a test that reads `live_bytes()` (the free slots left out) does not
+/// see. The check reads no constant fitted to the realm: both readings come from `agent`. `what`
+/// names the work in the message.
+pub fn assert_the_runs_reuse_their_slots(
+    agent: &mut Agent<TestHost>,
+    what: &str,
+    mut work: impl FnMut(&mut Agent<TestHost>),
+) {
+    let mut heap = Vec::new();
+    for _ in 0..6 {
+        work(agent);
+        assert!(
+            matches!(agent.collect(), Ok(Outcome::Normal(_))),
+            "{what}: the collection"
+        );
+        heap.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(heap[2], heap[5], "{what}: the runs grew the heap: {heap:?}");
+}
+
 /// Leaves the arena of Strings of `agent` with at least `count` free slots after its next
 /// collection: the host makes `count` Strings in one call, with no safe point between them, so
 /// that the arena grows to hold them, and lets them go. The arena keeps the capacity it grew to

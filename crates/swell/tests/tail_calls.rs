@@ -296,8 +296,9 @@ const FRAME_SETUP: &str = "var d = 0; function f() { d++; return 1 + f(); } 0;";
 
 /// The bytes of one frame of the recursion `var d = 0; function f() { d++; return 1 + f(); }`,
 /// read as the room of a probe agent over the depth it reached before `MemoryBudget`. The
-/// agent's budget is [`PROBE_ROOM`] above the room of a probe that ran the setup and read `d`
-/// once (`support::host::realm_room`), and the agent runs the same before the recursion: the
+/// agent's budget is [`PROBE_ROOM`] above the room of a probe that ran the setup, read `d` once
+/// and parsed the recursion's script (`support::host::realm_room`), and the agent does the same
+/// before the recursion: the
 /// setup and the reading of `d` grow an arena once where the realm leaves it full (at 17 host
 /// functions of `task test-realm-sizes`, with a collection at every safe point, `d;` after the
 /// recursion needed a growth the room did not hold), so the reading of `d` after the recursion
@@ -306,6 +307,7 @@ fn frame_cost() -> u64 {
     let warm = |agent: &mut swell::Agent<TestHost>, realm: &swell::Realm| {
         assert_eq!(eval_text(agent, realm, FRAME_SETUP), normal("0"));
         assert_eq!(eval_text(agent, realm, "d;"), normal("0"));
+        support::script::parse(agent, realm, "f();");
     };
     let base = support::host::realm_room(warm).bytes;
     let mut limits = limits();
@@ -876,6 +878,12 @@ fn a_script_function_named_eval_is_replaced_like_any_callee() {
 /// objects by a doubling more in the longer run where the realm leaves the arena near a step
 /// (917,504 bytes at 128 host functions of `task test-realm-sizes`), and the arenas keep their
 /// capacity (`docs/design/engine.md`, decision 4); a list left charged is in the live reading.
+/// The live reading leaves the free slots out, so the recursion then runs six times in one agent
+/// (the class and the array made once, by the script with no call)
+/// and `heap_bytes()` after a collection is the same after the third run and the sixth
+/// (`support::host::assert_the_runs_reuse_their_slots`): the runs take the slots the run before
+/// freed. No reading of an arena's capacity is open to a test, so an arena that grows past what
+/// its garbage needs is not seen here.
 #[test]
 fn a_spread_tail_recursion_credits_its_argument_list() {
     let recursion = |m: u32| {
@@ -904,6 +912,21 @@ fn a_spread_tail_recursion_credits_its_argument_list() {
         "live bytes after {SPREAD_CALLS} calls and after {}",
         SPREAD_CALLS / 5
     );
+    let mut agent = agent_with(limits_with_depth(8)).unwrap();
+    let realm = support::host::realm(&mut agent);
+    assert_eq!(eval_text(&mut agent, &realm, &recursion(0)), normal("0"));
+    let script = support::script::parse(
+        &mut agent,
+        &realm,
+        &format!("\"use strict\"; T.f({SPREAD_CALLS}, ...big);"),
+    );
+    support::host::assert_the_runs_reuse_their_slots(&mut agent, "the recursion", |agent| {
+        let outcome = agent.evaluate_script(&script).unwrap();
+        assert_eq!(
+            support::script::describe(agent, &realm, outcome),
+            normal("0")
+        );
+    });
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -925,8 +925,17 @@ fn settled(agent: &mut Agent<support::host::TestHost>) -> u64 {
 #[test]
 fn locale_compare_credits_its_buffers_on_every_way_out() {
     const SETUP: &str = "var a = \"\\u00e9\".repeat(5000), b = \"e\\u0301\".repeat(5000);";
+    const CALLS: [&str; 2] = [
+        "a.localeCompare(b);",
+        "a.localeCompare({ toString: function () { throw 1; } });",
+    ];
+    // The room of a probe that ran the setup and parsed both calls, as every agent below does
+    // before its first reading: they grow an arena once where the realm leaves it full.
     let held = support::host::realm_room(|agent, realm| {
         assert!(matches!(eval(agent, realm, SETUP), HostOutcome::Normal(_)));
+        for source in CALLS {
+            parse(agent, realm, source);
+        }
     })
     .bytes;
     let mut steps = limits();
@@ -934,24 +943,16 @@ fn locale_compare_credits_its_buffers_on_every_way_out() {
     let mut memory = limits();
     memory.memory_bytes = held + 40_000;
     for (limits, source, expected) in [
-        (
-            limits(),
-            "a.localeCompare(b);",
-            Outcome::Normal("0".to_string()),
-        ),
-        (
-            limits(),
-            "a.localeCompare({ toString: function () { throw 1; } });",
-            Outcome::Throw("1".to_string()),
-        ),
+        (limits(), CALLS[0], Outcome::Normal("0".to_string())),
+        (limits(), CALLS[1], Outcome::Throw("1".to_string())),
         (
             steps,
-            "a.localeCompare(b);",
+            CALLS[0],
             Outcome::Terminated(Termination::StepBudget),
         ),
         (
             memory,
-            "a.localeCompare(b);",
+            CALLS[0],
             Outcome::Terminated(Termination::MemoryBudget),
         ),
     ] {

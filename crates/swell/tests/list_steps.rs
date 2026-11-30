@@ -8,14 +8,19 @@ use crate::support;
 use support::host::limits;
 use support::script::{Outcome, run};
 
-/// The bytes an agent with the test limits holds after `create_realm` (as `budgets.rs` reads it).
-fn realm_bytes() -> u64 {
-    let mut agent = support::host::agent().unwrap();
-    let _realm = support::host::realm(&mut agent);
-    let made = agent.heap_bytes().unwrap();
-    agent.collect().unwrap();
-    assert_eq!(agent.heap_bytes().unwrap(), made);
-    made
+/// An agent with `limits`, its realm, and the script `1 + 1` parsed in it, which the memory half
+/// of [`refusals`] runs after a refusal.
+fn with_next(
+    limits: swell::Limits,
+) -> (
+    swell::Agent<support::host::TestHost>,
+    swell::Realm,
+    swell::Script,
+) {
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    let next = support::script::parse(&mut agent, &realm, "1 + 1");
+    (agent, realm, next)
 }
 
 /// The scripts of `tests/list_steps` and the least `steps_per_entry` each runs to its end
@@ -119,7 +124,7 @@ fn statements(count: usize) -> String {
 /// table where the realm left one full, and the arenas keep their capacity
 /// (`docs/design/engine.md`, decision 4); a charge the refusal leaves held shows in both
 /// readings. The rooms of the compile's refusals are those below the compile's need, which does
-/// not move with the realm (15 rooms of 2,000 bytes at every size of `task test-realm-sizes`).
+/// not move with the realm.
 /// The rooms that answer are read: the room of a probe that ran the script
 /// (`support::host::realm_room`), which holds the script's globals and the arena the evaluation
 /// grew once (by 114,688 bytes at 17 host functions), plus the compile's need, then two more
@@ -130,17 +135,24 @@ fn statements(count: usize) -> String {
 ///
 /// The step half makes its realm bare (`support::host::create_realm`): the padding's entries need
 /// steps of their own, and that half holds only the agent's state.
+///
+/// Every agent of the memory half parses the script `1 + 1` that it runs after a refusal before
+/// it parses the statements, and the base and its live reading are read from an agent that did
+/// the same and collected: the parse grows an arena once where the realm leaves it full, which
+/// the room after a refusal need not hold.
 fn refusals(count: usize, step: usize) {
     let source = statements(count);
-    let base = realm_bytes();
-    let base_live = support::host::realm_room(|_, _| {}).live;
+    let (base, base_live) = {
+        let (mut agent, _realm, _next) = with_next(limits());
+        agent.collect().unwrap();
+        (agent.heap_bytes().unwrap(), agent.live_bytes().unwrap())
+    };
     let mut ended = 0;
     let mut need = None;
     for room in (0..4_000_000u64).step_by(step) {
         let mut at = limits();
         at.memory_bytes = base + room;
-        let mut agent = support::host::agent_with(at).unwrap();
-        let realm = support::host::realm(&mut agent);
+        let (mut agent, realm, next) = with_next(at);
         match agent
             .parse_script(&realm, swell::Source::Utf8(&source), None)
             .unwrap()
@@ -151,8 +163,9 @@ fn refusals(count: usize, step: usize) {
                 assert_eq!(agent.live_bytes().unwrap(), base_live, "room {room}");
                 assert_eq!(agent.state(), swell::AgentState::Alive, "room {room}");
                 if room >= 8_192 {
+                    let outcome = agent.evaluate_script(&next).unwrap();
                     assert_eq!(
-                        support::script::eval_text(&mut agent, &realm, "1 + 1"),
+                        support::script::describe(&mut agent, &realm, outcome),
                         Outcome::Normal("2".to_string()),
                         "room {room}"
                     );
@@ -173,7 +186,7 @@ fn refusals(count: usize, step: usize) {
         );
     })
     .bytes
-        - base;
+    .saturating_sub(base);
     let mut answered = 0;
     for room in (held + need..).step_by(step).take(3) {
         let mut at = limits();

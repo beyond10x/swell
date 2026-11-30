@@ -718,23 +718,29 @@ fn bytes_after(agent: &mut Agent<TestHost>, realm: &Realm, source: &str) -> u64 
 
 /// What a buffer of `n` bytes costs: `n` plus one constant for the record; `detach`, `transfer`
 /// and the collection of an unreachable buffer give the block back; a growth charges the bytes
-/// it adds; a shrink keeps the room (the unit's documented choice).
+/// it adds; a shrink keeps the room (the unit's documented choice). The whole runs six times in
+/// one agent, and `heap_bytes()` after a collection is the same after the third run and the
+/// sixth (`support::host::assert_the_runs_reuse_their_slots`): the live readings above leave the
+/// free slots out.
 #[test]
 fn buffer_bytes_are_charged_and_given_back() {
     let mut agent = agent().unwrap();
     let realm = realm(&mut agent);
     define_function(&mut agent, &realm, "detach", 1, detach, false);
-    bytes_after(&mut agent, &realm, "var g = null; 'ok'");
-    let base = bytes_after(&mut agent, &realm, "g = null; 'ok'");
+    support::host::assert_the_runs_reuse_their_slots(&mut agent, "the buffers", |agent| {
+        charge_and_give_back(agent, &realm);
+    });
+}
+
+/// One run of [`buffer_bytes_are_charged_and_given_back`] in `agent`, whose realm has `detach`.
+fn charge_and_give_back(agent: &mut Agent<TestHost>, realm: &Realm) {
+    bytes_after(agent, realm, "var g = null; 'ok'");
+    let base = bytes_after(agent, realm, "g = null; 'ok'");
     let mut deltas = Vec::new();
     for n in [0_u64, 1, 64, 65, 1 << 20] {
-        let held = bytes_after(
-            &mut agent,
-            &realm,
-            &format!("g = new ArrayBuffer({n}); 'ok'"),
-        );
+        let held = bytes_after(agent, realm, &format!("g = new ArrayBuffer({n}); 'ok'"));
         deltas.push((n, held - base));
-        let freed = bytes_after(&mut agent, &realm, "g = null; 'ok'");
+        let freed = bytes_after(agent, realm, "g = null; 'ok'");
         assert_eq!(
             freed, base,
             "a collected buffer of {n} bytes gives all back"
@@ -750,16 +756,16 @@ fn buffer_bytes_are_charged_and_given_back() {
     }
     // detach gives the block back at once, the record stays until the collection.
     let held = bytes_after(
-        &mut agent,
-        &realm,
+        agent,
+        realm,
         "g = new ArrayBuffer(1 << 20); detach(g); 'ok'",
     );
     assert_eq!(held - base, record, "detach credits the block");
-    bytes_after(&mut agent, &realm, "g = null; 'ok'");
+    bytes_after(agent, realm, "g = null; 'ok'");
     // transfer: the old block's bytes are given back, the new ones charged.
     let held = bytes_after(
-        &mut agent,
-        &realm,
+        agent,
+        realm,
         "g = new ArrayBuffer(1 << 20).transfer(64); 'ok'",
     );
     assert_eq!(
@@ -767,21 +773,21 @@ fn buffer_bytes_are_charged_and_given_back() {
         record + 64,
         "transfer keeps only the new block"
     );
-    bytes_after(&mut agent, &realm, "g = null; 'ok'");
+    bytes_after(agent, realm, "g = null; 'ok'");
     // resize: a growth charges the difference.
     let small = bytes_after(
-        &mut agent,
-        &realm,
+        agent,
+        realm,
         "g = new ArrayBuffer(8, { maxByteLength: 1 << 20 }); 'ok'",
     );
     assert_eq!(small - base, record + 8);
-    let grown = bytes_after(&mut agent, &realm, "g.resize(1 << 16); 'ok'");
+    let grown = bytes_after(agent, realm, "g.resize(1 << 16); 'ok'");
     assert_eq!(
         grown - small,
         (1 << 16) - 8,
         "a growth charges the difference"
     );
-    let shrunk = bytes_after(&mut agent, &realm, "g.resize(8); 'ok'");
+    let shrunk = bytes_after(agent, realm, "g.resize(8); 'ok'");
     assert_eq!(
         shrunk, grown,
         "a shrink keeps the room and the charge (documented)"
@@ -793,40 +799,47 @@ fn buffer_bytes_are_charged_and_given_back() {
 /// refusal leaves is read as `live_bytes()`: the RangeError may take the last free slot of an
 /// arena the realm leaves full and grow it once (114,688 bytes at 11 host functions of `task
 /// test-realm-sizes`), and the arenas keep their capacity (`docs/design/engine.md`, decision 4).
+/// The budget is half a block above the room of a probe that ran the setup and a RangeError of
+/// its own and parsed the three scripts after them (`support::host::realm_room`), as the agent
+/// runs the setup and the same RangeError before its reading: they grow an arena once where the
+/// realm leaves it full, and the room above them is the half block, at every size of the realm.
 #[test]
 fn transfer_of_the_same_length_needs_room_for_two_blocks() {
     const MIB: u64 = 1 << 20;
+    let setup = "var a = new ArrayBuffer(1 << 20); 'ok'";
+    let warm = try_range("new ArrayBuffer(1e300)");
+    let attempt = try_range("a.transfer()");
+    let read = "[a.byteLength, a.detached, a.maxByteLength].join()";
+    let shorter = "var t = a.transfer(1 << 18); [a.detached, t.byteLength].join()";
+    let prepare = |agent: &mut Agent<TestHost>, realm: &Realm| {
+        define_function(agent, realm, "detach", 1, detach, false);
+        assert_eq!(eval_text(agent, realm, setup), text("ok"));
+        assert_eq!(eval_text(agent, realm, &warm), text("RangeError"));
+    };
+    let base = support::host::realm_room(|agent, realm| {
+        prepare(agent, realm);
+        for source in [attempt.as_str(), read, shorter] {
+            support::script::parse(agent, realm, source);
+        }
+    })
+    .bytes;
     let mut limits = limits();
-    limits.memory_bytes = realm_bytes() + MIB + MIB / 2;
+    limits.memory_bytes = base + MIB / 2;
     let mut agent = agent_with(limits).unwrap();
     let realm = realm(&mut agent);
-    define_function(&mut agent, &realm, "detach", 1, detach, false);
-    let setup = "var a = new ArrayBuffer(1 << 20); 'ok'";
-    assert_eq!(eval_text(&mut agent, &realm, setup), text("ok"));
+    prepare(&mut agent, &realm);
     agent.collect().unwrap();
     let before = agent.live_bytes().unwrap();
-    let attempt = try_range("a.transfer()");
     assert_eq!(eval_text(&mut agent, &realm, &attempt), text("RangeError"));
     assert_eq!(
-        eval_text(
-            &mut agent,
-            &realm,
-            "[a.byteLength, a.detached, a.maxByteLength].join()"
-        ),
+        eval_text(&mut agent, &realm, read),
         text("1048576,false,1048576")
     );
     assert_eq!(agent.state(), AgentState::Alive);
     agent.collect().unwrap();
     assert_eq!(agent.live_bytes().unwrap(), before);
     // To a shorter length it fits, and the buffer is then detached.
-    assert_eq!(
-        eval_text(
-            &mut agent,
-            &realm,
-            "var t = a.transfer(1 << 18); [a.detached, t.byteLength].join()"
-        ),
-        text("true,262144")
-    );
+    assert_eq!(eval_text(&mut agent, &realm, shorter), text("true,262144"));
 }
 
 const SWEEP: &str = "(function () { try { var a = new ArrayBuffer(1 << 15, { maxByteLength: 1 << 16 }); a.resize(1 << 16); var t = a.transfer(); var s = t.slice(); return 'done'; } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other: ' + e; } })()";
@@ -1011,7 +1024,10 @@ fn a_resize_cut_by_the_step_budget_leaves_no_capacity_charged() {
 
 /// `transfer`, `transferToFixedLength` and `slice` cut by the step budget after their new block
 /// was made: the source keeps its length, its bytes and is not detached, and nothing stays
-/// charged (the dropped block credits at once).
+/// charged (the dropped block credits at once). The attempts run six times in one agent, and
+/// `heap_bytes()` after a collection is the same after the third round and the sixth
+/// (`support::host::assert_the_runs_reuse_their_slots`): the live reading leaves the free slots
+/// out.
 #[test]
 fn a_transfer_cut_by_the_step_budget_leaves_no_capacity_charged() {
     let mut limits = limits();
@@ -1030,38 +1046,40 @@ fn a_transfer_cut_by_the_step_budget_leaves_no_capacity_charged() {
     // leaves full and grow it (by 57,344 bytes at 64 host functions of `task test-realm-sizes`),
     // and the arenas keep their capacity; capacity left charged is in both readings.
     let before = agent.live_bytes().unwrap();
-    for attempt in [
-        "c.transfer()",
-        "c.transferToFixedLength()",
-        "c.transfer(1 << 17)",
-        "c.slice()",
-        "r.transfer()",
-        "r.transferToFixedLength()",
-        "r.slice()",
-        "r.resize(1 << 20)",
-    ] {
-        assert_eq!(
-            eval_text(&mut agent, &realm, attempt),
-            Outcome::Terminated(Termination::StepBudget),
-            "{attempt}"
-        );
-        assert_eq!(agent.state(), AgentState::Alive, "{attempt}");
-        assert_eq!(
-            eval_text(
-                &mut agent,
-                &realm,
-                "[c.byteLength, c.detached, r.byteLength, r.detached, r.maxByteLength].join()"
-            ),
-            text("65536,false,65536,false,1048576"),
-            "{attempt}"
-        );
-        agent.collect().unwrap();
-        assert_eq!(
-            agent.live_bytes().unwrap(),
-            before,
-            "{attempt} left capacity charged"
-        );
-    }
+    support::host::assert_the_runs_reuse_their_slots(&mut agent, "the attempts", |agent| {
+        for attempt in [
+            "c.transfer()",
+            "c.transferToFixedLength()",
+            "c.transfer(1 << 17)",
+            "c.slice()",
+            "r.transfer()",
+            "r.transferToFixedLength()",
+            "r.slice()",
+            "r.resize(1 << 20)",
+        ] {
+            assert_eq!(
+                eval_text(agent, &realm, attempt),
+                Outcome::Terminated(Termination::StepBudget),
+                "{attempt}"
+            );
+            assert_eq!(agent.state(), AgentState::Alive, "{attempt}");
+            assert_eq!(
+                eval_text(
+                    agent,
+                    &realm,
+                    "[c.byteLength, c.detached, r.byteLength, r.detached, r.maxByteLength].join()"
+                ),
+                text("65536,false,65536,false,1048576"),
+                "{attempt}"
+            );
+            agent.collect().unwrap();
+            assert_eq!(
+                agent.live_bytes().unwrap(),
+                before,
+                "{attempt} left capacity charged"
+            );
+        }
+    });
 }
 
 thread_local! {
@@ -1271,11 +1289,14 @@ fn the_exact_edge_of_the_memory_budget_around_a_block() {
         }
     }
     let done = text("done");
-    // The room of a probe that ran the warm-up: its records grow an arena once where the realm
-    // leaves it full (114,688 bytes at 17 host functions of `task test-realm-sizes`), and every
-    // agent of the search grows it the same way. The search is the block and 16 KiB above it.
+    // The room of a probe that ran the warm-up, collected and parsed the edge script, as every
+    // agent of the search does: the records grow an arena once where the realm leaves it full
+    // (114,688 bytes at 17 host functions of `task test-realm-sizes`), and every agent of the
+    // search grows it the same way. The search is the block and 16 KiB above it.
     let base = support::host::realm_room(|agent, realm| {
         assert_eq!(eval_text(agent, realm, EDGE_WARM), text("warm"));
+        agent.collect().unwrap();
+        support::script::parse(agent, realm, EDGE);
     })
     .bytes;
     let (mut low, mut high) = (base, base + (1 << 20) + (1 << 14));

@@ -197,11 +197,16 @@ fn a_suspended_generator_in_a_using_scope_disposes_on_return_and_survives_collec
 /// inner loop and by a throw caught in the pass. `memory_bytes` leaves [`LIST_ROOM`] above the
 /// realm and the script: one pass fits, [`PASSES`] uncredited lists do not, so the run ends
 /// normally and not in `MemoryBudget`. Each way out has its own credit (`truncate_stack` for
-/// the throw, `held_bytes` for the jumps, the end of the scope for the normal exit). "The realm"
-/// is the room of a probe that ran the same script with no budget and let its object go
-/// (`support::host::realm_room`): the script's records grow an arena once where the realm leaves
-/// it full (114,688 bytes at 17 host functions of `task test-realm-sizes`, more than
-/// [`SCRIPT_ROOM`]).
+/// the throw, `held_bytes` for the jumps, the end of the scope for the normal exit).
+///
+/// An agent with no budget runs the same parsed script three times, with a collection after
+/// each: `live_bytes()` after the second run and after the third are equal, so a list or a
+/// charge that some way out of a pass never credits fails here at every size of the realm.
+/// "The realm" is that agent's `heap_bytes()` before the first run, plus the free room the runs
+/// grew in its arenas (`heap_bytes()` less `live_bytes()`, less the same before the first run):
+/// the script's records grow an arena once where the realm leaves it full (114,688 bytes at 17
+/// host functions of `task test-realm-sizes`, more than [`SCRIPT_ROOM`]). A byte a pass leaves
+/// charged is in both readings and raises no base.
 #[test]
 fn a_loop_of_using_scopes_credits_the_list_at_every_exit() {
     let source = format!(
@@ -216,19 +221,28 @@ fn a_loop_of_using_scopes_credits_the_list_at_every_exit() {
          k;"
     );
     let expected = (PASSES - PASSES / 4).to_string();
-    let realm_bytes = support::host::realm_room(|agent, realm| {
+    let mut free = support::host::agent().unwrap();
+    let free_realm = realm(&mut free);
+    assert!(matches!(free.collect(), Ok(swell::Outcome::Normal(_))));
+    let (empty, empty_live) = (free.heap_bytes().unwrap(), free.live_bytes().unwrap());
+    let script = support::script::parse(&mut free, &free_realm, &source);
+    let mut live = Vec::new();
+    for _ in 0..3 {
+        let outcome = free.evaluate_script(&script).unwrap();
         assert_eq!(
-            eval_text(agent, realm, &source),
+            support::script::describe(&mut free, &free_realm, outcome),
             Outcome::Normal(expected.clone())
         );
-        assert_eq!(
-            eval_text(agent, realm, "o = undefined; 0;"),
-            Outcome::Normal("0".to_string())
-        );
-    })
-    .bytes;
+        assert!(matches!(free.collect(), Ok(swell::Outcome::Normal(_))));
+        live.push(free.live_bytes().unwrap());
+    }
+    assert_eq!(
+        live[1], live[2],
+        "a run of the loop left bytes charged: {live:?}"
+    );
+    let grown = (free.heap_bytes().unwrap() - live[2]).saturating_sub(empty - empty_live);
     let mut limits = limits();
-    limits.memory_bytes = realm_bytes + SCRIPT_ROOM + LIST_ROOM;
+    limits.memory_bytes = empty + grown + SCRIPT_ROOM + LIST_ROOM;
     limits.steps_per_entry = 1 << 30;
     let mut agent = agent_with(limits).unwrap();
     let realm = realm(&mut agent);

@@ -34,13 +34,16 @@ const ENDLESS: &str = "function endless() {\n\
      true;";
 
 /// The agent of the memory runs: its budget is the reading of a twin agent after the setup, a
-/// run of each script of `warm` and a collection plus [`MEMORY_ROOM`], and it reads the same
-/// after its own setup, the same runs and a collection, so no arena grows between the reading
-/// and the run. The runs of `warm` (each answers `expected`) grow an arena once where the realm
-/// leaves it full, so that a later run of them in [`MEMORY_ROOM`] takes slots that are free.
+/// run of each script of `warm`, a parse of each script of `parsed` and a collection plus
+/// [`MEMORY_ROOM`], and it reads the same after its own setup, the same runs and parses and a
+/// collection, so no arena grows between the reading and the run. The runs of `warm` (each
+/// answers `expected`) and the parses of `parsed` (the scripts the test runs later, under the
+/// budget) grow an arena once where the realm leaves it full, so that a later parse or run of
+/// them in [`MEMORY_ROOM`] takes slots that are free.
 fn budgeted(
     setup: &str,
     warm: &[(&str, &str)],
+    parsed: &[&str],
 ) -> (swell::Agent<support::host::TestHost>, swell::Realm) {
     let prepare = |agent: &mut swell::Agent<support::host::TestHost>, realm: &swell::Realm| {
         assert_eq!(
@@ -53,6 +56,9 @@ fn budgeted(
                 Outcome::Normal(expected.to_string()),
                 "{source}"
             );
+        }
+        for source in parsed {
+            support::script::parse(agent, realm, source);
         }
     };
     let heap = support::host::realm_room(prepare).bytes;
@@ -84,12 +90,13 @@ fn a_chunk_buffer_is_charged_to_the_memory_budget() {
         ("chunks", "endless().chunks(3).next().value.length;"),
         ("windows", "endless().windows(3).next().value.length;"),
     ];
+    let ended = controls.map(|(call, _)| format!("endless().{call}(4294967295).next();"));
     let (mut agent, realm) = budgeted(
         ENDLESS,
         &[("1", "1"), (controls[0].1, "3"), (controls[1].1, "3")],
+        &[&ended[0], &ended[1]],
     );
-    for (call, control) in controls {
-        let source = format!("endless().{call}(4294967295).next();");
+    for ((_, control), source) in controls.into_iter().zip(ended) {
         let before = agent.heap_bytes().unwrap();
         assert_eq!(
             eval_text(&mut agent, &realm, &source),

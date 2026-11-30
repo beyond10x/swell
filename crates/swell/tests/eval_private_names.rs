@@ -1255,6 +1255,38 @@ fn a_loop_of_500_evals_with_100_names_keeps_nothing() {
     );
 }
 
+/// The loop of `a_loop_of_500_evals_with_100_names_keeps_nothing`, 100 evals a run, six runs of
+/// one parsed script: once the first runs have grown the arenas to what a run's garbage needs, a
+/// run takes the slots the one before freed, so `heap_bytes()` after a collection is the same
+/// after the third run and the sixth. A heap that frees a slot and never hands it out again grows
+/// an arena every few runs: `live_bytes()` leaves the free slots out and does not see it. No
+/// reading is fitted to the realm.
+#[test]
+fn a_loop_of_evals_reuses_the_slots_it_frees() {
+    if cfg!(feature = "collect-every-safe-point") {
+        return;
+    }
+    let setup = sweep_setup();
+    let mut agent = agent().unwrap();
+    let r = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &r, &setup),
+        Outcome::Normal("0".to_string())
+    );
+    let run = parse(&mut agent, &r, "c = new C(); c.loop(100);");
+    let mut heap = Vec::new();
+    for _ in 0..6 {
+        let outcome = agent.evaluate_script(&run).unwrap();
+        assert_eq!(
+            support::script::describe(&mut agent, &r, outcome),
+            Outcome::Normal("100".to_string())
+        );
+        assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
+        heap.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(heap[2], heap[5], "the runs grew the heap: {heap:?}");
+}
+
 /// No private name exists outside a class body, so a direct `eval("1")` in a
 /// non-strict function with no class around it should cost about what it cost before
 /// `story:private-names-in-eval-code` (a step per record at most, as `docs/design/engine.md`,
