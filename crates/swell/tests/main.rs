@@ -304,6 +304,8 @@ mod top_level_await;
 mod tracing;
 #[cfg(any(not(test_modules), test_modules = "typed_array_budgets"))]
 mod typed_array_budgets;
+#[cfg(any(not(test_modules), test_modules = "typed_array_fill_copy_reverse"))]
+mod typed_array_fill_copy_reverse;
 #[cfg(any(not(test_modules), test_modules = "typed_array_limits"))]
 mod typed_array_limits;
 #[cfg(any(not(test_modules), test_modules = "typed_array_values"))]

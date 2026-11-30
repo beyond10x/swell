@@ -263,10 +263,6 @@ impl<H: Host> Agent<H> {
     /// `default`). 2. If relativeIndex is -∞, let index be 0. 3. Else if relativeIndex < 0, let
     /// index be max(length + relativeIndex, 0). 4. Else, let index be min(relativeIndex,
     /// length).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn relative_index(
         &mut self,
         value: Value,
