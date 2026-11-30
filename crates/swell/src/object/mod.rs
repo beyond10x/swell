@@ -245,6 +245,10 @@ pub(crate) enum ObjectKind {
     /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
     /// `story:module-namespace-objects` (`object/module_namespace.rs`).
     ModuleNamespace(ModuleNamespace),
+    /// An Iterator Helper object (27.1.2), with [[GeneratorState]] and the state of its closure
+    /// in a box of its kind, `story:iterator-constructor-helper-objects-and-from`
+    /// (`builtins/iterator/helper.rs`).
+    IteratorHelper(alloc::boxed::Box<crate::builtins::iterator::helper::IteratorHelper>),
 }
 
 /// Which kind an object is, for the dispatch.
@@ -271,6 +275,7 @@ pub(crate) enum KindTag {
     Proxy,
     WeakCollection,
     ModuleNamespace,
+    IteratorHelper,
 }
 
 impl ObjectRecord {
@@ -318,6 +323,7 @@ impl ObjectRecord {
             ObjectKind::Proxy(proxy) => proxy.trace(mark),
             ObjectKind::WeakCollection(table) => table.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
+            ObjectKind::IteratorHelper(helper) => helper.trace(mark),
         }
     }
 
@@ -347,6 +353,7 @@ impl ObjectRecord {
             ObjectKind::Proxy(_) => KindTag::Proxy,
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
+            ObjectKind::IteratorHelper(_) => KindTag::IteratorHelper,
         }
     }
 }

@@ -1480,5 +1480,5 @@ fn the_partition_of_the_file_agrees_with_an_fnv_computed_apart() {
         );
     }
     println!("FNV-1a 64 computed apart, {n} parts: {sizes:?}");
-    assert_eq!(sizes, vec![184, 169]);
+    assert_eq!(sizes, vec![188, 172]);
 }

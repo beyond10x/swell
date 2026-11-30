@@ -120,11 +120,6 @@ pub(crate) enum Intrinsic {
     /// `%Symbol.prototype%` (20.4.3).
     SymbolPrototype,
     /// `%Iterator.prototype%` (27.1.3.3), `story:iterator-protocol-and-array-string-iterators`.
-    /// The realm holds it; no operation of slice 6 asks for it by name.
-    #[expect(
-        dead_code,
-        reason = "%Iterator.prototype% by name: story:the-host-names-the-iteration-intrinsics-of-web-idl"
-    )]
     IteratorPrototype,
     /// `%ArrayIteratorPrototype%` (23.1.5.2).
     ArrayIteratorPrototype,
@@ -241,6 +236,14 @@ pub(crate) enum Intrinsic {
     BigInt,
     /// `%BigInt.prototype%` (21.2.3).
     BigIntPrototype,
+    /// `%Iterator%` (27.1.3.1), `story:iterator-constructor-helper-objects-and-from`: the global
+    /// `Iterator`.
+    Iterator,
+    /// `%IteratorHelperPrototype%` (27.1.2.1), the [[Prototype]] of an Iterator Helper object.
+    IteratorHelperPrototype,
+    /// `%WrapForValidIteratorPrototype%` (27.1.3.2.2.1), the [[Prototype]] of the wrapper
+    /// `Iterator.from` makes.
+    WrapForValidIteratorPrototype,
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -319,6 +322,9 @@ pub(crate) struct Intrinsics {
     weak_set_prototype: ObjectRef,
     bigint: ObjectRef,
     bigint_prototype: ObjectRef,
+    iterator: ObjectRef,
+    iterator_helper_prototype: ObjectRef,
+    wrap_for_valid_iterator_prototype: ObjectRef,
 }
 
 impl Intrinsics {
@@ -396,6 +402,9 @@ impl Intrinsics {
             Intrinsic::WeakSetPrototype => self.weak_set_prototype,
             Intrinsic::BigInt => self.bigint,
             Intrinsic::BigIntPrototype => self.bigint_prototype,
+            Intrinsic::Iterator => self.iterator,
+            Intrinsic::IteratorHelperPrototype => self.iterator_helper_prototype,
+            Intrinsic::WrapForValidIteratorPrototype => self.wrap_for_valid_iterator_prototype,
         }
     }
 
@@ -481,6 +490,9 @@ impl Intrinsics {
             self.weak_set_prototype,
             self.bigint,
             self.bigint_prototype,
+            self.iterator,
+            self.iterator_helper_prototype,
+            self.wrap_for_valid_iterator_prototype,
         ] {
             mark.object(object);
         }
@@ -685,6 +697,8 @@ impl<H: Host> Agent<H> {
         let (weak_map, weak_map_prototype) = self.create_weak_map_constructor(making)?;
         let (weak_set, weak_set_prototype) = self.create_weak_set_constructor(making)?;
         let (bigint, bigint_prototype) = self.create_bigint_constructor(making)?;
+        let (iterator, iterator_helper_prototype, wrap_for_valid_iterator_prototype) =
+            self.create_iterator_constructor(making, iterator_prototypes.iterator)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
         // methods `create_array_constructor` has defined on %Array.prototype%, read before any
@@ -748,6 +762,9 @@ impl<H: Host> Agent<H> {
             weak_set_prototype,
             bigint,
             bigint_prototype,
+            iterator,
+            iterator_helper_prototype,
+            wrap_for_valid_iterator_prototype,
         };
         match self.heap.realms.get_mut(realm) {
             Ok(record) => {

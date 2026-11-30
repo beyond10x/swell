@@ -155,7 +155,8 @@ fn holds_indices_in_its_list(kind: &ObjectKind) -> bool {
         | ObjectKind::AsyncFromSyncIterator(_)
         | ObjectKind::AsyncGenerator(_)
         | ObjectKind::AsyncBuiltinActivation(_)
-        | ObjectKind::WeakCollection(_) => true,
+        | ObjectKind::WeakCollection(_)
+        | ObjectKind::IteratorHelper(_) => true,
     }
 }
 
