@@ -11,3 +11,4 @@ quickjs-ng quickjs-ng interpreter - - yes
 boa boa interpreter - - yes
 xs xs interpreter - - yes
 swell swell interpreter --steps,max,--memory,4294967296 - yes
+swell-head swell-head interpreter --steps,max,--memory,4294967296 - yes

@@ -5,7 +5,9 @@
 # the node's record more than once, say "the node is not idle after 1 s; starting job <config>
 # <suite> beside it", start the job all the same, and mark every row of each job loaded: true
 # with loaded_reason "neighbour" (the active job overlaps each). The run ends within 10 s: a
-# poll never sleeps past the bound. No engine, no pool job, no network.
+# poll never sleeps past the bound. The clock is the test's own: a planted `date` whose
+# whole-second reading advances one second per call, so a wait counted with it would end after
+# one read. No engine, no pool job, no network.
 # Run from the repository root: sh tests/gate/bench-all-starts-a-job-after-the-wait-when-the-node-stays-busy.sh
 # Works only under .out/gate-tests/<name>/; prints "<name>: ok" or "<name>: FAIL <why>".
 
@@ -23,6 +25,15 @@ rm -rf "$dir" && mkdir -p "$dir" || fail "cannot make $dir"
 bench_node_plant "$dir"
 printf '%s\n' '{"now_ms":1000000,"active":[{"id":999,"started_ms":999000,"ended_ms":0,"repo":"planted-busy","argv":["cargo","build"]}],"done":[]}' \
   > "$dir/state.json" || fail "cannot plant the busy node"
+
+# A clock the test controls: a `date` on the harness's PATH whose whole-second reading
+# (`date +%s`) moves one second on with each call, as if every read crossed a second boundary.
+# The wait must not count on it (it once ended after one read when a read straddled a boundary);
+# every other use of date goes to the real one.
+real_date=$(command -v date)
+printf '#!/bin/sh\nif [ "$*" = "+%%s" ]; then\n  n=$(cat "%s/clock" 2>/dev/null || echo 1000)\n  echo $((n + 1)) > "%s/clock"\n  echo "$n"\nelse\n  exec %s "$@"\nfi\n' \
+  "$plant" "$plant" "$real_date" > "$plant/bin/date" || fail "cannot plant the clock"
+chmod +x "$plant/bin/date" || fail "cannot plant the clock"
 
 t0=$(date +%s)
 (cd "$dir/tree" && BENCH_NODE_STATE=$node_state BENCH_IDLE_WAIT_S=1 PATH="$plant/bin:$PATH" \

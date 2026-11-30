@@ -9,6 +9,8 @@
 # BENCH_ENGINES, a list of engine names (blank or comma separated), builds the image of those
 # engines only (the suite files are always in it): its directory and its digest name the list,
 # so that it is another image than the one of every engine.
+# An engine with "-" as its url (swell-head) is a file the run is given, not a download:
+# BENCH_SWELL_HEAD_BIN names it; the file's sha256 is part of the image's digest.
 #
 # Downloads happen here and nowhere else: a measurement runs in a network namespace without a
 # network (bench/run.sh). A container runtime is not used: on the build node the docker daemon
@@ -20,7 +22,25 @@ for pin in $pins; do
   [ -f "$pin" ] || { echo "image: $pin is missing; run from the repository root" >&2; exit 1; }
 done
 only=$(echo "${BENCH_ENGINES:-}" | tr "," " ")
-digest=$({ cat $pins; [ -z "$only" ] || echo "engines $only"; } | sha256sum | cut -c1-16)
+
+# An engine whose url column is "-" is not downloaded: the run is given its binary, a file named
+# by BENCH_<ENGINE>_BIN (the engine's name in capitals, "-" as "_": BENCH_SWELL_HEAD_BIN). Its
+# sha256 is computed here before the copy and is part of the image's digest. Without the
+# variable the engine is not in the image.
+given_var() {
+  echo "BENCH_$(echo "$1" | tr 'a-z-' 'A-Z_')_BIN"
+}
+given_engines=$(tail -n +2 bench/image/engines.tsv \
+  | awk -v only="$only" '$7 == "-" && (only == "" || index(" " only " ", " " $1 " ")) { print $1 }')
+given_pins=
+for e in $given_engines; do
+  f=$(printenv "$(given_var "$e")" || true)
+  [ -n "$f" ] || continue
+  [ -f "$f" ] || { echo "image: $e: $(given_var "$e") names no file" >&2; exit 1; }
+  given_pins="$given_pins$e $(sha256sum "$f" | cut -d' ' -f1)
+"
+done
+digest=$({ cat $pins; [ -z "$only" ] || echo "engines $only"; printf '%s' "$given_pins"; } | sha256sum | cut -c1-16)
 root=${1:-$HOME/.cache/swell-bench}
 dest=$root/image-$digest
 if [ -f "$dest/manifest.tsv" ]; then
@@ -47,8 +67,19 @@ tail -n +2 bench/image/engines.tsv \
   | awk -v only="$only" 'only == "" || index(" " only " ", " " $1 " ") { print }' > "$tmp/engines.list"
 while read -r engine version archive sha binary loads url; do
   [ -n "$engine" ] || continue
-  curl -fsSL --retry 3 -o "$tmp/dl/$engine" "$url"
-  check "$tmp/dl/$engine" "$sha" "$engine $version ($url)"
+  if [ "$url" = - ]; then
+    given=$(printenv "$(given_var "$engine")" || true)
+    if [ -z "$given" ]; then
+      echo "image: $engine: $(given_var "$engine") is not set; $engine is not in the image"
+      continue
+    fi
+    sha=$(sha256sum "$given" | cut -d' ' -f1)
+    cp "$given" "$tmp/dl/$engine"
+    check "$tmp/dl/$engine" "$sha" "$engine (the copy of the file the run was given)"
+  else
+    curl -fsSL --retry 3 -o "$tmp/dl/$engine" "$url"
+    check "$tmp/dl/$engine" "$sha" "$engine $version ($url)"
+  fi
   mkdir -p "$tmp/engines/$engine"
   case $archive in
     zip) unzip -q -d "$tmp/engines/$engine" "$tmp/dl/$engine" ;;

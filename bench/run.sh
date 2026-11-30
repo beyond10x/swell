@@ -12,7 +12,12 @@
 #                                           start without it unless BENCH_ALLOW_UNWATCHED=1.
 #                                           BENCH_CONFIGS, blank-separated, runs only those
 #                                           configurations, on an image of their engines only;
-#                                           BENCH_JOB_TOKENS (default 2): the slots a job holds
+#                                           BENCH_JOB_TOKENS (default 2): the slots a job holds;
+#                                           BENCH_SWELL_HEAD_BIN (a path in this tree) and
+#                                           BENCH_SWELL_HEAD_COMMIT (the full id) give the
+#                                           configuration swell-head its binary, a build of a
+#                                           commit; with either missing every row of swell-head
+#                                           is not-measured and says so
 #   sh bench/run.sh prepare                 in a pool job: the image and the tool
 #   sh bench/run.sh job CONFIG SUITE WORKER ORIGIN [RUNS] [ITERATIONS_FILE]
 #                                           in a pool job: SUITE is bench-v8, are-we-fast-yet or
@@ -50,6 +55,7 @@ LOADED_PER_CPU=1.0
 IDLE_WAIT_S=${BENCH_IDLE_WAIT_S:-600}
 IDLE_POLL_S=${BENCH_IDLE_POLL_S:-10}
 NEIGHBOUR_TRIES=${BENCH_NEIGHBOUR_TRIES:-6}
+HEAD_BUILD_COMMAND="cargo build --release --locked -p swell-cli --target x86_64-unknown-linux-gnu"
 
 die() {
   echo "bench: $*" >&2
@@ -221,7 +227,8 @@ row() {
      max: (if ($values | length) > 0 then ($values | max) else null end),
      status: $status, reason: $reason,
      sha256: $sha256, binary_sha256: $binary_sha256, cpuset: $cpus,
-     image_digest: $image_digest, measured_at: $measured_at} + $extra' >> "$rows"
+     measured_at: $measured_at}
+    + (if $image_digest == "" then {} else {image_digest: $image_digest} end) + $extra' >> "$rows"
 }
 
 compose_bench_v8() { # FILE ITERATIONS OUT
@@ -256,7 +263,9 @@ k2() {
   geo_missing=
   while read -r name file iterations inner; do
     script=$work/$name.js
-    if [ "$1" = bench-v8 ]; then
+    if [ -n "$not_run" ]; then
+      : > "$script"
+    elif [ "$1" = bench-v8 ]; then
       compose_bench_v8 "$file" "$iterations" "$script"
     else
       compose_awfy "$file" "$iterations" "$inner" "$script"
@@ -264,10 +273,10 @@ k2() {
     values=
     maxrss=
     : > "$work/$name.iterations"
-    reason=
+    reason=$not_run
     clock=
     r=1
-    while [ "$r" -le "$runs" ]; do
+    while [ -z "$reason" ] && [ "$r" -le "$runs" ]; do
       line=$(measure "$script" "$work/$name.$r" || true)
       exit_code=$(tool_field "$line" exit)
       signal=$(tool_field "$line" signal)
@@ -325,11 +334,12 @@ k2() {
        aggregate: "geometric mean of the benchmark medians", of: $names,
        suite: $suite, suite_commit: $suite_commit,
        sha256: $sha256, binary_sha256: $binary_sha256, cpuset: $cpus,
-       image_digest: $image_digest, measured_at: $measured_at}' >> "$rows"
+       measured_at: $measured_at}
+      + (if $image_digest == "" then {} else {image_digest: $image_digest} end)' >> "$rows"
   else
     jq -n -c --arg engine "$engine" --arg config "$config" --arg version "$version" --arg mode "$mode" \
       --arg flags "$cfg_flags" --arg env "$cfg_env" --arg verified "$verified" \
-      --arg suite "$1" --arg suite_commit "$suite_commit" --arg missing "$geo_missing" --arg status "$fail_status" \
+      --arg suite "$1" --arg suite_commit "$suite_commit" --arg missing "$geo_missing" --arg status "$fail_status" --arg not_run "$not_run" \
       --argjson names "$names_json" --argjson runs "$runs" \
       --arg sha256 "$sha" --arg binary_sha256 "$binary_sha" --arg cpus "$cpus" \
       --arg image_digest "$image_digest" --arg measured_at "$started_at" '
@@ -338,16 +348,26 @@ k2() {
        env: ($env | list), flags_verified: ($verified == "yes"),
        kpi: "K2", measurement: ($suite + "/geomean"), unit: "ms", runs: $runs,
        values: [], median: null, status: $status,
-       reason: ("not every benchmark measured; failed:" + $missing),
+       reason: (if $not_run != "" then $not_run else ("not every benchmark measured; failed:" + $missing) end),
        aggregate: "geometric mean of the benchmark medians", of: $names,
        suite: $suite, suite_commit: $suite_commit,
        sha256: $sha256, binary_sha256: $binary_sha256, cpuset: $cpus,
-       image_digest: $image_digest, measured_at: $measured_at}' >> "$rows"
+       measured_at: $measured_at}
+      + (if $image_digest == "" then {} else {image_digest: $image_digest} end)' >> "$rows"
   fi
 }
 
 # start: K3 and K4 of the empty script (the same processes), K4 of bench-v8 Splay, K5.
 start() {
+  if [ -n "$not_run" ]; then
+    empty='{"workload": "an empty script file (0 bytes)"}'
+    splay='{"workload": "bench-v8 Splay", "suite": "bench-v8"}'
+    row K3 empty-script µs not-measured "$not_run" "" "$empty"
+    row K4 empty-script bytes not-measured "$not_run" "" "$empty"
+    row K4 bench-v8/Splay bytes not-measured "$not_run" "" "$splay"
+    row K5 shell-as-distributed bytes not-measured "$not_run" ""
+    return 0
+  fi
   : > "$work/empty.js"
   walls=
   rss=
@@ -419,9 +439,12 @@ start() {
       toolchain=$(readelf -p .comment "$dir/$file" 2> /dev/null | sed -n 's/^.*\] *\(rustc version .*\)$/\1/p' | head -n 1 || true)
     fi
   done < "$work/k5.files"
-  if [ "$engine" = swell ]; then
-    profile="release: cargo build --release --locked -p swell-cli --target x86_64-unknown-linux-gnu (the release workflow's command), overflow-checks on"
-  fi
+  case $engine in
+    swell)
+      profile="release: $HEAD_BUILD_COMMAND (the release workflow's command), overflow-checks on" ;;
+    swell-head)
+      profile="not a release: $HEAD_BUILD_COMMAND (the release workflow's command) at commit $given_commit, overflow-checks on" ;;
+  esac
   k5=$(jq -n -c --arg stripped "$stripped" --arg toolchain "$toolchain" --arg profile "$profile" \
     --argjson list "$(jq -R . "$work/k5.files" | jq -s -c .)" '
     {workload: "the shell as distributed: its binary and the files it loads from its own directory",
@@ -472,9 +495,36 @@ config_fields() {
   sha=$(field bench/image/engines.tsv "$engine" 4)
   binary=$(field bench/image/engines.tsv "$engine" 5)
   loads=$(field bench/image/engines.tsv "$engine" 6)
+  url=$(field bench/image/engines.tsv "$engine" 7)
   fail_status=not-measured
-  if [ "$engine" = swell ]; then
-    fail_status=refused
+  case $engine in
+    swell|swell-head) fail_status=refused ;;
+  esac
+  # An engine with "-" as its url is a binary the run is given (swell-head): BENCH_<ENGINE>_BIN
+  # names the file and BENCH_<ENGINE>_COMMIT the full id of the commit it was built from. Without
+  # either, not_run holds the one reason every row of the configuration carries, not-measured.
+  not_run=
+  given_commit=
+  build_json=null
+  if [ "$url" = - ]; then
+    prefix=BENCH_$(echo "$engine" | tr 'a-z-' 'A-Z_')
+    given_bin=$(printenv "${prefix}_BIN" || true)
+    given_commit=$(printenv "${prefix}_COMMIT" || true)
+    if [ -z "$given_bin" ] || [ -z "$given_commit" ]; then
+      not_run="$engine is not measured: set ${prefix}_BIN (the path of the binary) and ${prefix}_COMMIT (the full commit id it was built from)"
+    elif [ ! -f "$given_bin" ]; then
+      not_run="$engine is not measured: ${prefix}_BIN names no file"
+    elif ! echo "$given_commit" | grep -Eq '^[0-9a-f]{40}$'; then
+      not_run="$engine is not measured: ${prefix}_COMMIT is not a full commit id (40 hex digits)"
+    fi
+    if [ -n "$not_run" ]; then
+      fail_status=not-measured
+    else
+      version="commit $(echo "$given_commit" | cut -c1-8)"
+      build_json=$(jq -n -c --arg commit "$given_commit" --arg command "$HEAD_BUILD_COMMAND" '
+        {commit: $commit, release: false, command: $command,
+         source: ("https://github.com/beyond10x/swell/commit/" + $commit)}')
+    fi
   fi
 }
 
@@ -488,6 +538,7 @@ config_fields() {
 functional() {
   [ $# -ge 1 ] || die "functional CONFIG [DIR]"
   config_fields "$1"
+  [ -z "$not_run" ] || die "$not_run; nothing run"
   out=${2:-.out/bench}
   cpus=$(cpuset 0)
   PROCESS_TIMEOUT_S=$FUNCTIONAL_TIMEOUT_S
@@ -562,13 +613,27 @@ job() {
   started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   load_start=$(cut -d' ' -f1 /proc/loadavg)
 
-  image=$(image_build "$work/image.log") || exit 1
-  image_digest=sha256:$(sha256sum "$image/manifest.tsv" | cut -d' ' -f1)
-  check_counts "$image" "$iterations_file"
-  tool=$(build_tool 2> "$work/tool.log") || die "no swell-bench-exec; see $work/tool.log: $(tail -n 1 "$work/tool.log")"
-  [ -x "$tool" ] || die "no swell-bench-exec; see $work/tool.log"
-  bin=$image/engines/$engine/$binary
-  binary_sha=$(sha256sum "$bin" | cut -d' ' -f1)
+  if [ -n "$not_run" ]; then
+    image=
+    image_digest=
+    tool=
+    bin=
+    binary_sha=
+    sha=
+  else
+    image=$(image_build "$work/image.log") || exit 1
+    image_digest=sha256:$(sha256sum "$image/manifest.tsv" | cut -d' ' -f1)
+    check_counts "$image" "$iterations_file"
+    tool=$(build_tool 2> "$work/tool.log") || die "no swell-bench-exec; see $work/tool.log: $(tail -n 1 "$work/tool.log")"
+    [ -x "$tool" ] || die "no swell-bench-exec; see $work/tool.log"
+    bin=$image/engines/$engine/$binary
+    binary_sha=$(sha256sum "$bin" | cut -d' ' -f1)
+    if [ "$url" = - ]; then
+      [ "$binary_sha" = "$(sha256sum "$given_bin" | cut -d' ' -f1)" ] ||
+        die "$engine: the image's binary is not the file the run was given (sha256 differs)"
+      sha=$binary_sha
+    fi
+  fi
   run_flags=$(echo "$cfg_flags" | sed 's/^-$//' | tr ',' ' ')
   run_env="LD_LIBRARY_PATH=$image/engines/$engine $(echo "$cfg_env" | sed 's/^-$//' | tr ',' ' ')"
 
@@ -583,9 +648,10 @@ job() {
     --arg cpu_model "$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)" \
     --arg kernel "$(uname -sr)" '{arch: $arch, cpus: $cpus, cpu_model: $cpu_model, kernel: $kernel}')
   jq -c --argjson s "$load_start" --argjson e "$load_end" --argjson n "$ncpu" --argjson b "$LOADED_PER_CPU" \
-    --argjson host "$host" '
+    --argjson host "$host" --argjson build "$build_json" '
     . + {host: $host, load: {start: $s, end: $e, cpus: $n},
-         loaded: (($s / $n) > $b or ($e / $n) > $b)}' "$rows" > "$rows.with-load"
+         loaded: (($s / $n) > $b or ($e / $n) > $b)}
+      + (if $build == null then {} else {build: $build} end)' "$rows" > "$rows.with-load"
   echo "== host $host"
   echo "== rows begin"
   cat "$rows.with-load"
@@ -600,12 +666,19 @@ node_state() {
     | jq -c 'select(type == "object" and (.now_ms | type) == "number")' 2> /dev/null | grep .
 }
 
+# uptime_s: seconds since boot with two decimals, from /proc/uptime. The wait is measured with it
+# and not with `date +%s`: a whole-second clock read twice 0.02 s apart across a second boundary
+# says 1 s, and a bound of 1 s ended after one read.
+uptime_s() {
+  cut -d' ' -f1 /proc/uptime
+}
+
 # wait_idle CONFIG SUITE: wait until the node runs no pool job, reading its job list every
 # IDLE_POLL_S seconds, at most IDLE_WAIT_S seconds; then return either way. Sets since, the
 # node's clock (ms) at the last read, 0 when no read succeeded.
 wait_idle() {
   since=0
-  t0=$(date +%s)
+  t0=$(uptime_s)
   while :; do
     busy=unknown
     if state=$(node_state); then
@@ -613,7 +686,7 @@ wait_idle() {
       busy=$(printf '%s\n' "$state" | jq '[(.active // [])[] | select(.started_ms > 0)] | length')
     fi
     [ "$busy" != 0 ] || return 0
-    waited=$(($(date +%s) - t0))
+    waited=$(awk -v a="$t0" -v b="$(uptime_s)" 'BEGIN { printf "%d\n", b - a }')
     if [ "$waited" -ge "$IDLE_WAIT_S" ]; then
       if [ "$busy" = unknown ]; then
         echo "bench: cannot read the node's job list after $IDLE_WAIT_S s; starting job $1 $2" >&2
@@ -699,8 +772,20 @@ all() {
     [ -n "$e" ] || die "BENCH_CONFIGS names $c, which bench/image/configs.tsv does not list"
     case ",$only_engines," in *",$e,"*) ;; *) only_engines=${only_engines:+$only_engines,}$e ;; esac
   done
+  # The binaries a run is given (an engine with "-" as its url, swell-head) reach each pool job the
+  # same way: BENCH_<ENGINE>_BIN and BENCH_<ENGINE>_COMMIT, the path relative to this tree.
+  given_env=
+  for e in $(tail -n +2 bench/image/engines.tsv | awk '$7 == "-" { print $1 }'); do
+    prefix=BENCH_$(echo "$e" | tr 'a-z-' 'A-Z_')
+    for suffix in BIN COMMIT; do
+      v=$(printenv "${prefix}_$suffix" || true)
+      [ -z "$v" ] || given_env="$given_env ${prefix}_$suffix=$v"
+    done
+  done
   with_engines=
-  [ -z "$only_engines" ] || with_engines="env BENCH_ENGINES=$only_engines"
+  [ -z "$only_engines" ] || with_engines="BENCH_ENGINES=$only_engines"
+  with_engines="${with_engines:+$with_engines }${given_env# }"
+  [ -z "$with_engines" ] || with_engines="env $with_engines"
   # shellcheck disable=SC2086
   slot --timeout 30m $with_engines sh bench/run.sh prepare > "$out/logs/prepare.log" 2>&1 \
     || die "prepare failed; see $out/logs/prepare.log"
@@ -803,12 +888,19 @@ assemble() {
        kpi: $kpi, measurement: $measurement, unit: $unit, runs: 0, values: [], median: null,
        status: "not-measured",
        reason: "not in this run; swell gets its configuration with story swell-in-the-benchmarks"};
+    def pins:
+      $engines | map(. as $e
+        | if $e.url == "-" then
+            ([$rows[] | select(.engine == $e.engine and (.binary_sha256 // "") != "" and .build != null)] | .[0]) as $r
+            | if $r == null then empty
+              else {engine: $e.engine, version: $r.version, sha256: $r.binary_sha256, url: $r.build.source} end
+          else $e end);
     {format: "swell-bench/1", date: $date, commit: $commit,
      host: (($hosts | group_by(.) | max_by(length) | .[0]) as $h
        | ($h + {runner: "build node, \($h.cpus) cores, \($h.cpu_model), through the shared build pool (slot --timeout 30m)",
                      container_runtime: "none: the docker daemon does not run for the pool user and rootless podman is refused (newuidmap without setuid); each process runs in unshare -rn, taskset -c and prlimit --data"})),
      hosts: ($hosts | unique),
-     image_digest: ($rows[0].image_digest),
+     image_digest: ([$rows[] | .image_digest | select(. != null)] | .[0]),
      harness_digest: $harness,
      limits: {process_timeout_s: $timeout, memory_rlimit_data_bytes: $memory,
               network: "none (a network namespace with only a down loopback)",
@@ -817,7 +909,7 @@ assemble() {
               jobs: ($jobs | length),
               jobs_with_neighbour: ([$jobs[] | select(.neighbours > 0)] | length),
               rows_loaded: ([$rows[] | select(.loaded == true)] | length)},
-     engines: $engines, suites: $suites,
+     engines: pins, suites: $suites,
      rows: ($rows + ([
        swell("K2"; "bench-v8/geomean"; "ms"),
        swell("K2"; "are-we-fast-yet/geomean"; "ms"),
@@ -825,7 +917,9 @@ assemble() {
        swell("K4"; "empty-script"; "bytes"),
        swell("K4"; "bench-v8/Splay"; "bytes"),
        swell("K5"; "shell-as-distributed"; "bytes")]
-       | map(. as $p | select(any($rows[]; .engine == "swell" and .kpi == $p.kpi and .measurement == $p.measurement) | not))))}' > "$result.part"
+       | map(. as $p | select(any($rows[]; .engine == "swell" and .kpi == $p.kpi and .measurement == $p.measurement) | not))
+       | if any($rows[]; .engine == "swell-head") and all($rows[]; .engine != "swell") then [] else . end))}
+    | if .image_digest == null then del(.image_digest) else . end' > "$result.part"
   mv "$result.part" "$result"
   echo "bench: wrote $result, $(jq '.rows | length' "$result") row(s)"
 }

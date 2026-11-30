@@ -8,3 +8,4 @@ quickjs-ng 0.18.0 bin 85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717e
 xs 10.1.0 zip 990a943827d91fb2e4ff292fe2e64e0d411cad97a7b8d6f5c99d20c1b4a7b187 xst xst https://github.com/Moddable-OpenSource/moddable/releases/download/10.1.0/xst-lin64.zip
 boa 0.20 bin 9dff0bf942ab01cef2bc1bca1383c9c5a16498646485146c3f607b1a6494c5c2 boa boa https://github.com/boa-dev/boa/releases/download/v0.20/boa-linux-amd64
 swell 0.12.0 tar.gz 1a1b85b4faee95947a34417bc5b352f1db81fc3c8ea710be5714bd8cf75d6dd5 swell-0.12.0-x86_64-unknown-linux-gnu/swell swell-0.12.0-x86_64-unknown-linux-gnu/swell https://github.com/beyond10x/swell/releases/download/0.12.0/swell-0.12.0-x86_64-unknown-linux-gnu.tar.gz
+swell-head head bin - swell swell -
