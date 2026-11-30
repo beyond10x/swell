@@ -158,6 +158,9 @@ global.Reflect.setPrototypeOf
 global.BigInt.asIntN
 global.BigInt.asUintN
 global.Iterator.from
+global.Iterator.concat
+global.Iterator.zip
+global.Iterator.zipKeyed
 global.ArrayBuffer.isView
 global.ArrayBuffer[Symbol(Symbol.species)] get
 global.[[Prototype]].hasOwnProperty
@@ -391,6 +394,8 @@ global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
 global.Iterator.prototype.constructor get
 global.Iterator.prototype.constructor set
+global.Iterator.prototype.chunks
+global.Iterator.prototype.windows
 global.Iterator.prototype[Symbol(Symbol.iterator)]
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
