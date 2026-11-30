@@ -177,7 +177,6 @@ impl<H: Host> Agent<H> {
     /// TypedArraySetElement ( ta, index, value ) for an index of a loop
     /// (`#sec-typedarraysetelement`): `value` is converted first, which may run script, and
     /// written only when the index is valid then. Charges nothing.
-    #[expect(dead_code, reason = "called by the method stories of slice 13")]
     pub(crate) fn typed_array_element_set(
         &mut self,
         ta: ObjectRef,
