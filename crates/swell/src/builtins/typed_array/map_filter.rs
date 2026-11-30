@@ -9,11 +9,20 @@
 //! element. Every element a loop visits charges a step before it is read, holes of a shrunk
 //! buffer included; the element helpers charge nothing.
 //!
-//! What a method holds across a call into script is on the agent's kept stack: the result of
-//! `map` from its creation on and each mapped value across its conversion; for `filter` the
-//! value read before the callback (a BigInt made from the bytes, which nothing else holds), and
-//! the values it keeps, which are the room of the kept stack from `base` on, charged by
-//! [`Agent::reserve_kept`] before it grows, and the result.
+//! What a method holds across a call into script is on the agent's kept stack. Three keeps are
+//! held by a test: the result of `map` from its creation on (a species result nothing else
+//! holds, which a collection during a callback would free), the value `filter` reads before the
+//! callback (a BigInt made from the bytes, which nothing else holds) and the values it takes,
+//! which are the slots of the kept stack from `base` on, each charged by [`Agent::reserve_kept`]
+//! before it grows. Two keeps no test can hold, since no safe point separates them from the
+//! holder that already has the value: the result of `filter` across the copy, where only
+//! primitives are converted and no script runs, and the answer of `map` across its conversion,
+//! where the `valueOf` or getter that runs holds the object as its `this` in its activation;
+//! they stand for the day a safe point moves. The reservation of the slot of the result of
+//! `filter` is not held by a test either: it matters only when the values taken fill the
+//! capacity of the kept stack to the slot, and a memory budget that refuses that one growth
+//! and no other cannot be set without a search over many agents, which exceeds the bound of
+//! a test; the line stays.
 
 use crate::builtins::object::argument;
 use crate::builtins::typed_array::TypedArrayBuiltin;
