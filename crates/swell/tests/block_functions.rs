@@ -1757,7 +1757,9 @@ const BUDGET_BLOCKS: u32 = if cfg!(feature = "collect-every-safe-point") {
 };
 
 /// A memory budget or a step budget that ends the eval in the middle of the hoisting: after
-/// one collection the bytes are those of the run that completed.
+/// one collection the bytes are those after a run of the same code without Block functions
+/// that its own budget ended (the hoisting's list and bits are credited), and the two runs that
+/// complete keep the same bytes.
 #[test]
 fn a_budget_ending_the_hoisting_leaves_the_accounting_balanced() {
     let plain = function_eval(BUDGET_BLOCKS, false);
@@ -1765,7 +1767,7 @@ fn a_budget_ending_the_hoisting_leaves_the_accounting_balanced() {
     let (done_outcome, done_bytes) = try_run(limits(), &hoisted).unwrap();
     assert_eq!(done_outcome, normal("undefined"));
     let (_, plain_done_bytes) = try_run(limits(), &plain).unwrap();
-    println!("completed bytes: hoisted {done_bytes}, plain {plain_done_bytes}");
+    assert_eq!(done_bytes, plain_done_bytes);
 
     // The least memory budget at which the plain run completes, to within 32 bytes.
     let completes = |source: &str, budget: u64| {
@@ -1808,6 +1810,13 @@ fn a_budget_ending_the_hoisting_leaves_the_accounting_balanced() {
         }
     }
     let hoisted_min = hi;
+    // The bytes after a run the plain code's own budget ended, which the hoisting leaves alone:
+    // a run that ends has not made what a completed one keeps, so the reference is not the
+    // completed run's.
+    let mut l = limits();
+    l.memory_bytes = plain_min - 64;
+    let (outcome, ended_by_memory) = try_run(l, &plain).unwrap();
+    assert_eq!(outcome, Outcome::Terminated(Termination::MemoryBudget));
     let mut terminated = 0;
     for extra in [0_u64, 8, 32, 64, 128, 256, 512, 1024, 2048] {
         if plain_min + extra >= hoisted_min {
@@ -1822,7 +1831,7 @@ fn a_budget_ending_the_hoisting_leaves_the_accounting_balanced() {
             "budget {}",
             plain_min + extra
         );
-        assert_eq!(bytes, done_bytes, "budget {}", plain_min + extra);
+        assert_eq!(bytes, ended_by_memory, "budget {}", plain_min + extra);
         terminated += 1;
     }
     assert!(terminated > 0);
@@ -1831,6 +1840,10 @@ fn a_budget_ending_the_hoisting_leaves_the_accounting_balanced() {
     let (_, plain_steps, _) = measured(limits(), &plain);
     let (_, hoisted_steps, _) = measured(limits(), &hoisted);
     let room = hoisted_steps - plain_steps;
+    let mut l = limits();
+    l.steps_per_entry = plain_steps - 1;
+    let (outcome, ended_by_steps) = try_run(l, &plain).unwrap();
+    assert_eq!(outcome, Outcome::Terminated(Termination::StepBudget));
     for k in 1..8_u64 {
         let mut l = limits();
         l.steps_per_entry = plain_steps + room * k / 8;
@@ -1841,7 +1854,7 @@ fn a_budget_ending_the_hoisting_leaves_the_accounting_balanced() {
             "steps {}",
             l.steps_per_entry
         );
-        assert_eq!(bytes, done_bytes, "steps {}", l.steps_per_entry);
+        assert_eq!(bytes, ended_by_steps, "steps {}", l.steps_per_entry);
     }
 }
 

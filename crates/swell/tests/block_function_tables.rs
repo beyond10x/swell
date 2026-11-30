@@ -497,7 +497,9 @@ fn the_copy_in_a_loop_costs_three_steps_for_each_entry() {
     assert_eq!(steps[0] - steps[2], 1_800, "{steps:?}");
 }
 
-/// Item 4: script, eval and `Function` code on this head: the answers of the base.
+/// Item 4: script and `Function` code on this head: the answers of the base. The three eval
+/// answers are those of `story:annexb-eval-code-hoisting` (B.3.2.3): a Block function of
+/// non-strict eval code, direct or indirect, gets a `var` of the eval's VariableEnvironment.
 #[test]
 fn script_eval_and_function_constructor_code_answer_as_before() {
     report(whole(&[
@@ -522,15 +524,15 @@ fn script_eval_and_function_constructor_code_answer_as_before() {
         ),
         (
             "function f() { eval(\"{ function g() {} }\"); return typeof g; } f()",
-            "\"undefined\"",
+            "\"function\"",
         ),
         (
             "(0, eval)(\"{ function g() {} }\"); typeof g",
-            "\"undefined\"",
+            "\"function\"",
         ),
         (
             "function f() { eval(\"var g; { function g() {} }\"); return typeof g; } f()",
-            "\"undefined\"",
+            "\"function\"",
         ),
         (
             "function f() { { function g() {} } return eval(\"typeof g\"); } f()",
