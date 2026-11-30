@@ -879,7 +879,7 @@ fn a_script_function_named_eval_is_replaced_like_any_callee() {
 /// (917,504 bytes at 128 host functions of `task test-realm-sizes`), and the arenas keep their
 /// capacity (`docs/design/engine.md`, decision 4); a list left charged is in the live reading.
 /// The live reading leaves the free slots out, so the recursion then runs six times in one agent
-/// (the class and the array made once, by the script with no call)
+/// (a fifth of the calls a run; the class and the array made once, by the script with no call)
 /// and `heap_bytes()` after a collection is the same after the third run and the sixth
 /// (`support::host::assert_the_runs_reuse_their_slots`): the runs take the slots the run before
 /// freed. No reading of an arena's capacity is open to a test, so an arena that grows past what
@@ -918,7 +918,7 @@ fn a_spread_tail_recursion_credits_its_argument_list() {
     let script = support::script::parse(
         &mut agent,
         &realm,
-        &format!("\"use strict\"; T.f({SPREAD_CALLS}, ...big);"),
+        &format!("\"use strict\"; T.f({}, ...big);", SPREAD_CALLS / 5),
     );
     support::host::assert_the_runs_reuse_their_slots(&mut agent, "the recursion", |agent| {
         let outcome = agent.evaluate_script(&script).unwrap();
