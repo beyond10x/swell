@@ -2340,6 +2340,39 @@ fn a_call_is_a_tail_call_only_where_the_draft_says() {
             1,
             2,
         ),
+        // A block with a using declaration blocks a tail call from inside it (15.10.2, Note 3):
+        // the disposal runs after the call returns. The call before the block, and the call
+        // after the block ends, are as ever.
+        (
+            "function f(n) { 'use strict'; { using x = r; return g(n); } }",
+            "f",
+            0,
+            1,
+        ),
+        (
+            "function f(n) { 'use strict'; { using x = r; { return g(n); } } }",
+            "f",
+            0,
+            1,
+        ),
+        (
+            "function f(n) { 'use strict'; using x = r; return g(n); }",
+            "f",
+            0,
+            1,
+        ),
+        (
+            "function f(n) { 'use strict'; for (using x of n) { return g(n); } }",
+            "f",
+            0,
+            1,
+        ),
+        (
+            "function f(n) { 'use strict'; { using x = r; g(n); } return h(n); }",
+            "f",
+            1,
+            1,
+        ),
         // Optional chains whose last link is the arguments.
         ("function f(a) { 'use strict'; return a?.(); }", "f", 1, 0),
         ("function f(a) { 'use strict'; return a?.b(); }", "f", 1, 0),

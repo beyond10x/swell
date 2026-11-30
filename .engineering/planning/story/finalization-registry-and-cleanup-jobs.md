@@ -46,7 +46,7 @@ scope:
   path: crates/swell/tests/fixtures/realm_places.txt
 - confidence: cited
   path: crates/swell/tests/main.rs
-revision: 21
+revision: 22
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:00:41Z", actor: "human:operator", revision: 20, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:00:41Z", actor: "human:operator", revision: 21, executor: "agent:coordinator"}
@@ -106,3 +106,38 @@ The 45 cases of `docs/plan/slice-16/story-registry.cases.txt` pass in every mode
 ## Out of scope
 
 `WeakRef`, the kept list, ClearKeptObjects and `$262.gc` (`story:weak-ref-and-kept-objects`); the four cases that name both globals and the two that need typed arrays (`story:slice-16-conformance-close`); the work of `Generic` and `Timeout` jobs and `Atomics.waitAsync` (slice 14); the runner performing the cleanup jobs it holds (the design question 8 of the report: it keeps them unrun); `FinalizationRegistry.prototype.cleanupSome` (not in the pinned test262 or the specification).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `registry` (`impl/registry`: `49d74a63` with the first
+correction, the second correction `542536ca`, and the wave branch taken three times, on
+the base `88b4acdf`), read by two adversary passes and by the coordinator.
+
+- Cells are a `ChargedVec`; the bytes of the one `Job` a registry may have (the job, its
+  root slot and the one-job guard) are charged with the registry's box and credited when
+  the sweep frees it. No reserve per cell.
+- A registry has at most one job at a time. While the host holds it, no collection calls
+  the hook for that registry; a job dropped, thrown out of or cut by a budget leaves its
+  cells, and the next collection that finds the registry reachable offers them again,
+  whether or not it freed a target. HOST-130 is worded so.
+- A cell is removed before its callback is called: a job cut between the two, and a
+  callback that cannot be called, lose that one cell; no cell is called twice.
+- `run_job` runs a cleanup job as one outermost entry with one step budget
+  (`Agent::entry_with`; `Agent::begin` does not reset the steps inside it). It lives in
+  `crates/swell/src/host/job.rs`.
+- `JobWork` is `pub(crate)`; `Job` has a manual `Debug`.
+- The hooks are called after the sweep, in the registries' slot order
+  (`Agent::enqueue_cleanup_jobs`). The collection allocates nothing for them.
+- The walk of a job is one forward cursor with tombstoned cells and one close pass. An
+  `unregister` in every callback of a job costs steps that grow with the square of the
+  cells (60 cells 4,980 steps, 240 cells 63,120); a test pins `steps(4n) <= 17 * steps(n)`.
+- The stale-handle check of the collector is a read-only prepass (`Arena::all_marked_ok`)
+  that runs only when the mark phase traced a registry. The clearing pass is
+  `AfterMark::RegistryCells`.
+- `collect::collect` returns `Result<(CollectReport, usize), Stale>`; the count is the
+  registries that emptied a cell.
+- Tests: 57 in `crates/swell/tests/finalization_registry.rs` (the story's ten and the
+  cases of both passes), with counts per mode (200 held collections in the default mode,
+  12 with a collection at every safe point).
+- The realm gains 3 places.
+- The part run of slice 16: `passed 915 bound 915 B 870 F 45 R 0`.

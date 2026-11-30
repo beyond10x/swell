@@ -54,6 +54,7 @@ pub(crate) mod data_view;
 pub(crate) mod date;
 pub(crate) mod disposable_stack;
 pub(crate) mod error;
+pub(crate) mod finalization_registry;
 pub(crate) mod function;
 pub(crate) mod generator;
 pub(crate) mod global;

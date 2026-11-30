@@ -786,6 +786,11 @@ Every number below comes from the gate, `task check`, on the released commit.
 - `WeakRef` with `deref()` (`story:weak-ref-and-kept-objects`): a target that `deref()` returns
   or the constructor receives is kept until the next microtask checkpoint that returns normally
   with no synchronous execution under way. The test262 runner gains `$262.gc`.
+- `FinalizationRegistry` (`story:finalization-registry-and-cleanup-jobs`): the constructor,
+  `register`, `unregister` and `@@toStringTag`. A collection empties the cells whose target
+  died and hands the host one cleanup job for each such registry; the host runs it when it
+  chooses. A cleanup job is one entry with one step budget, and the cells that a dropped job,
+  a throw or a budget left are offered again by a later collection.
 - The [[IsHTMLDDA]] internal slot (B.3.6, `story:annexb-html-dda`): a host function made by
   `Cx::new_html_dda_function` is `"undefined"` to `typeof`, `false` to ToBoolean and equal to
   `null` and `undefined` by `==`; every other operation sees an ordinary function. The test262
@@ -1531,6 +1536,14 @@ Every number below comes from the gate, `task check`, on the released commit.
   this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
   message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is
   `#[non_exhaustive]`, so the variant is no break.
+- `run_job` (new, slice 16, a method of `Agent`) runs a `Job` the host was handed and answers
+  `Outcome<()>`: `Throw` when the callback of a cleanup job threw.
+- `Job` (changed, slice 16): a job carries its work, so `Debug` is written by hand and
+  prints no value; `kind` of a cleanup job answers `FinalizationRegistryCleanup`.
+- `HOST-87`, `HOST-130` and `HOST-134` (slice 16) have tests
+  (`swell::finalization_registry::host_<n>_*`). `HOST-130` (changed, slice 16) says "at most
+  once, and exactly once when the host holds no job of that registry", and that the cells a
+  dropped or cut job left are offered again by the next collection.
 - `HOST-281` (new, slice 15): a termination inside `DisposableStack.prototype.dispose`, or
   inside a dispose method it calls, runs no further dispose method. It has a test
   (`swell::builtins_disposable_stack::host_281_*`). No public name changes.

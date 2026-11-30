@@ -167,6 +167,9 @@ pub(crate) enum BuiltinId {
     /// `%DisposableStack%` and the functions of `%DisposableStack.prototype%`
     /// (`story:disposable-stack`).
     DisposableStack(crate::builtins::disposable_stack::DisposableStackBuiltin),
+    /// `%FinalizationRegistry%` and the functions of `%FinalizationRegistry.prototype%`
+    /// (`story:finalization-registry-and-cleanup-jobs`).
+    FinalizationRegistry(crate::builtins::finalization_registry::FinalizationRegistryBuiltin),
     /// `%AsyncDisposableStack%` and the functions of `%AsyncDisposableStack.prototype%`
     /// (`story:async-disposable-stack`).
     AsyncDisposableStack(crate::builtins::async_disposable_stack::AsyncDisposableStackBuiltin),
@@ -890,9 +893,9 @@ impl<H: Host> Agent<H> {
     /// (measured on x86_64 with rustc 1.99.1). The groups are in the parts in the order of
     /// [`BuiltinId`]; a new group goes into the last part while it holds fewer than nine, else
     /// into a new part with an arm of its own here: nine arms keep a part and this frame within
-    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e six
-    /// (`DynamicImport`, `BigInt`, `ArrayBuffer`, `TypedArray`, `DataView`, `DisposableStack` and
-    /// `AsyncDisposableStack`).
+    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e eight
+    /// (`DynamicImport`, `BigInt`, `ArrayBuffer`, `TypedArray`, `DataView`, `DisposableStack`,
+    /// `FinalizationRegistry` and `AsyncDisposableStack`).
     fn run_builtin(
         &mut self,
         id: BuiltinId,
@@ -946,6 +949,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::TypedArray(_)
             | BuiltinId::DataView(_)
             | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
             | BuiltinId::AsyncDisposableStack(_) => Self::run_builtin_part_e,
         };
         part(self, id, function, this, args, new_target)
@@ -1014,6 +1018,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::TypedArray(_)
             | BuiltinId::DataView(_)
             | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
             | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
@@ -1076,6 +1081,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::TypedArray(_)
             | BuiltinId::DataView(_)
             | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
             | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
@@ -1148,6 +1154,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::TypedArray(_)
             | BuiltinId::DataView(_)
             | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
             | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
@@ -1217,6 +1224,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::TypedArray(_)
             | BuiltinId::DataView(_)
             | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
             | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
@@ -1240,6 +1248,9 @@ impl<H: Host> Agent<H> {
             BuiltinId::DataView(id) => self.run_data_view_builtin(id, this, args, new_target),
             BuiltinId::DisposableStack(id) => {
                 self.run_disposable_stack_builtin(id, this, args, new_target)
+            }
+            BuiltinId::FinalizationRegistry(id) => {
+                self.run_finalization_registry_builtin(id, this, args, new_target)
             }
             BuiltinId::AsyncDisposableStack(id) => {
                 self.run_async_disposable_stack_builtin(id, this, args, new_target)

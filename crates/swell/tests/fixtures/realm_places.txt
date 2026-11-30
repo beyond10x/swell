@@ -35,6 +35,7 @@ global.Iterator
 global.DataView
 global.ArrayBuffer
 global.DisposableStack
+global.FinalizationRegistry
 global.AsyncDisposableStack
 global.decodeURI
 global.decodeURIComponent
@@ -412,6 +413,8 @@ global.DisposableStack.prototype.dispose
 global.DisposableStack.prototype.disposed get
 global.DisposableStack.prototype.move
 global.DisposableStack.prototype.use
+global.FinalizationRegistry.prototype.register
+global.FinalizationRegistry.prototype.unregister
 global.AsyncDisposableStack.prototype.adopt
 global.AsyncDisposableStack.prototype.defer
 global.AsyncDisposableStack.prototype.disposeAsync

@@ -165,6 +165,8 @@ mod eval_stack;
 mod exponentiation;
 #[cfg(any(not(test_modules), test_modules = "faults"))]
 mod faults;
+#[cfg(any(not(test_modules), test_modules = "finalization_registry"))]
+mod finalization_registry;
 #[cfg(any(not(test_modules), test_modules = "for_await"))]
 mod for_await;
 #[cfg(any(not(test_modules), test_modules = "for_of"))]
@@ -284,6 +286,10 @@ mod termination;
 mod top_level_await;
 #[cfg(any(not(test_modules), test_modules = "tracing"))]
 mod tracing;
+#[cfg(any(not(test_modules), test_modules = "using_declarations"))]
+mod using_declarations;
+#[cfg(any(not(test_modules), test_modules = "using_scope_exits"))]
+mod using_scope_exits;
 #[cfg(any(not(test_modules), test_modules = "values"))]
 mod values;
 #[cfg(any(not(test_modules), test_modules = "yield_star"))]
