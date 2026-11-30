@@ -1,10 +1,12 @@
 #!/bin/sh
 # Planted failure in `sh bench/run.sh job` of the configuration swell: the shell ends two
 # benchmarks with its own message (a syntax error of a construct of a later slice, an uncaught
-# ReferenceError) and runs a third. swell's refusals are rows with status `refused` and the
-# shell's message in the reason; the benchmark that ran is `measured`; the geomean of the suite
-# is `refused` too, since not every benchmark ran. A planted engine of another name keeps the
-# status `not-measured` (bench-job-names-the-engine-error-of-a-failed-benchmark.sh). The
+# ReferenceError) and runs a third. `refused` is the engine's own refusal line only ("... is not
+# supported before slice N", a normal non-zero exit): that row is `refused` with the shell's
+# message in the reason. The ReferenceError is a failure that is no refusal: `not-measured`.
+# The benchmark that ran is `measured`; the geomean of the suite is `not-measured`, since one
+# benchmark that did not run is no refusal. A planted engine of another name has no refusal at
+# all (bench-job-names-the-engine-error-of-a-failed-benchmark.sh). The
 # engine, the measuring tool (swell-bench-exec), cargo, unshare, taskset and prlimit are stubs
 # under the script's directory and the image is planted under HOME, so nothing is fetched,
 # compiled or measured, and no namespace is made.
@@ -94,10 +96,10 @@ expect() { # BENCHMARK STATUS REASON
   [ "$got" = "$2|$3" ] || fail "$1: \"$got\", expected \"$2|$3\" ($dir/rows.jsonl)"
 }
 expect Mandelbrot refused "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (12:1)"
-expect NBody refused "failed: exit 1, signal -, timed out 0: swell: uncaught ReferenceError: Float64Array is not defined at 9:5"
+expect NBody not-measured "failed: exit 1, signal -, timed out 0: swell: uncaught ReferenceError: Float64Array is not defined at 9:5"
 expect Bounce measured ""
-jq -e -s '[.[] | select(.measurement == "are-we-fast-yet/geomean")] | length == 1 and .[0].status == "refused" and (.[0].reason | test("failed: Mandelbrot NBody$"))' \
-  "$dir/rows.jsonl" > /dev/null || fail "the geomean row is not one refused row naming Mandelbrot and NBody ($dir/rows.jsonl)"
+jq -e -s '[.[] | select(.measurement == "are-we-fast-yet/geomean")] | length == 1 and .[0].status == "not-measured" and (.[0].reason | test("failed: Mandelbrot NBody$"))' \
+  "$dir/rows.jsonl" > /dev/null || fail "the geomean row is not one not-measured row naming Mandelbrot and NBody ($dir/rows.jsonl)"
 jq -e -s 'all(.[]; .flags == ["--steps", "max"])' "$dir/rows.jsonl" > /dev/null ||
   fail "a row does not carry the flags --steps max ($dir/rows.jsonl)"
 

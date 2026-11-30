@@ -66,6 +66,10 @@ Run from the repository root of a managed worktree, in this order:
    end, the first 80 characters of its command with `/home/<name>/` cut to `~/`).
 
    It writes `bench/results/<date>-<commit>.json` and stops at the first job the pool refuses.
+   The first line of each job's log is `== inputs bin=<sha256 of BENCH_SWELL_HEAD_BIN or none>
+   commit=<BENCH_SWELL_HEAD_COMMIT or none>`: a log with its rows is kept for the same inputs
+   only; a log made for other inputs is moved to `logs/aside/<config>.<suite>.<inputs>.<epoch>.log`
+   (nothing is deleted) and the job runs again.
 
    Every row says whether it was measured alone. `loaded: true` means one of these held for its
    job, and `loaded_reason` names which (a list when more than one holds):
@@ -97,10 +101,13 @@ with `--steps max --memory 4294967296`: the largest step budget, and the 4 GiB o
 own `prlimit --data` as the heap budget. The shell's `print` writes the harness's lines and
 `Date.now()` is its only clock (`bench/suites/clock.js` falls back to it), so no shim is added.
 
-A benchmark swell fails is a row with status `refused` and the shell's own first line as the
-reason (for example "SyntaxError: class is not supported before slice 8"), not `not-measured`:
-the other engines' failures stay `not-measured`. The suite's geomean of a suite with a refusal
-is `refused` too.
+A benchmark the shell refuses is a row with status `refused` and the shell's own first line as
+the reason (for example "SyntaxError: class is not supported before slice 8"): `refused` is the
+engine's own refusal line ("... is not supported before slice N") with a normal non-zero exit,
+nothing else. Every other failure of the shell (exit 0 with no `done` line, a signal, a run over
+the bound, a TypeError or ReferenceError, no result) and every failure of another engine is
+`not-measured`, with the reason "failed: exit …, signal …, timed out …". The suite's geomean is
+`refused` only when every benchmark that did not run was refused.
 
 What a configuration runs, without a time: one process per benchmark with one iteration, each
 bounded by 40 s, in one pool job on an image of that engine alone (`BENCH_ENGINES`):

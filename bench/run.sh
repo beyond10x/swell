@@ -142,6 +142,23 @@ failure_reason() {
   echo "failed: exit $2, signal $3, timed out $4: ${msg:-no output}"
 }
 
+# fail_status_of REASON: the status of a row whose process failed with REASON (failure_reason's
+# text). `refused` is the engine's own answer only: for swell and swell-head, the engine ended
+# with a normal non-zero exit (no signal, no run over the bound) and its first line is its refusal
+# of a construct of a later slice ("... is not supported before slice N"). Every other failure, of
+# any engine (no "done" line at exit 0, a kill by a signal, a run over the bound, a TypeError, no
+# output), is not-measured.
+fail_status_of() {
+  if [ "$refusing" = yes ]; then
+    case $1 in
+      "failed: exit "[1-9]*", signal -, timed out 0: "*"is not supported before slice "[0-9]*)
+        echo refused
+        return 0 ;;
+    esac
+  fi
+  echo not-measured
+}
+
 # verified_counts MODULE_FILE: the inner counts the are-we-fast-yet benchmark's own
 # verifyResult knows, one per line, or "any" when its verifyResult checks each call whatever
 # the count (verifyResult(result)) or the benchmark checks itself (DeltaBlue). A module whose
@@ -261,6 +278,7 @@ k2() {
   geo_names=
   geo_medians=
   geo_missing=
+  geo_not_refused=
   while read -r name file iterations inner; do
     script=$work/$name.js
     if [ -n "$not_run" ]; then
@@ -311,7 +329,9 @@ k2() {
       row K2 "$1/$name" ms measured "" "$values" "$extra"
       geo_medians="$geo_medians $(echo "$values" | median)"
     else
-      row K2 "$1/$name" ms "$fail_status" "$reason" "" "$extra"
+      row_status=$(fail_status_of "$reason")
+      [ "$row_status" = refused ] || geo_not_refused=yes
+      row K2 "$1/$name" ms "$row_status" "$reason" "" "$extra"
       geo_missing="$geo_missing $name"
     fi
     geo_names="$geo_names $name"
@@ -337,9 +357,12 @@ k2() {
        measured_at: $measured_at}
       + (if $image_digest == "" then {} else {image_digest: $image_digest} end)' >> "$rows"
   else
+    # The suite's geomean is refused when every benchmark it lacks is refused, else not-measured.
+    geo_status=not-measured
+    [ -n "$geo_not_refused" ] || geo_status=refused
     jq -n -c --arg engine "$engine" --arg config "$config" --arg version "$version" --arg mode "$mode" \
       --arg flags "$cfg_flags" --arg env "$cfg_env" --arg verified "$verified" \
-      --arg suite "$1" --arg suite_commit "$suite_commit" --arg missing "$geo_missing" --arg status "$fail_status" --arg not_run "$not_run" \
+      --arg suite "$1" --arg suite_commit "$suite_commit" --arg missing "$geo_missing" --arg status "$geo_status" --arg not_run "$not_run" \
       --argjson names "$names_json" --argjson runs "$runs" \
       --arg sha256 "$sha" --arg binary_sha256 "$binary_sha" --arg cpus "$cpus" \
       --arg image_digest "$image_digest" --arg measured_at "$started_at" '
@@ -389,8 +412,8 @@ start() {
     row K3 empty-script µs measured "" "$walls" "$empty"
     row K4 empty-script bytes measured "" "$rss" "$empty"
   else
-    row K3 empty-script µs "$fail_status" "$reason" "" "$empty"
-    row K4 empty-script bytes "$fail_status" "$reason" "" "$empty"
+    row K3 empty-script µs "$(fail_status_of "$reason")" "$reason" "" "$empty"
+    row K4 empty-script bytes "$(fail_status_of "$reason")" "$reason" "" "$empty"
   fi
 
   splay_iterations=$(awk 'NR > 1 && $1 == "bench-v8" && $2 == "Splay" { print $4 }' "$iterations_file")
@@ -413,7 +436,7 @@ start() {
   if [ -z "$reason" ]; then
     row K4 bench-v8/Splay bytes measured "" "$rss" "$splay"
   else
-    row K4 bench-v8/Splay bytes "$fail_status" "$reason" "" "$splay"
+    row K4 bench-v8/Splay bytes "$(fail_status_of "$reason")" "$reason" "" "$splay"
   fi
 
   dir=$image/engines/$engine
@@ -496,9 +519,9 @@ config_fields() {
   binary=$(field bench/image/engines.tsv "$engine" 5)
   loads=$(field bench/image/engines.tsv "$engine" 6)
   url=$(field bench/image/engines.tsv "$engine" 7)
-  fail_status=not-measured
+  refusing=no
   case $engine in
-    swell|swell-head) fail_status=refused ;;
+    swell|swell-head) refusing=yes ;;
   esac
   # An engine with "-" as its url is a binary the run is given (swell-head): BENCH_<ENGINE>_BIN
   # names the file and BENCH_<ENGINE>_COMMIT the full id of the commit it was built from. Without
@@ -509,17 +532,25 @@ config_fields() {
   if [ "$url" = - ]; then
     prefix=BENCH_$(echo "$engine" | tr 'a-z-' 'A-Z_')
     given_bin=$(printenv "${prefix}_BIN" || true)
-    given_commit=$(printenv "${prefix}_COMMIT" || true)
+    # The commit as one whole value: $(...) would drop a trailing newline, so a sentinel keeps it.
+    raw=$(printenv "${prefix}_COMMIT"; echo x) || true
+    raw=${raw%x}
+    given_commit=${raw%"
+"}
     if [ -z "$given_bin" ] || [ -z "$given_commit" ]; then
       not_run="$engine is not measured: set ${prefix}_BIN (the path of the binary) and ${prefix}_COMMIT (the full commit id it was built from)"
     elif [ ! -f "$given_bin" ]; then
       not_run="$engine is not measured: ${prefix}_BIN names no file"
-    elif ! echo "$given_commit" | grep -Eq '^[0-9a-f]{40}$'; then
-      not_run="$engine is not measured: ${prefix}_COMMIT is not a full commit id (40 hex digits)"
-    fi
-    if [ -n "$not_run" ]; then
-      fail_status=not-measured
     else
+      # Exactly 40 characters, each one of 0123456789abcdef (the digits are listed: a range such
+      # as a-f follows the locale's collation), and so no newline inside.
+      case $given_commit in
+        *[!0123456789abcdef]*) not_run="$engine is not measured: ${prefix}_COMMIT is not a full commit id (40 characters, each 0-9 or a-f)" ;;
+        *) [ "${#given_commit}" -eq 40 ] ||
+             not_run="$engine is not measured: ${prefix}_COMMIT is not a full commit id (40 characters, each 0-9 or a-f)" ;;
+      esac
+    fi
+    if [ -z "$not_run" ]; then
       version="commit $(echo "$given_commit" | cut -c1-8)"
       build_json=$(jq -n -c --arg commit "$given_commit" --arg command "$HEAD_BUILD_COMMAND" '
         {commit: $commit, release: false, command: $command,
@@ -746,6 +777,27 @@ neighbours() {
   done
 }
 
+# job_inputs CONFIG: the inputs a job of CONFIG was made for, the first line of its log after
+# "== inputs ": for a configuration whose engine is given as a file (swell-head) the sha256 of
+# BENCH_<ENGINE>_BIN and the value of BENCH_<ENGINE>_COMMIT, each "none" when there is none; for
+# the others "bin=none commit=none" (their rows do not depend on the two variables).
+job_inputs() {
+  inputs_engine=$(field bench/image/configs.tsv "$1" 2)
+  if [ "$(field bench/image/engines.tsv "$inputs_engine" 7)" = - ]; then
+    inputs_prefix=BENCH_$(echo "$inputs_engine" | tr 'a-z-' 'A-Z_')
+    inputs_file=$(printenv "${inputs_prefix}_BIN" || true)
+    inputs_commit=$(printenv "${inputs_prefix}_COMMIT" || true)
+    inputs_sha=none
+    if [ -n "$inputs_file" ] && [ -f "$inputs_file" ]; then
+      inputs_sha=$(sha256sum "$inputs_file" | cut -d' ' -f1)
+    fi
+    [ -n "$inputs_commit" ] || inputs_commit=none
+    echo "bin=$inputs_sha commit=$(printf '%s' "$inputs_commit" | tr '\n\t' '  ')"
+  else
+    echo "bin=none commit=none"
+  fi
+}
+
 # all [WORKERS]: one pool job per (config, suite). A job whose log has no rows is run once more
 # by a later `all` with the same date (jobs with rows are kept); the first job the pool refuses
 # ("did not run") stops every worker, and nothing is assembled. Without BENCH_NODE_STATE it
@@ -774,20 +826,19 @@ all() {
   done
   # The binaries a run is given (an engine with "-" as its url, swell-head) reach each pool job the
   # same way: BENCH_<ENGINE>_BIN and BENCH_<ENGINE>_COMMIT, the path relative to this tree.
-  given_env=
+  # They are separate quoted words of one `env` command ("$@" below): a value is never split at a
+  # blank or expanded at a star.
+  set --
+  [ -z "$only_engines" ] || set -- "$@" "BENCH_ENGINES=$only_engines"
   for e in $(tail -n +2 bench/image/engines.tsv | awk '$7 == "-" { print $1 }'); do
     prefix=BENCH_$(echo "$e" | tr 'a-z-' 'A-Z_')
     for suffix in BIN COMMIT; do
       v=$(printenv "${prefix}_$suffix" || true)
-      [ -z "$v" ] || given_env="$given_env ${prefix}_$suffix=$v"
+      [ -z "$v" ] || set -- "$@" "${prefix}_$suffix=$v"
     done
   done
-  with_engines=
-  [ -z "$only_engines" ] || with_engines="BENCH_ENGINES=$only_engines"
-  with_engines="${with_engines:+$with_engines }${given_env# }"
-  [ -z "$with_engines" ] || with_engines="env $with_engines"
-  # shellcheck disable=SC2086
-  slot --timeout 30m $with_engines sh bench/run.sh prepare > "$out/logs/prepare.log" 2>&1 \
+  [ $# -eq 0 ] || set -- env "$@"
+  slot --timeout 30m "$@" sh bench/run.sh prepare > "$out/logs/prepare.log" 2>&1 \
     || die "prepare failed; see $out/logs/prepare.log"
   awk -v only="$only_configs" 'NR > 1 && (only == "" || index(" " only " ", " " $1 " ")) {
     print $1, "bench-v8"; print $1, "are-we-fast-yet"; print $1, "start" }' \
@@ -798,12 +849,43 @@ all() {
       k=0
       while read -r config suite; do
         log=$out/logs/$config.$suite.log
-        if [ $((k % workers)) -eq "$w" ] && [ ! -f "$out/stop" ] && ! grep -q '^== rows end$' "$log" 2>/dev/null; then
+        run_job=no
+        if [ $((k % workers)) -eq "$w" ] && [ ! -f "$out/stop" ]; then
+          run_job=yes
+          # A log with its rows stands only when it was made for the inputs of this run (the
+          # first line of the log); a log made for other inputs is moved aside, under a name that
+          # holds them, and the job runs.
+          inputs=$(job_inputs "$config")
+          if grep -q '^== rows end$' "$log" 2>/dev/null; then
+            if [ "$(head -n 1 "$log")" = "== inputs $inputs" ]; then
+              run_job=no
+            else
+              old=$(sed -n '1s/^== inputs //p' "$log" | tr -c 'A-Za-z0-9=._-' '_')
+              old=${old%_}
+              mkdir -p "$out/logs/aside"
+              aside=$out/logs/aside/$config.$suite.${old:-no-inputs}.$(date +%s)
+              mv "$log" "$aside.log"
+              [ ! -f "$out/logs/$config.$suite.neighbours.json" ] ||
+                mv "$out/logs/$config.$suite.neighbours.json" "$aside.neighbours.json"
+              echo "bench: the log of job $config $suite was made for other inputs; moved to $aside.log" >&2
+            fi
+          fi
+        fi
+        if [ "$run_job" = yes ]; then
           rm -f "$out/logs/$config.$suite.neighbours.json"
           since=0
           [ -z "${BENCH_NODE_STATE:-}" ] || wait_idle "$config" "$suite"
-          # shellcheck disable=SC2086
-          if ! slot --timeout 30m --tokens "${BENCH_JOB_TOKENS:-2}" $with_engines sh bench/run.sh job "$config" "$suite" "$w" "$here" < /dev/null > "$log" 2>&1; then
+          # The lower bound of the job's own record in the node's list: the node's clock at the
+          # last read of the list, and, when no read succeeded, the clock of this host before the
+          # submit. started_ms is the epoch time in milliseconds that the pool's clock gave the
+          # job when it started it (the daemon's own clock, on a host kept by the same time
+          # service as this one), so a job submitted now has started_ms at or after this host's
+          # time now, up to the skew of the two clocks; a node behind by more than the time to
+          # start finds no record (the rows are unwatched, the safe side), and a job of an
+          # earlier run of the same command has a started_ms before it and is never taken.
+          [ "$since" -gt 0 ] || since=$(date +%s%3N)
+          printf '== inputs %s\n' "$inputs" > "$log"
+          if ! slot --timeout 30m --tokens "${BENCH_JOB_TOKENS:-2}" "$@" sh bench/run.sh job "$config" "$suite" "$w" "$here" < /dev/null >> "$log" 2>&1; then
             if grep -q '^slot: .*did not run' "$log"; then
               grep 'slot:' "$log" | tail -n 3 > "$out/stop"
               echo "bench: the pool refused job $config $suite; stopping: $(cat "$out/stop")" >&2

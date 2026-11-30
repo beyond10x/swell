@@ -23,34 +23,9 @@ for pin in $pins; do
 done
 only=$(echo "${BENCH_ENGINES:-}" | tr "," " ")
 
-# An engine whose url column is "-" is not downloaded: the run is given its binary, a file named
-# by BENCH_<ENGINE>_BIN (the engine's name in capitals, "-" as "_": BENCH_SWELL_HEAD_BIN). Its
-# sha256 is computed here before the copy and is part of the image's digest. Without the
-# variable the engine is not in the image.
-given_var() {
-  echo "BENCH_$(echo "$1" | tr 'a-z-' 'A-Z_')_BIN"
-}
-given_engines=$(tail -n +2 bench/image/engines.tsv \
-  | awk -v only="$only" '$7 == "-" && (only == "" || index(" " only " ", " " $1 " ")) { print $1 }')
-given_pins=
-for e in $given_engines; do
-  f=$(printenv "$(given_var "$e")" || true)
-  [ -n "$f" ] || continue
-  [ -f "$f" ] || { echo "image: $e: $(given_var "$e") names no file" >&2; exit 1; }
-  given_pins="$given_pins$e $(sha256sum "$f" | cut -d' ' -f1)
-"
-done
-digest=$({ cat $pins; [ -z "$only" ] || echo "engines $only"; printf '%s' "$given_pins"; } | sha256sum | cut -c1-16)
 root=${1:-$HOME/.cache/swell-bench}
-dest=$root/image-$digest
-if [ -f "$dest/manifest.tsv" ]; then
-  echo "image: $dest exists"
-  echo "$dest"
-  exit 0
-fi
-
 mkdir -p "$root"
-tmp=$root/tmp-$digest-$$
+tmp=$root/tmp-$$
 rm -rf "$tmp"
 mkdir -p "$tmp/dl" "$tmp/engines" "$tmp/suites"
 trap 'rm -rf "$tmp"' EXIT
@@ -63,19 +38,51 @@ check() {
   fi
 }
 
+# An engine whose url column is "-" is not downloaded: the run is given its binary, a file named
+# by BENCH_<ENGINE>_BIN (the engine's name in capitals, "-" as "_": BENCH_SWELL_HEAD_BIN). One
+# read decides what the image holds: the file is copied into dl/ first, and the sha256 of the
+# copy is what names the image (it is part of the image's digest) and what the image's binary is
+# checked against. The file is read once before the copy as well: a file that changed before the
+# copy was made, or a copy that is not the file, ends the build with both digests named, and no
+# image is left. Without the variable the engine is not in the image.
+given_var() {
+  echo "BENCH_$(echo "$1" | tr 'a-z-' 'A-Z_')_BIN"
+}
+given_engines=$(tail -n +2 bench/image/engines.tsv \
+  | awk -v only="$only" '$7 == "-" && (only == "" || index(" " only " ", " " $1 " ")) { print $1 }')
+given_pins=
+for e in $given_engines; do
+  f=$(printenv "$(given_var "$e")" || true)
+  [ -n "$f" ] || continue
+  [ -f "$f" ] || { echo "image: $e: $(given_var "$e") names no file" >&2; exit 1; }
+  before=$(sha256sum "$f" | cut -d' ' -f1)
+  cp "$f" "$tmp/dl/$e"
+  copy=$(sha256sum "$tmp/dl/$e" | cut -d' ' -f1)
+  if [ "$before" != "$copy" ]; then
+    echo "image: $e: the file changed or was not copied whole: sha256 $before before the copy, $copy for the copy" >&2
+    exit 1
+  fi
+  given_pins="$given_pins$e $copy
+"
+done
+digest=$({ cat $pins; [ -z "$only" ] || echo "engines $only"; printf '%s' "$given_pins"; } | sha256sum | cut -c1-16)
+dest=$root/image-$digest
+if [ -f "$dest/manifest.tsv" ]; then
+  echo "image: $dest exists"
+  echo "$dest"
+  exit 0
+fi
+
 tail -n +2 bench/image/engines.tsv \
   | awk -v only="$only" 'only == "" || index(" " only " ", " " $1 " ") { print }' > "$tmp/engines.list"
 while read -r engine version archive sha binary loads url; do
   [ -n "$engine" ] || continue
   if [ "$url" = - ]; then
-    given=$(printenv "$(given_var "$engine")" || true)
-    if [ -z "$given" ]; then
+    if [ ! -f "$tmp/dl/$engine" ]; then
       echo "image: $engine: $(given_var "$engine") is not set; $engine is not in the image"
       continue
     fi
-    sha=$(sha256sum "$given" | cut -d' ' -f1)
-    cp "$given" "$tmp/dl/$engine"
-    check "$tmp/dl/$engine" "$sha" "$engine (the copy of the file the run was given)"
+    sha=$(sha256sum "$tmp/dl/$engine" | cut -d' ' -f1)
   else
     curl -fsSL --retry 3 -o "$tmp/dl/$engine" "$url"
     check "$tmp/dl/$engine" "$sha" "$engine $version ($url)"
@@ -89,6 +96,9 @@ while read -r engine version archive sha binary loads url; do
   esac
   [ -f "$tmp/engines/$engine/$binary" ] || { echo "image: $engine: no $binary in $url" >&2; exit 1; }
   chmod +x "$tmp/engines/$engine/$binary"
+  if [ "$url" = - ]; then
+    check "$tmp/engines/$engine/$binary" "$sha" "$engine (the binary of the image)"
+  fi
   echo "image: $engine $version: sha256 $sha"
 done < "$tmp/engines.list"
 
