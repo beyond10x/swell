@@ -1074,7 +1074,7 @@ const EXPRESSION_ROWS: &[(&str, &str)] = &[
 #[test]
 fn every_expression_position_of_the_draft_is_eliminated_lane_0() {
     assert_eq!(
-        forms_eliminated(EXPRESSION_ROWS, 0, 2),
+        forms_eliminated(EXPRESSION_ROWS, 0, 3),
         Vec::<String>::new()
     );
 }
@@ -1082,14 +1082,32 @@ fn every_expression_position_of_the_draft_is_eliminated_lane_0() {
 #[test]
 fn every_expression_position_of_the_draft_is_eliminated_lane_1() {
     assert_eq!(
-        forms_eliminated(EXPRESSION_ROWS, 1, 2),
+        forms_eliminated(EXPRESSION_ROWS, 1, 3),
         Vec::<String>::new()
     );
 }
 
-/// 15.10.1: the function kinds whose body can hold a call in tail position.
 #[test]
-fn every_function_kind_with_a_body_is_eliminated() {
+fn every_expression_position_of_the_draft_is_eliminated_lane_2() {
+    assert_eq!(
+        forms_eliminated(EXPRESSION_ROWS, 2, 3),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn every_function_kind_with_a_body_is_eliminated_lane_0() {
+    assert_eq!(function_kinds_eliminated(0, 2), Vec::<String>::new());
+}
+
+#[test]
+fn every_function_kind_with_a_body_is_eliminated_lane_1() {
+    assert_eq!(function_kinds_eliminated(1, 2), Vec::<String>::new());
+}
+
+/// 15.10.1: the function kinds whose body can hold a call in tail position, `lane` of `lanes`
+/// as [`forms_eliminated`] splits a table. The names of those that do not end in `Normal("0")`.
+fn function_kinds_eliminated(lane: usize, lanes: usize) -> Vec<String> {
     let n = FORM_DEPTH;
     let programs: Vec<(&str, String)> = vec![
         (
@@ -1193,10 +1211,10 @@ fn every_function_kind_with_a_body_is_eliminated() {
             ),
         ),
     ];
-    assert_eq!(
-        forms_not_giving(&programs, &normal("0")),
-        Vec::<String>::new()
-    );
+    let lane_programs: Vec<(&str, String)> =
+        programs.into_iter().skip(lane).step_by(lanes).collect();
+    assert!(!lane_programs.is_empty());
+    forms_not_giving(&lane_programs, &normal("0"))
 }
 
 /// With `frame_depth` 2 only the script frame and one more fit: a call in tail position of a
