@@ -164,10 +164,6 @@ impl<H: Host> Agent<H> {
 
     /// TypedArrayGetElement ( ta, index ) for an index of a loop (`#sec-typedarraygetelement`):
     /// `undefined` when the index is not valid. Charges nothing.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn typed_array_element_get(
         &mut self,
         ta: ObjectRef,
