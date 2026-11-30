@@ -11,11 +11,8 @@ use crate::support;
 use std::cell::RefCell;
 
 use support::host::{TestHost, agent_with, limits, realm};
-use support::script::{Outcome, define_function, eval, eval_text};
-use swell::{
-    AgentState, Completion, Cx, HostCall, InterruptHandle, Outcome as HostOutcome, Termination,
-    Value,
-};
+use support::script::{Outcome, define_function, eval_text};
+use swell::{AgentState, Completion, Cx, HostCall, InterruptHandle, Termination, Value};
 
 /// The `steps_per_entry` of the termination tests and of the charge test: 10,000; 1,000 with the
 /// feature `collect-every-safe-point`, where every safe point collects the whole heap.
@@ -23,13 +20,6 @@ const STEP_LIMIT: u64 = if cfg!(feature = "collect-every-safe-point") {
     1_000
 } else {
     10_000
-};
-
-/// The values `drop` skips in the charge test: 100 and 200; 10 and 20 with the feature.
-const SKIPS: u64 = if cfg!(feature = "collect-every-safe-point") {
-    10
-} else {
-    100
 };
 
 /// The room above its realm the memory test leaves: 160,000 bytes.
@@ -176,19 +166,6 @@ fn host_280_a_termination_in_a_helpers_next_runs_no_return() {
     assert_nothing_ran(&mut agent, &realm_ref, "interrupt", Some(&handle));
 }
 
-/// The steps one entry of `body` took after `setup`, which both end normally.
-fn steps_of(setup: &str, body: &str) -> u64 {
-    let mut agent = agent_with(limits()).unwrap();
-    let realm_ref = realm(&mut agent);
-    assert!(matches!(
-        eval(&mut agent, &realm_ref, setup),
-        HostOutcome::Normal(_)
-    ));
-    let outcome = eval(&mut agent, &realm_ref, body);
-    assert!(matches!(outcome, HostOutcome::Normal(_)), "{body}");
-    agent.last_entry_steps().unwrap()
-}
-
 /// The endless iterator of the charge test: `next` answers one shared result.
 const ENDLESS: &str = "var result = { value: 1, done: false };\n\
      var it = { next: function () { return result; } };\n\
@@ -197,11 +174,8 @@ const ENDLESS: &str = "var result = { value: 1, done: false };\n\
 /// `drop` and `take` charge a step for each value they read (`#sec-iteratorprototype.drop`,
 /// step "Repeat, while remaining > +0𝔽"; `.take`, "Repeat"): `drop(1e9)` over an endless
 /// iterator ends in `Terminated(StepBudget)` with `last_entry_steps()` at the budget, and so do
-/// `take(1e9)` read by a loop of `next` calls. The cost of one skipped value is the same for
-/// every count: `drop(2 * SKIPS)` costs `SKIPS` rounds more than `drop(SKIPS)`, and a round is
-/// exactly 4 steps: the 3 of the call of the iterator's `next` and the 1 the round charges
-/// before it calls, so a round that did not charge would cost 3 (read on the mutant that removes
-/// the charge).
+/// `take(1e9)` read by a loop of `next` calls. What a round costs, against a loop written in
+/// script, is held by the round tests of `builtins_iterator_lazy_draft.rs`.
 #[test]
 fn take_and_drop_charge_a_step_per_skipped_value() {
     let mut few = limits();
@@ -235,32 +209,7 @@ fn take_and_drop_charge_a_step_per_skipped_value() {
         "take"
     );
     assert_eq!(agent.last_entry_steps(), Ok(STEP_LIMIT));
-
-    let few_skips = steps_of(
-        ENDLESS,
-        &format!("Iterator.prototype.drop.call(it, {SKIPS}).next();"),
-    );
-    let many_skips = steps_of(
-        ENDLESS,
-        &format!("Iterator.prototype.drop.call(it, {}).next();", 2 * SKIPS),
-    );
-    let per_round = (many_skips - few_skips) / SKIPS;
-    assert_eq!(
-        (many_skips - few_skips) % SKIPS,
-        0,
-        "a round costs a fixed amount"
-    );
-    assert_eq!(
-        per_round,
-        DROP_ROUND_STEPS,
-        "{few_skips} steps for {SKIPS} skips, {many_skips} for {}",
-        2 * SKIPS
-    );
 }
-
-/// The steps of one round of `drop` over the iterator of [`ENDLESS`]: the call of its `next`
-/// and the step the round charges before it.
-const DROP_ROUND_STEPS: u64 = 4;
 
 /// A `map` helper whose mapper asks for a collection between two reads of a value only the
 /// helper's state holds. The iterator `it` is made inside a function and not named by the script
