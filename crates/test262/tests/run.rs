@@ -1421,3 +1421,80 @@ fn a_collection_asked_for_inside_a_job_keeps_its_targets() -> TestResult {
     assert_eq!(runs, both_runs("Passed", ""));
     Ok(())
 }
+
+/// A `Ran` that ended as a failed run with `parse_error` and `counted_refusals`, which is all
+/// [`run::Ran::refused`] reads.
+fn ran_with(parse_error: Option<swell_syntax::MessageKind>, counted_refusals: u64) -> run::Ran {
+    run::Ran {
+        outcome: count::Outcome::Failed,
+        steps: 1,
+        budget: None,
+        detail: String::new(),
+        parse_error,
+        counted_refusals,
+        panicked: false,
+        elapsed: std::time::Duration::ZERO,
+    }
+}
+
+/// No fixture reaches the refused-run path since the parser holds no construct, so the two
+/// terms of `Ran::refused` are held here: the refusal of the parser ends a run as refused, and so
+/// does a refusal the engine counted while the scripts ran; a grammar error, the nesting limit
+/// and a clean run do not.
+#[test]
+fn a_run_ended_by_a_refusal_of_the_parser_or_a_counted_refusal_is_a_refused_run() {
+    let refusal = swell_syntax::MessageKind::Refusal { slice: 15 };
+    assert!(ran_with(Some(refusal), 0).refused());
+    assert!(ran_with(None, 1).refused());
+    assert!(!ran_with(None, 0).refused());
+    assert!(!ran_with(Some(swell_syntax::MessageKind::Grammar), 0).refused());
+    assert!(!ran_with(Some(swell_syntax::MessageKind::Nesting { limit: 1 }), 0).refused());
+}
+
+/// The record of a run carries what `Ran::refused` says, in both ways, so that the count line
+/// and the parts read it from the record.
+#[test]
+fn the_record_of_a_refused_run_is_refused() {
+    let refusal = swell_syntax::MessageKind::Refusal { slice: 15 };
+    assert!(count::Record::of(&ran_with(Some(refusal), 0)).refused);
+    assert!(count::Record::of(&ran_with(None, 2)).refused);
+    assert!(!count::Record::of(&ran_with(None, 0)).refused);
+}
+
+/// The count line `test262-refused` counts the records that are refused: two refused records in
+/// three give `test262-refused 2`, none gives `test262-refused 0`, as the whole run prints it.
+#[test]
+fn the_count_line_test262_refused_counts_the_refused_records() {
+    let case = count::Case {
+        path: "test/language/held/refused.js".to_string(),
+        meta: swell_test262::front_matter::FrontMatter::default(),
+    };
+    let job = |index| count::Job {
+        index,
+        case: &case,
+        run: count::Run::NonStrict,
+        slice: "15".to_string(),
+    };
+    let record = |refused: bool| count::Record {
+        refused,
+        ..count::Record::of(&ran_with(None, 0))
+    };
+    let slices = std::collections::BTreeSet::from(["15".to_string()]);
+    let count_of = |refused: &[bool]| {
+        let jobs: Vec<_> = (0..refused.len()).map(job).collect();
+        let records: Vec<_> = refused.iter().map(|r| record(*r)).collect();
+        let (lines, _) = count::lines_of(&jobs, &records, &slices);
+        lines
+            .log
+            .into_iter()
+            .find(|l| l.starts_with("test262-refused "))
+    };
+    assert_eq!(
+        count_of(&[true, false, true]).as_deref(),
+        Some("test262-refused 2")
+    );
+    assert_eq!(
+        count_of(&[false, false]).as_deref(),
+        Some("test262-refused 0")
+    );
+}

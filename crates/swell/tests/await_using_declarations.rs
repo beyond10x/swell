@@ -8,8 +8,18 @@
 //! it does not: the termination rule HOST-283 for the asynchronous exit, the tail rule (15.10.2, Note 3),
 //! a collection while the disposal waits, the rejection of a throw of the await itself, the
 //! jobs each kind of resource costs, the steps of a round, and the credit of the progress at every
-//! exit. Written by `story:await-using-declarations-run`. Run also with the feature
-//! `collect-every-safe-point`.
+//! exit, and the places the scope is opened in (a catch body, a finally body, the heads of
+//! `for`, `for`-`of` and `for await`). Written by `story:await-using-declarations-run`. Run also
+//! with the feature `collect-every-safe-point`.
+//!
+//! Two changes of the code that no script can turn red are equivalent, and no test is bent to
+//! catch them: dropping the progress at the end of the disposal (`DisposeAsyncNext`, the `Done`
+//! answer) before the scope's entry leaves the stack changes only when the same bytes are
+//! credited, which every test of the heap reads after the scope has ended; and the tail-call
+//! blocker `resources_open` raises and `resources_close` lowers is a second guard, since the
+//! `Control::Finally` the open pushes already ends the tail position of every call in the scope
+//! (`swell_compiler`, `tail.rs`). The reason the `Await` of the loop is guarded from `awaited` to
+//! `resume` and not from the loop's head is in `resources.rs`.
 #![cfg(test)]
 
 use std::cell::RefCell;
@@ -686,4 +696,308 @@ fn the_heap_returns_after_every_way_out_of_an_await_using_scope() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The helpers of the scenario tests below: `L` writes to the log, `ticks(n)` is a chain of `n`
+/// promise jobs that logs `t1` to `t<n>`, `run(f, n)` calls the async function `f` and logs how
+/// its promise settled (`ok:` or `rej:` and the value) among the ticks, and the resources log
+/// their disposal: `ar` through an async method, `sr` through a sync one, `tr` through one that
+/// throws. The log is joined into `result` after the last tick.
+const SCENARIO_PRELUDE: &str = r#"
+var log = [], result = 'NORESULT';
+function L(x) { log.push(String(x)); }
+function show(e) {
+  if (e instanceof SuppressedError) return 'SE(' + show(e.error) + ',' + show(e.suppressed) + ')';
+  if (e && typeof e === 'object' && 'tag' in e) return e.tag;
+  if (e instanceof Error) return e.constructor.name;
+  return String(e);
+}
+function ticks(n) {
+  var p = Promise.resolve();
+  for (var i = 1; i <= n; i++) (function (i) { p = p.then(function () { L('t' + i); }); })(i);
+  return p;
+}
+function run(f, n) {
+  var p = f();
+  p.then(function (v) { L('ok:' + show(v)); }, function (e) { L('rej:' + show(e)); });
+  ticks(n || 10).then(function () { result = log.join(); });
+}
+function ar(n) { return { async [Symbol.asyncDispose]() { L(n); } }; }
+function sr(n) { return { [Symbol.dispose]() { L(n); } }; }
+function tr(n, tag) { return { [Symbol.asyncDispose]() { L(n); throw { tag: tag }; } }; }
+"#;
+
+/// The log `result` holds after `body` ran in a fresh realm after [`SCENARIO_PRELUDE`] and every
+/// job it started ended: the order of the calls and the tick each one happened at.
+fn scenario(body: &str) -> String {
+    let (mut agent, realm) = world();
+    run(
+        &mut agent,
+        &realm,
+        &format!("{SCENARIO_PRELUDE}\n{body}\n0;"),
+    );
+    normal(&mut agent);
+    assert_eq!(agent.state(), AgentState::Alive);
+    text(&mut agent, &realm, "result")
+}
+
+/// `await using` directly in a catch body and directly in a finally body is a scope of its own
+/// (`ResourcesOpen` of the body, `swell_compiler`, `statement.rs`) whose exit awaits the
+/// disposal, in the order and with the ticks of another engine's answers (recorded from it). In
+/// the third case the try block's own scope is disposed first, and the throw of the finally
+/// body's disposal rejects the function.
+#[test]
+fn await_using_directly_in_a_catch_body_and_a_finally_body_awaits_the_disposal() {
+    let cases = [
+        (
+            "async function f() { try { throw { tag: 'P' }; } catch (e) { await using a = ar('a'); L('incatch'); return 'c'; } } run(f);",
+            "incatch,a,t1,ok:c,t2,t3,t4,t5,t6,t7,t8,t9,t10",
+        ),
+        (
+            "async function f() { try { return 'v'; } finally { await using a = ar('a'); L('infin'); } } run(f);",
+            "infin,a,t1,ok:v,t2,t3,t4,t5,t6,t7,t8,t9,t10",
+        ),
+        (
+            "async function f() { try { await using a = ar('a'); } finally { await using b = tr('b', 'B'); L('infin'); } } run(f);",
+            "a,infin,b,t1,rej:B,t2,t3,t4,t5,t6,t7,t8,t9,t10",
+        ),
+    ];
+    for (body, expected) in cases {
+        assert_eq!(scenario(body), expected, "{body}");
+    }
+}
+
+/// The async iterator the head scenarios iterate: `n` passes whose value is `item`, an
+/// expression of the pass's counter `i`; a `return` that awaits, so that the order of the
+/// iterator's close and the disposal of the pass shows in the ticks.
+fn async_iterator(item: &str) -> String {
+    format!(
+        "function aiter(n) {{ var i = 0; return {{ [Symbol.asyncIterator]() {{ return this; }}, \
+         async next() {{ L('next' + i); return i < n ? {{ value: {item}, done: false }} : \
+         {{ done: true, value: undefined }}; }}, \
+         async return() {{ L('ret-start'); await null; L('ret-end'); return {{}}; }} }}; }}"
+    )
+}
+
+/// `for await (await using x of …)` and `for await (using x of …)` dispose the binding of each
+/// pass on every way out of the pass (the end, `break`, `return`, a throw), in the order and with
+/// the ticks of another engine (recorded from it): the head's scope is entered for each pass and
+/// closed before the iterator is.
+#[test]
+fn the_heads_of_for_await_dispose_each_pass_in_order_with_the_close_of_the_iterator() {
+    let ar_items = async_iterator("ar('x' + i++)");
+    let sr_items = async_iterator("sr('x' + i++)");
+    let throwing = async_iterator("{ [Symbol.dispose]() { L('d' + i); throw { tag: 'D' }; } }");
+    let cases = [
+        (
+            format!("{ar_items} async function f() {{ for await (await using x of aiter(3)) {{ L('pass'); break; }} L('end'); }} run(f, 18);"),
+            "next0,pass,x0,t1,ret-start,t2,ret-end,t3,end,t4,ok:undefined,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18",
+        ),
+        (
+            format!("{ar_items} async function f() {{ for await (await using x of aiter(2)) {{ L('pass'); }} L('end'); }} run(f, 18);"),
+            "next0,pass,x0,t1,next1,t2,pass,x1,t3,next2,t4,end,t5,ok:undefined,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18",
+        ),
+        (
+            format!("{ar_items} async function f() {{ for await (await using x of aiter(3)) {{ L('pass'); return 'R'; }} L('end'); }} run(f, 18);"),
+            "next0,pass,x0,t1,ret-start,t2,ret-end,t3,t4,ok:R,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18",
+        ),
+        (
+            format!("{ar_items} async function f() {{ for await (await using x of aiter(3)) {{ L('pass'); throw {{ tag: 'B' }}; }} L('end'); }} run(f, 18);"),
+            "next0,pass,x0,t1,ret-start,t2,ret-end,t3,t4,rej:B,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18",
+        ),
+        (
+            "async function f() { for await (await using x of [ar('p'), ar('q')]) { L('pass'); } L('end'); } run(f, 18);".to_string(),
+            "t1,pass,p,t2,t3,t4,pass,q,t5,t6,t7,end,t8,ok:undefined,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18",
+        ),
+        (
+            format!("{sr_items} async function f() {{ for await (using x of aiter(3)) {{ L('pass'); break; }} L('end'); }} run(f, 18);"),
+            "next0,pass,x0,ret-start,t1,ret-end,t2,end,t3,ok:undefined,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18",
+        ),
+        (
+            format!("{sr_items} async function f() {{ for await (using x of aiter(2)) {{ L('pass'); }} L('end'); }} run(f, 18);"),
+            "next0,pass,x0,next1,t1,pass,x1,next2,t2,end,t3,ok:undefined,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18",
+        ),
+        (
+            format!("{throwing} async function f() {{ for await (using x of aiter(3)) {{ L('pass'); throw {{ tag: 'B' }}; }} L('end'); }} run(f, 18);"),
+            "next0,pass,d0,ret-start,t1,ret-end,t2,t3,rej:SE(D,B),t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18",
+        ),
+    ];
+    for (body, expected) in cases {
+        assert_eq!(scenario(&body), expected, "{body}");
+    }
+}
+
+/// Assignment to an `await using` binding throws a TypeError, and the scope still disposes the
+/// resource before the catch outside it runs: the bindings of `using` and `await using`
+/// declarations are immutable like those of `const` (IsConstantDeclaration,
+/// `#sec-static-semantics-isconstantdeclaration`; the draft's BlockDeclarationInstantiation creates
+/// them as immutable bindings). The other engine does not throw here; swell follows the draft.
+/// The `using` form of the same rule is held in `using_scope_exits.rs` ("not assignable").
+#[test]
+fn assignment_to_an_await_using_binding_throws_and_the_scope_still_disposes() {
+    let body = "async function f() { try { await using r = ar('a'); r = 1; L('not-reached'); } \
+         catch (e) { L(e.constructor.name); } } run(f);";
+    assert_eq!(
+        scenario(body),
+        "a,TypeError,t1,ok:undefined,t2,t3,t4,t5,t6,t7,t8,t9,t10"
+    );
+}
+
+/// The two other places where swell follows the draft and the other engine does not are held in
+/// the parser's tests: `for (await using x = …;;)` parses (`using_places.rs`, "Attack 1", the
+/// case `async function f(){ for (await using x = null;;) break; }`; the `for` statement's
+/// LexicalDeclaration includes AwaitUsingDeclaration, `#sec-for-statement`), and `await using`
+/// directly in a case clause is a SyntaxError (`using_places.rs`, the cases whose answer reads
+/// "an await using declaration is not allowed directly in a case or default clause"; the
+/// early errors of `#sec-switch-statement-static-semantics-early-errors`). The runtime of the
+/// first is held here: a `for` head's scope disposes after the loop ends, in reverse order, one
+/// await for each resource (DisposeResources step c.ii.2; the job after `b`'s await is queued
+/// before `t1`, the job after `a`'s await after it, so `a` runs before `t1` and `end` after it).
+#[test]
+fn a_for_head_with_await_using_disposes_after_the_loop_in_reverse_order() {
+    let body = "async function f() { for (await using a = ar('a'), b = ar('b'); L('test'), false; ) { } \
+         L('end'); } run(f);";
+    assert_eq!(
+        scenario(body),
+        "test,b,a,t1,end,t2,ok:undefined,t3,t4,t5,t6,t7,t8,t9,t10"
+    );
+}
+
+/// Three resources, the one disposed first throws, the second answers a promise: `mask` has a bit
+/// for each method that ran, `caught` and `fin` are set by the catch and the finally of the
+/// function.
+const SWEEP_SETUP: &str = "var mask = 0, caught = 0, fin = 0; \
+    async function f() { try { \
+        await using a = { async [Symbol.asyncDispose]() { for (var i = 0; i < 40; i++) {} mask |= 1; } }; \
+        await using b = { [Symbol.asyncDispose]() { for (var j = 0; j < 5; j++) {} mask |= 2; return Promise.resolve(); } }; \
+        await using c = { async [Symbol.asyncDispose]() { mask |= 4; throw 7; } }; \
+    } catch (e) { caught = 1; } finally { fin = 1; } } 0;";
+
+/// How an outcome ended, as one word.
+fn kind_of<T>(outcome: &HostOutcome<T>) -> String {
+    match outcome {
+        HostOutcome::Normal(_) => "normal".to_string(),
+        HostOutcome::Throw(_) => "throw".to_string(),
+        HostOutcome::Terminated(termination) => format!("{termination:?}"),
+    }
+}
+
+/// What one run of [`SWEEP_SETUP`] and a call of `f` left at a step budget: how each of the three
+/// entries ended (setup, call, checkpoint), the steps each took, whether the agent is alive, and
+/// the flags `mask,caught,fin` read after the call and after three more checkpoints.
+#[derive(Debug)]
+struct SweepRun {
+    kinds: Vec<String>,
+    steps: Vec<u64>,
+    alive: bool,
+    flags: Vec<String>,
+}
+
+/// The run of [`SWEEP_SETUP`] and a call of `f`, each entry with `budget` steps.
+fn sweep_run(budget: u64) -> SweepRun {
+    let mut small = limits();
+    small.steps_per_entry = budget;
+    let (mut agent, realm) = world_with(small);
+    let mut run = SweepRun {
+        kinds: Vec::new(),
+        steps: Vec::new(),
+        alive: true,
+        flags: Vec::new(),
+    };
+    let setup = eval(&mut agent, &realm, SWEEP_SETUP);
+    run.kinds.push(kind_of(&setup));
+    run.steps.push(agent.last_entry_steps().unwrap_or(0));
+    drop(setup);
+    if run.kinds[0] != "normal" {
+        run.alive = agent.state() == AgentState::Alive;
+        return run;
+    }
+    let called = eval(&mut agent, &realm, "f(); 0;");
+    run.kinds.push(kind_of(&called));
+    run.steps.push(agent.last_entry_steps().unwrap_or(0));
+    drop(called);
+    if agent.state() == AgentState::Alive {
+        let checkpoint = agent.perform_microtask_checkpoint().unwrap();
+        run.kinds.push(kind_of(&checkpoint));
+        run.steps.push(agent.last_entry_steps().unwrap_or(0));
+    }
+    let flags = |agent: &mut Agent<TestHost>, realm: &Realm| {
+        text(agent, realm, "mask + ',' + caught + ',' + fin")
+    };
+    if agent.state() == AgentState::Alive {
+        let first = flags(&mut agent, &realm);
+        run.flags.push(first);
+        for _ in 0..3 {
+            if agent.state() == AgentState::Alive {
+                drop(agent.perform_microtask_checkpoint());
+            }
+        }
+        if agent.state() == AgentState::Alive {
+            let later = flags(&mut agent, &realm);
+            run.flags.push(later);
+        }
+    }
+    run.alive = agent.state() == AgentState::Alive;
+    run
+}
+
+/// Whether `flags` (`mask,caught,fin`) is a state the disposal may leave: the methods ran in the
+/// order c, b, a (a mask of 0, 4, 6 or 7, never a method after the one a termination ended), and
+/// the catch and the finally of the function ran only after all three (a mask of 7).
+fn sweep_flags_ok(flags: &str) -> bool {
+    let parts: Vec<&str> = flags.split(',').collect();
+    let &[mask, caught, fin] = parts.as_slice() else {
+        return false;
+    };
+    match mask {
+        "7" => true,
+        "0" | "4" | "6" => caught == "0" && fin == "0",
+        _ => false,
+    }
+}
+
+/// Every how-many-th step budget the sweep tries: one in 12 of the counts from the setup's steps
+/// to the end of the checkpoint (585 of them, 8.5 CPU seconds; 49 runs in the gate), one in 40
+/// with a collection at every safe point. A stride keeps the test inside its CPU bound; the
+/// terminated runs it meets lie across the call and the checkpoint.
+const SWEEP_STRIDE: u64 = if cfg!(feature = "collect-every-safe-point") {
+    40
+} else {
+    12
+};
+
+/// A termination by the step budget at a sample of the counts of one disposal: a termination
+/// ends the run at once with the agent alive, no method runs after it (the mask is a prefix of the
+/// order c, b, a), and no catch or finally of the function runs before the disposal completes. The
+/// budget is spent in the setup (its entry), in the call that starts the disposal (its entry) or in
+/// the job that continues it (the checkpoint's entry).
+#[test]
+fn an_await_using_disposal_ended_by_the_step_budget_at_a_sample_of_the_counts_is_safe() {
+    let full = sweep_run(u64::MAX);
+    assert_eq!(full.flags, ["7,1,1", "7,1,1"], "{full:?}");
+    let (setup, call, checkpoint) = (full.steps[0], full.steps[1], full.steps[2]);
+    let mut bad = Vec::new();
+    let mut ended = 0;
+    let mut budget = setup.max(40);
+    while budget <= call.max(checkpoint) + 1 {
+        let run = sweep_run(budget);
+        if run.kinds.iter().any(|kind| kind == "StepBudget") {
+            ended += 1;
+        }
+        let kinds_ok = run
+            .kinds
+            .iter()
+            .all(|kind| kind == "normal" || kind == "StepBudget");
+        if !run.alive || !kinds_ok || !run.flags.iter().all(|flags| sweep_flags_ok(flags)) {
+            bad.push(format!("budget {budget}: {run:?}"));
+        }
+        budget += SWEEP_STRIDE;
+    }
+    assert!(
+        bad.is_empty(),
+        "{} bad, first: {:?}",
+        bad.len(),
+        bad.first()
+    );
+    assert!(ended > 3, "{ended} runs ended by the budget");
 }

@@ -167,7 +167,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
             self.bind(done)?;
             // The throw of PromiseResolve in the `await`: the one instruction from `awaited` to
             // `resume`, whose handler leaves the record `[r, v, tag]`, then the reason and its
-            // tag, as the resumption of the `await` does.
+            // tag, as the resumption of the `await` does. The region starts at `awaited` and
+            // not at `head`: `DisposeAsyncNext` can end the run only by a termination, which no
+            // handler catches, and every throw of a method it calls is chained inside it, so a
+            // region from `head` would behave the same and cover an instruction it need not.
             self.handler(Handler {
                 kind: HandlerKind::Finally,
                 start: awaited,

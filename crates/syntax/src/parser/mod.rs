@@ -568,9 +568,12 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// Every construct held is a line of [`HOLDS`]; the story that lifts one deletes its call
     /// and its line. No construct calls it since `story:await-using-declarations-run` lifted the
     /// last hold of slice 15; it stays, with `HOLDS`, for the holds of later slices.
-    #[expect(
-        dead_code,
-        reason = "kept for the holds of later slices; HOLDS is empty since story:await-using-declarations-run"
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "kept for the holds of later slices; HOLDS is empty since story:await-using-declarations-run; only the library test below calls it"
+        )
     )]
     #[inline(never)]
     fn hold(&mut self, construct: &str, slice: u32, span: Span) {
@@ -1008,5 +1011,66 @@ impl<'a, 'm> Parser<'a, 'm> {
             depth: depth.saturating_add(2),
         });
         Ok(stmt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::vec::Vec;
+
+    use super::{Parser, parse_script_with};
+    use crate::ast::Span;
+    use crate::ledger::{Counting, Meter};
+    use crate::{Failure, analyse_parsed};
+
+    /// The answer of the parse of `text` by a parser that held the refusals `holds` (a construct,
+    /// a slice and a position each) before it began, through the end of the parse that answers
+    /// them (`analyse_parsed`).
+    fn parse_holding(text: &str, holds: &[(&str, u32, u32)]) -> Result<(), Failure> {
+        let source: Vec<u16> = text.encode_utf16().collect();
+        let mut ledger = Counting::default();
+        let meter = Meter::new(&mut ledger);
+        let mut parser = Parser::new(&source, 1_000, &meter);
+        for &(construct, slice, line) in holds {
+            let span = Span {
+                start: 0,
+                end: 1,
+                line,
+                column: 1,
+            };
+            parser.hold(construct, slice, span);
+        }
+        let parsed = match parse_script_with(parser, false) {
+            Ok(parsed) => parsed,
+            Err(error) => panic!("{error:?}"),
+        };
+        analyse_parsed(parsed, 1_000, &[], &meter).map(|_| ())
+    }
+
+    /// `Parser::hold` is called by no construct since the last hold of slice 15 was lifted, so only
+    /// this test calls it (its mark says the build outside the tests does not): the first hold of a
+    /// parse is the one the end of the parse answers, at its position and with its slice, and only
+    /// when the source has no early error of its own, which is answered first.
+    #[test]
+    fn the_first_hold_of_a_parse_is_the_refusal_its_end_answers_unless_an_early_error_comes_first()
+    {
+        let first = ("a held construct", 98, 3);
+        let second = ("another construct", 99, 5);
+        let Err(Failure::Errors(errors)) = parse_holding("var a;", &[first, second]) else {
+            panic!("the parse of a source with a hold must answer errors");
+        };
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            (errors[0].message.as_str(), errors[0].line, errors[0].column),
+            ("a held construct is not supported before slice 98", 3, 1)
+        );
+        assert_eq!(parse_holding("var a;", &[]), Ok(()));
+        let Err(Failure::Errors(errors)) = parse_holding("let a; let a;", &[first]) else {
+            panic!("an early error is answered");
+        };
+        assert!(
+            !errors[0].message.contains("is not supported before slice"),
+            "{errors:?}"
+        );
     }
 }

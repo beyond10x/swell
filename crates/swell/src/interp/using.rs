@@ -27,10 +27,12 @@
 //! with the entry) are its bytes too and nothing is charged or credited again; the list it
 //! holds charges itself as the list of a sync scope does. The frame's trace holds the list and
 //! the pending completion of the progress ([`DisposalProgress::trace`]) while the activation
-//! waits at the `await`. Each round takes the progress out of the box, lends it to the core
-//! ([`Agent::dispose_async_next`], whose call keeps every value the progress holds for as long
-//! as it runs), and puts it back before the instruction ends; the box is empty of it only while
-//! the core runs, when the kept values stand for it. The round charges its steps in the core, one
+//! waits at the `await`. The progress stays in its box while a round runs: the core reaches it
+//! there each time it needs it ([`Agent::dispose_async_next_in_frame`]), by the frame and the
+//! stack index of the entry, and the frame's trace holds its values for the whole call, so a call
+//! keeps only the few values it makes and its work does not grow with the list (the local form,
+//! [`Agent::dispose_async_next`], keeps every value of the list in each call, so that a disposal
+//! of `n` resources that all await costs `O(n^2)`). The round charges its steps in the core, one
 //! per resource, and the loop's instructions charge theirs.
 //!
 //! [`Instruction::DisposeResources`]: swell_compiler::bytecode::Instruction::DisposeResources
@@ -64,6 +66,20 @@ pub(crate) struct DisposalScope {
 /// charge ([`ResourceList`]), credited when it drops.
 pub(crate) fn resources_bytes() -> u64 {
     u64::try_from(size_of::<DisposalScope>()).unwrap_or(u64::MAX)
+}
+
+/// The progress of the async disposal in the [`Entry::Resources`] at `entry` of the operand stack
+/// of the frame at `frame` (the access [`Agent::dispose_async_next_in_frame`] calls each time a
+/// round needs the progress): `None` when there is no such entry or it holds no progress.
+fn scope_progress<H: Host>(
+    agent: &mut Agent<H>,
+    frame: usize,
+    entry: usize,
+) -> Option<&mut DisposalProgress> {
+    match agent.interp.frames.get_mut(frame)?.stack.get_mut(entry)? {
+        Entry::Resources(scope) => scope.progress.as_mut(),
+        _ => None,
+    }
 }
 
 impl<H: Host> Agent<H> {
@@ -182,24 +198,22 @@ impl<H: Host> Agent<H> {
     }
 
     /// `DisposeAsyncNext(done)`: the next round of the async DisposeResources of the progress
-    /// `depth` 2 under the top (`[r, v, tag]`), through [`Agent::dispose_async_next`]. To await:
-    /// the progress goes back into the box, and the value to await is pushed. Over: the progress
-    /// is dropped, the completion the disposal returns stands as `v` and `tag` (a throw of a
+    /// `depth` 2 under the top (`[r, v, tag]`), through [`Agent::dispose_async_next_in_frame`],
+    /// the progress staying in its box. To await: the value to await is pushed. Over: the progress
+    /// is taken out of the box and dropped, the completion the disposal returns stands as `v` and `tag` (a throw of a
     /// method replaced the pending one, as [`Agent::dispose_resources_instruction`] does), and the
     /// run goes on at `done`. A termination ends the run at once, with no handler entered.
     #[inline(never)]
     pub(super) fn dispose_async_next_instruction(&mut self, done: u32) -> Completion<Flow> {
-        let Some(mut progress) = self.take_progress(2)? else {
-            return Err(self.fault());
-        };
-        match self.dispose_async_next(&mut progress)? {
+        let frame = self.interp.frames.len().saturating_sub(1);
+        let entry = self.top_frame()?.stack.len().saturating_sub(3);
+        match self.dispose_async_next_in_frame(frame, entry, scope_progress::<H>)? {
             DisposalStep::Await(value) => {
-                self.put_progress(2, progress)?;
                 self.push_value(value)?;
                 Ok(Flow::Next)
             }
             DisposalStep::Done(completion) => {
-                drop(progress);
+                drop(self.take_progress(2)?);
                 let (value, tag) = match completion {
                     Ok(value) => (value, None),
                     Err(Abrupt::Throw(thrown)) => (thrown, Some(TAG_THROW)),
@@ -241,6 +255,11 @@ impl<H: Host> Agent<H> {
         let Some(mut progress) = self.take_progress(4)? else {
             return Err(self.fault());
         };
+        // Invariant: the progress is out of its box, which the frame's trace reads, from here to
+        // `put_progress`, and nothing traces it meanwhile. No script runs and no safe point lies
+        // between the two (the core's resume makes a SuppressedError, which is neither an
+        // instruction dispatch nor a builtin's call). The day a safe point moves there, the
+        // progress stays in its box and the core's frame form is called, as in the round.
         let answered = self.dispose_async_resume(&mut progress, settled);
         self.put_progress(4, progress)?;
         answered?;
@@ -328,5 +347,75 @@ mod tests {
         let progress = u64::try_from(size_of::<Option<DisposalProgress>>()).unwrap_or(u64::MAX);
         let list = u64::try_from(size_of::<ResourceList>()).unwrap_or(u64::MAX);
         assert!(resources_bytes() >= list + progress);
+    }
+
+    /// The most values per resource that the disposal of a scope of `await using` declarations
+    /// keeps (`Agent::keep`), the script, the calls of the methods and the jobs of the awaits
+    /// included: a constant, the same for a scope of 8 and one of 512 resources, so that the work
+    /// of the disposal is linear in its list. A call that kept the whole list again would keep
+    /// `3n + 1` values in each of `n` calls: 25 per resource at 8 and 1,537 at 512.
+    /// Measured: 23 per resource at 8 (184) and 22 at 512 (11,272); the bound is 32.
+    const KEEPS_PER_RESOURCE: usize = 32;
+
+    /// The values `Agent::keep` was called with from the start of the script that opens a scope of
+    /// `n` `await using` declarations of one resource whose method answers a promise, to the end
+    /// of the checkpoint that settles the function.
+    fn keeps_of_a_scope_of(n: usize) -> usize {
+        use crate::host::hooks::test_host::agent_with_realm;
+        use crate::object::builtin_function::KEPT_VALUES;
+        use crate::{Outcome, Parsed, Source};
+        use alloc::format;
+        use alloc::string::String;
+        let (mut agent, realm) = agent_with_realm();
+        let mut declarations = String::new();
+        for index in 0..n {
+            declarations.push_str(&format!("await using d{index} = r;\n"));
+        }
+        let text = format!(
+            "var r = {{ [Symbol.asyncDispose]() {{ return Promise.resolve(); }} }};\n\
+             async function f() {{\n{declarations}}}\n\
+             var p = f();"
+        );
+        let script = match agent
+            .parse_script(&realm, Source::Utf8(&text), None)
+            .unwrap()
+        {
+            Parsed::Parsed(script) => script,
+            _ => panic!("the script did not parse"),
+        };
+        KEPT_VALUES.with(|count| count.set(0));
+        assert!(matches!(
+            agent.evaluate_script(&script).unwrap(),
+            Outcome::Normal(_)
+        ));
+        let report = match agent.perform_microtask_checkpoint().unwrap() {
+            Outcome::Normal(report) => report,
+            other => panic!("the checkpoint answered {other:?}"),
+        };
+        assert!(report.promise_jobs >= u64::try_from(n).unwrap());
+        KEPT_VALUES.with(|count| count.get())
+    }
+
+    /// A scope of `await using` declarations keeps a number of values per resource that does not
+    /// grow with the list: each call of the disposal keeps what it reads and makes, as the
+    /// disposal of an `AsyncDisposableStack` does, not the list again. A count, not a clock: the
+    /// CPU of a disposal that awaits every resource followed the square of the list when each
+    /// call kept `3n + 1` values (a collection at every safe point traces the whole heap at each
+    /// step, so that 8 and 64 are the sizes of that mode).
+    #[test]
+    fn a_scope_of_await_using_declarations_keeps_a_number_of_values_linear_in_its_list() {
+        let sizes = if cfg!(feature = "collect-every-safe-point") {
+            [8, 64]
+        } else {
+            [8, 512]
+        };
+        for n in sizes {
+            let kept = keeps_of_a_scope_of(n);
+            assert!(
+                kept <= KEEPS_PER_RESOURCE * n,
+                "{kept} values kept for {n} resources, at most {} allowed",
+                KEEPS_PER_RESOURCE * n
+            );
+        }
     }
 }

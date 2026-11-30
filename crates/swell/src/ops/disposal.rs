@@ -196,6 +196,13 @@ pub(crate) enum DisposalStep {
 pub(crate) type ProgressAccess<H> =
     for<'a> fn(&'a mut Agent<H>, ObjectRef) -> Option<&'a mut DisposalProgress>;
 
+/// How [`Agent::dispose_async_next_in_frame`] reaches the progress a frame holds: the progress of
+/// the entry at `entry` of the operand stack of the frame at `frame` of the agent's frames (the
+/// frame of the activation that runs the disposal, which a method it calls leaves below its own),
+/// or `None` when that entry holds none.
+pub(crate) type FrameProgressAccess<H> =
+    for<'a> fn(&'a mut Agent<H>, usize, usize) -> Option<&'a mut DisposalProgress>;
+
 /// The values a call of [`Agent::dispose_async_next_in`] keeps at once: the error a method threw,
 /// and the three the SuppressedError holds while it is made, one more for the room's margin.
 const OWNED_ROOM: usize = 5;
@@ -206,6 +213,9 @@ enum Place<'p, H: Host> {
     Local(&'p mut DisposalProgress),
     /// A progress an owner holds where the collector traces it.
     Owner(ObjectRef, ProgressAccess<H>),
+    /// A progress a frame's operand stack holds, at frame index and stack index, where the
+    /// collector traces it.
+    Frame(usize, usize, FrameProgressAccess<H>),
 }
 
 impl<H: Host> Place<'_, H> {
@@ -214,6 +224,7 @@ impl<H: Host> Place<'_, H> {
         match self {
             Place::Local(progress) => Some(&mut **progress),
             Place::Owner(owner, access) => access(agent, *owner),
+            Place::Frame(frame, entry, access) => access(agent, *frame, *entry),
         }
     }
 }
@@ -452,9 +463,10 @@ impl<H: Host> Agent<H> {
     /// next call), `progress` itself, by [`DisposalProgress::trace`], and the value to await.
     ///
     /// The keeps of a call are the list's and the completion's, `3n + 1` values, made once per
-    /// call: a disposal of `n` resources that awaits each one makes `n` calls and `O(n^2)` keeps.
-    /// An owner that holds the progress where the collector traces it during the call uses
-    /// [`Agent::dispose_async_next_in`] instead, whose calls keep only what they make.
+    /// call: a disposal of `n` resources that awaits each one makes `n` calls and `O(n^2)` keeps
+    /// and steps of CPU. An owner that holds the progress where the collector traces it during
+    /// the call uses [`Agent::dispose_async_next_in`] or [`Agent::dispose_async_next_in_frame`]
+    /// instead, whose calls keep only what they make.
     pub(crate) fn dispose_async_next(
         &mut self,
         progress: &mut DisposalProgress,
@@ -489,7 +501,26 @@ impl<H: Host> Agent<H> {
         owner: ObjectRef,
         access: ProgressAccess<H>,
     ) -> Completion<DisposalStep> {
-        let mut place = Place::Owner(owner, access);
+        self.dispose_async_next_placed(Place::Owner(owner, access))
+    }
+
+    /// The next round of an async DisposeResources like [`Agent::dispose_async_next_in`], for the
+    /// progress that lies in the operand stack of a frame: the entry `entry` of the stack of the
+    /// frame at index `frame`, whose trace holds the progress for the whole call. The entry and
+    /// the frame stay where they are while a method runs (the method's frames lie above), and
+    /// `access` is called again each time the round needs the progress.
+    pub(crate) fn dispose_async_next_in_frame(
+        &mut self,
+        frame: usize,
+        entry: usize,
+        access: FrameProgressAccess<H>,
+    ) -> Completion<DisposalStep> {
+        self.dispose_async_next_placed(Place::Frame(frame, entry, access))
+    }
+
+    /// The call of [`Agent::dispose_async_next_in`] and [`Agent::dispose_async_next_in_frame`]
+    /// over the progress `place` holds where the collector traces it.
+    fn dispose_async_next_placed(&mut self, mut place: Place<'_, H>) -> Completion<DisposalStep> {
         let Some((waiting, output)) = place.get(self).map(|p| (p.waiting, p.output)) else {
             return Err(self.fault());
         };
@@ -507,7 +538,7 @@ impl<H: Host> Agent<H> {
 
     /// The rounds of [`Agent::dispose_async_next`], with the values of `place` held.
     fn dispose_async_rounds(&mut self, mut place: Place<'_, H>) -> Completion<DisposalStep> {
-        let owned = matches!(place, Place::Owner(..));
+        let owned = !matches!(place, Place::Local(_));
         loop {
             self.charge_steps(1)?;
             // What the round reads of the progress, and the change it makes before it calls.
@@ -599,8 +630,14 @@ impl<H: Host> Agent<H> {
         progress.waiting = Waiting::No;
         match (waiting, settled) {
             (Waiting::Method, Err(reason)) => {
-                // The reason, the pending error (the owner traces `progress`) and the three the
-                // SuppressedError holds while it is made.
+                // The reason, the pending error and the three the SuppressedError holds while it
+                // is made. The caller lends `progress` out of the place its owner traces, so
+                // nothing traces it during this call: only the pending error is kept here, and
+                // the rest of the list is not. Invariant: no script runs and no safe point lies
+                // between the caller taking `progress` out and putting it back (a safe point is
+                // an instruction dispatch or a builtin's call, and making the SuppressedError is
+                // neither). The day a safe point
+                // moves into this call, the values of the list are kept here too.
                 self.with_kept_room(|agent, kept| {
                     agent.reserve_kept(kept, 5)?;
                     agent.keep(reason);
