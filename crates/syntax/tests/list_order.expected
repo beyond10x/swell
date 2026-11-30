@@ -1,0 +1,238 @@
+0	S	1:12 break to undefined label b ;; 3:7 break to undefined label c ;; 4:10 continue to undefined label d
+0p	S	4:12 break to undefined label b ;; 6:7 break to undefined label c ;; 7:10 continue to undefined label d
+1	S	1:4 duplicate label x ;; 2:6 duplicate label y ;; 3:7 break to undefined label z
+1p	S	4:4 duplicate label x ;; 5:6 duplicate label y ;; 6:7 break to undefined label z
+2	S	1:25 continue to undefined label b ;; 2:15 continue to label b, which labels no iteration statement ;; 3:1 break outside of a loop or switch
+2p	S	4:25 continue to undefined label b ;; 5:15 continue to label b, which labels no iteration statement ;; 6:1 break outside of a loop or switch
+3	S	2:10 continue to undefined label a ;; 4:7 break to undefined label b ;; 5:7 break to undefined label q
+3p	S	5:10 continue to undefined label a ;; 7:7 break to undefined label b ;; 8:7 break to undefined label q
+4	S	1:4 labelled function declaration is not supported before slice 18
+4p	S	4:4 labelled function declaration is not supported before slice 18
+5	S	2:10 continue to undefined label lbl2 ;; 3:7 break to undefined label lbl3
+5p	S	5:10 continue to undefined label lbl2 ;; 6:7 break to undefined label lbl3
+6	S	2:5 duplicate lexical declaration of a ;; 3:5 lexical declaration of a conflicts with a var or function declaration ;; 5:5 lexical declaration of b conflicts with a var or function declaration
+6p	S	5:5 duplicate lexical declaration of a ;; 6:5 lexical declaration of a conflicts with a var or function declaration ;; 8:5 lexical declaration of b conflicts with a var or function declaration
+7	S	3:5 duplicate lexical declaration of a ;; 4:10 lexical declaration of a conflicts with a var or function declaration
+7p	S	6:5 duplicate lexical declaration of a ;; 7:10 lexical declaration of a conflicts with a var or function declaration
+8	S	1:22 duplicate lexical declaration of f ;; 2:19 duplicate lexical declaration of g ;; 3:12 duplicate lexical declaration of h
+8p	S	4:22 duplicate lexical declaration of f ;; 5:19 duplicate lexical declaration of g ;; 6:12 duplicate lexical declaration of h
+9	S	1:16 lexical declaration of x conflicts with a var or function declaration ;; 2:5 lexical declaration of y conflicts with a var or function declaration ;; 3:7 lexical declaration of z conflicts with a var or function declaration
+9p	S	4:16 lexical declaration of x conflicts with a var or function declaration ;; 5:5 lexical declaration of y conflicts with a var or function declaration ;; 6:7 lexical declaration of z conflicts with a var or function declaration
+10	S	1:26 duplicate lexical declaration of a ;; 3:5 duplicate lexical declaration of b
+10p	S	4:26 duplicate lexical declaration of a ;; 6:5 duplicate lexical declaration of b
+11	S	1:41 duplicate lexical declaration of a ;; 2:12 duplicate lexical declaration of q
+11p	S	4:41 duplicate lexical declaration of a ;; 5:12 duplicate lexical declaration of q
+12	S	1:49 duplicate lexical declaration of f ;; 2:12 lexical declaration of z conflicts with a var or function declaration
+12p	S	4:49 duplicate lexical declaration of f ;; 5:12 lexical declaration of z conflicts with a var or function declaration
+13	S	2:7 duplicate lexical declaration of C ;; 3:5 duplicate lexical declaration of C
+13p	S	5:7 duplicate lexical declaration of C ;; 6:5 duplicate lexical declaration of C
+14	S	1:24 lexical declaration of e conflicts with the catch parameter ;; 2:12 duplicate lexical declaration of r ;; 3:18 duplicate lexical declaration of a
+14p	S	4:24 lexical declaration of e conflicts with the catch parameter ;; 5:12 duplicate lexical declaration of r ;; 6:18 duplicate lexical declaration of a
+15	S	1:21 lexical declaration of i conflicts with a var or function declaration ;; 2:12 duplicate lexical declaration of k
+15p	S	4:21 lexical declaration of i conflicts with a var or function declaration ;; 5:12 duplicate lexical declaration of k
+16	S	1:32 lexical declaration of a conflicts with a var or function declaration ;; 2:12 duplicate lexical declaration of j
+16p	S	4:32 lexical declaration of a conflicts with a var or function declaration ;; 5:12 duplicate lexical declaration of j
+17	T	2:15 duplicate parameter name a in strict mode code ;; 3:12 duplicate lexical declaration of c
+17p	T	5:15 duplicate parameter name a in strict mode code ;; 6:12 duplicate lexical declaration of c
+18	S	1:7 missing initializer in a const declaration ;; 2:7 missing initializer in a const declaration ;; 3:12 duplicate lexical declaration of c
+18p	S	4:7 missing initializer in a const declaration ;; 5:7 missing initializer in a const declaration ;; 6:12 duplicate lexical declaration of c
+19	S	1:5 missing initializer in a destructuring declaration ;; 2:5 missing initializer in a destructuring declaration ;; 3:5 lexical declaration of z conflicts with a var or function declaration
+19p	S	4:5 missing initializer in a destructuring declaration ;; 5:5 missing initializer in a destructuring declaration ;; 6:5 lexical declaration of z conflicts with a var or function declaration
+20	S	3:1 with statement in strict mode code
+20p	S	ok
+21	S	1:41 with statement in strict mode code
+21p	S	4:41 with statement in strict mode code
+22	S	1:12 eval may not be bound in strict mode code ;; 2:15 duplicate parameter name a in strict mode code ;; 3:12 duplicate lexical declaration of w
+22p	S	4:12 eval may not be bound in strict mode code ;; 5:15 duplicate parameter name a in strict mode code ;; 6:12 duplicate lexical declaration of w
+23	S	1:20 legacy octal literal in strict mode code ;; 2:5 let is a reserved word in strict mode code ;; 2:25 duplicate lexical declaration of q
+23p	S	5:25 duplicate lexical declaration of q
+24	S	1:15 legacy octal escape sequence in strict mode code ;; 2:12 duplicate lexical declaration of z
+24p	S	5:12 duplicate lexical declaration of z
+25	S	1:15 legacy octal escape sequence in strict mode code ;; 2:5 lexical declaration of a conflicts with a var or function declaration
+25p	S	4:15 legacy octal escape sequence in strict mode code ;; 5:5 lexical declaration of a conflicts with a var or function declaration
+26	S	1:1 use strict directive in a function whose parameter list is not simple
+26p	S	4:1 use strict directive in a function whose parameter list is not simple
+27	S	1:30 duplicate __proto__ property in an object literal ;; 2:12 duplicate lexical declaration of z
+27p	S	4:30 duplicate __proto__ property in an object literal ;; 5:12 duplicate lexical declaration of z
+28	S	2:9 HTML-like comment is not supported before slice 18
+28p	S	5:9 HTML-like comment is not supported before slice 18
+29	S	1:7 HTML-like comment is not supported before slice 18
+29p	S	4:7 HTML-like comment is not supported before slice 18
+30	M	1:1 unexpected token <
+30p	M	4:1 unexpected token <
+31	S	1:15 duplicate private name #x ;; 2:21 private name #y is not declared in an enclosing class ;; 3:12 duplicate lexical declaration of q
+31p	S	4:15 duplicate private name #x ;; 5:21 private name #y is not declared in an enclosing class ;; 6:12 duplicate lexical declaration of q
+32	S	2:21 private name #x is not declared in an enclosing class ;; 3:25 private name #w is not declared in an enclosing class
+32p	S	5:21 private name #x is not declared in an enclosing class ;; 6:25 private name #w is not declared in an enclosing class
+33	S	2:26 super call outside a derived class constructor
+33p	S	5:26 super call outside a derived class constructor
+34	S	1:15 super property outside a method
+34p	S	4:15 super property outside a method
+35	S	2:20 return outside of a function
+35p	S	5:20 return outside of a function
+36	S	1:27 delete of a private reference ;; 2:20 delete of a private reference ;; 3:12 duplicate lexical declaration of y
+36p	S	4:27 delete of a private reference ;; 5:20 delete of a private reference ;; 6:12 duplicate lexical declaration of y
+37	S	1:38 duplicate private name #a ;; 2:22 duplicate private name #b
+37p	S	4:38 duplicate private name #a ;; 5:22 duplicate private name #b
+38	S	1:25 super call outside a derived class constructor
+38p	S	4:25 super call outside a derived class constructor
+39	E	1:1 new.target outside a function
+39p	E	4:1 new.target outside a function
+40	E	1:5 lexical declaration of a conflicts with a var or function declaration ;; 2:12 duplicate lexical declaration of b
+40p	E	4:5 lexical declaration of a conflicts with a var or function declaration ;; 5:12 duplicate lexical declaration of b
+41	S	1:37 private name #p is not declared in an enclosing class ;; 3:21 private name #q is not declared in an enclosing class
+41p	S	4:37 private name #p is not declared in an enclosing class ;; 6:21 private name #q is not declared in an enclosing class
+42	S	1:11 a static class method may not be named prototype ;; 2:27 a class constructor may not be a getter ;; 3:12 duplicate lexical declaration of z
+42p	S	4:11 a static class method may not be named prototype ;; 5:27 a class constructor may not be a getter ;; 6:12 duplicate lexical declaration of z
+43	S	1:20 yield may not be an identifier in a generator function ;; 2:17 yield expression in the parameters of a generator function ;; 3:12 duplicate lexical declaration of z
+43p	S	4:20 yield may not be an identifier in a generator function ;; 5:17 yield expression in the parameters of a generator function ;; 6:12 duplicate lexical declaration of z
+44	S	1:25 await may not be an identifier in an async function ;; 2:22 await in the parameters of an async function ;; 3:12 duplicate lexical declaration of z
+44p	S	4:25 await may not be an identifier in an async function ;; 5:22 await in the parameters of an async function ;; 6:12 duplicate lexical declaration of z
+45	M	2:5 await may not be an identifier in a module ;; 3:12 duplicate lexical declaration of a
+45p	M	5:5 await may not be an identifier in a module ;; 6:12 duplicate lexical declaration of a
+46	M	1:10 exported binding x is not declared in the module ;; 3:10 duplicate export name x ;; 3:10 exported binding x is not declared in the module
+46p	M	4:10 exported binding x is not declared in the module ;; 6:10 duplicate export name x ;; 6:10 exported binding x is not declared in the module
+47	M	1:12 duplicate lexical declaration of a ;; 3:8 duplicate export name default
+47p	M	4:12 duplicate lexical declaration of a ;; 6:8 duplicate export name default
+48	M	2:10 duplicate export name a ;; 3:10 exported binding b is not declared in the module ;; 3:15 duplicate export name a ;; 5:10 duplicate lexical declaration of c
+48p	M	5:10 duplicate export name a ;; 6:10 exported binding b is not declared in the module ;; 6:15 duplicate export name a ;; 8:10 duplicate lexical declaration of c
+49	M	2:5 duplicate lexical declaration of a ;; 3:5 lexical declaration of b conflicts with a var or function declaration ;; 4:10 exported binding q is not declared in the module
+49p	M	5:5 duplicate lexical declaration of a ;; 6:5 lexical declaration of b conflicts with a var or function declaration ;; 7:10 exported binding q is not declared in the module
+50	M	3:21 unexpected number 1
+50p	M	6:21 unexpected number 1
+51	M	1:10 exported binding a is not declared in the module ;; 1:15 module export name is not well-formed Unicode ;; 2:25 duplicate export name x
+51p	M	4:10 exported binding a is not declared in the module ;; 4:15 module export name is not well-formed Unicode ;; 5:25 duplicate export name x
+52	M	1:25 duplicate lexical declaration of f ;; 2:5 lexical declaration of f conflicts with a var or function declaration ;; 4:10 duplicate export name f
+52p	M	4:25 duplicate lexical declaration of f ;; 5:5 lexical declaration of f conflicts with a var or function declaration ;; 7:10 duplicate export name f
+53	M	1:1 with statement in strict mode code
+53p	M	4:1 with statement in strict mode code
+54	M	2:12 duplicate lexical declaration of a
+54p	M	5:12 duplicate lexical declaration of a
+55	M	2:12 duplicate lexical declaration of a ;; 3:5 lexical declaration of b conflicts with a var or function declaration
+55p	M	5:12 duplicate lexical declaration of a ;; 6:5 lexical declaration of b conflicts with a var or function declaration
+56	S	1:1 a using declaration is not allowed at the top level of a script
+56p	S	4:1 a using declaration is not allowed at the top level of a script
+57	S	1:25 duplicate lexical declaration of a ;; 2:9 missing initializer in a using declaration ;; 3:12 duplicate lexical declaration of c
+57p	S	4:25 duplicate lexical declaration of a ;; 5:9 missing initializer in a using declaration ;; 6:12 duplicate lexical declaration of c
+58	S	3:12 duplicate lexical declaration of z
+58p	S	6:12 duplicate lexical declaration of z
+59	S	1:3 an await using declaration needs an async function or a module
+59p	S	4:3 an await using declaration needs an async function or a module
+60	S	1:22 a using declaration is not allowed directly in a case or default clause
+60p	S	4:22 a using declaration is not allowed directly in a case or default clause
+61	S	1:19 unexpected token ]
+61p	S	4:19 unexpected token ]
+62	S	1:15 unexpected token of
+62p	S	4:15 unexpected token of
+63	S	1:10 let is not a valid lexically bound name ;; 2:14 duplicate lexical declaration of a ;; 3:12 duplicate lexical declaration of z
+63p	S	4:10 let is not a valid lexically bound name ;; 5:14 duplicate lexical declaration of a ;; 6:12 duplicate lexical declaration of z
+64	S	1:14 duplicate lexical declaration of a ;; 2:12 missing initializer in a const declaration ;; 3:12 missing initializer in a destructuring declaration ;; 4:12 duplicate lexical declaration of z
+64p	S	4:14 duplicate lexical declaration of a ;; 5:12 missing initializer in a const declaration ;; 6:12 missing initializer in a destructuring declaration ;; 7:12 duplicate lexical declaration of z
+65	S	2:26 lexical declaration of f conflicts with a var or function declaration ;; 3:12 duplicate lexical declaration of z
+65p	S	5:26 lexical declaration of f conflicts with a var or function declaration ;; 6:12 duplicate lexical declaration of z
+66	S	1:29 continue to label b, which labels no iteration statement ;; 2:12 duplicate lexical declaration of z
+66p	S	4:29 continue to label b, which labels no iteration statement ;; 5:12 duplicate lexical declaration of z
+67	S	1:8 function declaration as an if clause is not supported before slice 18
+67p	S	4:8 function declaration as an if clause is not supported before slice 18
+68	S	1:11 function declaration as the body of a statement
+68p	S	4:11 function declaration as the body of a statement
+69	S	1:4 labelled generator declaration
+69p	S	4:4 labelled generator declaration
+70	S	2:14 invalid destructuring assignment target
+70p	S	5:14 invalid destructuring assignment target
+71	S	1:1 duplicate capture group name ;; 2:1 a reference to a group name no group has ;; 3:12 duplicate lexical declaration of z
+71p	S	4:1 duplicate capture group name ;; 5:1 a reference to a group name no group has ;; 6:12 duplicate lexical declaration of z
+72	S	1:29 legacy octal literal in strict mode code ;; 4:12 duplicate lexical declaration of z
+72p	S	4:29 legacy octal literal in strict mode code ;; 7:12 duplicate lexical declaration of z
+73	S	1:15 identifier start immediately after a numeric literal
+73p	S	4:15 identifier start immediately after a numeric literal
+74	S	2:1 return outside of a function
+74p	S	5:1 return outside of a function
+75	S	1:10 unexpected token x
+75p	S	4:10 unexpected token x
+76	S	1:15 break outside of a loop or switch ;; 2:27 continue outside of a loop ;; 3:12 duplicate lexical declaration of z
+76p	S	4:15 break outside of a loop or switch ;; 5:27 continue outside of a loop ;; 6:12 duplicate lexical declaration of z
+77	F	3:12 duplicate lexical declaration of a ;; 4:5 lexical declaration of b conflicts with a var or function declaration
+77p	F	6:12 duplicate lexical declaration of a ;; 7:5 lexical declaration of b conflicts with a var or function declaration
+78	F	2:27 with statement in strict mode code
+78p	F	7:12 duplicate lexical declaration of c
+79	F	2:1 super property outside a method
+79p	F	5:1 super property outside a method
+80	S	1:26 break to undefined label a ;; 2:28 continue to undefined label b ;; 3:12 duplicate lexical declaration of z
+80p	S	4:26 break to undefined label a ;; 5:28 continue to undefined label b ;; 6:12 duplicate lexical declaration of z
+81	S	1:42 continue to label x, which labels no iteration statement ;; 2:12 duplicate lexical declaration of z
+81p	S	4:42 continue to label x, which labels no iteration statement ;; 5:12 duplicate lexical declaration of z
+82	S	1:48 more than one default clause in a switch
+82p	S	4:48 more than one default clause in a switch
+83	S	2:1 let is not a valid lexically bound name ;; 3:12 duplicate lexical declaration of z
+83p	S	5:1 let is not a valid lexically bound name ;; 6:12 duplicate lexical declaration of z
+84	S	1:37 unexpected token ;
+84p	S	4:37 unexpected token ;
+85	S	3:6 a rest parameter must be the last parameter
+85p	S	6:6 a rest parameter must be the last parameter
+86	S	1:18 unexpected number 1
+86p	S	4:18 unexpected number 1
+87	S	1:50 lexical declaration of b conflicts with a var or function declaration ;; 2:14 lexical declaration of c conflicts with a var or function declaration ;; 3:12 lexical declaration of d conflicts with a var or function declaration
+87p	S	4:50 lexical declaration of b conflicts with a var or function declaration ;; 5:14 lexical declaration of c conflicts with a var or function declaration ;; 6:12 lexical declaration of d conflicts with a var or function declaration
+88	S	1:27 duplicate lexical declaration of f ;; 2:22 lexical declaration of g conflicts with a var or function declaration ;; 3:33 duplicate lexical declaration of h
+88p	S	4:27 duplicate lexical declaration of f ;; 5:22 lexical declaration of g conflicts with a var or function declaration ;; 6:33 duplicate lexical declaration of h
+89	T	2:27 duplicate lexical declaration of f ;; 3:12 duplicate lexical declaration of z ;; 4:15 eval may not be assigned in strict mode code ;; 4:25 arguments may not be assigned in strict mode code
+89p	T	5:27 duplicate lexical declaration of f ;; 6:12 duplicate lexical declaration of z ;; 7:15 eval may not be assigned in strict mode code ;; 7:25 arguments may not be assigned in strict mode code
+90	S	1:60 private name #b is not declared in an enclosing class ;; 2:12 duplicate lexical declaration of z
+90p	S	4:60 private name #b is not declared in an enclosing class ;; 5:12 duplicate lexical declaration of z
+91	S	1:38 lexical declaration of e conflicts with the catch parameter ;; 3:12 duplicate lexical declaration of h
+91p	S	4:38 lexical declaration of e conflicts with the catch parameter ;; 6:12 duplicate lexical declaration of h
+92	S	1:25 super call outside a derived class constructor
+92p	S	4:25 super call outside a derived class constructor
+93	S	1:22 duplicate parameter name a in a parameter list that is not simple ;; 2:17 duplicate parameter name a in a parameter list that is not simple ;; 3:14 duplicate parameter name a in strict mode code ;; 4:12 duplicate lexical declaration of z
+93p	S	4:22 duplicate parameter name a in a parameter list that is not simple ;; 5:17 duplicate parameter name a in a parameter list that is not simple ;; 6:14 duplicate parameter name a in strict mode code ;; 7:12 duplicate lexical declaration of z
+94	S	1:6 invalid assignment target ;; 1:11 invalid assignment target ;; 1:16 invalid assignment target ;; 1:21 invalid assignment target
+94p	S	4:6 invalid assignment target ;; 4:11 invalid assignment target ;; 4:16 invalid assignment target ;; 4:21 invalid assignment target
+95	S	1:7 invalid assignment target ;; 1:7 invalid assignment target ;; 1:16 invalid assignment target ;; 1:22 invalid assignment target ;; 2:12 duplicate lexical declaration of z
+95p	S	4:7 invalid assignment target ;; 4:7 invalid assignment target ;; 4:16 invalid assignment target ;; 4:22 invalid assignment target ;; 5:12 duplicate lexical declaration of z
+96	S	1:7 invalid assignment target ;; 1:26 invalid assignment target ;; 1:43 invalid assignment target
+96p	S	4:7 invalid assignment target ;; 4:26 invalid assignment target ;; 4:43 invalid assignment target
+97	S	1:7 invalid assignment target ;; 1:25 duplicate lexical declaration of a ;; 1:31 invalid assignment target ;; 1:59 duplicate lexical declaration of b
+97p	S	4:7 invalid assignment target ;; 4:25 duplicate lexical declaration of a ;; 4:31 invalid assignment target ;; 4:59 duplicate lexical declaration of b
+98	S	1:5 invalid assignment target ;; 1:10 invalid assignment target ;; 1:20 invalid assignment target
+98p	S	4:5 invalid assignment target ;; 4:10 invalid assignment target ;; 4:20 invalid assignment target
+99	S	1:8 invalid assignment target ;; 1:13 invalid assignment target ;; 2:4 invalid assignment target ;; 2:16 invalid assignment target
+99p	S	4:8 invalid assignment target ;; 4:13 invalid assignment target ;; 5:4 invalid assignment target ;; 5:16 invalid assignment target
+100	S	1:9 invalid assignment target ;; 1:21 invalid assignment target ;; 1:26 invalid assignment target ;; 1:40 invalid assignment target ;; 1:50 invalid assignment target ;; 1:55 invalid assignment target
+100p	S	4:9 invalid assignment target ;; 4:21 invalid assignment target ;; 4:26 invalid assignment target ;; 4:40 invalid assignment target ;; 4:50 invalid assignment target ;; 4:55 invalid assignment target
+101	S	1:4 invalid assignment target ;; 2:10 invalid assignment target ;; 2:16 invalid assignment target
+101p	S	4:4 invalid assignment target ;; 5:10 invalid assignment target ;; 5:16 invalid assignment target
+102	S	1:7 invalid assignment target ;; 1:12 invalid assignment target
+102p	S	4:7 invalid assignment target ;; 4:12 invalid assignment target
+103	S	1:15 invalid assignment target ;; 1:20 invalid assignment target ;; 2:14 duplicate lexical declaration of b ;; 2:20 invalid assignment target ;; 2:25 invalid assignment target
+103p	S	4:15 invalid assignment target ;; 4:20 invalid assignment target ;; 5:14 duplicate lexical declaration of b ;; 5:20 invalid assignment target ;; 5:25 invalid assignment target
+104	S	1:14 invalid assignment target ;; 1:23 invalid assignment target ;; 1:30 invalid assignment target
+104p	S	4:14 invalid assignment target ;; 4:23 invalid assignment target ;; 4:30 invalid assignment target
+105	S	1:16 invalid assignment target ;; 1:21 missing initializer in a const declaration ;; 1:26 invalid assignment target
+105p	S	4:16 invalid assignment target ;; 4:21 missing initializer in a const declaration ;; 4:26 invalid assignment target
+106	S	1:40 duplicate lexical declaration of a ;; 1:46 invalid assignment target ;; 1:51 invalid assignment target
+106p	S	4:40 duplicate lexical declaration of a ;; 4:46 invalid assignment target ;; 4:51 invalid assignment target
+107	S	1:12 invalid assignment target ;; 1:23 break to undefined label d
+107p	S	4:12 invalid assignment target ;; 4:23 break to undefined label d
+108	S	1:26 invalid assignment target ;; 1:43 duplicate lexical declaration of z ;; 1:71 break to undefined label q
+108p	S	4:26 invalid assignment target ;; 4:43 duplicate lexical declaration of z ;; 4:71 break to undefined label q
+109	M	1:15 invalid assignment target ;; 1:22 invalid assignment target ;; 2:10 exported binding nope is not declared in the module
+109p	M	4:15 invalid assignment target ;; 4:22 invalid assignment target ;; 5:10 exported binding nope is not declared in the module
+110	S	1:31 invalid assignment target ;; 1:53 invalid assignment target
+110p	S	4:31 invalid assignment target ;; 4:53 invalid assignment target
+111	S	1:29 invalid assignment target ;; 1:40 invalid assignment target ;; 1:56 duplicate lexical declaration of a ;; 1:62 invalid assignment target
+111p	S	4:29 invalid assignment target ;; 4:40 invalid assignment target ;; 4:56 duplicate lexical declaration of a ;; 4:62 invalid assignment target
+112	S	1:23 invalid assignment target ;; 1:33 invalid assignment target ;; 1:44 break to undefined label b
+112p	S	4:23 invalid assignment target ;; 4:33 invalid assignment target ;; 4:44 break to undefined label b
+113	S	1:14 invalid assignment target ;; 1:23 invalid assignment target ;; 1:32 invalid assignment target ;; 1:43 invalid assignment target
+113p	S	4:14 invalid assignment target ;; 4:23 invalid assignment target ;; 4:32 invalid assignment target ;; 4:43 invalid assignment target
+114	S	1:24 lexical declaration of i conflicts with a var or function declaration ;; 2:24 lexical declaration of j conflicts with a var or function declaration ;; 3:21 lexical declaration of k conflicts with a var or function declaration
+114p	S	4:24 lexical declaration of i conflicts with a var or function declaration ;; 5:24 lexical declaration of j conflicts with a var or function declaration ;; 6:21 lexical declaration of k conflicts with a var or function declaration
+115	S	1:6 invalid assignment target ;; 1:19 invalid assignment target ;; 2:15 invalid assignment target ;; 2:20 invalid assignment target
+115p	S	4:6 invalid assignment target ;; 4:19 invalid assignment target ;; 5:15 invalid assignment target ;; 5:20 invalid assignment target
+116	S	1:18 invalid assignment target ;; 1:42 invalid assignment target ;; 1:70 continue to undefined label c
+116p	S	4:18 invalid assignment target ;; 4:42 invalid assignment target ;; 4:70 continue to undefined label c
+117	S	1:13 break to undefined label a ;; 1:30 continue outside of a loop ;; 1:52 break outside of a loop or switch ;; 2:12 duplicate lexical declaration of z
+117p	S	4:13 break to undefined label a ;; 4:30 continue outside of a loop ;; 4:52 break outside of a loop or switch ;; 5:12 duplicate lexical declaration of z
+118	S	1:59 continue to undefined label l4
+118p	S	4:59 continue to undefined label l4

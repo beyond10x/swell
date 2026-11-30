@@ -1,0 +1,86 @@
+script locals 6
+  var "c"
+  declare 1
+  lexical let "a" const "b" let "K"
+  0000 1:9 Number 1
+  0001 1:5 InitGlobal "a"
+  0002 1:5 Pop
+  0003 1:22 Number 2
+  0004 1:18 InitGlobal "b"
+  0005 1:18 Pop
+  0006 1:29 ResolveGlobal "c"
+  0007 1:33 Number 3
+  0008 1:29 PutGlobalRef "c"
+  0009 1:29 Pop
+  0010 1:36 SetStrict true
+  0011 1:36 ClassPrototype
+  0012 1:36 MakeClassConstructor 0 base
+  0013 1:36 SetLocal 0
+  0014 1:36 Nip 1
+  0015 1:36 SetStrict false
+  0016 1:36 InitGlobal "K"
+  0017 1:36 Pop
+  0018 1:76 GetGlobal "a"
+  0019 1:71 SetLocal 1
+  0020 1:71 Pop
+  0021 1:83 Undefined
+  0022 1:83 StoreCompletion
+  0023 1:91 Number 1
+  0024 1:101 Number 1
+  0025 1:96 CaseJump 0028
+  0026 1:83 Pop
+  0027 1:83 Jump 0031
+  0028 1:112 Number 1
+  0029 1:108 SetLocal 2
+  0030 1:108 Pop
+  0031 1:119 Undefined
+  0032 1:119 StoreCompletion
+  0033 1:133 Number 1
+  0034 1:129 SetLocal 3
+  0035 1:129 Pop
+  0036 1:119 Jump 0043
+  0037 1:119 Pop
+  0038 1:119 Undefined
+  0039 1:119 StoreCompletion
+  0040 1:154 Number 1
+  0041 1:150 SetLocal 4
+  0042 1:150 Pop
+  0043 1:119 Undefined
+  0044 1:119 Tag 0
+  0045 1:119 LoadCompletion
+  0046 1:119 Undefined
+  0047 1:119 StoreCompletion
+  0048 1:177 Number 1
+  0049 1:173 SetLocal 5
+  0050 1:173 Pop
+  0051 1:119 StoreCompletion
+  0052 1:119 EndFinally
+  0053 1:184 Undefined
+  0054 1:185 ArrowClosure 2
+  0055 1:184 Call 0
+  0056 1:184 StoreCompletion
+  0057 1:212 GetGlobal "a"
+  0058 1:216 GetGlobal "b"
+  0059 1:212 Add
+  0060 1:220 GetGlobal "c"
+  0061 1:212 Add
+  0062 1:212 StoreCompletion
+  0063 0:0 LoadCompletion
+  0064 0:0 Return
+  catch 0033..0037 -> 0037 items 0 envs 0
+  finally 0033..0043 -> 0045 items 0 envs 0
+
+function 0 class constructor "K" length 0 locals 0 strict
+  0000 1:36 Undefined
+  0001 1:36 Return
+
+function 1 declaration "f" length 0 locals 0
+  0000 1:47 Undefined
+  0001 1:47 Return
+
+function 2 arrow "" length 0 locals 1
+  0000 1:201 Number 1
+  0001 1:197 SetLocal 0
+  0002 1:197 Pop
+  0003 1:185 Undefined
+  0004 1:185 Return

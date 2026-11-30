@@ -1,0 +1,205 @@
+//! Cases of the unit `millions`: the order and the number of steps of a statement list are what
+//! they were before the walks of the early errors, the compile step and the resolver took one
+//! statement at a time, and a compile refused by a budget leaves the agent at its base.
+#![cfg(test)]
+
+use crate::support;
+
+use support::host::limits;
+use support::script::{Outcome, run};
+
+/// The bytes an agent with the test limits holds after `create_realm` (as `budgets.rs` reads it).
+fn realm_bytes() -> u64 {
+    let mut agent = support::host::agent().unwrap();
+    let _realm = support::host::realm(&mut agent);
+    let made = agent.heap_bytes().unwrap();
+    agent.collect().unwrap();
+    assert_eq!(agent.heap_bytes().unwrap(), made);
+    made
+}
+
+/// The scripts of `tests/list_steps` and the least `steps_per_entry` each runs to its end
+/// with, as the swell binary built from the base `715be40c` found by bisection of `--steps`
+/// (`swell --steps <n> <file>` answers normally from that count and not below it). The count is
+/// the steps of the code the compiler emitted: a list compiled in another order, or with an
+/// instruction more or less, moves it.
+const STEPS: &[(&str, &str, u64)] = &[
+    (
+        "01-completion-first.js",
+        include_str!("list_steps/01-completion-first.js"),
+        12,
+    ),
+    (
+        "02-completion-middle.js",
+        include_str!("list_steps/02-completion-middle.js"),
+        122,
+    ),
+    (
+        "03-labelled-try-finally.js",
+        include_str!("list_steps/03-labelled-try-finally.js"),
+        115,
+    ),
+    (
+        "04-switch-functions.js",
+        include_str!("list_steps/04-switch-functions.js"),
+        80,
+    ),
+    (
+        "05-labelled-loops.js",
+        include_str!("list_steps/05-labelled-loops.js"),
+        167,
+    ),
+    (
+        "06-hoisting.js",
+        include_str!("list_steps/06-hoisting.js"),
+        113,
+    ),
+    (
+        "07-for-heads.js",
+        include_str!("list_steps/07-for-heads.js"),
+        262,
+    ),
+    (
+        "08-try-lists.js",
+        include_str!("list_steps/08-try-lists.js"),
+        57,
+    ),
+    (
+        "09-classes.js",
+        include_str!("list_steps/09-classes.js"),
+        100,
+    ),
+    (
+        "10-with-strict-tail.js",
+        include_str!("list_steps/10-with-strict-tail.js"),
+        99,
+    ),
+    (
+        "11-long-flat-list.js",
+        include_str!("list_steps/11-long-flat-list.js"),
+        358,
+    ),
+];
+
+/// `count` statements of eight kinds and two BigInt literals (whose conversion is charged in
+/// steps by the compile step), and the completion value 7.
+fn statements(count: usize) -> String {
+    let mut text = String::new();
+    for i in 0..count {
+        match i % 8 {
+            0 => text.push_str("{}\n"),
+            1 => text.push_str(";\n"),
+            2 => text.push_str(&format!("var v{i};\n")),
+            3 => text.push_str(&format!("l{i}: ;\n")),
+            4 => text.push_str("{ let a; }\n"),
+            5 => text.push_str(&format!("function f{i}() {{ return {i}; }}\n")),
+            6 => text.push_str("try {} catch {}\n"),
+            _ => text.push_str("for (var k in {}) ;\n"),
+        }
+    }
+    text.push_str("var b1 = 12345678901234567890n, b2 = 98765432109876543210n;\n7;\n");
+    text
+}
+
+/// A compile refused by the memory budget at every `step` bytes of room, until three rooms
+/// answer, and by the step budget at some counts: after each refusal the agent holds what it
+/// held before the entry once it has collected, and runs the next script.
+fn refusals(count: usize, step: usize) {
+    let source = statements(count);
+    let base = realm_bytes();
+    let (mut ended, mut answered) = (0, 0);
+    for room in (0..4_000_000u64).step_by(step) {
+        if answered >= 3 {
+            break;
+        }
+        let mut at = limits();
+        at.memory_bytes = base + room;
+        let mut agent = support::host::agent_with(at).unwrap();
+        let realm = support::host::realm(&mut agent);
+        let outcome = support::script::eval_text(&mut agent, &realm, &source);
+        match outcome {
+            Outcome::Terminated(swell::Termination::MemoryBudget) => {
+                ended += 1;
+                agent.collect().unwrap();
+                assert_eq!(agent.heap_bytes().unwrap(), base, "room {room}");
+                assert_eq!(agent.state(), swell::AgentState::Alive, "room {room}");
+                if room >= 8_192 {
+                    assert_eq!(
+                        support::script::eval_text(&mut agent, &realm, "1 + 1"),
+                        Outcome::Normal("2".to_string()),
+                        "room {room}"
+                    );
+                }
+            }
+            Outcome::Normal(value) => {
+                assert_eq!(value, "7", "room {room}");
+                answered += 1;
+            }
+            other => panic!("room {room}: {other:?}"),
+        }
+    }
+    assert!(
+        ended > 10 && answered >= 3,
+        "{ended} ended, {answered} answered"
+    );
+    let (mut ended, mut answered) = (0, 0);
+    // The bytes after a run the step budget ends are not the base's: the part of the script that
+    // ran leaves its globals (a count of 0 steps left 1,792 more than a fresh realm at the base
+    // `715be40c` and at the head alike), so only the agent's state is held.
+    for steps in (0..40u64).chain((40..40_000u64).step_by(37)) {
+        let mut at = limits();
+        at.steps_per_entry = steps;
+        let mut agent = support::host::agent_with(at).unwrap();
+        let realm = support::host::realm(&mut agent);
+        let outcome = support::script::eval_text(&mut agent, &realm, &source);
+        match outcome {
+            Outcome::Terminated(swell::Termination::StepBudget) => {
+                ended += 1;
+                agent.collect().unwrap();
+                assert_eq!(agent.state(), swell::AgentState::Alive, "steps {steps}");
+            }
+            Outcome::Normal(_) => answered += 1,
+            other => panic!("steps {steps}: {other:?}"),
+        }
+        if answered > 3 {
+            break;
+        }
+    }
+    assert!(
+        ended > 20 && answered > 3,
+        "{ended} ended, {answered} answered"
+    );
+}
+
+/// 40 statements, every 2,000 bytes of room (a sample of the rooms; the sweep of the syntax
+/// crate's tests refuses every charge of the parse).
+#[test]
+fn a_refused_compile_leaves_the_agent_at_its_base() {
+    refusals(40, 2_000);
+}
+
+#[test]
+fn step_counts_of_lists_are_the_bases() {
+    let mut wrong = Vec::new();
+    for (name, source, steps) in STEPS {
+        let mut at = limits();
+        at.steps_per_entry = *steps;
+        let enough = run(at, source);
+        if !matches!(enough, Outcome::Normal(_)) {
+            wrong.push(format!("{name}: with {steps} steps: {enough:?}"));
+            continue;
+        }
+        let mut below = limits();
+        below.steps_per_entry = steps - 1;
+        let short = run(below, source);
+        if short != Outcome::Terminated(swell::Termination::StepBudget) {
+            wrong.push(format!("{name}: with {} steps: {short:?}", steps - 1));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
