@@ -133,10 +133,6 @@ impl<H: Host> Agent<H> {
     /// TypedArrayCreateSameType ( exemplar, length ) (`#sec-typedarray-create-same-type`): a
     /// TypedArray of the element type of `exemplar` made by the intrinsic constructor of the
     /// type, whose length is at least `length`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn typed_array_create_same_type(
         &mut self,
         exemplar: ObjectRef,

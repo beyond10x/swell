@@ -326,6 +326,8 @@ mod typed_array_search;
 mod typed_array_set;
 #[cfg(any(not(test_modules), test_modules = "typed_array_slice_subarray"))]
 mod typed_array_slice_subarray;
+#[cfg(any(not(test_modules), test_modules = "typed_array_sort_copies"))]
+mod typed_array_sort_copies;
 #[cfg(any(not(test_modules), test_modules = "typed_array_values"))]
 mod typed_array_values;
 #[cfg(any(not(test_modules), test_modules = "uint8_array_base64"))]
