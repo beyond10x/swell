@@ -367,6 +367,13 @@ global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
 global.Iterator.prototype.constructor get
 global.Iterator.prototype.constructor set
+global.Iterator.prototype.every
+global.Iterator.prototype.find
+global.Iterator.prototype.forEach
+global.Iterator.prototype.includes
+global.Iterator.prototype.reduce
+global.Iterator.prototype.some
+global.Iterator.prototype.toArray
 global.Iterator.prototype[Symbol(Symbol.iterator)]
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
