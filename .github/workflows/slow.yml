@@ -24,6 +24,21 @@ on:
       - "conformance/test262/**"
       - "docs/design/engine.md"
       - ".github/workflows/slow.yml"
+      - ".cargo/**"
+      - ".github/**"
+      - "bench/**"
+      - "clippy.toml"
+      - "conformance/ess/**"
+      - "conformance/host/**"
+      - "conformance/slices-delivered.txt"
+      - "data/**"
+      - "docs/design/**"
+      - "docs/releasing.md"
+      - "spec/**"
+      - "taskfiles/**"
+      - "tests/gate/**"
+      - "tests/perf/**"
+      - "website/docs/**"
   push:
     branches: [main]
     paths:
@@ -48,6 +63,21 @@ on:
       - "conformance/test262/**"
       - "docs/design/engine.md"
       - ".github/workflows/slow.yml"
+      - ".cargo/**"
+      - ".github/**"
+      - "bench/**"
+      - "clippy.toml"
+      - "conformance/ess/**"
+      - "conformance/host/**"
+      - "conformance/slices-delivered.txt"
+      - "data/**"
+      - "docs/design/**"
+      - "docs/releasing.md"
+      - "spec/**"
+      - "taskfiles/**"
+      - "tests/gate/**"
+      - "tests/perf/**"
+      - "website/docs/**"
   workflow_dispatch:
 
 concurrency:
@@ -72,6 +102,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Read the pinned compiler
         id: toolchain
@@ -115,4 +146,7 @@ jobs:
           echo "$RUNNER_TEMP/nextest-bin" >> "$GITHUB_PATH"
 
       - name: task slow
+        env:
+          SLOW_EVENT: ${{ github.event_name }}
+          SLOW_BASE: ${{ github.event.pull_request.base.sha }}
         run: task slow

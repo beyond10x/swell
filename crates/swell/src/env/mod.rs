@@ -315,6 +315,7 @@ pub(crate) enum Bound {
 impl EnvironmentRecord {
     /// Kind site of the collector: the outer environment, the value of every binding, the
     /// binding object, and the script whose code names the slots.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("env/mod.rs EnvironmentRecord::trace");
         if let Some(outer) = self.outer {

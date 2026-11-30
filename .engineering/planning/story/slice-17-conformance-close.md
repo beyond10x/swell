@@ -25,7 +25,7 @@ scope:
   path: docs/plan/slice-17/close-into-17.tsv
 - confidence: inferred
   path: docs/plan/slice-17/close-later.tsv
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:00:17Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:00:17Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
@@ -74,3 +74,28 @@ None pending: `grep -c 'pending slice 17$' conformance/host/requirements.txt` pr
 ## Out of scope
 
 Any engine, compiler, parser or runner source file (a failing case of the frame stack goes back to its owner); the paragraph "Tail calls" of section 3; the epic, `AGENTS.md`, `README.md`, `CHANGELOG.md`, `docs/plan/waves.md`, `website/data/status.json` and `conformance/slices-delivered.txt` (the coordinator); `taskfiles/test262.yml`; the design text outside section 12.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `close17` (`impl/close17`: `5120c2f2`, the correction
+`16ad5652`, the wave branch taken in `867fb92c`, and `a030f04e`, on the base `887c437a`),
+read by one adversary pass and by the coordinator.
+
+- All 35 cases of the slice pass in all 35 runs (`test262-slice 17 35 35 0 0 35 35 0 0`);
+  the section line reads `test262-section sec-tail-position-calls incomplete 35 35 2`.
+- No case comes into the slice: `docs/plan/slice-17/close-into-17.tsv` is an empty file.
+  `close-later.tsv`, `moves.tsv` and `later-parts.tsv` are unchanged.
+- The two omissions of the section are `tail-call-through-builtin-callee`
+  (`Function.prototype.call`, `apply`, `Reflect.apply`, a bound function and a Proxy as
+  the callee keep the caller's frame) and `tail-call-in-construct-frame` (a tail call in a
+  frame made by `new` keeps the frame). A direct `eval` is not among them: by the pinned
+  draft it is no tail call.
+- The 251 cases that did not pass in every run at the start and pass on the base are 5 of
+  slice 13, 31 of slice 16, 34 of slice 17, 142 of slice 18 and 39 of slice 19.
+- `staging/sm/extensions/recursion.js` stays in slice 19 with no line: neither of its two
+  recursions is a tail call.
+- Tests: `crates/swell/tests/tail_calls.rs` holds 29 tests where it held 14 (the story
+  names none; they are the adversary's cases, adopted in the correction, and one for a
+  host function as the callee of a tail call).
+- No host requirement is pending for slice 17 and no refusal in the parser or the
+  compiler names it.

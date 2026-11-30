@@ -1957,14 +1957,14 @@ fn for_in_holds_the_keys_of_an_ordinary_object_after_the_first_proxy() {
     );
 }
 
-/// `c`, a chain of three Proxies of 20 keys each (`k<level>_<i>`), whose traps answer
+/// `c`, a chain of three Proxies of 40 keys each (`k<level>_<i>`), whose traps answer
 /// arrays and descriptor objects made once, so that a run makes little garbage; `pads` holds
 /// the Strings that take the room of the memory sweep.
 #[cfg(not(feature = "collect-every-safe-point"))]
 const THREE: &str = "var c = null;\n\
   for (var d = 2; d >= 0; d--) (function (d, proto) {\n\
     var t = {}, keys = [], descs = {};\n\
-    for (var i = 0; i < 20; i++) { var k = \"k\" + d + \"_\" + i; t[k] = i; keys.push(k); descs[k] = { value: i, writable: true, enumerable: true, configurable: true }; }\n\
+    for (var i = 0; i < 40; i++) { var k = \"k\" + d + \"_\" + i; t[k] = i; keys.push(k); descs[k] = { value: i, writable: true, enumerable: true, configurable: true }; }\n\
     c = new Proxy(t, { ownKeys: function () { return keys; }, getOwnPropertyDescriptor: function (t, k) { return descs[k]; }, getPrototypeOf: function () { return proto; } });\n\
   })(d, c);\n\
   var pads = [], started = 0; 0;";
@@ -2401,7 +2401,9 @@ fn for_in_ends_at_a_revoked_proxy_and_at_a_cycle_of_trap_answers_and_gives_back_
 /// ten objects, the same with a key of the third deleted in the loop, an Array with a named
 /// key, `arguments`, a String object with a named key, a String, a function with a named key
 /// (75 steps, one of them for the own `caller` of a non-strict function: the key is
-/// visited and not enumerable).
+/// visited and not enumerable). The two rows that walk `String.prototype` (154 and 122 before)
+/// spend one step more for each of the 16 own names `story:annexb-string-and-escape-functions`
+/// put on it: the 13 HTML methods, `substr`, `trimLeft` and `trimRight`.
 #[test]
 fn for_in_over_ordinary_shapes_spends_the_steps_it_spent() {
     for (source, steps, answer) in [
@@ -2423,10 +2425,10 @@ fn for_in_over_ordinary_shapes_spends_the_steps_it_spent() {
         ),
         (
             "var s = new String(\"abc\"); s.x = 1; var n = 0; for (var k in s) n++; n;",
-            154,
+            170,
             "4",
         ),
-        ("var n = 0; for (var k in \"abc\") n++; n;", 122, "3"),
+        ("var n = 0; for (var k in \"abc\") n++; n;", 138, "3"),
         (
             "function f() {} f.x = 1; var n = 0; for (var k in f) n++; n;",
             75,

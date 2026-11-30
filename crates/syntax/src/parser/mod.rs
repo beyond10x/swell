@@ -186,6 +186,14 @@ pub(crate) struct Parser<'a, 'm> {
     /// The prefix operators of the unary expression parser waiting for their operand, shared by
     /// its nested calls, with where each starts.
     prefixes: Vec<(expression::Prefix, Span)>,
+    /// The labelled statements that enclose the statement being parsed, innermost last: the id
+    /// of the `Stmt::Labelled` node reserved for each, with the length of `outer_yields` when
+    /// it was pushed, which names the function, field initializer or static block that holds it
+    /// (each pushes one entry there as it opens and pops it as it closes). `parser/statement.rs`
+    /// `labelled` pushes a label around the parse of its item. A labelled function declaration
+    /// drops its node, so the walk of the early errors never sees its label: the parser looks
+    /// for a duplicate among the labels of the same code here.
+    labels: Vec<(u32, usize)>,
 }
 
 /// Where a SuperProperty (`super.name`, `super[expression]`, `#sec-super-keyword`) stands, as
@@ -487,6 +495,7 @@ impl<'a, 'm> Parser<'a, 'm> {
             default_declaration: false,
             operators: Vec::new(),
             prefixes: Vec::new(),
+            labels: Vec::new(),
         }
     }
 
@@ -502,6 +511,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         let m = self.m;
         m.release(core::mem::take(&mut self.operators));
         m.release(core::mem::take(&mut self.prefixes));
+        m.release(core::mem::take(&mut self.labels));
         m.release(core::mem::take(&mut self.outer_yields));
         m.release(core::mem::take(&mut self.outer_awaits));
         m.release(core::mem::take(&mut self.outer_new_target));
@@ -553,13 +563,6 @@ impl<'a, 'm> Parser<'a, 'm> {
     #[inline(never)]
     fn fail_at<T>(&mut self, message: impl Into<String>, span: Span) -> R<T> {
         self.fail(SyntaxError::new(message, span.line, span.column))
-    }
-
-    /// Refuses the construct at the current token, which slice `slice` brings.
-    #[inline(never)]
-    fn refuse<T>(&mut self, construct: &str, slice: u32) -> R<T> {
-        let e = SyntaxError::refused(construct, slice, self.tok.line, self.tok.column);
-        self.fail(e)
     }
 
     /// Holds the refusal of `construct`, which slice `slice` brings, at `span` back to the end

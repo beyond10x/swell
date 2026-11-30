@@ -647,7 +647,6 @@ const COLLECTED_CASES: &[(&str, &str)] = &[
 /// The script that every draft case starts from: `check` records a failed expectation in `fails`,
 /// `mk` and `iterable` make iterators and iterables that log their calls, `drain` and `s` read a
 /// helper out as text.
-
 const PRELUDE: &str = r##"
 var fails = [];
 function check(name, f, want) {

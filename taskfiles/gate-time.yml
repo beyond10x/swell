@@ -123,8 +123,9 @@ tasks:
       the clock runs makes it fail as well. A tree without
       <dir>/*/deps fails too: the build phase writes it. It reads these directories only: a
       planted script of gate-selftest that builds a crate of its own builds it in a target
-      directory under .out/gate-tests/ (or CARGO_TARGET_DIR), a small crate whose build is part
-      of what the step measures, on the forge as here.
+      directory under .out/gate-tests/ (or CARGO_TARGET_DIR), a small crate; gate-selftest is
+      not a step of the gate now (the lane slow runs it, part slow-gate-selftest, and the gate
+      compares the digest of its sources, gate-selftest-check).
     silent: true
     vars:
       GATE_TIME_BUDGET: '{{.GATE_TIME_BUDGET | default "120"}}'

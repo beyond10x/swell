@@ -1,0 +1,106 @@
+script locals 2
+  lexical let "C" let "D"
+  0000 1:1 SetStrict true
+  0001 1:1 PushEnv 1
+  0002 1:1 NewPrivateName 0 "#p"
+  0003 1:1 ClassPrototype
+  0004 1:1 MakeClassConstructor 0 base
+  0005 1:50 Dup2
+  0006 1:50 Pop
+  0007 1:50 Closure 2
+  0008 1:50 DefineClassMethod "m"
+  0009 1:50 Pop
+  0010 1:94 Dup2
+  0011 1:94 Pop
+  0012 1:94 Closure 5
+  0013 1:94 DefineClassGetter "p"
+  0014 1:94 Pop
+  0015 1:1 SetLocal 0
+  0016 1:1 Nip 1
+  0017 1:1 StoreInitializer 4
+  0018 1:1 Dup
+  0019 1:1 MakeMethod 1
+  0020 1:1 Call 0
+  0021 1:1 Pop
+  0022 1:1 Dup
+  0023 1:1 MakeMethod 3
+  0024 1:1 Call 0
+  0025 1:1 Pop
+  0026 1:1 PopEnv
+  0027 1:1 SetStrict false
+  0028 1:1 InitGlobal "C"
+  0029 1:1 Pop
+  0030 2:1 SetStrict true
+  0031 2:17 GetGlobal "C"
+  0032 2:17 ClassHeritage
+  0033 2:1 MakeClassConstructor 6 derived
+  0034 2:1 SetLocal 1
+  0035 2:1 Nip 1
+  0036 2:1 SetStrict false
+  0037 2:1 InitGlobal "D"
+  0038 2:1 Pop
+  0039 3:5 GetGlobal "D"
+  0040 3:1 New 0
+  0041 3:1 GetNamed "p"
+  0042 3:1 StoreCompletion
+  0043 0:0 LoadCompletion
+  0044 0:0 Return
+
+function 0 class constructor "C" length 0 locals 0 strict
+  0000 1:1 This
+  0001 1:1 InitInstance
+  0002 1:1 Pop
+  0003 1:1 Undefined
+  0004 1:1 Return
+
+function 1 static block "" length 0 locals 2 strict
+  0000 1:28 Number 1
+  0001 1:24 SetLocal 0
+  0002 1:24 Pop
+  0003 1:43 GetLocal 0
+  0004 1:39 SetLocal 1
+  0005 1:39 Pop
+  0006 1:11 Undefined
+  0007 1:11 Return
+
+function 2 method "m" length 0 locals 0 strict
+  0000 1:67 Number 2
+  0001 1:60 Return
+  0002 1:50 Undefined
+  0003 1:50 Return
+
+function 3 field initializer "" length 0 locals 0 strict
+  0000 1:72 This
+  0001 1:83 Number 3
+  0002 1:72 DefineField "s"
+  0003 1:72 Pop
+  0004 1:72 Undefined
+  0005 1:72 Return
+
+function 4 field initializer "" length 0 locals 0 strict
+  0000 1:86 This
+  0001 1:91 Number 4
+  0002 1:86 AddPrivateField 0 0 room 1
+  0003 1:86 Pop
+  0004 1:86 Undefined
+  0005 1:86 Return
+
+function 5 getter "get p" length 0 locals 0 strict
+  0000 1:111 This
+  0001 1:111 GetPrivate 0 0
+  0002 1:104 Return
+  0003 1:94 Undefined
+  0004 1:94 Return
+
+function 6 class constructor "D" length 0 locals 1 strict
+  0000 2:1 Uninitialize 0
+  0001 2:37 GetSuperConstructor
+  0002 2:37 SuperCall 0
+  0003 2:37 BindThis 0
+  0004 2:37 Dup
+  0005 2:37 InitInstance
+  0006 2:37 Pop
+  0007 2:37 Pop
+  0008 2:1 Undefined
+  0009 2:1 KeepThis 0
+  0010 2:1 Return
