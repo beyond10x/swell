@@ -107,6 +107,7 @@ impl<H: Host> Agent<H> {
             ("WeakRef", Intrinsic::WeakRef),
             ("BigInt", Intrinsic::BigInt),
             ("Iterator", Intrinsic::Iterator),
+            ("DataView", Intrinsic::DataView),
             ("ArrayBuffer", Intrinsic::ArrayBuffer),
             ("FinalizationRegistry", Intrinsic::FinalizationRegistry),
         ] {

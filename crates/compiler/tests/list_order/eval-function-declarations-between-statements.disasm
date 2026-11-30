@@ -1,0 +1,46 @@
+script locals 1
+  var "r"
+  declare 0 1
+  0000 1:5 ResolveName "r"
+  0001 1:9 NewArray
+  0002 1:5 PutNameRef "r"
+  0003 1:5 Pop
+  0004 1:13 GetName "r"
+  0005 1:13 Dup
+  0006 1:13 GetNamed "push"
+  0007 1:20 GetNameForCall "f"
+  0008 1:20 Call 0
+  0009 1:13 Call 1
+  0010 1:13 StoreCompletion
+  0011 1:55 GetName "r"
+  0012 1:55 Dup
+  0013 1:55 GetNamed "push"
+  0014 1:62 GetNameForCall "g"
+  0015 1:62 Call 0
+  0016 1:55 Call 1
+  0017 1:55 StoreCompletion
+  0018 1:99 Closure 2
+  0019 1:99 SetLocal 0
+  0020 1:99 Pop
+  0021 1:130 GetName "r"
+  0022 1:130 StoreCompletion
+  0023 0:0 LoadCompletion
+  0024 0:0 Return
+
+function 0 declaration "f" length 0 locals 0
+  0000 1:48 Number 1
+  0001 1:41 Return
+  0002 1:26 Undefined
+  0003 1:26 Return
+
+function 1 declaration "g" length 0 locals 0
+  0000 1:90 Number 2
+  0001 1:83 Return
+  0002 1:68 Undefined
+  0003 1:68 Return
+
+function 2 declaration "h" length 0 locals 0
+  0000 1:121 Number 3
+  0001 1:114 Return
+  0002 1:99 Undefined
+  0003 1:99 Return

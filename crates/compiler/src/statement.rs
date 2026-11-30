@@ -73,8 +73,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use swell_syntax::Module;
 use swell_syntax::ast::{
-    BindingTarget, DeclKind, Expr, ExprId, ForInTarget, ForInit, FunctionId, IterationKind, Span,
-    Stmt, StmtId, VarDeclarator,
+    BindingTarget, DeclKind, Expr, ExprId, ForInStmt, ForInTarget, ForInit, ForStmt, FunctionId,
+    IterationKind, Span, Stmt, StmtId, VarDeclarator,
 };
 use swell_syntax::ast::{ExportDeclaration, ModuleItem};
 
@@ -231,12 +231,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 }
                 let is_loop = matches!(
                     self.ast.stmt(item).map(|n| &n.stmt),
-                    Some(
-                        Stmt::DoWhile { .. }
-                            | Stmt::While { .. }
-                            | Stmt::For { .. }
-                            | Stmt::ForIn { .. }
-                    )
+                    Some(Stmt::DoWhile { .. } | Stmt::While { .. } | Stmt::For(_) | Stmt::ForIn(_))
                 );
                 if is_loop {
                     t.push(Task::LabelledLoop(item, labels))?;
@@ -341,12 +336,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
             // with `let` or `const` is a scope around the loop
             // (`#sec-runtime-semantics-forloopevaluation`), whose record a `let` head copies
             // for each iteration (`#sec-createperiterationenvironment`).
-            Stmt::For {
-                init,
-                test,
-                update,
-                body,
-            } => {
+            Stmt::For(f) => {
+                let ForStmt {
+                    init,
+                    test,
+                    update,
+                    body,
+                } = &**f;
                 self.reset_completion(span, &mut t)?;
                 let mut record = false;
                 let mut copy = false;
@@ -399,59 +395,49 @@ impl<'a, 'm> Compiler<'a, 'm> {
             // ForIn/OfHeadEvaluation, then ForIn/OfBodyEvaluation
             // (`#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset`),
             // the enumerator on the operand stack for the whole loop; for-of, the Iterator Record.
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                iteration: IterationKind::Iterate,
-            } => {
-                self.for_of(id, span, target, *object, *body, labels, &mut t)?;
-            }
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                iteration: IterationKind::AsyncIterate,
-            } => {
-                self.for_await(id, span, target, *object, *body, labels, &mut t)?;
-            }
-            Stmt::ForIn {
-                target: ForInTarget::Var(kind, target),
-                object,
-                body,
-                ..
-            } if kind.is_lexical() => {
-                self.lexical_for_in(id, span, target, *object, *body, labels, &mut t)?;
-            }
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                ..
-            } => {
-                self.reset_completion(span, &mut t)?;
-                let (top, exit) = (self.label(), self.label());
-                if let ForInTarget::VarInit(name, init) = target {
-                    self.for_in_initializer(id, name, *init, &mut t)?;
+            Stmt::ForIn(f) => {
+                let ForInStmt {
+                    target,
+                    object,
+                    body,
+                    iteration,
+                } = &**f;
+                match (iteration, target) {
+                    (IterationKind::Iterate, target) => {
+                        self.for_of(id, span, target, *object, *body, labels, &mut t)?;
+                    }
+                    (IterationKind::AsyncIterate, target) => {
+                        self.for_await(id, span, target, *object, *body, labels, &mut t)?;
+                    }
+                    (_, ForInTarget::Var(kind, target)) if kind.is_lexical() => {
+                        self.lexical_for_in(id, span, target, *object, *body, labels, &mut t)?;
+                    }
+                    (_, target) => {
+                        self.reset_completion(span, &mut t)?;
+                        let (top, exit) = (self.label(), self.label());
+                        if let ForInTarget::VarInit(name, init) = target {
+                            self.for_in_initializer(id, name, *init, &mut t)?;
+                        }
+                        t.push(Task::Expr(*object))?;
+                        t.push(Task::Emit(Instruction::ForInStart, span))?;
+                        t.push(Task::ItemsUp)?;
+                        t.push(Task::Bind(top))?;
+                        t.push(Task::Emit(Instruction::ForInNext(exit), span))?;
+                        self.put_to_head(id, span, target, &mut t)?;
+                        t.push(self.enter_loop(
+                            exit,
+                            top,
+                            self.items.saturating_add(1),
+                            core::mem::take(&mut labels),
+                        ))?;
+                        t.push(Task::Stmt(*body))?;
+                        t.push(Task::PopControl(None))?;
+                        t.push(Task::Goto(top, span))?;
+                        t.push(Task::Bind(exit))?;
+                        t.push(Task::Emit(Instruction::Pop, span))?;
+                        t.push(Task::ItemsDown)?;
+                    }
                 }
-                t.push(Task::Expr(*object))?;
-                t.push(Task::Emit(Instruction::ForInStart, span))?;
-                t.push(Task::ItemsUp)?;
-                t.push(Task::Bind(top))?;
-                t.push(Task::Emit(Instruction::ForInNext(exit), span))?;
-                self.put_to_head(id, span, target, &mut t)?;
-                t.push(self.enter_loop(
-                    exit,
-                    top,
-                    self.items.saturating_add(1),
-                    core::mem::take(&mut labels),
-                ))?;
-                t.push(Task::Stmt(*body))?;
-                t.push(Task::PopControl(None))?;
-                t.push(Task::Goto(top, span))?;
-                t.push(Task::Bind(exit))?;
-                t.push(Task::Emit(Instruction::Pop, span))?;
-                t.push(Task::ItemsDown)?;
             }
             // `#sec-continue-statement-runtime-semantics-evaluation`.
             Stmt::Continue(label) => {
@@ -547,16 +533,12 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 t.push(Task::Emit(Instruction::PopEnv, span))?;
                 t.push(Task::EnvsDown)?;
             }
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-            } => self.try_statement(
+            Stmt::Try(try_stmt) => self.try_statement(
                 id,
                 span,
-                block,
-                handler.is_some(),
-                finalizer.as_deref(),
+                &try_stmt.block,
+                try_stmt.handler.is_some(),
+                try_stmt.finalizer.as_deref(),
                 &mut t,
             )?,
         }
@@ -1137,10 +1119,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
         t.extend(block.iter().map(|s| Task::Stmt(*s)))?;
         leave_scope(record, span, t)?;
         let catch_end = if catch {
-            let Some(Stmt::Try {
-                handler: Some(h), ..
-            }) = self.ast.stmt(id).map(|n| &n.stmt)
-            else {
+            let Some(Stmt::Try(try_stmt)) = self.ast.stmt(id).map(|n| &n.stmt) else {
+                return Err(malformed("a catch clause"));
+            };
+            let Some(h) = &try_stmt.handler else {
                 return Err(malformed("a catch clause"));
             };
             let catch_end = self.label();
