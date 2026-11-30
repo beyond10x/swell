@@ -337,6 +337,7 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
     crate::realm::trace_roots(agent, mark);
     crate::object::builtin_function::trace_roots(agent, mark);
     crate::interp::trace_roots(agent, mark);
+    crate::object::weak_ref::trace_roots(agent, mark);
 
     let heap = &agent.heap;
     let stale = |_: Access| Stale;
@@ -425,6 +426,12 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, St
             crate::object::ObjectKind::WeakCollection(table) => {
                 table.clear_unmarked(is_marked, &|symbol| symbols.is_marked(symbol))
             }
+            // `story:weak-ref-and-kept-objects`: a marked WeakRef makes its target empty when
+            // the target is not marked, an object by the pass's test and a Symbol by the
+            // Symbols arena's; an unmarked WeakRef is freed by the sweep with its record.
+            crate::object::ObjectKind::WeakRef(data) => {
+                data.clear_unmarked(is_marked, &|symbol| symbols.is_marked(symbol))
+            }
             _ => 0,
         });
     let mut credited = heap.objects.sweep().saturating_add(released);
@@ -480,6 +487,7 @@ mod tests {
     use crate::object::regexp::RegExpObject;
     use crate::object::string::StringObject;
     use crate::object::weak_collection::{WeakCollection, WeakKey, WeakKind};
+    use crate::object::weak_ref::WeakRefData;
     use crate::object::{ObjectKind, ObjectRecord};
     use crate::realm::RealmRecord;
     use crate::script::ScriptRecord;
@@ -491,13 +499,14 @@ mod tests {
     use alloc::vec::Vec;
 
     /// The root sites, in the order the mark phase calls them.
-    const ROOT_SITES: [&str; 6] = [
+    const ROOT_SITES: [&str; 7] = [
         "heap/roots.rs trace_roots",
         "heap/mod.rs trace_registry",
         "host/agent.rs trace_roots",
         "realm/mod.rs trace_roots",
         "object/builtin_function.rs trace_roots",
         "interp/mod.rs trace_roots",
+        "object/weak_ref.rs trace_roots",
     ];
 
     /// The trace function of each kind of the layout but the common object record, which is
@@ -525,6 +534,7 @@ mod tests {
         "object/async_builtin.rs AsyncBuiltinActivation::trace",
         "object/proxy.rs ProxyObject::trace",
         "object/weak_collection.rs WeakCollection::trace",
+        "object/weak_ref.rs WeakRef::trace",
         "object/module_namespace.rs ModuleNamespace::trace",
         "realm/mod.rs RealmRecord::trace",
         "env/global.rs RealmGlobalEnv::trace",
@@ -655,6 +665,15 @@ mod tests {
                 .allocate(ObjectRecord::new(None, weak), 0)
                 .unwrap(),
         );
+        // A WeakRef whose target is the ordinary object, which the agent's kept list holds
+        // below.
+        let weak_ref =
+            ObjectKind::WeakRef(Box::new(WeakRefData::new(WeakKey::Object(named.handle))));
+        let weak_ref = heap
+            .objects
+            .allocate(ObjectRecord::new(None, weak_ref), 0)
+            .unwrap();
+        objects.push(weak_ref);
         let array = heap.objects.get_mut(objects[1]).unwrap();
         let element = Property::data(
             Value::String(StringRef { handle: sparse }),
@@ -670,6 +689,8 @@ mod tests {
             .unwrap();
         let script = heap.scripts.allocate(ScriptRecord::for_test(), 0).unwrap();
         let bigint = heap.bigints.allocate(BigIntRecord::for_test(), 0).unwrap();
+        // The kept list holds the WeakRef: the root site of the list is called once.
+        agent.kept_alive.insert_for_test(WeakKey::Object(weak_ref));
 
         let mut mark = Mark::take(&mut agent.heap);
         mark.push(Item::String(string));
@@ -1079,6 +1100,49 @@ mod tests {
         drop(chain.first);
         assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
         assert_eq!(agent.heap.collect_allocations, 0, "the chain dropped");
+    }
+
+    /// As [`a_collection_allocates_nothing`], with WeakRefs (`story:weak-ref-and-kept-objects`):
+    /// the counting build's `collect_allocations` is 0 in the collections of a heap whose script
+    /// made WeakRefs with targets kept by a variable, by the kept list and by nothing (cleared by
+    /// the collection after the checkpoint), and a Symbol target. It counts what
+    /// [`the_ephemeron_pass_allocates_nothing`] counts; the pass of the WeakRefs makes no vector,
+    /// it reads one slot of each marked WeakRef.
+    #[test]
+    fn a_collection_allocates_nothing_with_weak_refs() {
+        let (mut agent, realm) = test_host::agent_with_realm();
+        evaluate(
+            &mut agent,
+            &realm,
+            "var kept = [], refs = []; \
+             for (var i = 0; i < 20; i++) { \
+               var o = { n: i }; refs.push(new WeakRef(o)); \
+               if (i % 2) kept.push(o); \
+             } \
+             refs.push(new WeakRef(Symbol('s'))); refs[3].deref(); 1",
+        );
+        for round in 0..2 {
+            assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+            assert_eq!(
+                agent.heap.collect_allocations, 0,
+                "collection {round}, targets kept: vectors made or grown"
+            );
+        }
+        assert!(matches!(
+            agent.perform_microtask_checkpoint(),
+            Ok(Outcome::Normal(_))
+        ));
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        assert_eq!(
+            agent.heap.collect_allocations, 0,
+            "the collection that cleared the targets"
+        );
+        evaluate(
+            &mut agent,
+            &realm,
+            "if (refs[0].deref() !== undefined || refs[1].deref() !== kept[0] \
+                 || refs[20].deref() !== undefined) throw new Error('not cleared as expected'); 1",
+        );
     }
 
     /// A WeakMap nothing reaches holds nothing: its record is freed, and so are the values of

@@ -68,6 +68,7 @@ pub(crate) mod set;
 pub(crate) mod string;
 pub(crate) mod symbol;
 pub(crate) mod weak_map;
+pub(crate) mod weak_ref;
 pub(crate) mod weak_set;
 
 use crate::host::Host;

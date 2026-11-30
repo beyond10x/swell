@@ -28,6 +28,7 @@ global.AggregateError
 global.Date
 global.WeakMap
 global.WeakSet
+global.WeakRef
 global.BigInt
 global.decodeURI
 global.decodeURIComponent
@@ -358,6 +359,7 @@ global.WeakMap.prototype.set
 global.WeakSet.prototype.add
 global.WeakSet.prototype.delete
 global.WeakSet.prototype.has
+global.WeakRef.prototype.deref
 global.BigInt.prototype.toLocaleString
 global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
