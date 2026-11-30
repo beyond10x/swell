@@ -306,6 +306,8 @@ mod tracing;
 mod typed_array_budgets;
 #[cfg(any(not(test_modules), test_modules = "typed_array_limits"))]
 mod typed_array_limits;
+#[cfg(any(not(test_modules), test_modules = "typed_array_slice_subarray"))]
+mod typed_array_slice_subarray;
 #[cfg(any(not(test_modules), test_modules = "typed_array_values"))]
 mod typed_array_values;
 #[cfg(any(not(test_modules), test_modules = "using_declarations"))]

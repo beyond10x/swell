@@ -461,4 +461,6 @@ global.Int8Array.prototype.[[Prototype]].length get
 global.Int8Array.prototype.[[Prototype]].entries
 global.Int8Array.prototype.[[Prototype]].keys
 global.Int8Array.prototype.[[Prototype]].values
+global.Int8Array.prototype.[[Prototype]].slice
+global.Int8Array.prototype.[[Prototype]].subarray
 global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get
