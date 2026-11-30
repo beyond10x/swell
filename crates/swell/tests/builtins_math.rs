@@ -37,12 +37,13 @@ const VALUE_PROPERTIES: [(&str, &str); 8] = [
 
 /// The functions of `Math` after `max` and the value properties, in the order `%Math%` defines
 /// them, each with the "length" the standard gives it.
-const FUNCTIONS: [(&str, u32); 11] = [
+const FUNCTIONS: [(&str, u32); 12] = [
     ("abs", 1),
     ("ceil", 1),
     ("clz32", 1),
     ("floor", 1),
     ("fround", 1),
+    ("f16round", 1),
     ("imul", 2),
     ("min", 2),
     ("round", 1),
@@ -758,6 +759,24 @@ fn oracle(name: &str, x: f64, y: f64) -> f64 {
         "clz32" => f64::from(to_uint32(x).leading_zeros()),
         "floor" => x.floor(),
         "fround" => f64::from(x as f32),
+        "f16round" => {
+            // Binary16 by scaling: the unit of the interval of x (2^-24 below 2^-14, else
+            // 2^(e-10)) is a power of two, so the division and the product are exact.
+            let exponent = i32::try_from((x.abs().to_bits() >> 52) & 0x7ff).unwrap() - 1023;
+            if !x.is_finite() || x == 0.0 {
+                x
+            } else if x.abs() >= 65520.0 {
+                f64::INFINITY.copysign(x)
+            } else {
+                let unit = 2f64.powi(exponent.max(-14) - 10);
+                let answer = (x / unit).round_ties_even() * unit;
+                if answer == 0.0 {
+                    0.0_f64.copysign(x)
+                } else {
+                    answer
+                }
+            }
+        }
         "imul" => {
             let product = u64::from(to_uint32(x)) * u64::from(to_uint32(y)) % (1 << 32);
             let product = product as f64;
@@ -807,8 +826,8 @@ fn oracle(name: &str, x: f64, y: f64) -> f64 {
     }
 }
 
-/// Each of the 11 functions over the 64 inputs of `INPUTS` (`imul` and `min` with a second
-/// argument taken 23 rows further on): 704 calls, each answer to the bit as the oracle gives.
+/// Each of the 12 functions over the 64 inputs of `INPUTS` (`imul` and `min` with a second
+/// argument taken 23 rows further on): 768 calls, each answer to the bit as the oracle gives.
 #[test]
 fn the_exact_functions_over_a_table_of_64_inputs() {
     let n = Value::Number;
@@ -826,7 +845,7 @@ fn the_exact_functions_over_a_table_of_64_inputs() {
         }
         calls
     });
-    assert_eq!(calls, 704);
+    assert_eq!(calls, 768);
 }
 
 /// The step budget (decision 3): `Math.min` and `Math.max` charge a step per argument in each
