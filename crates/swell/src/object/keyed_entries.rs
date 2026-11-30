@@ -1049,6 +1049,7 @@ mod tests {
             brand: Brand(7),
             data: Some(Box::new(Holder(Some(table)))),
             error_kind: None,
+            is_html_dda: false,
         };
         let record = ObjectRecord::new(None, ObjectKind::Host(host));
         let holder = agent.heap.new_object(record, 0).unwrap();

@@ -26,30 +26,26 @@ script locals 0
   0023 4:1 PropertyKey
   0024 4:1 Dup2
   0025 4:1 GetIndex
-  0026 4:1 Dup
-  0027 4:1 Null
-  0028 4:1 Eq
-  0029 4:1 JumpIfFalse 0034
-  0030 4:1 Pop
-  0031 4:10 Number 3
-  0032 4:1 PutIndex
-  0033 4:1 Jump 0035
-  0034 4:1 Nip 2
-  0035 4:1 StoreCompletion
-  0036 5:1 ResolveGlobal "f"
-  0037 5:1 GetGlobalRef "f"
-  0038 5:1 Dup
-  0039 5:1 Null
-  0040 5:1 Eq
-  0041 5:1 JumpIfFalse 0046
-  0042 5:1 Pop
-  0043 5:7 Closure 0
-  0044 5:1 PutGlobalRef "f"
-  0045 5:1 Jump 0047
-  0046 5:1 Nip 1
-  0047 5:1 StoreCompletion
-  0048 0:0 LoadCompletion
-  0049 0:0 Return
+  0026 4:1 JumpIfNullish 0028
+  0027 4:1 Jump 0032
+  0028 4:1 Pop
+  0029 4:10 Number 3
+  0030 4:1 PutIndex
+  0031 4:1 Jump 0033
+  0032 4:1 Nip 2
+  0033 4:1 StoreCompletion
+  0034 5:1 ResolveGlobal "f"
+  0035 5:1 GetGlobalRef "f"
+  0036 5:1 JumpIfNullish 0038
+  0037 5:1 Jump 0042
+  0038 5:1 Pop
+  0039 5:7 Closure 0
+  0040 5:1 PutGlobalRef "f"
+  0041 5:1 Jump 0043
+  0042 5:1 Nip 1
+  0043 5:1 StoreCompletion
+  0044 0:0 LoadCompletion
+  0045 0:0 Return
 
 function 0 expression "f" length 0 locals 0
   0000 5:7 Undefined

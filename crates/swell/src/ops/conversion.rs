@@ -160,7 +160,9 @@ impl<H: Host> Agent<H> {
             Value::Boolean(boolean) => boolean,
             Value::Number(number) => !(number == 0.0 || number.is_nan()),
             Value::String(string) => self.string_length(string)? != 0,
-            Value::Symbol(_) | Value::Object(_) => true,
+            // B.3.6.2 (`#sec-IsHTMLDDA-internal-slot`): false for an Object with [[IsHTMLDDA]].
+            Value::Object(object) => !self.is_html_dda(object)?,
+            Value::Symbol(_) => true,
             Value::BigInt(bigint) => self.bigint_shape(bigint)?.1 != 0,
         })
     }

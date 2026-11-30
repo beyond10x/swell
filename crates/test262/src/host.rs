@@ -1,7 +1,7 @@
 //! The runner's host (design, decision 11; test262 `INTERPRETING.md`, "Host-Defined
 //! Functions"): the [`Host`] of every agent the runner makes, and the two host-defined globals
-//! a case may call, `print` and `$262` with `createRealm`, `evalScript`, `gc` and `global`. The
-//! other members of `$262` come with their slices: `detachArrayBuffer` (13), `IsHTMLDDA` (18),
+//! a case may call, `print` and `$262` with `createRealm`, `evalScript`, `gc`, `IsHTMLDDA` and
+//! `global`. The other members of `$262` come with their slices: `detachArrayBuffer` (13),
 //! `AbstractModuleSource` (11); `agent` is excluded (decision 1).
 //!
 //! `$262.gc()` asks for a full collection (`Cx::request_collection`) and answers `undefined`:
@@ -416,10 +416,16 @@ fn install(
         Ok(function) => function,
         Err(abrupt) => return Ok(Err(abrupt)),
     };
+    let html_dda =
+        match cx.new_html_dda_function(realm_ref, "IsHTMLDDA", 0, html_dda_steps, None)? {
+            Ok(function) => function,
+            Err(abrupt) => return Ok(Err(abrupt)),
+        };
     for (object, name, value) in [
         (dollar, "createRealm", Value::Object(create_realm)),
         (dollar, "evalScript", Value::Object(eval_script)),
         (dollar, "gc", Value::Object(gc)),
+        (dollar, "IsHTMLDDA", Value::Object(html_dda)),
         (dollar, "global", Value::Object(global)),
         (global, "print", Value::Object(print)),
         (global, "$262", Value::Object(dollar)),
@@ -486,6 +492,13 @@ fn print_steps(cx: &mut Cx<'_, RunnerHost>, call: HostCall<'_>) -> Completion<Va
     let text = fault_on_host_error(cx.to_rust_string_lossy(string))?;
     cx.host_mut().printed.push(text);
     Ok(Value::Undefined)
+}
+
+/// `$262.IsHTMLDDA` (`INTERPRETING.md`, "Host-Defined Functions"; `#sec-IsHTMLDDA-internal-slot`):
+/// a function with the [[IsHTMLDDA]] slot that answers `null` when called with no argument or
+/// with `""`, and for every other call too.
+fn html_dda_steps(_cx: &mut Cx<'_, RunnerHost>, _call: HostCall<'_>) -> Completion<Value> {
+    Ok(Value::Null)
 }
 
 /// `$262.createRealm()`: the `$262` of the next realm made for it. With none left, the run is

@@ -590,6 +590,7 @@ impl<H: Host> Agent<H> {
             brand: Brand(0),
             data: Some(Box::new(FunctionData(data))),
             error_kind: None,
+            is_html_dda: false,
         });
         let made = self.create_builtin_function(
             Behaviour::Host {
@@ -610,6 +611,31 @@ impl<H: Host> Agent<H> {
             self.heap.accounting.credit(bytes);
         }
         recorded
+    }
+
+    /// Gives the host function `function` the [[IsHTMLDDA]] internal slot
+    /// (`#sec-IsHTMLDDA-internal-slot`): sets the flag of the record in its
+    /// [`Behaviour::Host`], making the record (brand 0, no data) when the function has none.
+    /// The record sits inline in the behaviour, so the byte charge of the function does not
+    /// change. A function that is not a host function is a broken invariant.
+    pub(crate) fn set_host_function_html_dda(&mut self, function: ObjectRef) -> Completion<()> {
+        let set = match &mut self.engine_object_mut(function)?.kind {
+            ObjectKind::BuiltinFunction(BuiltinFunction {
+                behaviour: Behaviour::Host { data, .. },
+                ..
+            }) => {
+                data.get_or_insert_with(|| HostObject {
+                    brand: Brand(0),
+                    data: None,
+                    error_kind: None,
+                    is_html_dda: false,
+                })
+                .is_html_dda = true;
+                true
+            }
+            _ => false,
+        };
+        if set { Ok(()) } else { Err(self.fault()) }
     }
 
     /// A built-in function with slots (CreateBuiltinFunction ( behaviour, length, "", « ... »
