@@ -682,9 +682,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// The copy of B.3.2.1 (function code), B.3.2.2 and B.3.2.3 (script and eval code) at the
     /// place of the function declaration `f` of a block: the value of its block binding stored
     /// into the `var` binding of the same name, when the resolver found one for it
-    /// ([`Site::AnnexB`]; the declaration has no entry for `arguments`, for a name `with`
-    /// would take, or when it is no candidate), as `SetMutableBinding(F, v, false)` of the
-    /// variable environment. In function code the `var` binding is a place the compiler knows:
+    /// ([`Site::AnnexB`]; the declaration has none when it is no candidate, or for an
+    /// `arguments` that no `var` or function of the body binds), as
+    /// `SetMutableBinding(F, v, false)` of the variable environment. In function code the `var` binding is a place the compiler knows:
     /// a local slot or a slot of an environment, stored through the site of the declaration, so
     /// that a `catch` parameter, a `let` or another block binding of the same name between the
     /// two is never written. In script and eval code the variable environment is the global

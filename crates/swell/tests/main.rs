@@ -21,6 +21,8 @@ mod bigint_arithmetic;
 mod bigint_comparison;
 #[cfg(any(not(test_modules), test_modules = "bigint_values"))]
 mod bigint_values;
+#[cfg(any(not(test_modules), test_modules = "block_function_tables"))]
+mod block_function_tables;
 #[cfg(any(not(test_modules), test_modules = "block_functions"))]
 mod block_functions;
 #[cfg(any(not(test_modules), test_modules = "budgets"))]

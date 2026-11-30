@@ -31,6 +31,7 @@
 //! environments, function and realm of each frame). A suspended frame (`interp/suspend.rs`) is
 //! off the frame stack and no root: the kind site of the object that holds it traces it.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 mod array_patterns;
@@ -60,7 +61,7 @@ mod template;
 mod templates;
 mod yield_star;
 
-use frame::{Entry, Frame, entry_bytes};
+use frame::{AnnexBBits, Entry, Frame, entry_bytes};
 
 use crate::heap::arena::Handle;
 use crate::heap::collect::Mark;
@@ -265,27 +266,50 @@ impl<H: Host> Agent<H> {
     )]
     pub(crate) fn enable_annex_b(&mut self, index: usize) -> Completion<()> {
         let word = index / 64;
-        let have = self.top_frame()?.annex_b.len();
-        if word >= have {
+        let frame = self.top_frame()?;
+        let (made, have) = match &mut frame.annex_b {
+            Some(bits) => (false, bits.words.len()),
+            None => (true, 0),
+        };
+        if made || word >= have {
             let added = word.saturating_add(1).saturating_sub(have);
-            let bytes = u64::try_from(added.saturating_mul(size_of::<u64>())).unwrap_or(u64::MAX);
+            // The words, and the vector's own header when the box is made now.
+            let header = if made { size_of::<AnnexBBits>() } else { 0 };
+            let bytes = u64::try_from(
+                added
+                    .saturating_mul(size_of::<u64>())
+                    .saturating_add(header),
+            )
+            .unwrap_or(u64::MAX);
             self.charge_bytes(bytes)?;
             let frame = self.top_frame()?;
+            let mut fresh: Vec<u64> = Vec::new();
+            let bits = match &mut frame.annex_b {
+                Some(bits) => &mut bits.words,
+                None => &mut fresh,
+            };
             #[expect(
                 clippy::disallowed_methods,
                 reason = "charged by the statement before, eight bytes per added word; a refusal ends the run"
             )]
-            let reserved = frame.annex_b.try_reserve_exact(added).is_ok();
-            if !reserved {
+            let reserved = bits.try_reserve_exact(added).is_ok();
+            if reserved {
+                bits.resize(have.saturating_add(added), 0);
+                frame.charged = frame.charged.saturating_add(bytes);
+                if made {
+                    frame.annex_b = Some(Box::new(AnnexBBits { words: fresh }));
+                }
+            } else {
                 self.heap.accounting.credit(bytes);
                 return Err(self.terminate(Termination::MemoryBudget));
             }
-            let frame = self.top_frame()?;
-            frame.charged = frame.charged.saturating_add(bytes);
-            frame.annex_b.resize(word.saturating_add(1), 0);
         }
         let frame = self.top_frame()?;
-        match frame.annex_b.get_mut(word) {
+        match frame
+            .annex_b
+            .as_mut()
+            .and_then(|bits| bits.words.get_mut(word))
+        {
             Some(bits) => {
                 *bits |= 1u64 << (index % 64);
                 Ok(())
@@ -308,7 +332,8 @@ impl<H: Host> Agent<H> {
         let frame = self.top_frame()?;
         let on = frame
             .annex_b
-            .get(position / 64)
+            .as_ref()
+            .and_then(|bits| bits.words.get(position / 64))
             .is_some_and(|bits| (bits >> (position % 64)) & 1 == 1);
         if on {
             let entry = frame.compiled.code.annex_b.get(position).copied();

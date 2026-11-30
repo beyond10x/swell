@@ -2557,14 +2557,22 @@ impl<'a, 'm> Resolver<'a, 'm> {
         // B.3.2.1 (`#sec-web-compat-functiondeclarationinstantiation`), step 29.a.ii: a block
         // function declaration of the body that passed the static test (`Scope::annex_b`) gets
         // a `var` binding of its name, unless the binding exists: a `var` or a function of that
-        // name keeps its own, a parameter was excluded by the test, and `arguments` (the
-        // binding of the arguments object, in `parameterNames` when there is one) is never
-        // given one. The binding lives in the scope of the body's `var` names, which is where
+        // name keeps its own, a parameter was excluded by the test, and `arguments` is never
+        // given one (see below). The binding lives in the scope of the body's `var` names, which is where
         // `Site::AnnexB` is looked up from.
         let var_scope = self.current;
         for candidate in &f.scope.annex_b {
             self.m.visit()?;
-            if candidate.name == "arguments" {
+            // `arguments` is given no binding here, and the store at the evaluation stays:
+            // with the arguments object bound, the name is in `parameterNames` and the
+            // declaration is no candidate (test262 `block-decl-func-skip-arguments.js`); with
+            // a `var` or a top-level function of that name the binding is that one and the
+            // store reaches it; with no binding at all (an arrow function) the draft's
+            // SetMutableBinding would make one when the declaration is evaluated, which a
+            // compiler that resolves names ahead does not do: no store, a named deviation.
+            if candidate.name == "arguments"
+                && (f.scope.arguments_object || !f.scope.var_names.iter().any(|n| n == "arguments"))
+            {
                 continue;
             }
             self.declare(var_scope, &candidate.name);
@@ -2948,7 +2956,13 @@ impl<'a, 'm> Resolver<'a, 'm> {
             let mut s = *scope;
             while Some(s) != home {
                 let here = self.scopes.get(s).ok_or_else(|| malformed("a scope"))?;
-                if here.kind == Kind::With || self.adds_bindings(here) {
+                // The store of a block function goes to the function's VariableEnvironment
+                // (`SetMutableBinding` of `funcEnv`, never the object of a `with` between): the
+                // `with` record is counted as a hop and is no lookup by name. No scope between
+                // the block and the `var` scope adds bindings: only the function's own scopes do,
+                // and the walk ends at the `var` scope.
+                let annex_b = matches!(site, Site::AnnexB(_));
+                if (here.kind == Kind::With && !annex_b) || self.adds_bindings(here) {
                     by_name = true;
                 }
                 if here.env_slots > 0 || here.kind == Kind::With {
