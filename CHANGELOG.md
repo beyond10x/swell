@@ -102,6 +102,29 @@ Every number below comes from the gate, `task check`, on the released commit.
   a request made by a module's body is answered with that module as its referrer. The whole
   run reads `test262 total 53801 8982 7 44812 38370 6440 2`: 38,370 of the 44,812 cases that
   run pass.
+- The close of slice 12, `bigint` (`story:slice-12-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 12 391 779 0 0 391 391 0 0`, and `12` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 10 cases (19
+  runs) that failed at the start of the slice and pass now come in, 1 from slice 15 and 9 of
+  `test/staging/` from slice 19 (`docs/plan/slice-12/close-into-12.tsv`). No host requirement
+  is pending for the slice.
+- The close of slice 17, `tail-calls` (`story:slice-17-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 17 35 35 0 0 35 35 0 0`, and `17` is in
+  `conformance/slices-delivered.txt`. No case moves to a later slice and none comes in. The
+  conformance statement has two omission lines for `sec-tail-position-calls`: a builtin as
+  the callee of a tail call, and a tail call in a frame made by `new`.
+- The close of slice 13, `binary-data` (`story:slice-13-conformance-close`): every case of
+  the slice passes in every run, `test262-slice 13 3206 6361 0 0 3206 3206 0 0`, and `13` is
+  in `conformance/slices-delivered.txt`. No case of the slice needs a later slice, so
+  `conformance/test262/moves.tsv` gains no line. 140 cases (273 runs) of `test/staging/` that
+  failed at the start of the slice and pass now come into slice 13 from slice 19 by 134
+  lines of the block (`docs/plan/slice-13/close-into-13.tsv`): the cases of
+  `test/staging/sm/ArrayBuffer/` and `test/staging/sm/DataView/` and 132 single files, whose
+  features name `TypedArray`, the float arrays, `uint8array-base64` and `Symbol` only. The
+  table of section 12 moves by them: slice 13 3,206 cases and 6,361 runs, slice 19 923 and
+  1,704; the sums do not move. The conformance statement gains no omission line for the
+  slice. Two host requirements of the slice, HOST-11 and HOST-122, are delivered and none is
+  pending.
 - `Reflect`, the first story of the ninth slice (`#sec-reflect-object`): the global `Reflect`,
   an ordinary object of `%Object.prototype%` with its 13 functions in the order of their
   clauses (`apply`, `construct`, `defineProperty`, `deleteProperty`, `get`,
