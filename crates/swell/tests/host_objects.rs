@@ -2121,3 +2121,786 @@ fn a_host_function_with_the_slot_is_charged_like_one_without_and_collected() {
         "live_bytes() once the host dropped them and collect ran twice"
     );
 }
+
+// ---- more cases for the [[IsHTMLDDA]] slot ----
+
+/// A script's outcome as one line: the value as `show` writes it, `throw <name>`, `parse error`.
+fn outcome_line(outcome: Shown) -> String {
+    match outcome {
+        Shown::Normal(text) => text,
+        Shown::Throw(name) => format!("throw {name}"),
+        Shown::Errors(_) => "throw SyntaxError".to_string(),
+        Shown::Terminated(termination) => format!("terminated {termination:?}"),
+    }
+}
+
+/// An agent and realm with the global `dda` (a host function with the slot, answering `null`).
+fn dda_world() -> (Agent<TestHost>, Realm) {
+    let mut agent = support::host::agent().unwrap();
+    let realm = support::host::realm(&mut agent);
+    define_html_dda(&mut agent, &realm, "dda", 0, None);
+    (agent, realm)
+}
+
+/// `script` as an indirect `eval` of a String literal: its `let`, `const` and `class` stay in the
+/// eval's own scope, so one realm runs many scripts.
+fn eval_quote(script: &str) -> String {
+    let mut text = String::from("(0, eval)(\"");
+    for c in script.chars() {
+        match c {
+            '\\' => text.push_str("\\\\"),
+            '"' => text.push_str("\\\""),
+            '\n' => text.push_str("\\n"),
+            other => text.push(other),
+        }
+    }
+    text.push_str("\")");
+    text
+}
+
+/// The scripts of `cases` (script, expected line) that do not give the expected line, one text
+/// each. `fresh`: each script in an agent of its own (a script that changes `dda`).
+fn cases_not_met(cases: &[(&str, &str)], fresh: bool) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut shared = dda_world();
+    for (script, expected) in cases {
+        let got = if fresh {
+            let (mut agent, realm) = dda_world();
+            outcome_line(eval_text(&mut agent, &realm, script))
+        } else {
+            let wrapped = eval_quote(script);
+            outcome_line(eval_text(&mut shared.0, &shared.1, &wrapped))
+        };
+        if got != *expected {
+            bad.push(format!(
+                "{script}\n   expected {expected}\n   got      {got}"
+            ));
+        }
+    }
+    bad
+}
+
+fn scripts_not_true(scripts: &[&str], fresh: bool) -> Vec<String> {
+    let cases: Vec<(&str, &str)> = scripts.iter().map(|s| (*s, "true")).collect();
+    cases_not_met(&cases, fresh)
+}
+
+#[test]
+fn language_reads_the_slot() {
+    let bad = scripts_not_true(
+        &[
+            "typeof dda === 'undefined'",
+            "typeof typeof dda === 'string'",
+            "var o = {a: dda}; typeof o.a === 'undefined'",
+            "typeof this.dda === 'undefined'",
+            "typeof globalThis['dda'] === 'undefined'",
+            "(function () { return typeof arguments[0]; })(dda) === 'undefined'",
+            "!dda",
+            "!!dda === false",
+            "Boolean(dda) === false",
+            "new Boolean(dda).valueOf() === false",
+            "Boolean.prototype.valueOf.call(new Boolean(dda)) === false",
+            "(dda ? 1 : 2) === 2",
+            "var r = 0; if (dda) { r = 1; } else { r = 2; } r === 2",
+            "var n = 0; while (dda) { n++; break; } n === 0",
+            "var n = 0; for (; dda;) { n++; break; } n === 0",
+            "var n = 0; do { n++; } while (dda); n === 1",
+            "(dda && 1) === dda",
+            "(dda || 1) === 1",
+            "var v = dda; v &&= 1; v === dda",
+            "var v = dda; v ||= 1; v === 1",
+            "var o = {p: dda}; o.p &&= 1; o.p === dda",
+            "var o = {p: dda}; o.p ||= 1; o.p === 1",
+            "[dda, 1].filter(Boolean).length === 1",
+            "[1].find(function () { return dda; }) === undefined",
+            "[1].findIndex(function () { return dda; }) === -1",
+            "[1].some(function () { return dda; }) === false",
+            "[1].every(function () { return dda; }) === false",
+            "[1].filter(function () { return dda; }).length === 0",
+            "[1].findLast(function () { return dda; }) === undefined",
+            "[1].findLastIndex(function () { return dda; }) === -1",
+            "('x' in new Proxy({}, { has: function () { return dda; } })) === false",
+            "Reflect.has(new Proxy({}, { has: function () { return dda; } }), 'x') === false",
+            "Reflect.set(new Proxy({}, { set: function () { return dda; } }), 'x', 1) === false",
+            "Reflect.deleteProperty(new Proxy({}, { deleteProperty: function () { return dda; } }), 'x') === false",
+            "(function () { try { Object.defineProperty(new Proxy({}, { defineProperty: function () { return dda; } }), 'x', { value: 1 }); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "dda == null",
+            "null == dda",
+            "dda == undefined",
+            "undefined == dda",
+            "(dda != null) === false",
+            "(null != dda) === false",
+            "(dda != undefined) === false",
+            "(undefined != dda) === false",
+            "var r; switch (dda) { case undefined: r = 1; break; case null: r = 2; break; default: r = 3; } r === 3",
+            "(function (a = 1) { return a; })(dda) === dda",
+            "(function ({ a = 1 }) { return a; })({ a: dda }) === dda",
+            "(function ([a = 1]) { return a; })([dda]) === dda",
+            "var { a = 1 } = { a: dda }; a === dda",
+            "var [b = 1] = [dda]; b === dda",
+            "Object.defineProperty({}, 'x', { value: 1, enumerable: dda }).propertyIsEnumerable('x') === false",
+            "Object.getOwnPropertyDescriptor(Object.defineProperty({}, 'x', { value: 1, writable: dda, configurable: dda }), 'x').writable === false",
+            "var a = [1, 2]; a[Symbol.isConcatSpreadable] = dda; [].concat(a).length === 1",
+            "(function () { return dda ? 'y' : 'n'; })() === 'n'",
+            "var o = { get x() { return dda; } }; (o.x ? 1 : 2) === 2",
+            "var s = 0; for (var i = 0; i < 3; i++) { s += dda ? 10 : 1; } s === 3",
+        ],
+        false,
+    );
+    assert!(bad.is_empty(), "{} red:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn language_does_not_read_the_slot() {
+    let bad = scripts_not_true(
+        &[
+            "(dda === undefined) === false",
+            "(dda === null) === false",
+            "(undefined === dda) === false",
+            "(dda ?? 1) === dda",
+            "dda?.name === 'dda'",
+            "dda?.() === null",
+            "var v = dda; v ??= 1; v === dda",
+            "var o = { p: dda }; o.p ??= 1; o.p === dda",
+            "Object.is(dda, undefined) === false",
+            "Object.is(dda, null) === false",
+            "[dda].includes(undefined) === false",
+            "[undefined].includes(dda) === false",
+            "[dda].indexOf(undefined) === -1",
+            "[null].indexOf(dda) === -1",
+            "[dda].includes(dda) === true",
+            "new Set([dda]).has(undefined) === false",
+            "new Set([dda]).has(null) === false",
+            "new Set([dda]).has(dda) === true",
+            "new Map([[dda, 1]]).get(undefined) === undefined",
+            "new Map([[dda, 1]]).get(dda) === 1",
+            "(dda == 0) === false",
+            "(dda == '') === false",
+            "(dda == false) === false",
+            "(dda == NaN) === false",
+            "(dda == 'undefined') === false",
+            "(dda == 'null') === false",
+            "(dda == {}) === false",
+            "(0 == dda) === false",
+            "(false == dda) === false",
+            "dda == dda",
+            "(dda == Object(1n)) === false",
+            "(dda == 1n) === false",
+            "typeof String(dda) === 'string'",
+            "String(dda) !== 'undefined' && String(dda) !== 'null'",
+            "typeof (dda + '') === 'string'",
+            "(dda + '') !== 'undefined'",
+            "JSON.stringify([dda]) === '[null]'",
+            "JSON.stringify({ a: dda }) === '{}'",
+            "JSON.stringify(dda) === undefined",
+            "typeof dda === 'undefined' && dda !== undefined",
+            "Object(dda) === dda",
+            "dda instanceof Function",
+            "Reflect.apply(dda, undefined, []) === null",
+            "Array.from({ length: 1 }, dda)[0] === null",
+            "Array.from([1], dda)[0] === null",
+            "[1].map(dda)[0] === null",
+            "Object.getOwnPropertyDescriptor(Object.defineProperty({}, 'x', { get: dda }), 'x').get === dda",
+            "Object.defineProperty({}, 'x', { get: dda }).x === null",
+            "Object.defineProperty({}, 'x', { set: dda }).x === undefined",
+            "typeof new Proxy(dda, {}) === 'function'",
+            "!!new Proxy(dda, {})",
+            "(new Proxy(dda, {}) == null) === false",
+            "typeof dda.bind() === 'function'",
+            "(dda.bind() == null) === false",
+            "(function () { try { class A extends dda {} return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { new dda(); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "Object.prototype.toString.call(dda) === '[object Function]'",
+            "typeof Function.prototype.toString.call(dda) === 'string'",
+            "Array.from(dda).length === 0",
+            "(function () { return this; }).call(dda) === dda",
+            "var {} = dda; true",
+            "Object.keys(dda).length === 0",
+            "Object.getPrototypeOf(Object.create(dda)) === dda",
+            "Object.getPrototypeOf(Object.setPrototypeOf({}, dda)) === dda",
+            "Object.getPrototypeOf({ __proto__: dda }) === dda",
+            "Reflect.setPrototypeOf({}, dda)",
+            "(function () { try { Object.create(undefined); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "typeof String.prototype.trim.call(dda) === 'string'",
+            "typeof Array.prototype.join.call(dda) === 'string'",
+            "(function () { 'use strict'; return this; }).call(dda) === dda",
+            "with (dda) { typeof name === 'string'; }",
+            "var o = Object.create(null); o.k = dda; o.k === dda",
+            "new Error('m', dda).message === 'm'",
+            "new Error('m', { cause: dda }).cause === dda",
+            "[3, 1, 2].sort(dda).join() === '3,1,2'",
+            "[3, 1, 2].toSorted(dda).join() === '3,1,2'",
+            "JSON.parse('1', dda) === null",
+            "JSON.stringify(1, dda) === 'null'",
+            "JSON.stringify({ a: 1 }, dda) === 'null'",
+            "JSON.stringify({ a: 1 }, null, dda) === '{\"a\":1}'",
+            "JSON.stringify({ toJSON: dda }) === 'null'",
+            "var o = { [Symbol.toPrimitive]: dda, valueOf: function () { return 5; } }; +o === 0",
+            "var o = { [Symbol.hasInstance]: dda }; (1 instanceof o) === false",
+            "(function () { try { Array.from({ length: 0, [Symbol.iterator]: dda }); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { new Map(dda); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { new Set(dda); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { new WeakMap(dda); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { var [] = dda; return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { for (var x of dda) { } return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { [...dda]; return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { (function () { for (var x of { [Symbol.iterator]: function () { return { next: function () { return { done: false, value: 1 }; }, return: dda }; } }) { break; } })(); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "(function () { try { class A extends Array { static get [Symbol.species]() { return dda; } } new A().map(function (x) { return x; }); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "var a = []; a.constructor = dda; Array.isArray(a.map(function (x) { return x; }))",
+            "'abc'.replace({ [Symbol.replace]: dda }, 'x') === null",
+            "'abc'.split({ [Symbol.split]: dda }) === null",
+            "'abc'.match({ [Symbol.match]: dda }) === null",
+            "'abc'.search({ [Symbol.search]: dda }) === null",
+            "'abc'.matchAll({ [Symbol.matchAll]: dda }) === null",
+            "'abc'.replaceAll({ [Symbol.replace]: dda }, 'x') === null",
+            "'abc'.startsWith({ [Symbol.match]: dda }) === false",
+            "'abc'.includes({ [Symbol.match]: dda }) === false",
+            "'abc'.endsWith({ [Symbol.match]: dda }) === false",
+            "(function () { try { 'abc'.startsWith({ [Symbol.match]: function () { } }); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "var it = (function* () { return (yield 1) ?? 'n'; })(); it.next(); it.next(dda).value === dda",
+            "var g = (function* () { yield dda; })(); g.next().value === dda",
+        ],
+        false,
+    );
+    assert!(bad.is_empty(), "{} red:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn language_slot_with_changed_function() {
+    let bad = scripts_not_true(
+        &[
+            "dda.toString = function () { return 'b'; }; 'abc'.replace(dda, 'x') === 'axc'",
+            "dda.toString = function () { return 'a'; }; 'bab'.split(dda).join('|') === 'b|b'",
+            "dda.toString = function () { return 'b'; }; 'abc'.split(dda).length === 2",
+            "dda.q = 1; ({ ...dda }).q === 1",
+            "dda.q = 1; Object.assign({}, dda).q === 1",
+            "dda.q = 1; var ks = []; for (var k in dda) { ks.push(k); } ks.join() === 'q'",
+            "dda.q = 1; var { q } = dda; q === 1",
+            "dda.q = 1; (function ({ q }) { return q; })(dda) === 1",
+            "dda.q = 1; dda?.q === 1",
+            "dda.q = 1; Object.entries(dda).join() === 'q,1'",
+            "Object.defineProperty(dda, 'length', { value: 3 }); (function () { return arguments.length; }).apply(null, dda) === 3",
+            "Object.defineProperty(dda, 'length', { value: 3 }); Reflect.apply(function () { return arguments.length; }, null, dda) === 3",
+            "Object.defineProperty(dda, 'length', { value: 2 }); Array.prototype.slice.call(dda).length === 2",
+            "dda.x = true; var x = 'outer'; with ({ x: 'inner', [Symbol.unscopables]: dda }) { x === 'outer'; }",
+            "dda[Symbol.toPrimitive] = function () { return 7; }; +dda === 7",
+            "dda.valueOf = function () { return 0; }; dda == 0",
+            "dda.toString = function () { return 'undefined'; }; dda == 'undefined'",
+            "dda.valueOf = function () { return false; }; dda == false",
+            "dda.valueOf = function () { return 1; }; dda + 1 === 2",
+            "Object.defineProperty(dda, 'name', { value: 'zz' }); dda.name === 'zz' && typeof dda === 'undefined'",
+            "Object.setPrototypeOf(dda, null); typeof dda === 'undefined' && !dda && dda == null && dda !== undefined",
+            "Object.setPrototypeOf(dda, { z: 1 }); dda.z === 1 && dda() === null",
+            "Object.preventExtensions(dda); Object.isFrozen(dda) === false && typeof dda === 'undefined'",
+            "Object.freeze(dda); typeof dda === 'undefined' && dda() === null",
+            "var p = new Proxy({}, { getPrototypeOf: function () { return dda; } }); Object.getPrototypeOf(p) === dda",
+            "var p = new Proxy({}, { ownKeys: function () { return dda; } }); Object.keys(p).length === 0",
+        ],
+        true,
+    );
+    assert!(bad.is_empty(), "{} red:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn compiled_nullish_and_optional_chains() {
+    let cases: &[(&str, &str)] = &[
+        ("(null ?? undefined ?? 3) === 3", "true"),
+        ("(null ?? 2 ?? 3) === 2", "true"),
+        ("(undefined ?? null ?? 4) === 4", "true"),
+        ("(0 ?? 1) === 0", "true"),
+        ("('' ?? 1) === ''", "true"),
+        ("(false ?? 1) === false", "true"),
+        ("(NaN ?? 1) !== 1", "true"),
+        ("(dda ?? 2 ?? 3) === dda", "true"),
+        ("(null ?? dda ?? 3) === dda", "true"),
+        ("(undefined ?? dda) === dda", "true"),
+        ("((null ?? 0) || 5) === 5", "true"),
+        ("((undefined ?? 7) || 5) === 7", "true"),
+        ("((dda ?? 0) || 5) === 5", "true"),
+        ("((dda ?? 0) && 5) === dda", "true"),
+        ("(null ?? (dda ?? 9)) === dda", "true"),
+        ("((null ?? null) ?? 6) === 6", "true"),
+        ("((null ?? dda) ?? 6) === dda", "true"),
+        (
+            "[1, null ?? 2, undefined ?? 3, dda ?? 4].length === 4",
+            "true",
+        ),
+        (
+            "[1, null ?? 2, undefined ?? 3, 0 ?? 4].join() === '1,2,3,0'",
+            "true",
+        ),
+        (
+            "(function (a, b, c) { return [a, b, c].join(); })(1, null ?? 2, 3) === '1,2,3'",
+            "true",
+        ),
+        (
+            "(function (a, b, c) { return [a, b, c].join(); })(1, null?.x, 3) === '1,,3'",
+            "true",
+        ),
+        (
+            "var n = 0; for (var i = 0; i < 5; i++) { n += (null ?? 1); } n === 5",
+            "true",
+        ),
+        (
+            "var n = 0; for (var i = 0; i < 5; i++) { n += (i ?? 9); } n === 10",
+            "true",
+        ),
+        (
+            "var n = 0; for (var i = 0; i < 5; i++) { n += ((i % 2 ? null : undefined) ?? 1); } n === 5",
+            "true",
+        ),
+        (
+            "var r; switch (1) { case (null ?? 1): r = 'ok'; break; default: r = 'no'; } r === 'ok'",
+            "true",
+        ),
+        (
+            "var r; switch (null ?? 1) { case 1: r = 'ok'; break; default: r = 'no'; } r === 'ok'",
+            "true",
+        ),
+        (
+            "var r = 0; try { r = null ?? 1; } finally { r += 1; } r === 2",
+            "true",
+        ),
+        (
+            "`${null ?? 'a'}${null?.b}${0 ?? 'z'}` === 'aundefined0'",
+            "true",
+        ),
+        ("({ [null ?? 'k']: 1 }).k === 1", "true"),
+        (
+            "class A extends (null ?? Object) {} Object.getPrototypeOf(A) === Object",
+            "true",
+        ),
+        ("[...(null ?? [1, 2])].length === 2", "true"),
+        ("(null ?? function () { return 4; })() === 4", "true"),
+        ("new (null ?? Object)() instanceof Object", "true"),
+        ("1 + (null ?? 2) * 3 === 7", "true"),
+        (
+            "var a = null; var b = (a ?? 1) + (a ?? 2) + (a ?? 3); b === 6",
+            "true",
+        ),
+        ("var a = null; a?.b?.[c]?.(d) === undefined", "true"),
+        ("var a = {}; a?.b?.[c]?.(d) === undefined", "true"),
+        (
+            "var a = {b: {k: null}}; var c = 'k'; a?.b?.[c]?.(d) === undefined",
+            "true",
+        ),
+        (
+            "var a = {b: {k: dda}}; var c = 'k'; var d = 1; a?.b?.[c]?.(d) === null",
+            "true",
+        ),
+        (
+            "var a = {b: {k: function (x) { return x + 1; }}}; var c = 'k'; var d = 1; a?.b?.[c]?.(d) === 2",
+            "true",
+        ),
+        ("var a = null; delete a?.b === true", "true"),
+        (
+            "var a = {b: 1}; delete a?.b === true && !('b' in a)",
+            "true",
+        ),
+        ("var a = null; delete a?.b.c === true", "true"),
+        (
+            "var a = {b: {c: 1}}; delete a?.b.c === true && !('c' in a.b)",
+            "true",
+        ),
+        (
+            "var a = {b: {c: function () { return this; }}}; a?.b.c() === a.b",
+            "true",
+        ),
+        (
+            "var a = {b: {c: function () { return this; }}}; a?.b?.c() === a.b",
+            "true",
+        ),
+        (
+            "var a = {b: {c: function () { return this; }}}; a?.b.c?.() === a.b",
+            "true",
+        ),
+        ("var a = null; a?.b.c(zzz) === undefined", "true"),
+        ("var a = null; a?.b.c.d.e === undefined", "true"),
+        (
+            "(function () { try { var a = null; (a?.b).c(); return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "true",
+        ),
+        (
+            "var a = { b: function () { return this; } }; (a?.b)() === a",
+            "true",
+        ),
+        (
+            "var a = { b: function () { return this; } }; (a?.b)?.() === a",
+            "true",
+        ),
+        (
+            "var a = { b: function () { return this; } }; a?.b() === a",
+            "true",
+        ),
+        (
+            "var a = { b: function () { return this; } }; a?.['b']() === a",
+            "true",
+        ),
+        ("var x = 0; var a = null; a?.[x++]; x === 0", "true"),
+        ("var x = 0; var a = {}; a?.[x++]; x === 1", "true"),
+        ("var a = null; typeof a?.b === 'undefined'", "true"),
+        ("var a = null; (a?.b ?? 'd') === 'd'", "true"),
+        ("var a = { b: null }; (a?.b ?? 'd') === 'd'", "true"),
+        ("var a = { b: 0 }; (a?.b ?? 'd') === 0", "true"),
+        ("var a = { b: dda }; (a?.b ?? 'd') === dda", "true"),
+        ("var a = { b: dda }; a?.b?.name === 'dda'", "true"),
+        ("var a = { b: dda }; a.b?.() === null", "true"),
+        ("var a = { b: dda }; a?.b?.() === null", "true"),
+        (
+            "var o = { f: function (x) { return [this === o, x]; } }; o?.f(null?.z ?? 1).join() === 'true,1'",
+            "true",
+        ),
+        (
+            "var b = { c: 'k' }; var a = { k: 5 }; a?.[b?.c] === 5",
+            "true",
+        ),
+        (
+            "var b = null; var a = { k: 5 }; a?.[b?.c] === undefined",
+            "true",
+        ),
+        ("var f = null; f?.() === undefined", "true"),
+        ("var f = function () { return 1; }; f?.() === 1", "true"),
+        ("var f = dda; f?.() === null", "true"),
+        ("var a = 1; (a ?.5 : 1) === 0.5", "true"),
+        ("var a = null; (a ?.5 : 1) === 1", "true"),
+        ("var a = 0; (a ?.5 : 1) === 1", "true"),
+        (
+            "var a = { b: function () {} }; a?.b`x`",
+            "throw SyntaxError",
+        ),
+        ("var a = {}; a?.b = 1", "throw SyntaxError"),
+        ("var a = {}; a?.b++", "throw SyntaxError"),
+        ("var a = {}; new a?.b()", "throw SyntaxError"),
+        ("var a = {}; for (a?.b of []) ;", "throw SyntaxError"),
+        ("var a = {}; [a?.b] = [1]", "throw SyntaxError"),
+        (
+            "class A { get x() { return null; } } class B extends A { m() { return super.x ?? 'y'; } } new B().m() === 'y'",
+            "true",
+        ),
+        (
+            "class A { get x() { return null; } } class B extends A { m() { return super.x?.y; } } new B().m() === undefined",
+            "true",
+        ),
+        (
+            "class A { } A.prototype.x = null; class B extends A { m() { super.x ??= 5; return this.x; } } new B().m() === 5",
+            "true",
+        ),
+        (
+            "class A { } A.prototype.x = 0; class B extends A { m() { super.x ??= 5; return this.x; } } new B().m() === 0",
+            "true",
+        ),
+        (
+            "class A { } A.prototype.x = dda; class B extends A { m() { super.x ??= 5; return this.x; } } new B().m() === dda",
+            "true",
+        ),
+        (
+            "class A { } A.prototype.x = dda; class B extends A { m() { super.x ||= 5; return this.x; } } new B().m() === 5",
+            "true",
+        ),
+        (
+            "var g = function* () { return (yield 1) ?? (yield 2); }; var it = g(); var a = it.next(); var b = it.next(null); var c = it.next(9); [a.value, b.value, c.value, c.done].join() === '1,2,9,true'",
+            "true",
+        ),
+        (
+            "var g = function* () { return (yield 1) ?? (yield 2); }; var it = g(); it.next(); var b = it.next(0); [b.value, b.done].join() === '0,true'",
+            "true",
+        ),
+        (
+            "var g = function* () { return (yield 1) ?? (yield 2); }; var it = g(); it.next(); var b = it.next(dda); b.value === dda && b.done",
+            "true",
+        ),
+        (
+            "var g = function* () { return (yield) ?? 5; }; var it = g(); it.next(); it.next().value === 5",
+            "true",
+        ),
+        (
+            "var x = { k: 'v' }; var g = function* () { return x?.[yield 'k']; }; var it = g(); it.next(); it.next('k').value === 'v'",
+            "true",
+        ),
+        (
+            "var x = null; var g = function* () { return x?.[yield 'k']; }; var it = g(); var r = it.next(); r.value === undefined && r.done",
+            "true",
+        ),
+        (
+            "var x = { f: function (a) { return a; } }; var g = function* () { return x?.f(yield 1); }; var it = g(); it.next(); it.next(8).value === 8",
+            "true",
+        ),
+        (
+            "var x = null; var g = function* () { return x?.f(yield 1); }; var it = g(); var r = it.next(); r.done && r.value === undefined",
+            "true",
+        ),
+        ("var o = { p: null }; o.p ??= 3; o.p === 3", "true"),
+        ("var o = {}; o.p ??= 3; o.p === 3", "true"),
+        ("var o = { p: 0 }; o.p ??= 3; o.p === 0", "true"),
+        (
+            "var n = 0; var o = { p: null }; o[(n++, 'p')] ??= 4; n === 1 && o.p === 4",
+            "true",
+        ),
+        (
+            "var n = 0; var o = { p: 1 }; o[(n++, 'p')] ??= (n = 100); n === 1 && o.p === 1",
+            "true",
+        ),
+        (
+            "var n = 0; var o = { p: dda }; o[(n++, 'p')] ??= (n = 100); n === 1 && o.p === dda",
+            "true",
+        ),
+        (
+            "var n = 0; var o = { p: dda }; o[(n++, 'p')] ||= (n += 10); n === 11 && o.p === 11",
+            "true",
+        ),
+        (
+            "var n = 0; var o = { p: dda }; o[(n++, 'p')] &&= (n += 10); n === 1 && o.p === dda",
+            "true",
+        ),
+        (
+            "class C { #p = null; #q = 0; m() { this.#p ??= 5; this.#q ??= 6; return this.#p + ':' + this.#q; } } new C().m() === '5:0'",
+            "true",
+        ),
+        (
+            "class C { #p = dda; m() { this.#p ??= 5; return this.#p === dda; } } new C().m()",
+            "true",
+        ),
+        (
+            "class C { #p = 1; static t(o) { return o?.#p; } } C.t(null) === undefined && C.t(new C()) === 1",
+            "true",
+        ),
+        (
+            "class C { #p = null; static t(o) { return o?.#p ?? 'd'; } } C.t(new C()) === 'd'",
+            "true",
+        ),
+        (
+            "var o = { x: null }; with (o) { x ??= 7; } o.x === 7",
+            "true",
+        ),
+        (
+            "var o = { x: 1 }; with (o) { x ??= zzz; } o.x === 1",
+            "true",
+        ),
+        (
+            "var o = { x: dda }; with (o) { x ??= zzz; } o.x === dda",
+            "true",
+        ),
+        (
+            "var o = { x: dda }; with (o) { x ||= 3; } o.x === 3",
+            "true",
+        ),
+        (
+            "var o = { x: null }; with (o) { x ??= (delete o.x, 7); } o.x === 7",
+            "true",
+        ),
+        (
+            "const c = null; (function () { try { c ??= 1; return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "true",
+        ),
+        ("const c = 1; c ??= zzz; c === 1", "true"),
+        ("const c = dda; c ??= zzz; c === dda", "true"),
+        (
+            "const c = dda; (function () { try { c ||= 1; return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "true",
+        ),
+        ("const c = dda; c &&= zzz; c === dda", "true"),
+        (
+            "const c = 0; (function () { try { c ||= 1; return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "true",
+        ),
+        ("const c = 1; c ||= zzz; c === 1", "true"),
+        ("const c = 0; c &&= zzz; c === 0", "true"),
+        (
+            "const c = 1; (function () { try { c &&= 2; return 'no'; } catch (e) { return e.name; } })() === 'TypeError'",
+            "true",
+        ),
+        ("var x; x ??= 1; x === 1", "true"),
+        ("let l = undefined; l ??= 2; l === 2", "true"),
+        ("var f = function () { }; f.name === 'f'", "true"),
+        ("var fn; fn ??= function () { }; fn.name === 'fn'", "true"),
+        ("var fn = null; fn ??= () => 1; fn.name === 'fn'", "true"),
+        ("var fn = null; fn ||= class { }; fn.name === 'fn'", "true"),
+        (
+            "var o = { p: null }; o.p ??= function () { }; o.p.name === ''",
+            "true",
+        ),
+        (
+            "(function () { var a = null; var r = []; for (var i = 0; i < 3; i++) { r.push(a?.b ?? i); } return r.join(); })() === '0,1,2'",
+            "true",
+        ),
+        (
+            "var a = { b: { c: { d: 1 } } }; a?.b?.c?.d === 1 && a?.x?.c?.d === undefined && a.b?.x?.d === undefined",
+            "true",
+        ),
+        ("var a = { b: null }; a?.b?.c?.d?.e === undefined", "true"),
+        (
+            "var a = { b: undefined }; (a.b ?? a.c ?? a?.d ?? 'z') === 'z'",
+            "true",
+        ),
+    ];
+    let mut bad = cases_not_met(cases, false);
+    let more = cases_not_met(
+        &[
+            (
+                "var n = 0; var a = null; for (var i = 0; i < 20; i++) { n += (a?.b ?? 1); } n",
+                "20",
+            ),
+            (
+                "var s = ''; var o = { a: { b: 1 } }; for (var i = 0; i < 4; i++) { s += (o?.a?.b ?? 0); } s",
+                "\"1111\"",
+            ),
+        ],
+        false,
+    );
+    bad.extend(more);
+    assert!(bad.is_empty(), "{} red:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// A function made without the slot and one made with it, with and without data: the same answers
+/// to the reads of a host.
+#[test]
+fn holder_without_data_reads_like_a_function_without_the_slot() {
+    let mut agent = support::host::agent().unwrap();
+    let realm = support::host::realm(&mut agent);
+    let (answers, kept) = agent
+        .with_cx(&realm, |cx| {
+            let realm_ref = cx.realm_ref(&realm).unwrap();
+            let plain = cx
+                .new_host_function(realm_ref, "f", 0, answers_null, false, None)
+                .unwrap()
+                .unwrap();
+            let dda = cx
+                .new_html_dda_function(realm_ref, "f", 0, answers_null, None)
+                .unwrap()
+                .unwrap();
+            let with_data = cx
+                .new_html_dda_function(realm_ref, "f", 0, answers_null, Some(Box::new(Text)))
+                .unwrap()
+                .unwrap();
+            let plain_data = cx
+                .new_host_function(realm_ref, "f", 0, answers_null, false, Some(Box::new(Text)))
+                .unwrap()
+                .unwrap();
+            let mut answers = Vec::new();
+            for object in [plain, dda, with_data, plain_data] {
+                answers.push(format!(
+                    "{:?} {:?} {:?} {:?}",
+                    cx.brand(object).unwrap(),
+                    cx.host_data::<Text>(object, Brand(0)).unwrap().is_some(),
+                    cx.host_data::<Text>(object, NODE).unwrap().is_some(),
+                    cx.host_data::<Node>(object, Brand(0)).unwrap().is_some(),
+                ));
+            }
+            let kept: Vec<Root> = [plain, dda, with_data, plain_data]
+                .iter()
+                .map(|o| cx.root(Value::Object(*o)).unwrap())
+                .collect();
+            (answers, kept)
+        })
+        .unwrap();
+    assert_eq!(answers[0], answers[1], "no data: {answers:?}");
+    assert_eq!(answers[2], answers[3], "with data: {answers:?}");
+    drop(kept);
+}
+
+/// A stale handle to a collected function with the slot: an error, not a fault, and not the
+/// answer of a function that lives.
+#[test]
+fn stale_handle_to_a_collected_html_dda_function() {
+    let mut agent = support::host::agent().unwrap();
+    let realm = support::host::realm(&mut agent);
+    collect(&mut agent);
+    let stale = agent
+        .with_cx(&realm, |cx| {
+            let realm_ref = cx.realm_ref(&realm).unwrap();
+            cx.new_html_dda_function(realm_ref, "f", 0, answers_null, Some(Box::new(Text)))
+                .unwrap()
+                .unwrap()
+        })
+        .unwrap();
+    collect(&mut agent);
+    collect(&mut agent);
+    let answer = agent.with_cx(&realm, |cx| cx.brand(stale)).unwrap();
+    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(agent.state(), AgentState::Alive);
+}
+
+/// The slot is on the function: a function of realm one in the global of realm two is
+/// `"undefined"` to `typeof` there and a function of realm two in realm one is too, and each
+/// keeps its own realm's prototype.
+#[test]
+fn slot_is_on_the_function_not_the_realm() {
+    let mut agent = support::host::agent().unwrap();
+    let one = support::host::realm(&mut agent);
+    let two = support::host::realm(&mut agent);
+    define_html_dda(&mut agent, &one, "dda1", 0, None);
+    define_html_dda(&mut agent, &two, "dda2", 0, None);
+    let g1 = support::host::global(&mut agent, &one);
+    let g2 = support::host::global(&mut agent, &two);
+    let fetch = |agent: &mut Agent<TestHost>, realm: &Realm, global: &Root, name: &str| {
+        agent
+            .with_cx(realm, |cx| {
+                let global = support::host::object(cx, global);
+                let key = support::host::key(cx, name);
+                let value = cx.get_property(global, key).unwrap().unwrap();
+                cx.root(value).unwrap()
+            })
+            .unwrap()
+    };
+    let r1 = fetch(&mut agent, &one, &g1, "dda1");
+    let r2 = fetch(&mut agent, &two, &g2, "dda2");
+    agent
+        .with_cx(&two, |cx| {
+            let global = support::host::object(cx, &g2);
+            let value = cx.get(&r1).unwrap();
+            bind(cx, global, "other", value);
+        })
+        .unwrap();
+    agent
+        .with_cx(&one, |cx| {
+            let global = support::host::object(cx, &g1);
+            let value = cx.get(&r2).unwrap();
+            bind(cx, global, "other", value);
+        })
+        .unwrap();
+    for (realm, own) in [(&one, "dda1"), (&two, "dda2")] {
+        let script = format!(
+            "[typeof other, !other, other == null, other !== undefined, typeof {own}, {own}() === null, \
+             Object.getPrototypeOf(other) === Function.prototype].join()"
+        );
+        assert_eq!(
+            eval_text(&mut agent, realm, &script),
+            Shown::Normal("\"undefined,true,true,true,undefined,true,false\"".to_string()),
+            "{own}"
+        );
+    }
+    drop((r1, r2));
+}
+
+/// Every kind of object: none is `"undefined"` to `typeof`, false to ToBoolean or loosely equal
+/// to `null`, and none faults the agent; a revoked proxy too.
+#[test]
+fn every_kind_of_object_is_unaffected() {
+    let (mut agent, realm) = dda_world();
+    let script = "var makers = [function () { return {}; }, function () { return []; }, function () { return function () {}; }, \
+        function () { return class {}; }, function () { return () => 1; }, function () { return async function () {}; }, \
+        function () { return function* () {}; }, function () { return async function* () {}; }, function () { return new Map(); }, \
+        function () { return new Set(); }, function () { return new WeakMap(); }, function () { return new WeakSet(); }, \
+        function () { return new Date(0); }, function () { return /x/; }, function () { return new Error('e'); }, \
+        function () { return Promise.resolve(); }, function () { return new Proxy({}, {}); }, \
+        function () { return new Proxy(function () {}, {}); }, function () { return Symbol; }, function () { return new Number(1); }, \
+        function () { return new String('a'); }, function () { return new Boolean(false); }, function () { return Object(1n); }, \
+        function () { return Object(Symbol()); }, function () { return new ArrayBuffer(1); }, function () { return new Uint8Array(1); }, \
+        function () { return new DataView(new ArrayBuffer(1)); }, function () { return JSON; }, function () { return Math; }, \
+        function () { return Reflect; }, function () { return globalThis; }, function () { return (function () { return arguments; })(); }, \
+        function () { return (function* () {})(); }, function () { return [][Symbol.iterator](); }, function () { return new Map().entries(); }, \
+        function () { return 'a'[Symbol.iterator](); }, function () { return new WeakRef({}); }, function () { return Array.prototype.map; }, \
+        function () { return (function () {}).bind(); }, function () { return Object.create(null); }, function () { return Atomics; }, \
+        function () { return Intl; }, function () { return new SharedArrayBuffer(1); }, function () { return new FinalizationRegistry(function () {}); }, \
+        function () { return new AggregateError([]); }, function () { return Iterator.prototype; }, function () { return $262; }]; \
+        var bad = []; var n = 0; \
+        for (var i = 0; i < makers.length; i++) { var v; try { v = makers[i](); } catch (e) { continue; } n++; \
+        if (typeof v === 'undefined' || !v || v == null || !(v == v) || (v != v) || (v === undefined) || (v === null)) { bad.push(i); } } \
+        var r = Proxy.revocable({}, {}); r.revoke(); var rf = Proxy.revocable(function () {}, {}); rf.revoke(); \
+        bad.join() + '|' + (n > 20) + '|' + [typeof r.proxy, !!r.proxy, r.proxy == null, typeof rf.proxy, !!rf.proxy, rf.proxy == null].join()";
+    assert_eq!(
+        eval_text(&mut agent, &realm, script),
+        Shown::Normal("\"|true|object,true,false,function,true,false\"".to_string())
+    );
+    assert_eq!(agent.state(), AgentState::Alive);
+}
