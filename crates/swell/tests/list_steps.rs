@@ -163,10 +163,13 @@ fn refusals(count: usize, step: usize) {
                 assert_eq!(agent.live_bytes().unwrap(), base_live, "room {room}");
                 assert_eq!(agent.state(), swell::AgentState::Alive, "room {room}");
                 if room >= 8_192 {
+                    // Read as a Number with no allocation (`support::host::number_of`): the
+                    // String `describe` makes of it can need a growth of the arena of Strings
+                    // that the room does not hold (at 10 host functions).
                     let outcome = agent.evaluate_script(&next).unwrap();
                     assert_eq!(
-                        support::script::describe(&mut agent, &realm, outcome),
-                        Outcome::Normal("2".to_string()),
+                        support::host::number_of(&mut agent, &realm, outcome),
+                        Ok(2.0),
                         "room {room}"
                     );
                 }

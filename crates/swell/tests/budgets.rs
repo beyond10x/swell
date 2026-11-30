@@ -883,9 +883,12 @@ fn a_resized_charge_fits_where_a_replacement_does_not() {
         .unwrap();
     assert_eq!(grown, Ok(Ok(())));
     assert_eq!(readings(&agent).1, live);
+    // Read as a Number with no allocation (`support::host::number_answer`): the String
+    // `describe` makes of it can need a growth of the arena of Strings that the half of the
+    // room left does not hold (at 10 host functions of `task test-realm-sizes`).
     assert_eq!(
-        eval_text(&mut agent, &realm, "1;"),
-        Outcome::Normal("1".to_string())
+        support::host::number_answer(&mut agent, &realm, "1;"),
+        Ok(1.0)
     );
 
     // The readings are compared across a `with_cx`, a safe point that may collect: a collection

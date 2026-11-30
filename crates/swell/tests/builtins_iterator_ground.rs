@@ -452,19 +452,25 @@ fn iterator_from_memory_budget_sweep() {
         memory.memory_bytes = base + extra;
         let mut agent = support::host::agent_with(memory).unwrap();
         let realm = support::host::realm(&mut agent);
-        match support::script::eval_text(&mut agent, &realm, SWEEP) {
-            Outcome::Normal(text) => {
-                assert_eq!(text, "20");
+        // The answers are read as Numbers with no allocation (`support::host::number_answer`):
+        // the String `describe` makes of a Number can need a growth of the arena of Strings that
+        // the budget does not hold (at 8 and 10 host functions of `task test-realm-sizes`).
+        // A run or a parse that the budget ended.
+        let budget_ended = |answer: &str| answer.ends_with("Terminated(MemoryBudget)");
+        match support::host::number_answer(&mut agent, &realm, SWEEP) {
+            Ok(number) => {
+                assert_eq!(number, 20.0);
                 ended.0 += 1;
             }
-            Outcome::Terminated(Termination::MemoryBudget) => ended.1 += 1,
+            Err(answer) if budget_ended(&answer) => ended.1 += 1,
             other => panic!("memory +{extra}: {other:?}"),
         }
         assert!(agent.heap_bytes().unwrap() <= base + extra);
         assert_eq!(agent.state(), swell::AgentState::Alive, "memory +{extra}");
         assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
-        match support::script::eval_text(&mut agent, &realm, "1 + 1;") {
-            Outcome::Normal(_) | Outcome::Terminated(Termination::MemoryBudget) => {}
+        match support::host::number_answer(&mut agent, &realm, "1 + 1;") {
+            Ok(_) => {}
+            Err(answer) if budget_ended(&answer) => {}
             other => panic!("after memory +{extra}: {other:?}"),
         }
     }

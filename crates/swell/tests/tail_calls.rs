@@ -386,13 +386,26 @@ fn a_tail_recursion_holds_one_frame_of_memory() {
         CALLS / 5
     );
 
-    let (mut agent, realm) = agent_with_room(realm_bytes, ROOM_FRAMES, per_frame);
-    let not_tail = format!(
-        "\"use strict\"; function f(n) {{ return n === 0 ? 0 : 1 + f(n - 1); }} f({CALLS});"
-    );
+    // The base of the recursion not in tail position is the room of a probe that ran its own
+    // text with no call, its answer read as a Number with no allocation
+    // (`support::host::number_answer`), and the run reads its answer the same way: the String
+    // `describe` makes of the answer grew the arena of Strings in the probe at 9 host functions
+    // of `task test-realm-sizes` with a collection at every safe point, and that room let the
+    // 50 frames through.
+    let not_tail = |m: u32| {
+        format!("\"use strict\"; function f(n) {{ return n === 0 ? 0 : 1 + f(n - 1); }} f({m:>5});")
+    };
+    let not_tail_room = support::host::realm_room(|agent, realm| {
+        assert_eq!(
+            support::host::number_answer(agent, realm, &not_tail(0)),
+            Ok(0.0)
+        );
+    })
+    .bytes;
+    let (mut agent, realm) = agent_with_room(not_tail_room, ROOM_FRAMES, per_frame);
     assert_eq!(
-        eval_text(&mut agent, &realm, &not_tail),
-        Outcome::Terminated(Termination::MemoryBudget)
+        support::host::number_answer(&mut agent, &realm, &not_tail(CALLS)),
+        Err("Terminated(MemoryBudget)".to_string())
     );
 }
 

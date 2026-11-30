@@ -531,13 +531,18 @@ fn a_request_is_served_once_and_not_lost() {
         cx.new_string("a String made inside the call and dropped")
             .unwrap();
     };
+    // The readings are `live_bytes()`: garbage not yet collected is in it, and a collection
+    // takes it out, while a script's records may take the last free slot of an arena the realm
+    // leaves full and grow it (by 57,344 bytes at 4 host functions of `task test-realm-sizes`),
+    // which `heap_bytes()` keeps.
+    let live = |agent: &Agent<TestHost>| agent.live_bytes().unwrap();
     collect(&mut agent);
-    let base = bytes(&agent);
+    let base = live(&agent);
     agent.with_cx(&realm, garbage).unwrap();
-    assert!(bytes(&agent) > base, "the flag did not linger");
+    assert!(live(&agent) > base, "the flag did not linger");
     collect(&mut agent);
 
-    let before = bytes(&agent);
+    let before = live(&agent);
     let big = "var s = 'x'.repeat(20000); s = undefined; ";
     for host in ["gcSpend", "gcThrow"] {
         let outcome = eval(&mut agent, &realm, &format!("{big}{host}(); 0"));
@@ -546,7 +551,7 @@ fn a_request_is_served_once_and_not_lost() {
             ("gcThrow", HostOutcome::Throw(_)) => {}
             (host, other) => panic!("{host} answered {other:?}"),
         }
-        let after = bytes(&agent);
+        let after = live(&agent);
         assert!(
             after < before + 10_000,
             "{host}: the request was lost: {after} after {before}"
@@ -558,7 +563,7 @@ fn a_request_is_served_once_and_not_lost() {
     assert!(matches!(outcome, HostOutcome::Normal(_)));
     if !cfg!(feature = "collect-every-safe-point") {
         assert!(
-            bytes(&agent) >= before + 20_000,
+            live(&agent) >= before + 20_000,
             "the control keeps its garbage"
         );
     }
