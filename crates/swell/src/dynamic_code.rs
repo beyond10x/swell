@@ -75,6 +75,7 @@ use crate::module::ScriptOrModule;
 use crate::object::ObjectKind;
 use crate::object::builtin_function::{Activation, KeptRoom};
 use crate::object::class_constructor::ConstructorKind;
+use crate::object::property::{Key, SMALL};
 use crate::realm::intrinsics::Intrinsic;
 use crate::script::{Compiled, ParsedTree, SourceCopy, vec_bytes};
 use crate::value::{ObjectRef, RealmRef, StringRef, Value};
@@ -726,9 +727,15 @@ impl<H: Host> Agent<H> {
     ///   (or one eval code added). The binding of a `catch` parameter passes, as the normative
     ///   optional rule for VariableStatements in Catch Blocks (B.3.4), which a web host
     ///   supports, has it. A step per name and record.
-    /// - The block-level function declarations of B.3.2.3 (step 12) are slice 18.
     /// - Steps 8 and 10 on a global VariableEnvironment: CanDeclareGlobalFunction and
     ///   CanDeclareGlobalVar, a `TypeError` when one answers false.
+    /// - For non-strict code only, after them: the function declarations of Blocks, `case` and
+    ///   `default` clauses that B.3.2.3 gives a `var` (`#sec-web-compat-evaldeclarationinstantiation`,
+    ///   [`Agent::eval_block_functions`]): each candidate of `Code::annex_b` whose name no
+    ///   record between the eval code and its VariableEnvironment binds and the
+    ///   VariableEnvironment takes as a `var` gets that binding, `undefined` and deletable, unless
+    ///   the code or an earlier candidate declares it, and its bit of the frame, which its
+    ///   `AnnexBStore` reads.
     /// - Step 16: the lexical bindings were created uninitialized with the frame
     ///   (`eval_environments`, `eval_frame`); their declarations initialize them.
     /// - Steps 17 and 18: each function made in the LexicalEnvironment and bound, each `var`
@@ -771,6 +778,10 @@ impl<H: Host> Agent<H> {
                 }
             }
         }
+        // Step 13 of the pinned draft, B.3.2.3: the `var` bindings of the Block functions. The
+        // parse makes no candidate in strict code, so there is nothing to ask for strict eval
+        // code (`eval_block_functions` returns at once).
+        self.eval_block_functions(compiled, realm, envs)?;
         // Step 17.
         for &function in &code.function_declarations {
             self.step()?;
@@ -856,7 +867,16 @@ impl<H: Host> Agent<H> {
                     (record.outer, record.binding_object.is_some(), parameters)
                 };
                 if !with {
-                    match self.bound(env, name)? {
+                    let bound = self.bound(env, name)?;
+                    // The record of a `catch` parameter, a name or a pattern, is passed over
+                    // (B.3.4; `Agent::eval_binding_exists`).
+                    if let Some(Bound::Slot(slot, _)) = bound
+                        && self.is_catch_parameter_slot(env, slot)?
+                    {
+                        this = outer;
+                        continue;
+                    }
+                    match bound {
                         // No code reaches `SlotKind::Import` here: this check of
                         // `#sec-evaldeclarationinstantiation` (step 3) runs for an eval that is
                         // not strict, and module code, the only code with an import binding, is
@@ -882,6 +902,136 @@ impl<H: Host> Agent<H> {
             }
         }
         Ok(())
+    }
+
+    /// EvalDeclarationInstantiation, the Block functions of non-strict eval code that B.3.2.3
+    /// (`#sec-web-compat-evaldeclarationinstantiation`) gives a `var`: for each candidate of
+    /// `Code::annex_b` (the static test, whether a `var` of the name would be an early error,
+    /// was made by the parse), in source order, when [`Agent::eval_binding_exists`] is false
+    /// and the VariableEnvironment takes the name (on the global environment: no lexical
+    /// declaration of it in the [[DeclarativeRecord]] and CanDeclareGlobalVar; on a declarative
+    /// record always), the `var` binding is made unless the eval code declares the name itself
+    /// (a function or a `var` of its top level, which steps 17 and 18 make) or an earlier
+    /// candidate made it: CreateGlobalVarBinding(F, true) on the global environment, otherwise a
+    /// mutable, deletable binding `undefined` unless the record has F. Then the bit of the
+    /// candidate is set in the frame (`Agent::enable_annex_b`), so that its `AnnexBStore` copies
+    /// the Block's binding to the VariableEnvironment's when the declaration is evaluated:
+    /// SetMutableBinding(F, value, false). A candidate any check refuses keeps its Block
+    /// binding and nothing else, and nothing is thrown for it.
+    ///
+    /// A step per candidate, a step per record the walk visits and a step per name of the set
+    /// of declared names past the first [`SMALL`] that a candidate is compared with, as a
+    /// lookup by name spends them; the set is a [`ChargedVec`] charged by its capacity before
+    /// it grows and credited when this function returns. The names are keys of the eval code's
+    /// own constants, which its frame keeps alive.
+    fn eval_block_functions(
+        &mut self,
+        compiled: &Rc<Compiled>,
+        realm: Handle,
+        envs: EvalEnvironments,
+    ) -> Completion<()> {
+        let code = &compiled.code;
+        // Strict code has no candidate: the static test of B.3.2 is made for non-strict code only.
+        debug_assert!(
+            !envs.strict || code.annex_b.is_empty(),
+            "a Block function of strict eval code is a candidate of B.3.2.3"
+        );
+        if code.annex_b.is_empty() {
+            return Ok(());
+        }
+        // declaredFunctionOrVarNames: the names steps 17 and 18 make, then those made here.
+        let mut declared: ChargedVec<Key> = ChargedVec::new();
+        for &function in &code.function_declarations {
+            self.step()?;
+            let name = self.name_key_of(compiled, function)?;
+            self.push_vec(&mut declared, name)?;
+        }
+        for &variable in &code.var_names {
+            self.step()?;
+            let name = self.string_key_of(compiled, variable)?;
+            self.push_vec(&mut declared, name)?;
+        }
+        for (index, entry) in code.annex_b.iter().enumerate() {
+            self.step()?;
+            let name = self.string_key_of(compiled, entry.name)?;
+            if self.eval_binding_exists(name, envs)? {
+                continue;
+            }
+            let definable = match envs.variable {
+                None => {
+                    !self.has_lexical_declaration(realm, name)?
+                        && self.can_declare_global_var(realm, name)?
+                }
+                Some(_) => true,
+            };
+            if !definable {
+                continue;
+            }
+            self.charge_steps(
+                u64::try_from(declared.len().saturating_sub(SMALL)).unwrap_or(u64::MAX),
+            )?;
+            if !declared.contains(&name) {
+                match envs.variable {
+                    None => self.create_global_var_binding(realm, name, true)?,
+                    Some(env) => {
+                        // `add_binding` pushes a new entry without looking: over a name an
+                        // earlier eval added it would leave a second entry behind the first,
+                        // which a `delete` of the name would uncover.
+                        if !self.declarative_has_binding(env, name)? {
+                            self.add_binding(env, name, Value::Undefined)?;
+                        }
+                    }
+                }
+                self.push_vec(&mut declared, name)?;
+            }
+            self.enable_annex_b(index)?;
+            #[cfg(test)]
+            HOISTING_BYTES.with(|bytes| bytes.borrow_mut().push(self.heap.bytes()));
+        }
+        Ok(())
+    }
+
+    /// The walk of B.3.2.3 for a candidate named `name`: `bindingExists` is true when a record
+    /// from the eval code's LexicalEnvironment out to, not including, its VariableEnvironment
+    /// has a binding of that name, one step per record. An Object Environment Record (of a `with`
+    /// statement) is passed without a look, and so is the record of a `catch` parameter, as the
+    /// normative optional rule for VariableStatements in Catch Blocks (B.3.4), which a web host
+    /// supports, has it, the rule step 3 follows ([`Agent::eval_var_conflicts`]).
+    ///
+    /// The record of a `catch` parameter is told by a mark the compiler puts on its names
+    /// (`SlotName::catch_parameter`, read by `Agent::is_catch_parameter_slot`), for a
+    /// parameter that is a name (`PushNamedEnv`) and for a pattern (`PushLexicalEnv`) alike; the
+    /// record has no byte for it.
+    fn eval_binding_exists(&mut self, name: Key, envs: EvalEnvironments) -> Completion<bool> {
+        let mut this = envs.lexical;
+        while this != envs.variable {
+            let Some(env) = this else {
+                break;
+            };
+            self.step()?;
+            let (outer, with) = {
+                let record = self.environment(env)?;
+                (record.outer, record.binding_object.is_some())
+            };
+            if !with {
+                match self.bound(env, name)? {
+                    None => {}
+                    Some(Bound::Slot(slot, _)) if self.is_catch_parameter_slot(env, slot)? => {}
+                    Some(_) => return Ok(true),
+                }
+            }
+            this = outer;
+        }
+        Ok(false)
+    }
+
+    /// Whether slot `slot` of the declarative record `env` holds a name of the parameter of a
+    /// `catch` clause: the record is "the Environment Record for a Catch clause".
+    fn is_catch_parameter_slot(&mut self, env: Handle, slot: u32) -> Completion<bool> {
+        Ok(matches!(
+            &self.environment(env)?.names,
+            Some(RecordNames::Slots(names)) if names.is_catch_parameter(slot)
+        ))
     }
 
     /// `Function ( ...parameterArgs, bodyArg )` (`#sec-function-p1-p2-pn-body`): the active
@@ -1131,8 +1281,16 @@ std::thread_local! {
 }
 
 #[cfg(test)]
+std::thread_local! {
+    /// The bytes the heap is charged after each candidate [`Agent::eval_block_functions`]
+    /// handled, while its list of declared names is alive, in the counting build of the tests.
+    pub(crate) static HOISTING_BYTES: core::cell::RefCell<alloc::vec::Vec<u64>> =
+        const { core::cell::RefCell::new(alloc::vec::Vec::new()) };
+}
+
+#[cfg(test)]
 mod tests {
-    use super::WALKED_PRIVATE_NAMES;
+    use super::{HOISTING_BYTES, WALKED_PRIVATE_NAMES};
     use crate::host::hooks::test_host::{agent_with_realm_and, limits};
     use crate::value::Value;
     use crate::{Outcome, Parsed, Source};
@@ -1181,6 +1339,31 @@ mod tests {
         assert_eq!(y.len(), 1, "{walked:?}");
         assert!(x[0] < y[0], "{walked:?}");
         assert_eq!(walked.len(), 2, "{walked:?}");
+    }
+
+    /// The list of the names B.3.2.3 has declared is charged to the memory budget while the
+    /// hoisting holds it (`Agent::eval_block_functions`, a `ChargedVec`): 50 Block functions
+    /// named like 50 `var`s of the calling function, so that nothing else is made (the bindings
+    /// exist, and the frame's bits fit one word that the first candidate set), and the bytes the
+    /// heap is charged after each candidate grow with the list, by at least a name for each of
+    /// the 40 names that follow the first ten.
+    #[test]
+    fn the_declared_names_are_charged_while_the_hoisting_holds_them() {
+        let names: Vec<String> = (0..50).map(|k| alloc::format!("a{k}")).collect();
+        let vars = names.join(", ");
+        let blocks: String = names
+            .iter()
+            .map(|n| alloc::format!("{{ function {n}(){{}} }} "))
+            .collect();
+        let source = alloc::format!("function g() {{ var {vars}; eval(\"{blocks}\"); }} g(); 0;");
+        HOISTING_BYTES.with(|bytes| bytes.borrow_mut().clear());
+        assert_eq!(number_of(&source), 0.0);
+        let bytes: Vec<u64> = HOISTING_BYTES.with(|bytes| bytes.borrow().clone());
+        assert_eq!(bytes.len(), 50, "{bytes:?}");
+        assert!(bytes.windows(2).all(|w| w[0] <= w[1]), "{bytes:?}");
+        let name = u64::try_from(core::mem::size_of::<crate::object::property::Key>()).unwrap();
+        let growth = bytes[49] - bytes[9];
+        assert!(growth >= 40 * name, "{growth} bytes of growth: {bytes:?}");
     }
 
     /// The code units of the String literal the eval code of

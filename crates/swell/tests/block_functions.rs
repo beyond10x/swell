@@ -11,8 +11,14 @@
 //! (item 4 of the design's section), in three parts: function code, which the tests of
 //! [`a_non_strict_block_function_is_assigned_to_the_var_when_its_declaration_is_evaluated`] and
 //! those after it run; script code, whose answers here are the strict ones until its part is
-//! built; and eval code, likewise. Where a test names code of a part not yet built, its
-//! non-strict answer is the strict one.
+//! built; and eval code, which the tests from
+//! [`a_block_function_in_eval_code_belongs_to_its_block`] on run, and which is built: a Block
+//! function of non-strict eval code, direct or indirect, gets the `var` of B.3.2.3 in the
+//! VariableEnvironment of the eval (the caller's, or the global one), unless a `let`, a `const`
+//! or another Block function between the eval code and that environment holds the name, and
+//! the record of a `catch` parameter, a name or a pattern, and the object record of a `with` are
+//! passed over. Where a test names script code, its non-strict answer is the strict one until
+//! that part is built.
 #![cfg(test)]
 
 use crate::support;
@@ -192,35 +198,70 @@ fn a_case_clause_function_is_shared_by_every_clause() {
 
 /// `#sec-performeval` and `#sec-evaldeclarationinstantiation`: a function of a Block of eval
 /// code, direct or indirect, belongs to that Block, never to the record PerformEval makes, so
-/// it is visible neither after the Block in the eval code nor in the code that called `eval`;
-/// a top-level function of eval code stays a `var` declaration of it (decision 3, "Function
-/// declarations in a block", item 3): of the caller's variable environment for non-strict
-/// direct eval code, of the global object for indirect eval code, and of the eval code's own
-/// record for strict eval code.
+/// the Block's own binding is the Block's alone, and a `var` of the same name is the whole of
+/// what the code outside it sees; a top-level function of eval code stays a `var` declaration
+/// of it (decision 3, "Function declarations in a block", item 3): of the caller's variable
+/// environment for non-strict direct eval code, of the global object for indirect eval code,
+/// and of the eval code's own record for strict eval code. The `var` of a Block function is
+/// the one of B.3.2.3 (`#sec-web-compat-evaldeclarationinstantiation`) and exists in non-strict
+/// eval code only: a strict caller makes the direct eval code strict, and indirect eval code
+/// is non-strict whatever its caller is.
 #[test]
 fn a_block_function_in_eval_code_belongs_to_its_block() {
-    for (source, expected) in [
+    // A direct eval: the caller's strictness decides, so the strict half has no `var`.
+    for (source, sloppy, strict) in [
         (
             "eval(\"{ function f() { return 1; } } typeof f\")",
+            "\"function\"",
             "\"undefined\"",
         ),
-        ("eval(\"{ function f() { return 1; } f(); }\")", "1"),
-        ("eval(\"{ function f() {} }\"); typeof f", "\"undefined\""),
+        ("eval(\"{ function f() { return 1; } f(); }\")", "1", "1"),
+        (
+            "eval(\"{ function f() {} }\"); typeof f",
+            "\"function\"",
+            "\"undefined\"",
+        ),
         (
             "function g() { eval(\"{ function f() {} }\"); return typeof f; } g()",
-            "\"undefined\"",
-        ),
-        (
-            "(0, eval)(\"{ function f() {} } typeof f\")",
-            "\"undefined\"",
-        ),
-        (
-            "(0, eval)(\"{ function h() {} }\"); typeof h",
+            "\"function\"",
             "\"undefined\"",
         ),
         (
             "eval(\"let a = 1; switch (a) { case 1: function f() { return a; } } typeof f\")",
+            "\"function\"",
             "\"undefined\"",
+        ),
+        // The Block's binding is the Block's: an assignment to it before the declaration is
+        // evaluated is what the `var` takes, one after it is not.
+        (
+            "eval(\"{ function f() { return 1; } f = 2; f; }\")",
+            "2",
+            "2",
+        ),
+        (
+            "eval(\"{ function f() { return 1; } f = 2; } typeof f\")",
+            "\"function\"",
+            "\"undefined\"",
+        ),
+        (
+            "eval(\"{ f = 2; function f() { return 1; } } typeof f\")",
+            "\"number\"",
+            "\"undefined\"",
+        ),
+    ] {
+        let (sloppy_outcome, strict_outcome) = run_both(source);
+        assert_eq!(sloppy_outcome, normal(sloppy), "sloppy: {source}");
+        assert_eq!(strict_outcome, normal(strict), "strict: {source}");
+    }
+    // An indirect eval is non-strict in both halves, and so is its `var`.
+    for (source, expected) in [
+        (
+            "(0, eval)(\"{ function f() {} } typeof f\")",
+            "\"function\"",
+        ),
+        (
+            "(0, eval)(\"{ function h() {} }\"); typeof h",
+            "\"function\"",
         ),
         ("(0, eval)(\"function top2() { return 3; }\"); top2()", "3"),
         (
@@ -232,12 +273,13 @@ fn a_block_function_in_eval_code_belongs_to_its_block() {
         both(source, &normal(expected));
     }
     // Non-strict direct eval code adds its top-level function to the caller's variable
-    // environment; the strict caller's eval code is strict and keeps it.
+    // environment, and a function of its Block a `var` there as well; the strict caller's eval
+    // code is strict and keeps both to itself.
     let (sloppy, strict) = run_both(
         "function g() { eval(\"function top() { return 2; } { function inner() {} }\"); \
          return typeof top + typeof inner; } g()",
     );
-    assert_eq!(sloppy, normal("\"functionundefined\""));
+    assert_eq!(sloppy, normal("\"functionfunction\""));
     assert_eq!(strict, normal("\"undefinedundefined\""));
 }
 
@@ -708,4 +750,1147 @@ fn a_block_may_declare_a_function_twice_in_non_strict_code_and_the_last_wins() {
         assert!(errors(source), "{source}");
         assert!(errors(&format!("\"use strict\";\n{source}")), "{source}");
     }
+}
+
+// story:annexb-eval-code-hoisting: B.3.2.3, the `var` of a Block function in non-strict eval code.
+
+/// B.3.2.3 (`#sec-web-compat-evaldeclarationinstantiation`) and B.3.4: the binding a Block
+/// function of non-strict eval code gets is created by CreateGlobalVarBinding(F, true) or as a
+/// deletable binding of the caller's record, so `delete` removes it and the name is gone; and
+/// the record of a `catch` clause is not in the way: a `catch` parameter of the same name
+/// keeps its own value inside the clause, and the `var` is the function's, seen after the
+/// clause.
+#[test]
+fn an_eval_block_function_var_is_deletable_and_a_catch_parameter_does_not_stop_it() {
+    for (source, expected) in [
+        (
+            "eval(\"{ function f() {} }\"); var before = typeof f; \
+             var deleted = delete f; before + \",\" + deleted + \",\" + typeof f",
+            "\"function,true,undefined\"",
+        ),
+        (
+            "(0, eval)(\"{ function f() {} }\"); var before = typeof f; \
+             var deleted = delete f; before + \",\" + deleted + \",\" + typeof f",
+            "\"function,true,undefined\"",
+        ),
+        (
+            "function g() { eval(\"{ function f() {} }\"); var before = typeof f; \
+             var deleted = delete f; return before + \",\" + deleted + \",\" + typeof f; } g()",
+            "\"function,true,undefined\"",
+        ),
+        (
+            "function g() { var seen; try { throw 1; } catch (f) { \
+             eval(\"{ function f() {} }\"); seen = f; } return seen + \",\" + typeof f; } g()",
+            "\"1,function\"",
+        ),
+        (
+            "var seen; try { throw 1; } catch (f) { eval(\"{ function f() {} }\"); seen = f; } \
+             seen + \",\" + typeof f",
+            "\"1,function\"",
+        ),
+        (
+            "function g() { try { throw 1; } catch (f) { eval(\"{ function f() {} }\"); } \
+             var deleted = delete f; return deleted + \",\" + typeof f; } g()",
+            "\"true,undefined\"",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}
+
+/// B.3.2.3, the walk from the eval code's LexicalEnvironment to its VariableEnvironment: a
+/// binding of any record between them (a caller's `let`, a Block function of the caller, the
+/// parameters of an eval code that stands in a parameter initializer, whose record lies
+/// inside the VariableEnvironment) makes `bindingExists` true, so the Block function of the
+/// eval code gets no `var` and its Block binding is all there is, and throws nothing; the
+/// global environment's `let` of the name does the same. An Object Environment Record of a
+/// `with` statement is passed over, and a simple parameter lives in the VariableEnvironment,
+/// which the walk does not reach: the `var` is that binding, so the parameter is the function
+/// afterwards. The body of a function with parameter expressions has a VariableEnvironment of
+/// its own, outside which the parameters lie: the walk of an eval code in that body ends
+/// there and the `var` shadows the parameter.
+#[test]
+fn a_block_function_in_eval_code_does_not_hoist_over_a_caller_let_or_a_separate_parameter_record() {
+    for (source, expected) in [
+        (
+            "function g() { let f = 1; eval(\"{ function f() { return 2; } }\"); \
+             return typeof f; } g()",
+            "\"number\"",
+        ),
+        (
+            "function g() { { let f = 1; eval(\"{ function f() { return 2; } }\"); } \
+             return typeof f; } g()",
+            "\"undefined\"",
+        ),
+        (
+            "let f = 1; eval(\"{ function f() { return 2; } }\"); typeof f",
+            "\"number\"",
+        ),
+        (
+            "let f = 1; (0, eval)(\"{ function f() { return 2; } f(); }\")",
+            "2",
+        ),
+        (
+            "let f = 1; eval(\"{ function f() { return 2; } }\"); \
+             typeof this.f + (\"f\" in this)",
+            "\"undefinedfalse\"",
+        ),
+        // A name the eval code declares itself gets no binding of this step, and its Block
+        // function still copies to the one steps 17 and 18 make.
+        (
+            "function g() { eval(\"function f() { return 1; } { function f() { return 2; } }\"); \
+             return f(); } g()",
+            "2",
+        ),
+        (
+            "eval(\"var f = 1; { function f() { return 2; } } typeof f\")",
+            "\"function\"",
+        ),
+        (
+            "function g() { { function f() { return 1; } \
+             eval(\"{ function f() { return 2; } }\"); } return f(); } g()",
+            "1",
+        ),
+        (
+            "function g(f = 1, a = eval(\"{ function f() { return 2; } f(); }\")) { \
+             return a + \",\" + f; } g()",
+            "\"2,1\"",
+        ),
+        (
+            "function g(f = 1, a = eval(\"{ function f() { return 2; } } typeof f\")) { \
+             return a + \",\" + f; } g()",
+            "\"number,1\"",
+        ),
+        (
+            "function g(a = eval(\"0\"), f = 1) { eval(\"{ function f() { return 2; } }\"); \
+             return typeof f; } g()",
+            "\"function\"",
+        ),
+        (
+            "function g() { with ({ f: 1 }) { eval(\"{ function f() { return 2; } }\"); } \
+             return typeof f; } g()",
+            "\"function\"",
+        ),
+        (
+            "var o = { f: 1 }; with (o) { eval(\"{ function f() { return 2; } }\"); } \
+             typeof f + o.f",
+            "\"function1\"",
+        ),
+        (
+            "function g(f) { eval(\"{ function f() { return 2; } }\"); return typeof f; } g(1)",
+            "\"function\"",
+        ),
+        (
+            "function g() { var f = 1; eval(\"{ function f() { return 2; } }\"); \
+             return typeof f; } g()",
+            "\"function\"",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}
+
+/// The Block functions of [`many_eval_block_functions_are_charged_a_step_each`]: 1,000 in the
+/// gate; 100 with the feature `collect-every-safe-point`, where each step may collect.
+const EVAL_BLOCKS: u32 = if cfg!(feature = "collect-every-safe-point") {
+    100
+} else {
+    1_000
+};
+
+/// The declaration of a Block of [`many_eval_block_functions_are_charged_a_step_each`]: a
+/// function, which gets a `var`, or a generator (the same 14 characters), which is no
+/// candidate of B.3.2.3, so that two sources differ in nothing but whether their Blocks get
+/// a `var`.
+fn eval_declaration(hoisting: bool) -> &'static str {
+    if hoisting {
+        "function f(){}"
+    } else {
+        "function*f(){}"
+    }
+}
+
+/// A script whose direct eval code holds [`EVAL_BLOCKS`] Blocks that declare `f` under an `if`
+/// that is never taken, so that no Block runs and the instructions are the same with or
+/// without a `var`.
+fn eval_of_blocks(hoisting: bool) -> String {
+    let block = format!("if(gone){{{}}}", eval_declaration(hoisting));
+    format!(
+        "var gone = 0; eval(\"{}\")",
+        block.repeat(EVAL_BLOCKS as usize)
+    )
+}
+
+/// A script whose direct eval code holds one such Block and stands in `depth` nested `with`
+/// statements, whose records its walk passes over.
+fn eval_under_withs(depth: u32, hoisting: bool) -> String {
+    let open = "with(o){".repeat(depth as usize);
+    let close = "}".repeat(depth as usize);
+    format!(
+        "var gone = 0; var o = {{}}; {open}eval(\"if(gone){{{}}}\"){close}",
+        eval_declaration(hoisting)
+    )
+}
+
+/// B.3.2.3 and decision 3, "Function declarations in a block", item 5: EvalDeclarationInstantiation
+/// charges a step for each Block function it considers and a step for each record its walk
+/// visits. An eval of [`EVAL_BLOCKS`] Blocks spends at least that many steps more than the
+/// same eval code whose Blocks declare generators (no `var`), and a budget of half that room
+/// ends the first in `Terminated(StepBudget)` while the second completes; an eval of one Block
+/// under 50 `with` records spends at least 51 more.
+#[test]
+fn many_eval_block_functions_are_charged_a_step_each() {
+    let n = u64::from(EVAL_BLOCKS);
+    let (plain_outcome, plain_steps, _) = measured(limits(), &eval_of_blocks(false));
+    let (hoisted_outcome, hoisted_steps, _) = measured(limits(), &eval_of_blocks(true));
+    assert_eq!(plain_outcome, normal("undefined"));
+    assert_eq!(hoisted_outcome, normal("undefined"));
+    println!("{n} blocks: no var {plain_steps} steps; with a var {hoisted_steps} steps");
+    assert!(
+        hoisted_steps >= plain_steps + n,
+        "{hoisted_steps} steps against {plain_steps}"
+    );
+    let mut stepped = limits();
+    stepped.steps_per_entry = plain_steps + n / 2;
+    assert_eq!(
+        run(stepped, &eval_of_blocks(true)),
+        Outcome::Terminated(Termination::StepBudget)
+    );
+    assert_eq!(run(stepped, &eval_of_blocks(false)), normal("undefined"));
+
+    let (_, plain_steps, _) = measured(limits(), &eval_under_withs(50, false));
+    let (hoisted_outcome, hoisted_steps, _) = measured(limits(), &eval_under_withs(50, true));
+    assert_eq!(hoisted_outcome, normal("undefined"));
+    println!("50 records: no var {plain_steps} steps; with a var {hoisted_steps} steps");
+    assert!(
+        hoisted_steps >= plain_steps + 51,
+        "{hoisted_steps} steps against {plain_steps}"
+    );
+}
+
+// story:annexb-eval-code-hoisting, the cases of its adversary pass: each step of B.3.2.3 in
+// function, script and eval code, the order of the calls on the global object, the accounting
+// when the hoisting ends early.
+
+/// Each `(source, expected)`: the script answers the String `expected`; every mismatch is
+/// listed, not only the first.
+fn table_of_answers(cases: &[(&str, &str)]) {
+    let mut bad = String::new();
+    for (source, expected) in cases {
+        let got = run(limits(), source);
+        let want = normal(&format!("\"{expected}\""));
+        if got != want {
+            bad.push_str(&format!(
+                "\n  source: {source}\n    want: {want:?}\n     got: {got:?}"
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{bad}");
+}
+
+/// B.3.2.3 in function code, a direct and an indirect eval.
+#[test]
+fn function_code_answers() {
+    table_of_answers(&[
+        (
+            r#"function g(){ var b = typeof f; eval("{ function f(){} }"); return b + ',' + typeof f } g()"#,
+            "undefined,function",
+        ),
+        (
+            r#"function g(){ eval("{ function f(){} }"); var d = delete f; var e; try { f; e = 'none' } catch (x) { e = x.name } return d + ',' + e } g()"#,
+            "true,ReferenceError",
+        ),
+        (
+            r#"function g(){ eval("if (0) { function f(){} }"); var r; try { r = typeof f; f; r += ',bound' } catch (x) { r += ',' + x.name } return r } g()"#,
+            "undefined,bound",
+        ),
+        (
+            r#"function g(){ return eval("var r; try { f; r = 'bound' } catch (e) { r = e.name } { function f(){} } r") } g()"#,
+            "bound",
+        ),
+        (
+            r#"function g(){ var f = 1; eval("var before = f; { function f(){ return 2 } }"); return before + ',' + typeof f } g()"#,
+            "1,function",
+        ),
+        (
+            r#"function g(f){ var b = f; eval("{ function f(){} }"); return b + ',' + typeof f } g(7)"#,
+            "7,function",
+        ),
+        (
+            r#"function g(){ eval("{ function arguments(){} }"); return typeof arguments } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("var f; { function f(){ return 2 } }"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("function f(){ return 1 } { function f(){ return 2 } }"); return '' + f() } g()"#,
+            "2",
+        ),
+        (
+            r#"function g(){ eval("{ function f(){ return 1 } } { function f(){ return 2 } }"); return '' + f() } g()"#,
+            "2",
+        ),
+        (
+            r#"function g(){ eval("{ function f(){ return 1 } { function f(){ return 2 } } }"); return '' + f() } g()"#,
+            "1",
+        ),
+        (
+            r#"function g(){ eval("'use strict'; { function f(){} }"); return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ 'use strict'; eval("{ function f(){} }"); return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"new Function("eval('{ function f() {} }'); return typeof f")()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ var f = 5; (0, eval)("{ function f(){} }"); return f + ',' + typeof globalThis.f } g()"#,
+            "5,function",
+        ),
+        (
+            r#"function* g(){ eval("{ function f(){} }"); yield typeof f } g().next().value"#,
+            "function",
+        ),
+        (
+            r#"function* g(a = 1){ eval("{ function f(){} }"); yield typeof f } g().next().value"#,
+            "function",
+        ),
+        (
+            r#"var r; (async function(){ eval("{ function f(){} }"); r = typeof f })(); r"#,
+            "function",
+        ),
+        (
+            r#"var o = { m(){ eval("{ function f(){} }"); return typeof f } }; o.m()"#,
+            "function",
+        ),
+        (
+            r#"class C { m(){ eval("{ function f(){} }"); return typeof f } } new C().m()"#,
+            "undefined",
+        ),
+        (
+            r#"class C { x = eval("{ function f(){} } typeof f") } new C().x"#,
+            "undefined",
+        ),
+        (
+            r#"var r; class C { static { eval("{ function f(){} }"); r = typeof f } } r"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ eval("eval('{ function f(){} }')"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("let f = 1; eval('{ function f(){} }')"); return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ eval("if (1) function f(){ return 1 }"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("switch (1) { case 1: function f(){} }"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("switch (0) { case 1: function f(){} }"); var r; try { f; r = 'bound' } catch (e) { r = e.name } return r + typeof f } g()"#,
+            "boundundefined",
+        ),
+        (
+            r#"function g(){ eval("{ function f(){ return 1 } } var f;"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("let f = 1; { function f(){} }"); return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"var h = function f(a){ if (a) return 'self'; eval("{ function f(a){ return 'inner' } }"); return f(1) }; h()"#,
+            "inner",
+        ),
+    ]);
+}
+
+/// A binding the function already has is not made again, so it keeps its own kind: a
+/// parameter or a `var` of a function is not deletable. A binding an earlier eval added is not
+/// added twice either: `Agent::add_binding` appends without looking, so a second entry would
+/// stay behind the first, and the name would still resolve after its `delete`.
+#[test]
+fn an_existing_binding_is_not_made_deletable() {
+    table_of_answers(&[
+        (
+            r#"function g(){ eval("var f = 1"); eval("{ function f(){} }"); var d = delete f; var e; try { f; e = 'bound' } catch (x) { e = x.name } return d + ',' + e } g()"#,
+            "true,ReferenceError",
+        ),
+        (
+            r#"function g(){ eval("var f = 1"); eval("{ function f(){} }"); eval("{ function f(){} }"); var d = delete f; var e; try { f; e = 'bound' } catch (x) { e = x.name } return d + ',' + e } g()"#,
+            "true,ReferenceError",
+        ),
+        (
+            r#"function g(f){ eval("{ function f(){} }"); return delete f + ',' + typeof f } g(1)"#,
+            "false,function",
+        ),
+        (
+            r#"function g(){ var f; eval("{ function f(){} }"); return delete f + ',' + typeof f } g()"#,
+            "false,function",
+        ),
+        (
+            r#"function g(){ eval("var f; { function f(){} }"); return delete f + ',' + typeof f } g()"#,
+            "true,undefined",
+        ),
+        (
+            r#"function g(){ eval("function f(){} { function f(){} }"); return delete f + ',' + typeof f } g()"#,
+            "true,undefined",
+        ),
+    ]);
+}
+
+/// B.3.2.3 at the top of a script: the global environment.
+#[test]
+fn global_code_answers() {
+    table_of_answers(&[
+        (
+            r#"eval("{ function f(){} }"); var d = Object.getOwnPropertyDescriptor(globalThis, 'f'); [d.writable, d.enumerable, d.configurable, typeof d.value].join()"#,
+            "true,true,true,function",
+        ),
+        (
+            r#"let f = 1; eval("{ function f(){} }"); typeof f + ',' + ('f' in globalThis)"#,
+            "number,false",
+        ),
+        (
+            r#"const f = 1; eval("{ function f(){} }"); typeof f + ',' + ('f' in globalThis)"#,
+            "number,false",
+        ),
+        (
+            r#"class f {} eval("{ function f(){} }"); String(f).slice(0, 5) + ',' + ('f' in globalThis)"#,
+            "class,false",
+        ),
+        (
+            r#"Object.preventExtensions(globalThis); eval("{ function f(){} }"); typeof f + ',' + ('f' in globalThis)"#,
+            "undefined,false",
+        ),
+        (
+            r#"Object.defineProperty(globalThis, 'f', { value: 1, writable: true, enumerable: false, configurable: false }); eval("{ function f(){} }"); typeof f + ',' + Object.getOwnPropertyDescriptor(globalThis, 'f').enumerable"#,
+            "function,false",
+        ),
+        (
+            r#"Object.defineProperty(globalThis, 'f', { value: 1, writable: false, enumerable: false, configurable: false }); eval("{ function f(){} }"); typeof f"#,
+            "number",
+        ),
+        (
+            r#"Object.defineProperty(globalThis, 'f', { get(){ return 3 }, configurable: true, enumerable: true }); eval("{ function f(){} }"); typeof f"#,
+            "number",
+        ),
+        (
+            r#"Object.prototype.f = 1; eval("{ function f(){} }"); var d = Object.getOwnPropertyDescriptor(globalThis, 'f'); typeof d + ',' + typeof f"#,
+            "object,function",
+        ),
+        (r#"(0, eval)("{ function f(){} }"); typeof f"#, "function"),
+        (
+            r#"let f = 1; (0, eval)("{ function f(){} }"); typeof f + ',' + ('f' in globalThis)"#,
+            "number,false",
+        ),
+        (
+            r#"{ let f = 1; eval("{ function f(){} }"); } typeof f"#,
+            "undefined",
+        ),
+        (
+            r#"{ class f {} eval("{ function f(){} }"); } typeof f"#,
+            "undefined",
+        ),
+        (
+            r#"var f = 1; eval("{ function f(){ return 2 } }"); typeof f"#,
+            "function",
+        ),
+        (
+            r#"eval("var f; { function f(){} }"); typeof f + ',' + delete globalThis.f"#,
+            "function,true",
+        ),
+        (
+            r#"eval("{ function f(){} }"); typeof f + ',' + delete globalThis.f + ',' + typeof f"#,
+            "function,true,undefined",
+        ),
+    ]);
+}
+
+/// The Catch clause of B.3.2.3 is any record of a Catch clause ("If thisEnv is not the
+/// Environment Record for a Catch clause"), a pattern parameter included, in the walk of
+/// B.3.2.3 and in step 3 of EvalDeclarationInstantiation alike. A `let` of a Block inside the
+/// clause is not that record and still stops the hoisting and still conflicts with a `var`.
+#[test]
+fn pattern_catch_parameters_are_passed_over() {
+    table_of_answers(&[
+        (
+            r#"try { throw { f: 1 } } catch ({ f }) { eval("{ function f(){} }"); } typeof f"#,
+            "function",
+        ),
+        (
+            r#"try { throw [1] } catch ([f]) { eval("{ function f(){} }"); } typeof f"#,
+            "function",
+        ),
+        (
+            r#"function g(){ try { throw { f: 1 } } catch ({ f }) { eval("{ function f(){} }"); } return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ try { throw [1] } catch ([f]) { eval("{ function f(){} }"); } return typeof f } g()"#,
+            "function",
+        ),
+        // The eval's `var` of a name the pattern binds is no conflict (step 3 passes over the
+        // record of a Catch clause too) and is made in the VariableEnvironment; the assignment
+        // of its initializer reaches the catch parameter, as for a parameter that is a name.
+        (
+            r#"try { throw { f: 1 } } catch ({ f }) { eval("var f"); } String('f' in globalThis)"#,
+            "true",
+        ),
+        (
+            r#"try { throw [1] } catch ([f]) { eval("var f"); } String('f' in globalThis)"#,
+            "true",
+        ),
+        (
+            r#"function g(){ var r; try { throw { f: 1 } } catch ({ f }) { eval("var f = 7"); r = f } return r + ',' + typeof f } g()"#,
+            "7,undefined",
+        ),
+        (
+            r#"function g(){ var r; try { throw { f: 1 } } catch (f) { eval("var f = 7"); r = f } return r + ',' + typeof f } g()"#,
+            "7,undefined",
+        ),
+        // A `let` of the eval code, or a Block of the catch clause with a `let` of its own, is
+        // another matter: the first is the eval's own record, the second stops the walk.
+        (
+            r#"function g(){ var r; try { throw { f: 1 } } catch ({ f }) { r = eval("let f = 2; typeof f") } return r + typeof f } g()"#,
+            "numberundefined",
+        ),
+        (
+            r#"function g(){ try { throw { f: 1 } } catch ({ f }) { { let f = 2; eval("{ function f(){} }"); } } return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ var r; try { throw { f: 1 } } catch ({ f }) { { let f = 2; try { eval("var f") } catch (e) { r = e.name } } } return r } g()"#,
+            "SyntaxError",
+        ),
+        (
+            r#"var r; try { throw { f: 1 } } catch ({ f }) { { let f = 2; try { eval("var f") } catch (e) { r = e.name } } } r"#,
+            "SyntaxError",
+        ),
+        // The eval code of a default value of the pattern runs while the record holds `f`
+        // uninitialized; the record is still the Catch clause's.
+        (
+            r#"function g(){ try { throw {} } catch ({ f = eval("{ function f(){} } 1") }) { } return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"try { throw {} } catch ({ f = eval("{ function f(){} } 1") }) { } typeof f"#,
+            "function",
+        ),
+    ]);
+}
+
+/// The walk of B.3.2.3: records between the eval code and its VariableEnvironment.
+#[test]
+fn walk_answers() {
+    table_of_answers(&[
+        (
+            r#"function g(){ { let f = 1; eval("{ function f(){} }"); } return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ { const f = 1; eval("{ function f(){} }"); } return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ { class f {} eval("{ function f(){} }"); } return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ let f = 1; eval("{ function f(){} }"); return typeof f } g()"#,
+            "number",
+        ),
+        (
+            r#"function g(){ const f = 1; eval("{ function f(){} }"); return typeof f } g()"#,
+            "number",
+        ),
+        (
+            r#"function g(){ class f {} eval("{ function f(){} }"); return String(f).slice(0, 5) } g()"#,
+            "class",
+        ),
+        (
+            r#"function g(){ var r; for (let f = 0; f < 1; f++) { eval("{ function f(){} }"); r = typeof f } return r + ',' + typeof f } g()"#,
+            "number,undefined",
+        ),
+        (
+            r#"function g(){ var r; for (const f of [5]) { eval("{ function f(){} }"); r = typeof f } return r + ',' + typeof f } g()"#,
+            "number,undefined",
+        ),
+        (
+            r#"function g(){ var r; for (let f in { a: 1 }) { eval("{ function f(){} }"); r = typeof f } return r + ',' + typeof f } g()"#,
+            "string,undefined",
+        ),
+        (
+            r#"function g(){ switch (1) { case 1: let f = 1; eval("{ function f(){} }"); } return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ with ({ f: 1 }) { eval("{ function f(){ return 2 } }"); } return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"var o = { f: 1 }; function g(){ with (o) { eval("{ function f(){} }"); } return typeof f + ',' + o.f } g()"#,
+            "function,1",
+        ),
+        (
+            r#"var o = { f: 1 }; function g(){ var r; with (o) { r = eval("{ function f(){ return 2 } } typeof f"); } return r + ',' + typeof f } g()"#,
+            "number,function",
+        ),
+        (
+            r#"function g(){ var seen; try { throw 1 } catch (f) { eval("{ function f(){} }"); seen = f } return seen + ',' + typeof f } g()"#,
+            "1,function",
+        ),
+        (
+            r#"function g(){ var seen; try { throw 1 } catch (f) { (function(){ return f })(); eval("{ function f(){} }"); seen = f } return seen + ',' + typeof f } g()"#,
+            "1,function",
+        ),
+        (
+            r#"function g(){ { let f = 1; return (() => { eval("{ function f(){} }"); return typeof f })() } } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ { let f = 1; return (function(){ eval("{ function f(){} }"); return typeof f })() } } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ { let f = 1; { with ({}) { eval("{ function f(){} }"); } } } return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ try { throw 1 } catch (f) { { let f = 2; eval("{ function f(){} }"); } } return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ try { throw 1 } catch (e) { { function f(){ return 1 } eval("{ function f(){ return 2 } }"); } } return '' + f() } g()"#,
+            "1",
+        ),
+    ]);
+}
+
+/// Parameters, their initializers and the body's own VariableEnvironment.
+#[test]
+fn parameter_answers() {
+    table_of_answers(&[
+        (
+            r#"function g(f = 1, a = eval("{ function f(){ return 2 } } typeof f")) { return a + ',' + f } g()"#,
+            "number,1",
+        ),
+        (
+            r#"function g(a = eval("{ function f(){} }")) { return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(a = eval("{ function f(){} }")) { var f; return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(a = eval("{ function f(){} }")) { let f = 2; return typeof f } g()"#,
+            "number",
+        ),
+        (
+            r#"function g(a = 0, f = 1) { eval("{ function f(){ return 2 } }"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(a = 0, f = 1) { var f; eval("{ function f(){ return 2 } }"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(a = 0, f = 1) { let b = 1; eval("{ function f(){ return 2 } }"); return typeof f + typeof b } g()"#,
+            "functionnumber",
+        ),
+        (
+            r#"function g(f = 1, a = () => f) { var f = 2; eval("{ function f(){ return 3 } }"); return a() + ',' + typeof f } g()"#,
+            "1,function",
+        ),
+        (
+            r#"function g(a = eval("var f = 1; { function f(){} } typeof f")) { return a } g()"#,
+            "function",
+        ),
+    ]);
+}
+
+thread_local! {
+    static TRAP_MODE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static TRAP_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TRAP_HANDLE: std::cell::Cell<Option<swell::InterruptHandle>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The `[[IsExtensible]]` override of the global object of these cases: it counts its calls in
+/// the host's `count`, asks for a collection at the next safe point, and in mode 1 throws a
+/// String and in mode 2 sets the interrupt flag at its seventh call.
+fn trap_is_extensible(
+    cx: &mut swell::Cx<'_, support::host::TestHost>,
+    _object: swell::ObjectRef,
+) -> swell::Completion<bool> {
+    cx.host_mut().count += 1;
+    let n = cx.host_mut().count;
+    if !cfg!(feature = "collect-every-safe-point") {
+        cx.request_collection();
+    }
+    match TRAP_MODE.with(|m| m.get()) {
+        1 if n == 7 && TRAP_ARMED.with(|a| a.get()) => Err(swell::Abrupt::Throw(
+            swell::Value::String(cx.new_string("trap")?),
+        )),
+        2 if n == 7 && TRAP_ARMED.with(|a| a.get()) => {
+            TRAP_HANDLE.with(|h| {
+                if let Some(handle) = h.take() {
+                    handle.interrupt();
+                }
+            });
+            Ok(true)
+        }
+        _ => Ok(true),
+    }
+}
+
+static TRAP: swell::Overrides<support::host::TestHost> = swell::Overrides {
+    get_prototype_of: None,
+    set_prototype_of: None,
+    is_extensible: Some(trap_is_extensible),
+    prevent_extensions: None,
+    get_own_property: None,
+    define_own_property: None,
+    has_property: None,
+    get: None,
+    set: None,
+    delete: None,
+    own_property_keys: None,
+};
+
+fn host_with_trap() -> (swell::Agent<support::host::TestHost>, swell::Realm) {
+    host_with_trap_and(limits())
+}
+
+fn host_with_trap_and(
+    limits: swell::Limits,
+) -> (swell::Agent<support::host::TestHost>, swell::Realm) {
+    let mut agent = agent_with(limits).unwrap();
+    let mut setup = |cx: &mut swell::HookCx<'_, support::host::TestHost>,
+                     realm: swell::RealmRef|
+     -> swell::Completion<swell::GlobalObjects> {
+        let global = cx
+            .new_host_object(swell::HostObjectSpec {
+                prototype: swell::Prototype::ObjectPrototypeOf(realm),
+                brand: swell::Brand(15),
+                data: None,
+                error_kind: None,
+                overrides: Some(&TRAP),
+            })
+            .unwrap()?;
+        Ok(swell::GlobalObjects { global, this: None })
+    };
+    let created = support::host::create_realm(&mut agent, Some(&mut setup), None).unwrap();
+    let swell::Outcome::Normal(realm) = created else {
+        panic!("create_realm did not answer Normal");
+    };
+    support::script::define_function(&mut agent, &realm, "armTrap", 0, arm_trap, false);
+    (agent, realm)
+}
+
+/// `armTrap()`: the host's count of the calls of the trap starts at 0.
+fn arm_trap(
+    cx: &mut swell::Cx<'_, support::host::TestHost>,
+    _call: swell::HostCall<'_>,
+) -> swell::Completion<swell::Value> {
+    cx.host_mut().count = 0;
+    TRAP_ARMED.with(|a| a.set(true));
+    Ok(swell::Value::Undefined)
+}
+
+/// How many Block functions the cases of the traps of the global object declare: a collection at
+/// every safe point makes each of them dear, so the build with the feature holds fewer. The
+/// interrupt of the cases comes at the seventh call of the trap, within the first four.
+const TRAPPED_BLOCKS: u32 = if cfg!(feature = "collect-every-safe-point") {
+    10
+} else {
+    50
+};
+
+/// The source of the Block functions with names nothing else holds (`NN` of them): the eval
+/// string is made at run time and dropped, and each global it binds is checked afterwards.
+const TRAPPED_TEMPLATE: &str = r#"
+var s = '';
+for (var i = 0; i < NN; i++) s += '{ function nm' + i + 'xyz(){ return ' + i + ' } }';
+var r = 'none';
+for (var d = 0; d < NN; d++) delete globalThis['nm' + d + 'xyz'];
+armTrap();
+try { eval(s); } catch (e) { r = e }
+s = null;
+var ok = 0;
+for (var j = 0; j < NN; j++) {
+  var h = globalThis['nm' + j + 'xyz'];
+  if (typeof h === 'function' && h() === j) ok++;
+}
+String(r) + ',' + ok
+"#;
+
+fn trapped_source() -> String {
+    TRAPPED_TEMPLATE.replace("NN", &TRAPPED_BLOCKS.to_string())
+}
+
+/// A collection after every call of an internal method of the global object, which runs while
+/// the vector of declared names is held: each name is bound and reads its function.
+#[test]
+fn the_declared_names_survive_a_collection_from_a_trap() {
+    let (mut agent, realm) = host_with_trap();
+    TRAP_MODE.with(|m| m.set(0));
+    agent.host_mut().count = 0;
+    let outcome = support::script::eval_text(&mut agent, &realm, &trapped_source());
+    assert_eq!(outcome, normal(&format!("\"none,{TRAPPED_BLOCKS}\"")));
+    assert_eq!(agent.state(), swell::AgentState::Alive);
+}
+
+/// The calls the engine makes of the `[[IsExtensible]]` of the global object, counted for the
+/// source, against the draft's order: B.3.2.3 asks CanDeclareGlobalVar (steps 10) and
+/// CreateGlobalVarBinding for a candidate the code does not declare, and only CanDeclareGlobalVar
+/// for one it declares or an earlier candidate made.
+fn extensible_calls(source: &str) -> u32 {
+    let (mut agent, realm) = host_with_trap();
+    TRAP_MODE.with(|m| m.set(0));
+    agent.host_mut().count = 0;
+    let outcome = support::script::eval_text(&mut agent, &realm, source);
+    assert!(
+        matches!(outcome, Outcome::Normal(_)),
+        "{source}: {outcome:?}"
+    );
+    agent.host_mut().count
+}
+
+#[test]
+fn the_global_object_is_asked_as_the_draft_orders() {
+    let var = |names: &str| extensible_calls(&format!("eval(\"var {names}\")"));
+    let one = var("f");
+    let two = var("a, b");
+    let function = extensible_calls(r#"eval("function f(){}")"#);
+    println!("calls: var f {one}, var a, b {two}, function f {function}");
+    let mut bad = String::new();
+    for (source, expected) in [
+        (r#"eval("if (0) { function f(){} }")"#, one),
+        (
+            r#"eval("if (0) { function f(){} } if (0) { function f(){} }")"#,
+            one,
+        ),
+        (
+            r#"eval("if (0) { function a(){} } if (0) { function b(){} }")"#,
+            two,
+        ),
+        (r#"eval("var f; if (0) { function f(){} }")"#, one + 1),
+        (
+            r#"eval("function f(){} if (0) { function f(){} }")"#,
+            function + 1,
+        ),
+    ] {
+        let got = extensible_calls(source);
+        println!("calls: {source} {got}");
+        if got != expected {
+            bad.push_str(&format!("\n  {source}: want {expected} calls, got {got}"));
+        }
+    }
+    assert!(bad.is_empty(), "{bad}");
+}
+
+/// An end of the eval in the middle of the hoisting that a trap of the global object makes (mode
+/// 1: a throw of a String at the trap's seventh call; mode 2: the interrupt flag set there): the
+/// agent goes on, and the bytes after two more of the same ends and a collection do not grow.
+fn a_trap_ends_the_hoisting(mode: u32) {
+    let (mut agent, realm) = host_with_trap();
+    let source = trapped_source();
+    TRAP_MODE.with(|m| m.set(0));
+    let first = support::script::eval_text(&mut agent, &realm, &source);
+    assert_eq!(first, normal(&format!("\"none,{TRAPPED_BLOCKS}\"")));
+    TRAP_MODE.with(|m| m.set(mode));
+    let mut bytes = Vec::new();
+    for _ in 0..4 {
+        agent.host_mut().count = 0;
+        TRAP_ARMED.with(|a| a.set(false));
+        TRAP_HANDLE.with(|h| h.set(Some(agent.interrupt_handle())));
+        let outcome = support::script::eval_text(&mut agent, &realm, &source);
+        if mode == 1 {
+            let text = format!("{outcome:?}");
+            assert!(text.starts_with("Normal(\"\\\"trap,"), "{text}");
+        } else {
+            assert_eq!(outcome, Outcome::Terminated(Termination::Interrupted));
+            let count = agent.host_mut().count;
+            assert!(
+                count <= 8,
+                "the hoisting went on after the interrupt: {count}"
+            );
+        }
+        agent.collect().unwrap();
+        bytes.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(bytes[2], bytes[3], "{bytes:?}");
+    assert_eq!(bytes[1], bytes[2], "{bytes:?}");
+    TRAP_MODE.with(|m| m.set(0));
+    assert_eq!(
+        support::script::eval_text(&mut agent, &realm, "1 + 1"),
+        normal("2")
+    );
+}
+
+#[test]
+fn a_throw_from_a_trap_leaves_the_accounting_balanced() {
+    a_trap_ends_the_hoisting(1);
+}
+
+#[test]
+fn an_interrupt_from_a_trap_leaves_the_accounting_balanced() {
+    a_trap_ends_the_hoisting(2);
+}
+
+/// Two earlier scripts: a `let` of the name stops the `var`, with no error.
+#[test]
+fn an_earlier_script_let_stops_the_var() {
+    let mut agent = agent_with(limits()).unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        support::script::eval_text(&mut agent, &realm, "let f = 1; 0"),
+        normal("0")
+    );
+    assert_eq!(
+        support::script::eval_text(
+            &mut agent,
+            &realm,
+            r#"eval("{ function f(){ return 2 } } typeof f") + ',' + typeof f + ',' + ('f' in globalThis)"#
+        ),
+        normal("\"number,number,false\"")
+    );
+    assert_eq!(
+        support::script::eval_text(
+            &mut agent,
+            &realm,
+            r#"(0, eval)("{ function f(){ return 2 } }"); typeof f + ',' + ('f' in globalThis)"#
+        ),
+        normal("\"number,false\"")
+    );
+}
+
+/// `declared` of many names compared with candidates: `n` Blocks of distinct
+/// names in an eval of a function, against the same source whose Blocks declare generators.
+fn function_eval(n: u32, hoisting: bool) -> String {
+    let keyword = if hoisting { "function " } else { "function*" };
+    let mut body = String::new();
+    for k in 0..n {
+        body.push_str(&format!("if(0){{{keyword}a{k}(){{}}}}"));
+    }
+    format!("function g(){{ eval(\"{body}\") }} g()")
+}
+
+fn extra_steps(n: u32) -> i64 {
+    let (plain_outcome, plain, _) = measured(limits(), &function_eval(n, false));
+    let (hoisted_outcome, hoisted, _) = measured(limits(), &function_eval(n, true));
+    assert_eq!(plain_outcome, normal("undefined"));
+    assert_eq!(hoisted_outcome, normal("undefined"));
+    i64::try_from(hoisted).unwrap() - i64::try_from(plain).unwrap()
+}
+
+/// The comparison of a candidate with the names declared before is charged one step per name
+/// past 8: for n distinct names, (n - 8) * (n - 9) / 2 steps, on top of the steps linear in n.
+#[test]
+fn the_comparison_steps_are_quadratic_as_charged() {
+    // Three sizes, each twice the one before; a collection at every safe point makes the large
+    // ones dear.
+    let (n1, n2, n3) = if cfg!(feature = "collect-every-safe-point") {
+        (20_u32, 40_u32, 80_u32)
+    } else {
+        (50, 100, 200)
+    };
+    let (d1, d2, d3) = (extra_steps(n1), extra_steps(n2), extra_steps(n3));
+    let quad = |n: u32| (i64::from(n) - 8) * (i64::from(n) - 9) / 2;
+    assert_eq!(d3 - 2 * d2, quad(n3) - 2 * quad(n2), "{d1} {d2} {d3}");
+    assert_eq!(d2 - 2 * d1, quad(n2) - 2 * quad(n1), "{d1} {d2} {d3}");
+    assert!(d2 >= i64::from(n2) + quad(n2), "{d2}");
+}
+
+/// An eval with no Block function that is a candidate costs what it cost before the hoisting
+/// came: the instantiation asks nothing of the environments for it. The numbers are the steps of
+/// the run on the code this story was built on; a change of another story that moves one of them
+/// moves them all, and the merge of that story reads them again.
+#[test]
+fn an_eval_without_a_candidate_costs_what_it_cost_before() {
+    for (source, expected) in [
+        (r#"eval("1 + 1")"#, 20),
+        (
+            r#"function g(){ return eval('var x = 1; function h(){} x') } g()"#,
+            57,
+        ),
+        (r#"eval("var a; function b(){} a")"#, 43),
+        (r#"eval("{ function* gen(){} }")"#, 35),
+    ] {
+        let (outcome, steps, _) = measured(limits(), source);
+        assert!(
+            matches!(outcome, Outcome::Normal(_)),
+            "{source}: {outcome:?}"
+        );
+        assert_eq!(steps, expected, "{source}");
+    }
+}
+
+fn try_run(limits: swell::Limits, source: &str) -> Option<(Outcome, u64)> {
+    let mut agent = agent_with(limits).ok()?;
+    let realm = match support::host::create_realm(&mut agent, None, None) {
+        Ok(swell::Outcome::Normal(realm)) => realm,
+        _ => return None,
+    };
+    let outcome = support::script::eval_text(&mut agent, &realm, source);
+    agent.collect().ok()?;
+    let bytes = agent.heap_bytes().ok()?;
+    Some((outcome, bytes))
+}
+
+const BUDGET_BLOCKS: u32 = if cfg!(feature = "collect-every-safe-point") {
+    30
+} else {
+    150
+};
+
+/// A memory budget or a step budget that ends the eval in the middle of the hoisting: after
+/// one collection the bytes are those after a run of the same code without Block functions
+/// that its own budget ended (the hoisting's list and bits are credited), and the two runs that
+/// complete keep the same bytes.
+#[test]
+fn a_budget_ending_the_hoisting_leaves_the_accounting_balanced() {
+    let plain = function_eval(BUDGET_BLOCKS, false);
+    let hoisted = function_eval(BUDGET_BLOCKS, true);
+    let (done_outcome, done_bytes) = try_run(limits(), &hoisted).unwrap();
+    assert_eq!(done_outcome, normal("undefined"));
+    let (_, plain_done_bytes) = try_run(limits(), &plain).unwrap();
+    assert_eq!(done_bytes, plain_done_bytes);
+
+    // The least memory budget at which the plain run completes, to within 32 bytes.
+    let completes = |source: &str, budget: u64| {
+        let mut l = limits();
+        l.memory_bytes = budget;
+        matches!(try_run(l, source), Some((Outcome::Normal(_), _)))
+    };
+    let mut lo = done_bytes;
+    let mut step = 256_u64;
+    while !completes(&plain, done_bytes + step) {
+        lo = done_bytes + step;
+        step *= 2;
+        assert!(step < 1 << 26);
+    }
+    let mut hi = done_bytes + step;
+    while hi - lo > 32 {
+        let mid = lo + (hi - lo) / 2;
+        if completes(&plain, mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let plain_min = hi;
+    let mut hoisted_min = plain_min;
+    let mut step = 16_u64;
+    while !completes(&hoisted, plain_min + step) {
+        hoisted_min = plain_min + step;
+        step *= 2;
+        assert!(step < 1 << 26);
+    }
+    let mut hi = plain_min + step;
+    let mut lo = hoisted_min;
+    while hi - lo > 8 {
+        let mid = lo + (hi - lo) / 2;
+        if completes(&hoisted, mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let hoisted_min = hi;
+    // The bytes after a run the plain code's own budget ended, which the hoisting leaves alone:
+    // a run that ends has not made what a completed one keeps, so the reference is not the
+    // completed run's.
+    let mut l = limits();
+    l.memory_bytes = plain_min - 64;
+    let (outcome, ended_by_memory) = try_run(l, &plain).unwrap();
+    assert_eq!(outcome, Outcome::Terminated(Termination::MemoryBudget));
+    let mut terminated = 0;
+    for extra in [0_u64, 8, 32, 64, 128, 256, 512, 1024, 2048] {
+        if plain_min + extra >= hoisted_min {
+            break;
+        }
+        let mut l = limits();
+        l.memory_bytes = plain_min + extra;
+        let (outcome, bytes) = try_run(l, &hoisted).unwrap();
+        assert_eq!(
+            outcome,
+            Outcome::Terminated(Termination::MemoryBudget),
+            "budget {}",
+            plain_min + extra
+        );
+        assert_eq!(bytes, ended_by_memory, "budget {}", plain_min + extra);
+        terminated += 1;
+    }
+    assert!(terminated > 0);
+
+    // The steps.
+    let (_, plain_steps, _) = measured(limits(), &plain);
+    let (_, hoisted_steps, _) = measured(limits(), &hoisted);
+    let room = hoisted_steps - plain_steps;
+    let mut l = limits();
+    l.steps_per_entry = plain_steps - 1;
+    let (outcome, ended_by_steps) = try_run(l, &plain).unwrap();
+    assert_eq!(outcome, Outcome::Terminated(Termination::StepBudget));
+    for k in 1..8_u64 {
+        let mut l = limits();
+        l.steps_per_entry = plain_steps + room * k / 8;
+        let (outcome, bytes) = try_run(l, &hoisted).unwrap();
+        assert_eq!(
+            outcome,
+            Outcome::Terminated(Termination::StepBudget),
+            "steps {}",
+            l.steps_per_entry
+        );
+        assert_eq!(bytes, ended_by_steps, "steps {}", l.steps_per_entry);
+    }
+}
+
+/// The Block function is inside a `with` or a `catch` of the eval code itself, which the walk
+/// from the eval's own LexicalEnvironment never meets; the store goes to the VariableEnvironment.
+/// A strict eval hoists nothing.
+#[test]
+fn a_with_or_catch_inside_the_eval_code_answers() {
+    table_of_answers(&[
+        (
+            r#"function g(){ eval("with ({f:1}) { { function f(){ return 2 } } }"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("try { throw 0 } catch (f) { { function f(){ return 2 } } }"); return typeof f } g()"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("'use strict'; { function f(){} }"); return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"function g(){ 'use strict'; eval("{ function f(){} }"); return typeof f } g()"#,
+            "undefined",
+        ),
+        (
+            r#"eval("with ({f:1}) { { function f(){ return 2 } } }"); typeof f"#,
+            "function",
+        ),
+        (
+            r#"function g(){ eval("var f = 1"); eval("{ function f(){} }"); var d = delete f; return d + ',' + typeof f } g()"#,
+            "true,undefined",
+        ),
+        (
+            r#"function g(){ eval("var f = 1"); eval("{ function f(){} }"); eval("{ function f(){} }"); var d = delete f; return d + ',' + typeof f } g()"#,
+            "true,undefined",
+        ),
+    ]);
 }
