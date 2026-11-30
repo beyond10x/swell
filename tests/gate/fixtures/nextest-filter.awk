@@ -23,7 +23,11 @@
 # "cargo nextest list --message-format json-pretty" the task test-split reads, every test
 # considered with the status "matches" or "mismatch", and with -v bindir=<dir> the path
 # <dir>/<binary-id with each ":" as "_"> of each binary; run prints the matching tests as
-# oneline does. A filterset it cannot read ends it with exit 2 and a line on stderr.
+# oneline does. A filterset it cannot read ends it with exit 2 and a line on stderr. A term
+# binary_id(<id>) of the -E expression that names no binary of the tests file (regex or not)
+# ends it as cargo-nextest 0.9 ends a filterset whose binary_id matches no binary of the build:
+# "error: operator didn't match any binary IDs" and "error: failed to parse filterset" on
+# stderr, exit 94.
 function die(m) { printf "error: the stub's filter cannot read the filterset: %s\n", m > "/dev/stderr"; failed = 1; exit 2 }
 function newnode(t) { nodes++; type[nodes] = t; nk[nodes] = 0; return nodes }
 function tokens(s,   n, i, t) {
@@ -116,6 +120,7 @@ FILENAME == ARGV[1] {
   next
 }
 NF >= 2 {
+  allbin[$1] = 1
   b = $1; p = b; sub(/::.*$/, "", p)
   k = (index(b, "::") ? "test:" substr(b, index(b, "::") + 2) : "lib")
   if (!ws && pkgs != "" && !index(" " pkgs " ", " " p " ")) next
@@ -126,7 +131,13 @@ NF >= 2 {
 END {
   if (failed) exit 2
   droot = (dflt != "" && !ignore) ? parse(dflt) : 0
+  d0 = nodes
   eroot = (expr != "") ? parse(expr) : 0
+  if (eroot) for (i = d0 + 1; i <= nodes; i++) if (type[i] == "atom" && af[i] == "binary_id") {
+    hit = 0
+    for (b in allbin) if (matches(b, aa[i], 0)) { hit = 1; break }
+    if (!hit) { print "error: operator didn't match any binary IDs" > "/dev/stderr"; print "error: failed to parse filterset" > "/dev/stderr"; exit 94 }
+  }
   if (mode == "json") printf "{\n  \"test-count\": %d,\n  \"rust-suites\": {\n", n_
   last = ""
   for (i = 1; i <= n_; i++) {

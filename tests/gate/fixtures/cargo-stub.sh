@@ -13,7 +13,8 @@
 #   target/stub-bins/<binary-id with each ":" as "_"> made when it is missing;
 # - cargo nextest run: a Starting and a Summary line over the tests that match, a PASS line per
 #   test and a JUnit file target/nextest/default/junit.xml; with no test it says so and exits 4,
-#   as cargo-nextest does;
+#   as cargo-nextest does; a list or run whose -E names a binary_id that matches no binary of
+#   STUB_TESTS fails with exit 94 and the two error lines of cargo-nextest (nextest-filter.awk);
 # - cargo nextest run --no-run: a Finished line;
 # - cargo build --locked --release -p swell-test262 (the release runner of test262, the lane's
 #   build-test262-runner), these arguments only: a Finished line, and one line "runner build
@@ -116,7 +117,7 @@ if [ "$mode" = json ]; then
   done
 fi
 LC_ALL=C awk -v mode="$mode" -v bindir="$bindir" -v expr="$expr" -v pkgs="$pkgs" -v ws="$ws" -v targets="$targets" -v feat="$feat" -v ignore="$ignore" \
-  -f "$here/nextest-filter.awk" "${cfg:-/dev/null}" "$STUB_TESTS" > "$got" || { rm -f "$got"; exit 2; }
+  -f "$here/nextest-filter.awk" "${cfg:-/dev/null}" "$STUB_TESTS" > "$got" || { st=$?; rm -f "$got"; exit "$st"; }
 if [ "$cmd" = list ]; then
   if [ "$mode" = oneline ] && [ "$profile" = collect ]; then
     if [ -n "${STUB_DROP:-}" ]; then grep -vxF "$STUB_DROP" "$got" > "$got.d"; mv "$got.d" "$got"; fi

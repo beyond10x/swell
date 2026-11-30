@@ -2,7 +2,8 @@ version: '3'
 
 vars:
   COLLECT_CONFIG: --config .cargo/collect-profile.toml
-  COLLECT_GATE_FILTER: ((binary_id(swell) & test(/^heap::/)) | test(/^tracing::/) | test(/collect|surviv|weak|finaliz|sweep|garbage|safe_point|trace|root|kept|held|holds/)) & not (test(=object::builtin_function::tests::holders_give_the_kept_stack_back_its_room_across_a_call) | test(=object::string::tests::the_step_totals_of_the_sites_held_across_a_call_are_unchanged))
+  COLLECT_GATE_FILTER: ((binary_id(swell) & test(/^heap::/)) | test(/^tracing::|^tagged_templates::/) | test(/collect|surviv|weak|finaliz|sweep|garbage|safe_point|trace|root|kept|keeps|held|holds|freed|alive|await|eval_|evals_|eval:|_eval$|_evals$/)) & not (test(=object::builtin_function::tests::holders_give_the_kept_stack_back_its_room_across_a_call) | test(=object::string::tests::the_step_totals_of_the_sites_held_across_a_call_are_unchanged))
+  COLLECT_GATE_COUNT: '548'
 
 tasks:
   test-collect:
@@ -18,13 +19,15 @@ tasks:
       COLLECT_GATE_FILTER, a nextest filterset at the top of this file, keeps the tests a
       collection can change the answer of, by three terms:
         - the library's unit tests of the collector, those under heap::;
-        - the module tracing of swell::main (by its path alone: a term binary_id(<id>) that
-          names no binary of the build fails cargo nextest, and only the library is in every
-          build of the package);
+        - the modules tracing and tagged_templates of swell::main (by their path alone: a term
+          binary_id(<id>) that names no binary of the build fails cargo nextest, and only the
+          library is in every build of the package);
         - every test of swell whose name (its module path included, so the modules collect,
-          builtins_weak_collections, builtins_weak_ref and builtins_weak_ref_checkpoints) holds
-          collect, surviv, weak, finaliz, sweep, garbage, safe_point, trace, root, kept, held
-          or holds;
+          builtins_weak_collections, builtins_weak_ref, builtins_weak_ref_checkpoints,
+          top_level_await, for_await, eval_private_names and class_field_eval) holds collect,
+          surviv, weak, finaliz, sweep, garbage, safe_point, trace, root, kept, keeps, held,
+          holds, freed, alive or await, or eval as a word of its own (eval_, evals_, eval:, or
+          _eval or _evals at the end);
       but two library tests of the kept stack's room that took 1.4 to 2.2 s each in the mode,
       against the gate's 2 s for a test of this step, named in the filterset after "not"
       (holders_give_the_kept_stack_back_its_room_across_a_call and
@@ -32,12 +35,23 @@ tasks:
       with every other test of the library.
       A new test that proves what a collection keeps, frees or clears is named so that it holds
       one of those words, or lies in one of those modules; the gate's collect run then holds
-      it. Every test of the mode runs in the lane, whatever its name. With every test of the
-      mode the step took 134 CPU seconds of the test steps' 294 on the build node at a load of
-      about 32 on 32 cores (the step test 143, test-doc 7.5); the rule keeps 289 of the 2,784
-      tests, 15.1 of their 116.7 CPU seconds as measured before
-      builtins_object::a_lookup_through_fresh_proxies_survives_collections was cut from 4.7 to
-      under 1. Three collector defects planted on 2026-11-30 each failed a test the rule keeps:
+      it. Every test of the mode runs in the lane, whatever its name.
+      COLLECT_GATE_COUNT, beside the rule, holds how many tests the rule keeps: the step fails
+      when fewer pass. Task collect-gate-count writes it from cargo nextest list; a change that
+      adds tests the rule keeps raises it, and a rule that keeps fewer lowers it only with a
+      diff of that line.
+      With every test of the mode the step took 134 CPU seconds of the test steps' 294 on the
+      build node at a load of about 32 on 32 cores (the step test 143, test-doc 7.5). The first
+      rule kept 289 of the 2,784 tests, 15.1 of their 116.7 CPU seconds; ten collector defects
+      planted in the engine (story the-gate-test-steps-end-within-their-budget-on-a-loaded-node)
+      showed three it missed, which only the lane's tests found: an async function's suspended
+      frame not traced (async_methods, top_level_await, for_await), the value of a binding a
+      direct eval added not traced (class_field_eval, eval_private_names), and the template
+      objects of a script not traced (tagged_templates). The terms await, eval, freed, keeps,
+      alive and the module tagged_templates added 259 tests, 7.9 CPU seconds in the mode, and
+      each of those defects then failed a test the rule keeps. A defect of JSON.stringify's
+      keep of the object it walks fails no test of the mode, in the gate or the lane.
+      Three more collector defects planted on 2026-11-30 each failed a test the rule keeps:
       a level of the __lookupGetter__ walk held only in a local across a call that allocates
       (builtins_object::a_lookup_through_fresh_proxies_survives_collections and two more), a
       bound function's trace that skips its bound arguments
@@ -54,7 +68,8 @@ tasks:
       fails with "test-collect: COLLECT_GATE_FILTER=<value> is not the value <this file> defines
       (<its value>); ..." when the value is empty or not its line here: go-task lets a value
       from the command line or the environment win, which would run other tests under the same
-      lines. The profile collect is the test profile at opt-level 1 (story
+      lines. Blanks at the end of the line are not part of the value, as go-task reads it. The
+      profile collect is the test profile at opt-level 1 (story
       gate-test-steps-fit-four-cores): the mode runs the collector at every safe point, and at
       opt-level 0 its tests took 56 % of the CPU seconds of the gate's test steps (63 to 64 %
       of those without gate-selftest), and the step took 57.9 s of the 127.9 s of the forge's
@@ -70,16 +85,23 @@ tasks:
       failing test, a build error, or a crates/swell without the feature
       collect-every-safe-point), when a test fails, and when no test ran. Its binaries are
       built before the clock by build-collect; it fails when its log has a cargo Compiling
-      line, naming build-collect (task compile-check).
-      tests/gate/test-collect-runs-the-tests-of-its-rule.sh holds the rule's use.
+      line, naming build-collect (task compile-check). Last it prints "test-collect: the rule
+      kept <p> tests, COLLECT_GATE_COUNT holds <n>", and fails when p is less than n or the line
+      COLLECT_GATE_COUNT of this file holds no count.
+      tests/gate/test-collect-runs-the-tests-of-its-rule.sh holds the rule's use and its count,
+      tests/gate/collect-and-clock-scripts-refuse-their-defects.sh that script and the clock's
+      against a step that runs every test, a lane part that runs the wrong modules and lists inside
+      the clock, and
+      tests/gate/collect-rule-script-refuses-a-weaker-rule.sh that script against four weaker
+      rules, an empty one and one with a binary_id that names no binary.
     env:
       RUSTFLAGS: -D warnings
     silent: true
     cmds:
       - |
         file={{shellQuote .TASKFILE_DIR}}/collect-mode.yml
-        defined=$(sed -n 's/^  COLLECT_GATE_FILTER: //p' "$file" 2>/dev/null || true)
-        given={{shellQuote .COLLECT_GATE_FILTER}}
+        defined=$(sed -n 's/^  COLLECT_GATE_FILTER: //p' "$file" 2>/dev/null | sed 's/[[:space:]]*$//' || true)
+        given=$(printf '%s\n' {{shellQuote .COLLECT_GATE_FILTER}} | sed 's/[[:space:]]*$//')
         if [ -z "$given" ] || [ "$given" != "$defined" ]; then
           echo "test-collect: COLLECT_GATE_FILTER=$given is not the value $file defines ($defined); the step takes it from that line only, not from the command line or the environment"
           exit 1
@@ -91,6 +113,49 @@ tasks:
         echo "$status" > .out/test-collect.status
       - task: nextest-report
         vars: {STEP: test-collect, PREFIX: 'test-collect: ', LOG: .out/test-collect.log, STATUS: .out/test-collect.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1', BUILT_BY: build-collect}
+      - |
+        file={{shellQuote .TASKFILE_DIR}}/collect-mode.yml
+        held=$(sed -n "s/^  COLLECT_GATE_COUNT: '\([0-9][0-9]*\)'[[:space:]]*\$/\1/p" "$file" 2>/dev/null || true)
+        passed=$(sed -n 's/^test-collect: [0-9][0-9]* test binaries: \([0-9][0-9]*\) passed, .*/\1/p' .out/test-collect.log.summary 2>/dev/null || true)
+        if [ -z "$held" ]; then
+          echo "test-collect: $file holds no line \"  COLLECT_GATE_COUNT: '<n>'\", the count of the tests COLLECT_GATE_FILTER keeps (task collect-gate-count writes it)"
+          exit 1
+        fi
+        echo "test-collect: the rule kept ${passed:-no} tests, COLLECT_GATE_COUNT holds $held"
+        if [ -z "$passed" ] || [ "$passed" -lt "$held" ]; then
+          echo "test-collect: ${passed:-no} tests of the rule passed, fewer than the $held COLLECT_GATE_COUNT of $file holds: a rule that keeps fewer tests holds fewer of the collector's defects; a change of the rule that means it writes the count again (task collect-gate-count)"
+          exit 1
+        fi
+
+  collect-gate-count:
+    desc: Write the number of tests COLLECT_GATE_FILTER keeps into the line COLLECT_GATE_COUNT of taskfiles/collect-mode.yml, from cargo nextest list in the collect mode.
+    summary: |
+      Write the number of tests COLLECT_GATE_FILTER keeps into the line COLLECT_GATE_COUNT of
+      this file, which test-collect holds the passed tests of its run to. Runs "cargo nextest
+      list" with the arguments of test-collect and "-E <COLLECT_GATE_FILTER>" (the line of this
+      file, blanks at its end left out) in --message-format oneline, which names each test that
+      matches and is not ignored, builds what it needs, and writes the count into the line
+      with sed. Prints "collect-gate-count: the rule keeps <n> tests (the line held <old>)". On
+      a build node the file comes back with slot --fetch taskfiles/collect-mode.yml.
+    env:
+      RUSTFLAGS: -D warnings
+    silent: true
+    cmds:
+      - mkdir -p .out
+      - |
+        file={{shellQuote .TASKFILE_DIR}}/collect-mode.yml
+        rule=$(sed -n 's/^  COLLECT_GATE_FILTER: //p' "$file" | sed 's/[[:space:]]*$//')
+        [ -n "$rule" ] || { echo "collect-gate-count: $file has no line \"  COLLECT_GATE_FILTER: <filterset>\""; exit 1; }
+        old=$(sed -n "s/^  COLLECT_GATE_COUNT: '\([0-9]*\)'.*/\1/p" "$file")
+        [ -n "$old" ] || { echo "collect-gate-count: $file has no line \"  COLLECT_GATE_COUNT: '<n>'\" to write"; exit 1; }
+        status=0
+        cargo nextest list --locked -p swell --features collect-every-safe-point {{.COLLECT_CONFIG}} --cargo-profile collect --profile default -E "$rule" --message-format oneline > .out/collect-gate-count.raw 2> .out/collect-gate-count.log || status=$?
+        if [ "$status" -ne 0 ]; then cat .out/collect-gate-count.log .out/collect-gate-count.raw; echo "collect-gate-count: cargo nextest list failed, exit $status"; exit 1; fi
+        esc=$(printf '\033')
+        n=$(LC_ALL=C sed "s/$esc\[[0-9;]*[A-Za-z]//g" .out/collect-gate-count.raw | LC_ALL=C awk 'NF == 2 { n++ } END { print n + 0 }')
+        [ "$n" -gt 0 ] || { echo "collect-gate-count: the rule keeps no test (.out/collect-gate-count.raw)"; exit 1; }
+        sed -i "s/^  COLLECT_GATE_COUNT: .*/  COLLECT_GATE_COUNT: '$n'/" "$file"
+        echo "collect-gate-count: the rule keeps $n tests (the line held $old)"
 
   build-collect:
     desc: Build, without running them, the test binaries the step test-collect runs, with its flags, features and profile; part of the gate's build phase.

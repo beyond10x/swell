@@ -18,8 +18,8 @@
 # [package] and [lints] sections, without dependencies, targets or features. Its Cargo.lock is
 # made for it (cargo generate-lockfile --offline). Its lib.rs has one passing test, named so
 # that the rule of test-collect (COLLECT_GATE_FILTER, taskfiles/collect-mode.yml) keeps it.
-# The task runs in the planted workspace (task -d), with the real taskfiles/collect-mode.yml
-# and taskfiles/nextest.yml, the real .config/nextest.toml and the real
+# The task runs in the planted workspace (task -d), with the real taskfiles/collect-mode.yml (its
+# count COLLECT_GATE_COUNT set to 1) and taskfiles/nextest.yml, the real .config/nextest.toml and the real
 # .cargo/collect-profile.toml
 # (the profile collect the step builds and runs in).
 
@@ -41,6 +41,13 @@ rm -rf "$dir" && mkdir -p "$dir/crates/swell/src" || fail "cannot make $dir"
 # the task nextest-report of taskfiles/nextest.yml: the planted Taskfile.yml includes both files.
 mkdir -p "$dir/.config" && cp .config/nextest.toml "$dir/.config/nextest.toml" || fail "cannot copy .config/nextest.toml"
 mkdir -p "$dir/.cargo" && cp .cargo/collect-profile.toml "$dir/.cargo/collect-profile.toml" || fail "cannot copy .cargo/collect-profile.toml, the profile collect of the collect mode"
+# The planted crate has one test, so the step runs the real taskfiles/collect-mode.yml with its
+# line COLLECT_GATE_COUNT set to 1 (a copy beside taskfiles/no-debug-sections.sh, which
+# build-collect runs from the directory of that file).
+mkdir -p "$dir/taskfiles" && cp taskfiles/no-debug-sections.sh "$dir/taskfiles/" || fail "cannot copy taskfiles/no-debug-sections.sh"
+sed "s/^  COLLECT_GATE_COUNT: .*/  COLLECT_GATE_COUNT: '1'/" "$real" > "$dir/taskfiles/collect-mode.yml" && grep -qx "  COLLECT_GATE_COUNT: '1'" "$dir/taskfiles/collect-mode.yml" ||
+  fail "taskfiles/collect-mode.yml has no line COLLECT_GATE_COUNT to set to 1"
+real=$(pwd)/$dir/taskfiles/collect-mode.yml
 taskfile=$(pwd)/$dir/Taskfile.yml
 printf "version: '3'\n\nincludes:\n  real:\n    taskfile: %s\n    flatten: true\n  nextest:\n    taskfile: %s\n    flatten: true\n" \
   "$real" "$nextest" > "$taskfile" || fail "cannot write the planted Taskfile.yml"

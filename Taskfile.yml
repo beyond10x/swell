@@ -128,7 +128,12 @@ tasks:
       naming the build task that builds what it compiled (task compile-check). The doc tests
       are the exception: rustdoc compiles them when it runs them, so test-doc's seconds hold
       that compilation. build-tests takes the lists of the step test last (task test-split), so
-      no cargo nextest list runs inside the clock either. The collect mode runs in the gate only
+      no cargo nextest list runs inside the clock either: inside it the steps call cargo only as
+      cargo nextest run, cargo test --workspace --locked --doc and cargo run --locked
+      --manifest-path conformance/ess/Cargo.toml, which tests/gate/fixtures/clock.awk holds
+      (tests/gate/check-takes-no-nextest-list-inside-the-clock.sh on the tree,
+      tests/gate/check-refuses-a-cargo-call-of-another-form-inside-the-clock.sh with five
+      other forms planted). The collect mode runs in the gate only
       the tests COLLECT_GATE_FILTER keeps (task test-collect), and the lane slow runs all of
       them (task slow-test-collect).
 
@@ -757,9 +762,14 @@ tasks:
       RUSTFLAGS from COLLECT_RUSTFLAGS and SWELL_FULL_COUNTS unset, so that the tests run at
       their gate counts on the lane's build collect (slow-collect-start; the library reads the
       variable only in its unit tests, which that build does not compile, so the build is the
-      same with it or without it): every test in a process of its own, terminated at 60 s and
-      counted failed (.config/nextest.toml), the stack tests at opt-level 1 as the gate's
-      test-collect runs them, without NO_STACK_TESTS. It prints "slow-test-collect: <b> test
+      same with it or without it): every test in a process of its own, terminated at 20 s of
+      wall time and counted failed, the stack tests at opt-level 1 as the gate's test-collect
+      runs them, without NO_STACK_TESTS. The bound of 20 s is the slow-timeout of the profile
+      default in .out/slow-test-collect-nextest.toml, a copy of .config/nextest.toml with
+      'slow-timeout = { period = "20s", terminate-after = 1 }' in place of that profile's line,
+      which the run takes with --config-file: before this part, the gate's 120 s for its test
+      steps bounded these tests, and the slowest took 0.88 s on the build node. It fails,
+      naming the file, when that line is not there to replace. It prints "slow-test-collect: <b> test
       binaries: <p> passed, <f> failed, <i> ignored" and its ten slowest (nextest-report); in
       the lane a cargo Compiling line in its log fails it, naming the build collect of
       slow-collect-start. Then the doc tests of swell in the collect mode, which the gate's
@@ -797,9 +807,16 @@ tasks:
           fi
         fi
         if [ -n "$terms" ]; then filter="binary_id(swell::main) & not ($terms)"; else filter="binary_id(swell::main)"; fi
+        cfg=.out/slow-test-collect-nextest.toml
+        LC_ALL=C awk '
+          /^[ \t]*\[/ { section = $0; gsub(/^[ \t]*\[+[ \t]*|[ \t]*\]+.*$/, "", section) }
+          section == "profile.default" && /^[ \t]*slow-timeout[ \t]*=/ { print "slow-timeout = { period = \"20s\", terminate-after = 1 }"; n++; next }
+          { print }
+          END { exit n != 1 }
+        ' .config/nextest.toml > "$cfg" || { echo "slow-test-collect: .config/nextest.toml holds no one line slow-timeout = ... in [profile.default] to bound this part's tests at 20 s in $cfg"; exit 1; }
         unset SWELL_FULL_COUNTS
         status=0
-        cargo nextest run {{.COLLECT_MAIN}} -E "$filter" > .out/slow-test-collect.log 2>&1 || status=$?
+        cargo nextest run {{.COLLECT_MAIN}} --config-file "$(pwd)/$cfg" -E "$filter" > .out/slow-test-collect.log 2>&1 || status=$?
         echo "$status" > .out/slow-test-collect.status
       - task: nextest-report
         vars: {STEP: slow-test-collect, PREFIX: 'slow-test-collect: ', LOG: .out/slow-test-collect.log, STATUS: .out/slow-test-collect.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1'}
@@ -1113,7 +1130,8 @@ tasks:
       TEST_NEXTEST_ARGS (taskfiles/realm-places.yml, included flat; the steps that read them
       refuse a value that is not the file's, task test-vars-check) and the lane's COLLECT_MAIN,
       COLLECT_RUSTFLAGS, SLOW_COLLECT_WAIT and NO_STACK_TESTS, the step test-collect's
-      COLLECT_GATE_FILTER (taskfiles/collect-mode.yml, which test-collect holds to its line)
+      COLLECT_GATE_FILTER and COLLECT_GATE_COUNT (taskfiles/collect-mode.yml, which test-collect
+      reads from its lines)
       and the step test's
       TEST_OPT1_ARGS, TEST_OPT1_PROFILE_TEST and TEST_OPT0_TESTS (the top of this file; the
       steps test and build-tests refuse a value of those three and of NO_STACK_TESTS that is
@@ -1154,7 +1172,7 @@ tasks:
         GATE_RUNNER_ENV GATE_TEST_BUILD_JSON
         TEST_RUSTFLAGS TEST_NEXTEST_ARGS
         PERF_BIN PERF_BASE_BIN
-        COLLECT_MAIN COLLECT_GATE_FILTER COLLECT_RUSTFLAGS SLOW_COLLECT_WAIT NO_STACK_TESTS
+        COLLECT_MAIN COLLECT_GATE_FILTER COLLECT_GATE_COUNT COLLECT_RUSTFLAGS SLOW_COLLECT_WAIT NO_STACK_TESTS
         TEST_OPT1_ARGS
         TEST_OPT1_PROFILE_TEST
         TEST_OPT0_TESTS
@@ -1740,8 +1758,10 @@ tasks:
       .out/test-list-opt0.json (TEST_NEXTEST_ARGS with the second), whose tests that match go
       to .out/test-list-opt1.txt and .out/test-list-opt0.txt, each line "<binary> <test>"; the
       path of each binary of each of the three lists goes to .out/test-list-bins.txt as "<list>
-      <path>", which test-split-check reads to refuse a list older than a binary it lists, and
-      a list that names the path of not every binary fails here; a list that fails is printed
+      <path> <size>_<time>", the binary's size and time of change (stat %s and %y, blanks as _)
+      when the lists were taken, which test-split-check reads to refuse a list of a binary that
+      changed since, and a list that names the path of not every binary fails here, as does a
+      binary whose size and time cannot be read; a list that fails is printed
       with its log. A run of the lane takes the lists of its parts with --message-format
       oneline, as before, and writes no paths. Then test-split-check (called here for a run of
       the lane, and by the step test inside the clock for the gate's split) prints "test:
@@ -1937,7 +1957,7 @@ tasks:
             incase && /^            "status": / { incase = 0; next }
             END {
               if (!seen || !nb || cases != total) { printf "%s: cannot read the JSON of cargo nextest list (%s): %d binaries, %d test cases against a test-count of %d\n", p, file, nb, cases, total; exit 1 }
-              if (bins != "" && np != nb) { printf "%s: the JSON of cargo nextest list (%s) names the path of %d of its %d binaries; the step reads each path to refuse a list older than a binary it lists\n", p, file, np, nb; exit 1 }
+              if (bins != "" && np != nb) { printf "%s: the JSON of cargo nextest list (%s) names the path of %d of its %d binaries; the step reads each path to refuse a list of a binary that changed since\n", p, file, np, nb; exit 1 }
               if (count != "") printf "%d %d\n", nb, total > count
             }
           ' "$1" > "$2" || { tail -n 1 "$2"; exit 1; }
@@ -1973,6 +1993,12 @@ tasks:
           jlisted "$o-list-opt1.txt" $opt1 --config-file "$(pwd)/$o-opt1-nextest.toml"
           # shellcheck disable=SC2086
           jlisted "$o-list-opt0.txt" $args --config-file "$(pwd)/$o-opt0-nextest.toml"
+          while read -r f path; do
+            id=$(stat -c '%s %y' "$path" 2>/dev/null | tr ' ' '_')
+            [ -n "$id" ] || { echo "$p: cannot read the size and time of $path, a test binary $f lists"; exit 1; }
+            printf '%s %s %s\n' "$f" "$path" "$id"
+          done < "$bins" > "$bins.id" || exit 1
+          mv "$bins.id" "$bins"
         fi
       - |
         run={{shellQuote .SPLIT_RUN}}
@@ -1994,7 +2020,7 @@ tasks:
         vars: {SPLIT_RUN: '{{.SPLIT_RUN}}'}
 
   test-split-check:
-    desc: Internal. Fail, naming the test, when the lists test-split took put a test of the run in not exactly one part; in the gate's step test, first refuse a list older than a test binary it lists.
+    desc: Internal. Fail, naming the test, when the lists test-split took put a test of the run in not exactly one part; in the gate's step test, first refuse a list of a test binary that changed since it was taken.
     summary: |
       Internal. The check of task test-split, a task of its own so that the gate's step test
       reads the lists the build phase took (story
@@ -2006,9 +2032,12 @@ tasks:
       nextest list runs inside the clock. The step test calls this task first, with SPLIT_RUN
       empty: it fails, before any test runs, naming the file, when a list or the file of paths
       is missing or a list names no binary path ("run build-tests, which takes the lists"),
-      and naming the binary and the list when a test binary a list names is missing or newer
-      than that list: a binary built after the list may hold other tests than the list reads
-      (tests/gate/test-runs-each-test-once-at-one-opt-level.sh, case 5). A run of the lane
+      and naming the binary and the list when a test binary a list names is missing or its size
+      or time of change is not the one test-split wrote beside its path: a binary built after
+      the list may hold other tests than the list reads. Equality, not order: a list touched
+      after its binary changed, or a binary changed within the same second as its list, is
+      refused too (tests/gate/test-runs-each-test-once-at-one-opt-level.sh, case 5, and
+      tests/gate/test-refuses-a-list-of-another-binary.sh). A run of the lane
       (SPLIT_RUN slow-tests or realm-sizes) takes its lists in test-split right before this
       check, which test-split calls then, and reads no binary path.
       Then the check of test-split as before: "<p>: <binary> <test> is in neither run" or "...
@@ -2035,12 +2064,15 @@ tasks:
           [ "$n" -gt 0 ] || { echo "test: $bins names no test binary of $f; build-tests takes the lists of the step before gate-time-start (task test-split): run build-tests"; bad=1; }
         done
         [ "$bad" -eq 0 ] || exit 1
-        while read -r f path; do
+        while read -r f path id; do
           if [ ! -e "$path" ]; then
             echo "test: $path, a test binary $f lists, is missing: run build-tests, which builds the binaries and then takes the lists"
             bad=1
-          elif [ "$path" -nt "$f" ]; then
-            echo "test: $path, a test binary $f lists, is newer than the list: it may hold other tests than the list reads; run build-tests, which builds the binaries and then takes the lists"
+            continue
+          fi
+          now=$(stat -c '%s %y' "$path" 2>/dev/null | tr ' ' '_')
+          if [ -z "$id" ] || [ "$now" != "$id" ]; then
+            echo "test: $path, a test binary $f lists, is not the file the list was taken of (size and time then ${id:-unknown}, now $now): it may hold other tests than the list reads; run build-tests, which builds the binaries and then takes the lists"
             bad=1
           fi
         done < "$bins"
