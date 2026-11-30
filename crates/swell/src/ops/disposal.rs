@@ -110,12 +110,16 @@ pub(crate) fn trace_resources(list: &ResourceList, mark: &mut Mark) {
 /// `#sec-asyncdisposablestack`): [[DisposableState]] or [[AsyncDisposableState]] as `disposed`,
 /// and [[DisposeCapability]]'s list as `resources`. One kind of object for both; `asynchronous`
 /// says which, and `default_prototype` is the intrinsic prototype that `move` gives the new
-/// stack of the same kind.
+/// stack of the same kind. `moved_to` is the stack `move` gave the list to: the draft hands the
+/// DisposeCapability record itself to the new stack, so an AddDisposableResource that began
+/// before the move (a `use` whose `[Symbol.dispose]` getter calls `move`) appends to the list
+/// the new stack holds; [`Agent::push_resource`] follows it.
 pub(crate) struct DisposableStack {
     pub(crate) asynchronous: bool,
     pub(crate) disposed: bool,
     pub(crate) resources: ResourceList,
     pub(crate) default_prototype: Intrinsic,
+    pub(crate) moved_to: Option<ObjectRef>,
 }
 
 impl DisposableStack {
@@ -127,6 +131,9 @@ impl DisposableStack {
     /// Kind site of the collector: every value of the list.
     pub(crate) fn trace(&self, mark: &mut Mark) {
         trace_resources(&self.resources, mark);
+        if let Some(moved) = self.moved_to {
+            mark.object(moved);
+        }
     }
 }
 
@@ -579,12 +586,20 @@ impl<H: Host> Agent<H> {
         answer.ok_or_else(|| self.fault())
     }
 
-    /// Append `resource` to the list of the stack `object`, its room reserved and charged first.
-    /// The list is out of the object only while no code runs.
+    /// Append `resource` to the list that the stack `object` held when the method began, its room
+    /// reserved and charged first: that list is the DisposeCapability record, which `move` hands to
+    /// the new stack, so the stack is found by following `moved_to` to the end of the chain. A
+    /// stack disposed meanwhile holds a new empty list; the resource goes to it and is never
+    /// disposed, as the draft appends to a capability that was run and emptied. The list is out of
+    /// the object only while no code runs.
     fn push_resource(&mut self, object: ObjectRef, resource: DisposableResource) -> Completion<()> {
-        let mut list = self.with_stack(object, |stack| core::mem::take(&mut stack.resources))?;
+        let mut holder = object;
+        while let Some(next) = self.with_stack(holder, |stack| stack.moved_to)? {
+            holder = next;
+        }
+        let mut list = self.with_stack(holder, |stack| core::mem::take(&mut stack.resources))?;
         let pushed = self.push_vec(&mut list, resource);
-        self.with_stack(object, move |stack| stack.resources = list)?;
+        self.with_stack(holder, move |stack| stack.resources = list)?;
         pushed
     }
 
@@ -603,6 +618,7 @@ impl<H: Host> Agent<H> {
             disposed: false,
             resources,
             default_prototype,
+            moved_to: None,
         };
         let record = ObjectRecord::new(
             Some(prototype),
@@ -736,6 +752,7 @@ impl<H: Host> Agent<H> {
             core::mem::take(&mut stack.resources)
         })?;
         let moved = self.new_stack_object(prototype, default_prototype, asynchronous, resources)?;
+        self.with_stack(object, |stack| stack.moved_to = Some(moved))?;
         Ok(Value::Object(moved))
     }
 

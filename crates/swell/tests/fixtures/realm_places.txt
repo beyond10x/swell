@@ -34,6 +34,7 @@ global.BigInt
 global.Iterator
 global.DataView
 global.ArrayBuffer
+global.DisposableStack
 global.FinalizationRegistry
 global.decodeURI
 global.decodeURIComponent
@@ -405,6 +406,12 @@ global.ArrayBuffer.prototype.resize
 global.ArrayBuffer.prototype.slice
 global.ArrayBuffer.prototype.transfer
 global.ArrayBuffer.prototype.transferToFixedLength
+global.DisposableStack.prototype.adopt
+global.DisposableStack.prototype.defer
+global.DisposableStack.prototype.dispose
+global.DisposableStack.prototype.disposed get
+global.DisposableStack.prototype.move
+global.DisposableStack.prototype.use
 global.FinalizationRegistry.prototype.register
 global.FinalizationRegistry.prototype.unregister
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
