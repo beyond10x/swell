@@ -5,8 +5,8 @@
 //! the outcome: `test262 <dir> <exist> <excluded> <not-applicable> <run> <passed> <failed>
 //! <budget>`. `tests/fixtures/budget/` holds one case that never ends, run with a smaller step
 //! budget than the runner's. `tests/fixtures/parse-errors/` holds a case whose source nests too
-//! deep and one early error the ES5 grammar has. `tests/fixtures/held/` holds two cases with a
-//! construct the parser still holds (`await using`), which make refused runs.
+//! deep and one early error the ES5 grammar has. `tests/fixtures/held/` holds two cases with the
+//! construct the parser held last (`await using`), which pass now that no construct is held.
 //! `tests/fixtures/dynamic-refusal/` holds three cases of `eval` and
 //! `Function` that pass, one of them catching the `SyntaxError` of a grammar error.
 //! `tests/fixtures/eval-script/` holds the cases of `$262.evalScript`: three that pass, and one
@@ -432,30 +432,25 @@ fn no_run_is_counted_refused_when_no_source_is_refused() -> TestResult {
     Ok(())
 }
 
-/// A construct the parser still holds (an `await using` declaration, slice 15) makes a refused
-/// run (`Ran::refused`), counted in `test262-refused`: the case that holds it in its own source
-/// fails with the cause `parse: refused: ...`, and the case that catches the `SyntaxError` of it
-/// inside an indirect `eval` fails with `counted refusal: 1 refusal(s)`. When the story of the
-/// `await using` declarations lifts the hold, this tree needs another held construct, or the
-/// refused run has no case again.
+/// The two cases of the held tree hold the `await using` declaration, the last construct the
+/// parser held (slice 15), once in the case's own source and once in an indirect `eval` the case
+/// catches the `SyntaxError` of. `story:await-using-declarations-run` lifted the hold: both
+/// parse and run, both pass, and no run is a refused run (`Ran::refused`) counted in
+/// `test262-refused`. The tree stays for the next construct a slice holds, which turns its cases
+/// into refused runs again (the cause `parse: refused: ...` and `counted refusal: 1
+/// refusal(s)`).
 #[test]
-fn a_held_construct_is_a_refused_run_counted_in_test262_refused() -> TestResult {
+fn a_construct_that_was_held_is_no_refused_run_in_test262_refused() -> TestResult {
     let (printed, lines) = counted_runs("held", "held", &[])?;
-    assert_line(&printed, "test262 language/held 2 0 0 2 0 2 0");
-    assert_eq!(printed.errors("test262-refused"), ["test262-refused 2"]);
-    for (case, detail) in [
-        (
-            "positive.js",
-            "parse: refused: SyntaxError: await using declaration is not supported before slice 15",
-        ),
-        ("caught-in-eval.js", "counted refusal: 1 refusal(s)"),
-    ] {
+    assert_line(&printed, "test262 language/held 2 0 0 2 2 0 0");
+    assert_eq!(printed.errors("test262-refused"), ["test262-refused 0"]);
+    for case in ["positive.js", "caught-in-eval.js"] {
         let path = format!("test/language/held/{case}");
         let runs = runs_of(&lines, &path);
         assert_eq!(runs.len(), 1, "{path}: {lines:?}");
         for line in runs {
-            assert_eq!(field(line, 5), "Failed", "{line:?}");
-            assert!(field(line, 6).starts_with(detail), "{line:?}");
+            assert_eq!(field(line, 5), "Passed", "{line:?}");
+            assert_eq!(field(line, 6), "", "{line:?}");
         }
     }
     Ok(())
@@ -1425,4 +1420,81 @@ fn a_collection_asked_for_inside_a_job_keeps_its_targets() -> TestResult {
             .collect();
     assert_eq!(runs, both_runs("Passed", ""));
     Ok(())
+}
+
+/// A `Ran` that ended as a failed run with `parse_error` and `counted_refusals`, which is all
+/// [`run::Ran::refused`] reads.
+fn ran_with(parse_error: Option<swell_syntax::MessageKind>, counted_refusals: u64) -> run::Ran {
+    run::Ran {
+        outcome: count::Outcome::Failed,
+        steps: 1,
+        budget: None,
+        detail: String::new(),
+        parse_error,
+        counted_refusals,
+        panicked: false,
+        elapsed: std::time::Duration::ZERO,
+    }
+}
+
+/// No fixture reaches the refused-run path since the parser holds no construct, so the two
+/// terms of `Ran::refused` are held here: the refusal of the parser ends a run as refused, and so
+/// does a refusal the engine counted while the scripts ran; a grammar error, the nesting limit
+/// and a clean run do not.
+#[test]
+fn a_run_ended_by_a_refusal_of_the_parser_or_a_counted_refusal_is_a_refused_run() {
+    let refusal = swell_syntax::MessageKind::Refusal { slice: 15 };
+    assert!(ran_with(Some(refusal), 0).refused());
+    assert!(ran_with(None, 1).refused());
+    assert!(!ran_with(None, 0).refused());
+    assert!(!ran_with(Some(swell_syntax::MessageKind::Grammar), 0).refused());
+    assert!(!ran_with(Some(swell_syntax::MessageKind::Nesting { limit: 1 }), 0).refused());
+}
+
+/// The record of a run carries what `Ran::refused` says, in both ways, so that the count line
+/// and the parts read it from the record.
+#[test]
+fn the_record_of_a_refused_run_is_refused() {
+    let refusal = swell_syntax::MessageKind::Refusal { slice: 15 };
+    assert!(count::Record::of(&ran_with(Some(refusal), 0)).refused);
+    assert!(count::Record::of(&ran_with(None, 2)).refused);
+    assert!(!count::Record::of(&ran_with(None, 0)).refused);
+}
+
+/// The count line `test262-refused` counts the records that are refused: two refused records in
+/// three give `test262-refused 2`, none gives `test262-refused 0`, as the whole run prints it.
+#[test]
+fn the_count_line_test262_refused_counts_the_refused_records() {
+    let case = count::Case {
+        path: "test/language/held/refused.js".to_string(),
+        meta: swell_test262::front_matter::FrontMatter::default(),
+    };
+    let job = |index| count::Job {
+        index,
+        case: &case,
+        run: count::Run::NonStrict,
+        slice: "15".to_string(),
+    };
+    let record = |refused: bool| count::Record {
+        refused,
+        ..count::Record::of(&ran_with(None, 0))
+    };
+    let slices = std::collections::BTreeSet::from(["15".to_string()]);
+    let count_of = |refused: &[bool]| {
+        let jobs: Vec<_> = (0..refused.len()).map(job).collect();
+        let records: Vec<_> = refused.iter().map(|r| record(*r)).collect();
+        let (lines, _) = count::lines_of(&jobs, &records, &slices);
+        lines
+            .log
+            .into_iter()
+            .find(|l| l.starts_with("test262-refused "))
+    };
+    assert_eq!(
+        count_of(&[true, false, true]).as_deref(),
+        Some("test262-refused 2")
+    );
+    assert_eq!(
+        count_of(&[false, false]).as_deref(),
+        Some("test262-refused 0")
+    );
 }

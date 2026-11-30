@@ -784,8 +784,9 @@ pub(crate) enum Task {
         envs: u32,
     },
     /// A scope that holds `using` declarations starts here ([`Compiler::resources_open`],
-    /// `resources.rs`): the resource list is pushed and the region whose exits dispose it opens.
-    ResourcesOpen(Span),
+    /// `resources.rs`): the resource list is pushed and the region whose exits dispose it opens;
+    /// the flag is set for a scope whose disposal awaits.
+    ResourcesOpen(Span, bool),
     /// The scope [`Task::ResourcesOpen`] opened ends here ([`Compiler::resources_close`]).
     ResourcesClose(Span),
 }
@@ -1301,8 +1302,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     })?;
                     continue;
                 }
-                Task::ResourcesOpen(span) => {
-                    self.resources_open(span)?;
+                Task::ResourcesOpen(span, asynchronous) => {
+                    self.resources_open(span, asynchronous)?;
                     continue;
                 }
                 Task::ResourcesClose(span) => {
