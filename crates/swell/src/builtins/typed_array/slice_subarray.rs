@@ -11,7 +11,10 @@
 //! [`copy_bytes_forward`] and not by the `memmove` of the buffer. `subarray` allocates nothing
 //! but what the species constructor makes. Both read the array again after the conversion of an
 //! argument and after the species constructor, which run script and may detach, shrink or grow
-//! the buffer, and hold the result across what follows.
+//! the buffer, and hold the result across what follows. The hold of the result is a `keep` that
+//! no test can show: the roots that hold the call (the activation's `this` and arguments) do not
+//! hold the new result, but after the species constructor returns nothing in the copy runs script
+//! or reaches a safe point; the `keep` stands for the day a safe point moves into the copy.
 
 use swell_num::element::ElementType;
 
@@ -19,6 +22,7 @@ use super::TypedArrayBuiltin;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
 use crate::host::{ErrorKind, Host};
+use crate::object::array_buffer::BYTES_PER_STEP;
 use crate::object::builtin_function::BuiltinId;
 use crate::object::typed_array::TypedArray;
 use crate::realm::intrinsics::Making;
@@ -142,8 +146,9 @@ impl<H: Host> Agent<H> {
         Ok(())
     }
 
-    /// The byte loop of `slice` (the branch of equal types) for an element of 8 bytes of a BigInt array: the bytes
-    /// of the element `read` of `source` are the bytes of the element `written` of `target`.
+    /// The element loop of `slice` (the branch of different types) for an element of 8 bytes of
+    /// a BigInt array: the bytes of the element `read` of `source` are the bytes of the element
+    /// `written` of `target`.
     fn copy_element_bits(
         &mut self,
         source: TypedArray,
@@ -178,10 +183,11 @@ impl<H: Host> Agent<H> {
         Ok(())
     }
 
-    /// The byte copy of `slice` (the branch of equal types): `count` bytes from `from` of `source` to `to` of
-    /// `target`, forward as the clause's loop goes. A copy that is a `memmove` gives the same
-    /// bytes unless both are one buffer and the target starts inside the range read; that case
-    /// is [`copy_bytes_forward`].
+    /// The byte copy of `slice` (the branch of equal types): `count` bytes from `from` of
+    /// `source` to `to` of `target`, forward as the clause's loop goes. A copy that is a
+    /// `memmove` gives the same bytes unless both are one buffer and the target starts inside the
+    /// range read; that case is [`copy_bytes_forward`]. A target at the source (`to == from`,
+    /// one buffer) copies a byte onto itself, which changes none, so the test is `to > from`.
     fn copy_slice_bytes(
         &mut self,
         source: ObjectRef,
@@ -247,8 +253,15 @@ impl<H: Host> Agent<H> {
 }
 
 /// Copy `count` bytes of `buffer` from `from` to `to`, `to` above `from` and below `from +
-/// count`, forward and one byte at a time, as the byte loop of `slice` does: each byte is
-/// read after the bytes before it were written. One step is charged before each 64 bytes.
+/// count`, forward, as the byte loop of `slice` does: each byte is read after the bytes before it
+/// were written. The copy goes in chunks of `min(to - from, 64)` bytes, each by
+/// [`Agent::copy_data_block_bytes`]: inside a chunk the range read and the range written do not
+/// overlap (the chunk is no longer than the distance), so it equals the byte loop. Each chunk is
+/// one call and one step: a step bounds at most 64 bytes moved by one call. At a distance of 64
+/// or more that is one step per 64 bytes, as the other byte copies; at a smaller distance the
+/// chunks are shorter and the copy charges more (at a distance of 1 one step a byte, the rate of
+/// the element branch, whose step is two element helpers that each read the buffer's witness,
+/// dearer than one call here), so that no step bounds more than one call.
 fn copy_bytes_forward<H: Host>(
     agent: &mut Agent<H>,
     buffer: ObjectRef,
@@ -256,22 +269,16 @@ fn copy_bytes_forward<H: Host>(
     to: usize,
     count: usize,
 ) -> Completion<()> {
-    for done in 0..count {
-        if done % 64 == 0 {
-            agent.charge_steps(1)?;
-        }
+    // The caller has checked `to > from`; a distance of 0 would never end, so it counts as 1.
+    let chunk = to.saturating_sub(from).clamp(1, BYTES_PER_STEP);
+    let mut done = 0_usize;
+    while done < count {
+        let size = chunk.min(count - done);
         let (Some(read), Some(write)) = (from.checked_add(done), to.checked_add(done)) else {
             return Err(agent.fault());
         };
-        let Some(byte) = agent
-            .read_bytes(buffer, read, 1)
-            .and_then(|bytes| bytes.first().copied())
-        else {
-            return Err(agent.fault());
-        };
-        if !agent.write_bytes(buffer, write, &[byte]) {
-            return Err(agent.fault());
-        }
+        agent.copy_data_block_bytes(buffer, read, buffer, write, size)?;
+        done += size;
     }
     Ok(())
 }
