@@ -984,6 +984,86 @@ direct `eval` with `%eval%` as callee. Each tail form runs in a function of its 
 were. Rejected: replacing a [[Construct]] frame and eliminating a recursion through a builtin or
 a bound function (recorded by the close of the slice as deliberate omissions).
 
+**Annex B forms of the parser and the compiler.** Added on 2026-11-30 for slice 18, each with
+the story that built it.
+
+- HTML-like comments (B.1.1, `#sec-html-like-comments`). The Script goal has two more comments,
+  and the lexer reads both as trivia in `skip_trivia`, to the end of the line, as it reads a `//`
+  comment. `<!--` is a SingleLineHTMLOpenComment anywhere. `-->` is a
+  SingleLineHTMLCloseComment where only white space and comments without a line terminator
+  precede it on its line: at the start of the input, after a line terminator, or after a
+  multi-line comment that holds a line terminator. The Module goal (`Lexer::module`) has neither:
+  `<!--` and `-->` stay the punctuators. In a dynamic function's parts the same rule holds through
+  the assembled text (`function anonymous(<parameters>\n) {\n<body>\n}`): a `-->` after other
+  parameter text is a `SyntaxError`, one at the start of the body or after a line terminator of
+  the parameter text is a comment.
+- The initializer of a for-in head (B.3.5, `#sec-initializers-in-forin-statement-heads`), in
+  non-strict code only: `for (var a = init in obj) body`, with `var` and one BindingIdentifier.
+  The syntax tree holds the head as `ForInTarget::VarInit(BindingTarget, ExprId)`: the name,
+  never a pattern, and the initializer. A `let`, a `const`, a pattern, a for-of head and strict
+  code keep their grammar errors. The name is a `var` of the function or script. The compiler
+  evaluates the initializer once, puts it to the `var` binding, and goes on as for
+  `ForInTarget::Var`: the head's expression, then each key. An anonymous function definition in
+  the initializer takes the name of the `var`.
+- A call as an assignment target
+  (`#sec-runtime-errors-for-function-call-assignment-targets`), in non-strict code only:
+  `f() = 1`, `f() += 1`, `f()++`, `++f()`, `f()--`, `--f()`, `for (f() in x)`, `for (f() of x)`
+  and `for await (f() of x)` are no early errors. An optional call, `new f()`, `super()` and
+  `import()` stay invalid. The compiler's `Target::Call` evaluates the call, drops its value and
+  emits `Instruction::ThrowReferenceError(k)` (the message is the string constant `k`) as the
+  reference, so the right side of `=` and `+=` and the read of an update are never evaluated; in
+  a for-in or for-of head the throw is at the assignment of each value, inside the loop's own
+  handlers. Strict code (a class body included), the logical assignments (`&&=`, `||=`, `??=`)
+  and the targets inside an assignment pattern keep the early error "invalid assignment
+  target". The compiler emits the rest of the assignment after the throw; a later check of the
+  stack depth per instruction treats the code after a `ThrowReferenceError` as unreachable.
+
+**Annex B built-ins.** Added on 2026-11-30 for slice 18.
+
+- Five properties of `%Object.prototype%` (`#sec-object.prototype.__proto__`,
+  `#sec-object.prototype.__definegetter__` and the three after it): the group `legacy` of
+  `crates/swell/src/builtins/object/legacy.rs`, the fourth group of `builtins/object/`. The
+  methods `__defineGetter__` and `__defineSetter__` (length 2), `__lookupGetter__` and
+  `__lookupSetter__` (length 1) come after the methods of `enumeration`; the accessor `__proto__`
+  (`get __proto__` of length 0, `set __proto__` of length 1, not enumerable, configurable) is
+  defined by `Agent::define_object_proto_accessor` right after the methods of the base and
+  before those of the groups. `__lookupGetter__` and `__lookupSetter__` walk the chain for the
+  script: a step per object, a Proxy in the chain asked through its `getOwnPropertyDescriptor`
+  and `getPrototypeOf` traps, the current object held in one kept slot across each trap. A [[Set]]
+  of the key `__proto__` on an ordinary object (`Object.assign` among the callers) calls the
+  setter: the prototype changes and no own property is made. The `__proto__: v` of an object
+  literal (`#sec-__proto__-property-names-in-object-initializers`), `JSON.parse`, the spread and
+  a literal's computed key are unchanged.
+- The `caller` property of a function. An ordinary non-strict function made by a
+  FunctionDeclaration, a FunctionExpression or `Function(...)` has an own data property `caller`
+  with { [[Value]]: undefined, [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]:
+  true }, made at the end of `instantiate_function` after `length`, `name` and `prototype`. An
+  arrow, a method, an accessor, a generator, an async function, a class constructor and every
+  strict function have no own `caller`: reading it finds the accessor of `%Function.prototype%`
+  whose getter and setter are `%ThrowTypeError%`. The value is never a function, as Forbidden
+  Extensions (`#sec-forbidden-extensions`) requires. The real caller (the nearest non-strict
+  calling function, else `null`) is not built: it is a non-standard extension that hands a callee
+  a reference to its caller, and ECMA-262 asks for no value. Thirteen cases of `test/staging/sm/`
+  that assert such a value stay out of the run by name.
+- `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object of
+  `toUTCString`. `setYear` follows the step order of the pinned draft: the local time is read
+  before the year is converted.
+
+**Optional chains, a call of a call.** A call whose callee is a call of the open chain
+(`a?.()()`, `a?.b()()`) evaluates the callee first and puts its `undefined` this value under the
+function afterwards (`Undefined`, `Bury(1)`), so the `?.` of the inner call jumps to the end of
+the chain with only its own values on the stack and skips the outer call too
+(`#sec-optional-chaining-evaluation`).
+
+**The `using` holds.** Added on 2026-11-30 for slice 15. `swell-syntax` parses the `using` and
+`await using` declarations with their early errors and holds the construct until the run
+stories lift it: `HOLDS` has the two lines `("using declaration", 15)` and `("await using
+declaration", 15)`, each hit by one call of `Parser::hold` in `Parser::hold_using`
+(`parser/statement.rs`), made at the keyword where the declaration is accepted, in a
+statement-list item and in a `for` head. `using of` in a `for` head declares `of` only before
+`=`, `;` or `,`; before a for-of's `of` it is the expression `using`. `await using` at the top
+level of a module sets [[HasTLA]]. The run stories delete the two calls and the two lines.
+
 **Suspended frames.** Added on 2026-11-23 for slice 7, written so that slice 10 uses it as it
 is. What a script sees, the standard's: a generator's code runs in an execution context of its
 own, which `yield` suspends and a resumption runs again where it stopped, with its bindings, its
@@ -2330,6 +2410,16 @@ spare capacity. Triggers count bytes, never time, so for the same inputs and bud
 are collected at the same points, and `WeakRef` and `FinalizationRegistry` results are
 deterministic. Weak references are cleared after marking (9.9); finalization callbacks become
 cleanup jobs through `HostEnqueueFinalizationRegistryCleanupJob`.
+
+**WeakRef and the kept list.** Added on 2026-11-30 for slice 16. The agent's [[KeptAlive]] list
+is a root: a set keyed by the target, its table charged before it grows. The constructor of a
+`WeakRef` and every `deref()` that finds a target add the target to it, one step per call.
+Inside a collection the order is: mark (the list is the seventh root site), the ephemeron
+fixpoint and the clearing of the weak tables, then the targets of the WeakRefs (a marked
+WeakRef whose target is not marked gets an empty target; a WeakRef traces nothing, so a target
+reachable only through the value of an entry with an unmarked key is cleared), the sweep, the
+hooks. The list is emptied by a microtask checkpoint that returns normally with no synchronous
+execution under way, which credits its table at once (`host-interface.md`, sections 11 and 18).
 
 **Host-held values.** The host holds values through a root table: a `Root` is an index and
 generation into it, released explicitly or when its owner drops it. Values the host keeps inside

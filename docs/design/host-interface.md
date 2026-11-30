@@ -1202,6 +1202,12 @@ Why:
   ("Perform ClearKeptObjects().", `html:perform-a-microtask-checkpoint`). The host performs
   HTML's other steps (notify about rejected promises, Indexed Database clean-up) after the call
   returns; they run no script, so the order is not observable.
+- The checkpoint performs ClearKeptObjects at its end only when it returns normally and no
+  synchronous execution is under way: a checkpoint made through `with_cx` or
+  `Agent::perform_microtask_checkpoint` empties the kept list; a checkpoint a host function
+  makes inside a running script, call or job runs its jobs and leaves the list, because the
+  code that called the host function may still `deref()` what it holds (added on 2026-11-30
+  with `WeakRef`).
 - A checkpoint called while a checkpoint runs returns at once with nothing run: "If the event
   loop's performing a microtask checkpoint is true, then return." (`html:perform-a-microtask-checkpoint`).
 
@@ -2241,6 +2247,15 @@ cleanup deterministic. Neither ClearKeptObjects nor cleanup "may interrupt synch
 ECMAScript execution" (`ecma262:sec-weakref-processing-model`), so `collect` runs no code. A
 `deref`ed target is kept: "it adds the target to a list that will point strongly at the target
 until ClearKeptObjects is called" (`ecma262:sec-addtokeptobjects`).
+
+Added on 2026-11-30 with slice 16: `Cx::request_collection(&mut self)` asks the agent for a
+collection at its next safe point; if the entry ends first, the collection runs at the end of
+the outermost entry. It never collects inside the call, spends no step, runs no code and
+answers nothing; several requests before that point make one collection. The test262 host's
+`$262.gc()` calls it. A WeakRef target that `deref()` returned, or that the constructor was
+given, stays alive until the microtask checkpoint that returns normally with no synchronous
+execution under way (ClearKeptObjects), so a script cannot observe a cleared target in the
+entry that made or read it; HOST-89 and HOST-131 are tested by that rule.
 
 ```rust
 impl<H: Host> Agent<H> {
