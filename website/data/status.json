@@ -20,15 +20,15 @@
     ]
   },
   "test262": {
-    "line": "test262 total 53801 8982 7 44812 44221 591 0",
+    "line": "test262 total 53801 8982 7 44812 44310 502 0",
     "exist": 53801,
     "excluded": 8982,
     "not_applicable": 7,
     "run": 44812,
-    "passed": 44221,
-    "failed": 591,
+    "passed": 44310,
+    "failed": 502,
     "budget": 0,
-    "passed_percent": "98.6"
+    "passed_percent": "98.8"
   },
   "delivery_slices": 19,
   "delivered": [1, 2, 3, 6, 5, 7, 10, 4, 9, 8, 11, 12, 17],
@@ -231,16 +231,16 @@
       "name": "binary-data",
       "delivery": true,
       "delivered": false,
-      "line": "test262-slice 13 3066 6088 0 0 3066 2987 79 0",
+      "line": "test262-slice 13 3066 6088 0 0 3066 3066 0 0",
       "cases": 3066,
       "runs": 6088,
       "excluded": 0,
       "not_applicable": 0,
       "run": 3066,
-      "passed": 2987,
-      "failed": 79,
+      "passed": 3066,
+      "failed": 0,
       "budget": 0,
-      "passed_percent": "97.4"
+      "passed_percent": "100.0"
     },
     {
       "slice": "14",
@@ -327,16 +327,16 @@
       "name": "staging",
       "delivery": true,
       "delivered": false,
-      "line": "test262-slice 19 1063 1977 0 0 1063 1031 32 0",
+      "line": "test262-slice 19 1063 1977 0 0 1063 1041 22 0",
       "cases": 1063,
       "runs": 1977,
       "excluded": 0,
       "not_applicable": 0,
       "run": 1063,
-      "passed": 1031,
-      "failed": 32,
+      "passed": 1041,
+      "failed": 22,
       "budget": 0,
-      "passed_percent": "96.9"
+      "passed_percent": "97.9"
     },
     {
       "slice": "20",
