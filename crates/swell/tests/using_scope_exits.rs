@@ -609,7 +609,10 @@ fn a_termination_after_many_resumptions_of_a_scope_generator_leaks_nothing() {
 }
 
 /// A termination with scopes live (in the body, and in a method) closes nothing and credits
-/// everything: after a collection the heap is what it was.
+/// everything: after a collection `live_bytes()` reads what it read before. `heap_bytes()` is
+/// not compared: the run of `inLoopScopesDeep();` grew an arena (by 229,376 bytes) at 400 host
+/// functions of `task test-realm-sizes`, and the arenas keep their capacity; a charge left
+/// behind is in the live reading.
 #[test]
 fn a_termination_inside_scopes_credits_their_lists() {
     let mut small = limits();
@@ -651,7 +654,7 @@ fn a_termination_inside_scopes_credits_their_lists() {
         let script = parse(&mut agent, &realm, call);
         agent.collect().unwrap();
         agent.collect().unwrap();
-        let before = agent.heap_bytes().unwrap();
+        let before = agent.live_bytes().unwrap();
         let outcome = agent.evaluate_script(&script).unwrap();
         assert!(
             matches!(outcome, HostOutcome::Terminated(Termination::StepBudget)),
@@ -661,7 +664,7 @@ fn a_termination_inside_scopes_credits_their_lists() {
         assert_eq!(agent.state(), AgentState::Alive);
         agent.collect().unwrap();
         agent.collect().unwrap();
-        let after = agent.heap_bytes().unwrap();
+        let after = agent.live_bytes().unwrap();
         if before != after {
             wrong.push(format!("{call}: {before} -> {after}"));
         }

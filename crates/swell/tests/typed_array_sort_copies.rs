@@ -1379,9 +1379,9 @@ fn every_way_out_of_a_sort_credits_its_lists() {
 
 /// A budget that takes the first list and refuses the second: the settled reading of the heap
 /// after the array is made, plus one list and half of another, found from a probe agent of the
-/// same realm and then read again from an agent at that budget (the arenas are sized from the
-/// budget, so the reading moves with it; the loop ends when the budget is the fixed point, in at
-/// most four agents). `refusals()` refusals (4 in the gate, 2 with a collection at every safe
+/// same realm and then read again from an agent at that budget (the loop ends when the budget is
+/// the fixed point, in at most four agents; with the probe's realm kept, the first agent is
+/// one). `refusals()` refusals (4 in the gate, 2 with a collection at every safe
 /// point, 150 under `SWELL_FULL_COUNTS=1`) credit the first list back (a list of an element is 8
 /// bytes, so a list kept would add 256 KiB to the heap for each refusal). The array has 32,768
 /// elements: a smaller one leaves the budget under the peak of the creation of the realm.
@@ -1404,7 +1404,11 @@ fn a_refused_second_list_gives_the_first_back() {
         assert_eq!(made, Outcome::Normal("\"x\"".into()));
         (agent, realm)
     };
-    let (mut probe, _) = build(64 << 20);
+    // The probe's realm is kept while the probe settles: a realm let go here is collected by
+    // `settle`, whose reading then held the arenas' room and no realm, and at 400 host functions
+    // of `task test-realm-sizes` the first budget built on it (11,692 bytes above the heap of
+    // the new realm) refused the array (a RangeError) before the loop could read it again.
+    let (mut probe, _probe_realm) = build(64 << 20);
     let mut budget = settle(&mut probe).0 + 8 * n + 4 * n;
     let mut attempts = 0;
     let (mut agent, realm, settled) = loop {
