@@ -30,7 +30,7 @@ scope:
   path: conformance/test262/moves.tsv
 - confidence: cited
   path: conformance/test262/sections.txt
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:57Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:57Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
@@ -89,3 +89,28 @@ Any engine, compiler, parser or runner source file (a failing case of a part of 
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `close15` (`impl/close15`: `e38ba3fb`, on the base
+`6781c115`), read by the coordinator.
+
+- Every case of the slice passes in every run: `test262-slice 15 1304 2589 0 0 1304 1304 0
+  0`. Before the cases that come in the line read `1093 2168 0 0 1093 1093 0 0`.
+- 211 cases (421 runs) of `test/staging/` come in from slice 19, the cases of
+  `docs/plan/slice-19/later-15.cases.txt`, by 152 lines of the block;
+  `docs/plan/slice-15/close-into-15.tsv` lists them: 164 of `sm/Iterator/` and 47 of
+  `explicit-resource-management/`.
+- No case moves to a later slice. The 11 joint cases of `close-later.tsv` pass in their 22
+  runs; the 122 held cases pass in their 233.
+- 81 candidates stay in slice 19: 24 by a feature or flag of a later slice, 57 that fail
+  at the start on a part of slice 13 or 18.
+- `sections.txt` gains no line. `Iterator.prototype.join` stays excluded as stage 3.
+- The features of the slice's cases with no line of the block: `globalThis` 13 (and 2 that
+  come in) and `cross-realm` 8; each such case also carries `iterator-helpers` or
+  `explicit-resource-management`.
+- Seven source lines name slice 15, none as a future.
+- `docs/plan/slice-15/lists.sh` counts the close's file as a list (the coordinator's edit
+  after the merge).
+- No host requirement is pending for slice 15.
+- With the close of slice 18 on the same branch, slice 19 counts 649 cases and 1,171 runs.
