@@ -232,3 +232,4 @@ HOST-320 test swell::host_objects::host_320_a_host_function_made_as_html_dda_is_
 HOST-281 test swell::builtins_disposable_stack::host_281_a_termination_in_a_stack_dispose_runs_no_further_method
 HOST-283 test swell::using_declarations::host_283_a_termination_in_a_using_scope_exit_runs_no_further_method
 HOST-282 test swell::builtins_async_disposable_stack::host_282_a_termination_in_dispose_async_leaves_its_promise_pending
+HOST-280 test swell::builtins_iterator_lazy::host_280_a_termination_in_a_helpers_next_runs_no_return

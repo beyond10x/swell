@@ -829,15 +829,23 @@ Every number below comes from the gate, `task check`, on the released commit.
   `adopt`, `defer`, `move` and `disposeAsync`, the accessor `disposed`, `@@asyncDispose` (the
   function object of `disposeAsync`) and `@@toStringTag`. `disposeAsync` is a built-in async
   function: the methods run in reverse order and each result is awaited.
+- `Iterator.prototype.map`, `filter`, `take`, `drop` and `flatMap` (`story:iterator-lazy-helpers`):
+  lazy helpers on `%IteratorHelperPrototype%`, built to the pinned draft. The limit of `take` and
+  `drop` is a RangeError for NaN, a negative integer and a finite value above 2^53 - 1.
 - `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `Iterator.prototype.chunks` and
   `Iterator.prototype.windows` (`story:iterator-concat-zip-chunks-and-windows`), built to the
   pinned draft: `windows(windowSize [, undersized])` takes `"only-full"` or `"allow-partial"`.
 - Block functions of non-strict function code get the `var` binding of Annex B, B.3.2.1
   (`story:annexb-function-code-hoisting`), assigned when the declaration is evaluated, and a
-  block of non-strict code may declare a function twice (B.3.2.4). Script code and eval code
-  follow in later stories of the slice. A block function named `arguments` in an arrow function
+  block of non-strict code may declare a function twice (B.3.2.4). Script code
+  (`story:annexb-global-code-hoisting`, B.3.2.2) and eval code
+  (`story:annexb-eval-code-hoisting`, B.3.2.3) get the binding in their declaration
+  instantiation, after the checks of the global environment or of the walk to the
+  VariableEnvironment; the walk of an eval passes over the record of a Catch clause whatever the
+  form of its parameter. A block function named `arguments` in an arrow function
   is not stored. The compiler gains `Instruction::AnnexBStore`, `Code::annex_b` and
-  `AnnexBEntry`; the syntax crate gains `Scope::annex_b` and `AnnexBFunction`.
+  `AnnexBEntry`, and `SlotName::catch_parameter` with `is_catch_parameter`; the syntax crate
+  gains `Scope::annex_b` and `AnnexBFunction`.
 
 
 - `bench/`: the measurement harness of K2 to K5 and its first result
@@ -1569,6 +1577,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   (`swell::finalization_registry::host_<n>_*`). `HOST-130` (changed, slice 16) says "at most
   once, and exactly once when the host holds no job of that registry", and that the cells a
   dropped or cut job left are offered again by the next collection.
+- `HOST-280` (new, slice 15): a termination that ends a call to an Iterator helper's `next` or
+  `return` runs no `return` method of an underlying iterator. It has a test
+  (`swell::builtins_iterator_lazy::host_280_*`). No public name changes.
 - `HOST-281` (new, slice 15): a termination inside `DisposableStack.prototype.dispose`, or
   inside a dispose method it calls, runs no further dispose method. It has a test
   (`swell::builtins_disposable_stack::host_281_*`). No public name changes.

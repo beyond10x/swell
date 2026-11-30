@@ -25,6 +25,8 @@ mod bigint_values;
 mod block_function_tables;
 #[cfg(any(not(test_modules), test_modules = "block_functions"))]
 mod block_functions;
+#[cfg(any(not(test_modules), test_modules = "block_functions_global"))]
+mod block_functions_global;
 #[cfg(any(not(test_modules), test_modules = "budgets"))]
 mod budgets;
 #[cfg(any(not(test_modules), test_modules = "builtins_array"))]
@@ -63,6 +65,10 @@ mod builtins_global;
 mod builtins_global_this;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterator_ground"))]
 mod builtins_iterator_ground;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_lazy"))]
+mod builtins_iterator_lazy;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_lazy_draft"))]
+mod builtins_iterator_lazy_draft;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterator_statics"))]
 mod builtins_iterator_statics;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterators"))]

@@ -258,13 +258,6 @@ impl<H: Host> Agent<H> {
     /// to the VariableEnvironment. Called by the declaration instantiation of the code, once
     /// for each such declaration, before the body runs. The bits grow by words, the growth
     /// charged to the frame; over the budget the run ends in `Terminated(MemoryBudget)`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "called by the declaration instantiation of script and eval code, in the stories that follow"
-        )
-    )]
     pub(crate) fn enable_annex_b(&mut self, index: usize) -> Completion<()> {
         let word = index / 64;
         let frame = self.top_frame()?;
