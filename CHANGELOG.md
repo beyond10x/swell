@@ -808,8 +808,11 @@ Every number below comes from the gate, `task check`, on the released commit.
 - `Symbol.dispose`, `Symbol.asyncDispose` and `SuppressedError`
   (`story:resources-symbols-suppressed-error-and-disposal-core`), with
   `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]`.
-  `DisposableStack`, `AsyncDisposableStack`, `using` and `await using` follow in later stories
-  of the slice.
+  `AsyncDisposableStack`, `using` and `await using` follow in later stories of the slice.
+- `DisposableStack` (`story:disposable-stack`): the constructor and the methods `use`,
+  `adopt`, `defer`, `move` and `dispose`, the accessor `disposed`, `@@dispose` (the function
+  object of `dispose`) and `@@toStringTag`. A `use` whose `[Symbol.dispose]` getter moves the
+  stack appends to the list the new stack holds, as the draft's record does.
 
 
 - `bench/`: the measurement harness of K2 to K5 and its first result
@@ -1528,6 +1531,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
   message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is
   `#[non_exhaustive]`, so the variant is no break.
+- `HOST-281` (new, slice 15): a termination inside `DisposableStack.prototype.dispose`, or
+  inside a dispose method it calls, runs no further dispose method. It has a test
+  (`swell::builtins_disposable_stack::host_281_*`). No public name changes.
 
 
 ## [0.12.0] - 2026-11-25
