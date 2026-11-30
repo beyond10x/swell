@@ -306,6 +306,8 @@ mod tracing;
 mod typed_array_budgets;
 #[cfg(any(not(test_modules), test_modules = "typed_array_callbacks"))]
 mod typed_array_callbacks;
+#[cfg(any(not(test_modules), test_modules = "typed_array_fill_copy_reverse"))]
+mod typed_array_fill_copy_reverse;
 #[cfg(any(not(test_modules), test_modules = "typed_array_find"))]
 mod typed_array_find;
 #[cfg(any(not(test_modules), test_modules = "typed_array_limits"))]
