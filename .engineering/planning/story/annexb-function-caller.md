@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/object/ecmascript_function.rs
 - confidence: cited
   path: crates/swell/tests/builtins_function.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:11Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:11Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
@@ -76,3 +76,28 @@ A real caller (`f.caller` answering the calling function): it is not built, and 
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `fncaller` (`impl/fncaller`, two commits `572cd63f`
+and `9762b9f3` on the base `c4a79e4a`), read by one adversary pass and by the
+coordinator.
+
+- `crates/swell/src/object/ecmascript_function.rs`: at the end of
+  `instantiate_function`, a function that is a constructor and not strict gets the own
+  data property `caller` (`undefined`, not writable, not enumerable, configurable)
+  through `add_property`, after `length`, `name` and `prototype`. No other source file
+  changes.
+- Every other function finds the accessor of `%Function.prototype%`, unchanged.
+- The value is `undefined` at every read; the real caller is not built. Thirteen cases
+  that assert a value stay out of the run by name.
+- A for-in over a function with a named key spends one more step (the key is visited
+  and not enumerable): the pin of `proxy_shape_traps.rs` moves from 69 to 70.
+- Two older tests (`classes.rs`, `computed_names_and_object_spread.rs`) compare the
+  whole key list of a function, with `,caller` in non-strict code.
+- Tests: `crates/swell/tests/builtins_function.rs` gains 359 lines, five tests from the
+  pass among them.
+- `heap_bytes()` after a run that ended in the memory budget stays above its reading
+  before the run by the capacity the arenas grew; `live_bytes()` comes back. The same
+  holds without the property.
+- The part run of the story: `passed 23 bound 23 B 0 F 23 R 0`.
