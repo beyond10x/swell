@@ -412,7 +412,8 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
                     .iter()
                     .map(|n| {
                         let mark = if n.is_constant() { "const " } else { "" };
-                        format!("{mark}{}", s(n.name()))
+                        let catch = if n.is_catch_parameter() { "catch " } else { "" };
+                        format!("{catch}{mark}{}", s(n.name()))
                     })
                     .collect()
             })

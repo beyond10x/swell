@@ -140,16 +140,19 @@ pub(crate) fn compile_module_body(
     c.finish()
 }
 
-/// The names of a record's slots, `let` or `const` ones.
+/// The names of a record's slots, `let` or `const` ones; with `catch` they are the names of the
+/// pattern of a `catch` parameter, which the table marks ([`SlotName::catch_parameter`]).
 pub(crate) fn slot_names(
     constants: &mut Constants,
     names: &[(String, bool)],
+    catch: bool,
     m: &Meter<'_>,
 ) -> Result<Vec<SlotName>, CompileError> {
     let mut table = m.with_capacity(names.len())?;
     for (name, constant) in names {
         let k = constants.string_str(name, m)?;
-        table.push(SlotName::lexical(k, *constant).ok_or(CompileError::TooMany("strings"))?);
+        let slot = SlotName::lexical(k, *constant).ok_or(CompileError::TooMany("strings"))?;
+        table.push(if catch { slot.catch_parameter() } else { slot });
     }
     Ok(table)
 }
@@ -637,7 +640,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
         };
         let record = !scope.env.is_empty();
         if record {
-            let index = self.lexical_table(&scope.env)?;
+            let catch = matches!(key, ScopeKey::CatchParameter(_));
+            let index = self.lexical_table(&scope.env, catch)?;
             t.push(Task::Emit(Instruction::PushLexicalEnv(index), span))?;
             t.push(Task::EnvsUp)?;
         }
@@ -738,9 +742,14 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(())
     }
 
-    /// A `scopes` entry naming the slots `names` of a record of `let` and `const` bindings.
-    fn lexical_table(&mut self, names: &[(String, bool)]) -> Result<u32, CompileError> {
-        let table = slot_names(self.constants, names, self.m)?;
+    /// A `scopes` entry naming the slots `names` of a record of `let` and `const` bindings; with
+    /// `catch`, of the pattern of a `catch` parameter ([`slot_names`]).
+    fn lexical_table(
+        &mut self,
+        names: &[(String, bool)],
+        catch: bool,
+    ) -> Result<u32, CompileError> {
+        let table = slot_names(self.constants, names, catch, self.m)?;
         let index =
             u32::try_from(self.scopes.len()).map_err(|_| CompileError::TooMany("environments"))?;
         self.m.push(&mut self.scopes, table)?;
@@ -1215,7 +1224,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                             // Named when it encloses a `with` body (`resolve.rs`).
                             let push = if self.resolution.named_catches.contains(&id) {
                                 let name = SlotName::plain(self.string(&param.name)?)
-                                    .ok_or(crate::CompileError::TooMany("strings"))?;
+                                    .ok_or(crate::CompileError::TooMany("strings"))?
+                                    .catch_parameter();
                                 let index = u32::try_from(self.scopes.len())
                                     .map_err(|_| crate::CompileError::TooMany("environments"))?;
                                 let mut table = self.m.with_capacity(1)?;

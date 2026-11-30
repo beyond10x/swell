@@ -2790,3 +2790,32 @@ fn tail_positions_the_unit_table_leaves_out() {
         assert_eq!(tails, 0, "{text}");
     }
 }
+
+/// B.3.4 and EvalDeclarationInstantiation (steps 3.d.i.2.a.i and 13.b.ii.4.a.i.i of the pinned
+/// draft) pass over "the Environment Record for a Catch clause": the table of names of the record
+/// of a `catch` parameter marks its names, for a parameter that is a name (`PushNamedEnv`, which a
+/// `with` body inside the clause makes it) and for a pattern (`PushLexicalEnv`) alike, and no
+/// other table does (a `let` of a block inside the clause).
+#[test]
+fn the_names_of_a_catch_parameter_record_are_marked() {
+    let named =
+        compile("function f(o) { try { throw 0; } catch (e) { with (o) { e; } } }").unwrap();
+    let text = disassemble(&named);
+    assert!(text.contains("PushNamedEnv 0 catch \"e\""), "{text}");
+    let pattern =
+        compile("function f() { try { throw {}; } catch ({ a, b: [c] }) { return () => a + c; } }")
+            .unwrap();
+    let text = disassemble(&pattern);
+    assert!(text.contains("catch \"a\""), "{text}");
+    assert!(text.contains("catch \"c\""), "{text}");
+    assert_eq!(text.matches("PushLexicalEnv").count(), 1, "{text}");
+    let block = compile(
+        "function f() { try { throw {}; } catch ({ a }) { { let b = 1; return () => a + b; } } }",
+    )
+    .unwrap();
+    let text = disassemble(&block);
+    assert_eq!(text.matches("PushLexicalEnv").count(), 2, "{text}");
+    assert!(text.contains("catch \"a\""), "{text}");
+    assert!(text.contains("\"b\""), "{text}");
+    assert!(!text.contains("catch \"b\""), "{text}");
+}

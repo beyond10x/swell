@@ -1317,14 +1317,16 @@ pub struct Handler {
 
 /// The name of a slot of an environment the code makes ([`Instruction::PushNamedEnv`],
 /// [`Instruction::PushLexicalEnv`], the record of eval code): a `strings` index, and whether the
-/// binding is a `let` or `const` one, and `const`. Four bytes, as the index alone was.
+/// binding is a `let` or `const` one, and `const`, and whether it is a name of the parameter of a
+/// `catch` clause. Four bytes, as the index alone was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotName(u32);
 
 impl SlotName {
     const LEXICAL: u32 = 1 << 31;
     const CONSTANT: u32 = 1 << 30;
-    const INDEX: u32 = SlotName::CONSTANT - 1;
+    const CATCH: u32 = 1 << 29;
+    const INDEX: u32 = SlotName::CATCH - 1;
 
     /// The slot name of a `var` binding or a `catch` parameter named `strings[name]`; `None`
     /// when the index needs the bits of the marks.
@@ -1340,6 +1342,19 @@ impl SlotName {
             SlotName::LEXICAL
         };
         (name <= SlotName::INDEX).then_some(SlotName(name | marks))
+    }
+
+    /// The same name marked as bound by the parameter of a `catch` clause: the record that holds
+    /// it is "the Environment Record for a Catch clause" that B.3.4 and EvalDeclarationInstantiation
+    /// pass over, whatever the form of the parameter (a name, or a pattern whose names are `let`
+    /// like).
+    pub fn catch_parameter(self) -> SlotName {
+        SlotName(self.0 | SlotName::CATCH)
+    }
+
+    /// Whether the name is bound by the parameter of a `catch` clause.
+    pub fn is_catch_parameter(self) -> bool {
+        self.0 & SlotName::CATCH != 0
     }
 
     /// The `strings` index of the name.

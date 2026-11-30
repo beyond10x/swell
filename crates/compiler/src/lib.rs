@@ -338,7 +338,7 @@ fn compile_charged(
     } else {
         let index =
             u32::try_from(scopes.len()).map_err(|_| CompileError::TooMany("environments"))?;
-        let names = statement::slot_names(&mut constants, &resolution.eval_env, m)?;
+        let names = statement::slot_names(&mut constants, &resolution.eval_env, false, m)?;
         m.push(&mut scopes, names)?;
         Some(index)
     };
