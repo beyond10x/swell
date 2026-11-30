@@ -85,7 +85,7 @@ HOST-84 test swell::promises::host_84_then_makes_a_job_callback_and_the_job_call
 HOST-85 pending slice 14
 HOST-86 pending slice 14
 HOST-87 test swell::finalization_registry::host_87_run_job_of_a_throwing_callback_answers_throw_and_the_other_cells_stay
-HOST-88 pending slice 14
+HOST-88 test swell::doc::compile_fail::host_88_cx_has_no_run_job
 HOST-89 test swell::builtins_weak_ref::host_89_a_target_dereferenced_in_a_job_survives_until_that_checkpoint_returns
 HOST-90 test swell::interrupt::host_90_interrupt_from_another_thread_ends_the_loop
 HOST-91 test swell::interrupt::host_91_interrupted_entry_clears_the_flag
@@ -148,10 +148,10 @@ HOST-147 test swell::math_random::host_147_two_processes_print_the_same_bytes
 HOST-148 test swell::promises::host_148_the_host_can_tell_which_checkpoint_spent_its_budget
 HOST-149 test swell::doc::compile_fail::host_149_hook_cx_cannot_perform_a_microtask_checkpoint
 HOST-150 test swell::doc::compile_fail::host_150_hook_cx_cannot_evaluate_a_module
-HOST-151 pending slice 14
+HOST-151 test swell::doc::compile_fail::host_151_hook_cx_has_no_run_job
 HOST-152 test swell::eval_stack::host_152_deepest_reentry_evals_at_full_nesting
 HOST-153 test swell::misuse::host_153_a_module_or_request_of_another_agent_is_foreign
-HOST-154 pending slice 14
+HOST-154 test swell::finalization_registry::run_job_of_a_job_of_another_agent_answers_foreign_handle
 HOST-155 test swell::builtins_global_this::host_155_global_this_is_the_setup_this_object
 HOST-156 test swell::lexical_declarations::host_156_evaluating_a_let_script_twice_throws_a_syntax_error
 HOST-157 test swell::faults::host_157_injected_fault_in_parse_module_or_link_faults_the_agent
