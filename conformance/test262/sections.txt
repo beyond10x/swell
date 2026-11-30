@@ -91,6 +91,27 @@ omit sec-createdynamicfunction parser-nesting-limit decision-3
 section sec-ecmascript-function-objects-call-thisargument-argumentslist
 path sec-ecmascript-function-objects-call-thisargument-argumentslist test/language/expressions/call/
 omit sec-ecmascript-function-objects-call-thisargument-argumentslist frame-depth-limit decision-3
+section sec-tail-position-calls
+path sec-tail-position-calls test/language/expressions/call/tco-
+path sec-tail-position-calls test/language/expressions/coalesce/tco-
+path sec-tail-position-calls test/language/expressions/comma/tco-
+path sec-tail-position-calls test/language/expressions/conditional/tco-
+path sec-tail-position-calls test/language/expressions/logical-and/tco-
+path sec-tail-position-calls test/language/expressions/logical-or/tco-
+path sec-tail-position-calls test/language/expressions/tagged-template/tco-
+path sec-tail-position-calls test/language/expressions/tco-pos.js
+path sec-tail-position-calls test/language/statements/block/tco-
+path sec-tail-position-calls test/language/statements/do-while/tco-
+path sec-tail-position-calls test/language/statements/for/tco-
+path sec-tail-position-calls test/language/statements/if/tco-
+path sec-tail-position-calls test/language/statements/labeled/tco.js
+path sec-tail-position-calls test/language/statements/return/tco.js
+path sec-tail-position-calls test/language/statements/switch/tco-
+path sec-tail-position-calls test/language/statements/try/tco-
+path sec-tail-position-calls test/language/statements/while/tco-
+path sec-tail-position-calls test/built-ins/Proxy/revocable/tco-fn-realm.js
+omit sec-tail-position-calls tail-call-in-construct-frame decision-3
+omit sec-tail-position-calls tail-call-through-builtin-callee decision-3
 section sec-applystringornumericbinaryoperator
 path sec-applystringornumericbinaryoperator test/language/expressions/addition/
 omit sec-applystringornumericbinaryoperator string-length-limit decision-3

@@ -1,0 +1,22 @@
+script locals 0
+  var "o"
+  0000 1:5 ResolveGlobal "o"
+  0001 1:9 NewObject
+  0002 1:14 Number 1
+  0003 1:11 DefineField "a"
+  0004 1:5 PutGlobalRef "o"
+  0005 1:5 Pop
+  0006 2:1 Undefined
+  0007 2:1 StoreCompletion
+  0008 2:7 GetGlobal "o"
+  0009 2:1 PushWith
+  0010 2:16 GetName "a"
+  0011 2:16 StoreCompletion
+  0012 2:26 Jump 0013
+  0013 2:1 PopEnv
+  0014 3:9 Jump 0015
+  0015 4:1 GetGlobal "o"
+  0016 4:1 GetNamed "a"
+  0017 4:1 StoreCompletion
+  0018 0:0 LoadCompletion
+  0019 0:0 Return

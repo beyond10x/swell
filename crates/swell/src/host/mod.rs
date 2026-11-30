@@ -309,6 +309,7 @@ impl<H: Host> Agent<H> {
                     brand: spec.brand,
                     data,
                     error_kind: spec.error_kind,
+                    is_html_dda: false,
                 }),
             );
             match self.heap.new_object(record, owned) {
@@ -958,6 +959,31 @@ impl<H: Host> Cx<'_, H> {
         }))
     }
 
+    /// A host function of `realm` as [`Cx::new_host_function`] makes it (not a constructor),
+    /// with an [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`, B.3.6): `typeof`
+    /// answers `"undefined"` for it, ToBoolean `false`, and `==` with `null` or `undefined`
+    /// `true`; it is an ordinary function in every other operation. Its byte charge is that of
+    /// the same function without the slot.
+    pub fn new_html_dda_function(
+        &mut self,
+        realm: RealmRef,
+        name: &str,
+        length: u32,
+        steps: HostFn<H>,
+        data: Option<Box<dyn HostData>>,
+    ) -> Result<Completion<ObjectRef>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        agent.host_realm(realm.handle).map_err(host_error)?;
+        Ok(agent.running().and_then(|()| {
+            let function =
+                agent.create_host_function(realm.handle, name, length, steps, false, data)?;
+            agent.hand_out(Value::Object(function));
+            agent.set_host_function_html_dda(function)?;
+            Ok(function)
+        }))
+    }
+
     /// O.[[GetPrototypeOf]]()
     /// (`#sec-ordinary-object-internal-methods-and-internal-slots-getprototypeof`), the prototype
     /// handed out. For an object without overrides it runs no code.
@@ -1144,6 +1170,17 @@ impl<H: Host> Cx<'_, H> {
             let key = agent.key_of(key)?;
             agent.delete_property_or_throw(object, key)
         });
+        Ok(hand_out_throw(agent, completion))
+    }
+
+    /// DetachArrayBuffer (`#sec-detacharraybuffer`) of `buffer` with no key.
+    pub fn detach_array_buffer(&mut self, buffer: ObjectRef) -> Result<Completion<()>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        agent.check_object(buffer)?;
+        let completion = agent
+            .begin()
+            .and_then(|()| agent.host_detach_array_buffer(buffer));
         Ok(hand_out_throw(agent, completion))
     }
 

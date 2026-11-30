@@ -72,6 +72,7 @@ impl core::hash::Hash for Key {
 
 impl Key {
     /// The value of the key: an index is read back as its String by the caller.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         match *self {
             Key::Index(_) => {}
@@ -131,6 +132,7 @@ impl Property {
     }
 
     /// What the property holds.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         match self.slot {
             Slot::Data { value, .. } => mark.value(value),
@@ -329,6 +331,7 @@ impl<V> KeyedList<V> {
     }
 
     /// The entries in creation order.
+    #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &(Key, V)> {
         self.entries.iter().flatten()
     }
@@ -635,6 +638,7 @@ impl KeyedList<Property> {
     }
 
     /// Every key and value the list holds.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         for (key, property) in self.iter() {
             key.trace(mark);

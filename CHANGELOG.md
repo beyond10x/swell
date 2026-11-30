@@ -764,16 +764,91 @@ Every number below comes from the gate, `task check`, on the released commit.
   `#sec-runtime-errors-for-function-call-assignment-targets`,
   `story:annexb-for-in-initializer-and-call-targets`). `swell-compiler` gains
   `Instruction::ThrowReferenceError(u32)`, the syntax tree `ForInTarget::VarInit`.
+- A function declaration as the clause of an `if` and after a label, in non-strict code:
+  `if (c) function f() {}` and `L: function f() {}` are no syntax errors
+  (`#sec-functiondeclarations-in-ifstatement-statement-clauses`,
+  `#sec-labelled-function-declarations`, `story:annexb-if-and-labelled-functions`).
 - `Object.prototype.__proto__` (accessor), `__defineGetter__`, `__defineSetter__`,
   `__lookupGetter__` and `__lookupSetter__` (`story:annexb-object-proto-and-accessors`).
 - `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object
   of `toUTCString` (`story:annexb-date-methods`).
+- `String.prototype.anchor`, `big`, `blink`, `bold`, `fixed`, `fontcolor`, `fontsize`,
+  `italics`, `link`, `small`, `strike`, `sub`, `sup`, `substr`, `trimLeft` (the function of
+  `trimStart`) and `trimRight` (the function of `trimEnd`), and the global functions `escape`
+  and `unescape` (ECMA-262 Annex B.2.1 and B.2.2,
+  `story:annexb-string-and-escape-functions`).
+- `RegExp.prototype.compile` (ECMA-262 Annex B.2.4.1): a `TypeError` for a RegExp of another
+  realm or of a subclass; a pattern that is refused leaves the object as it was
+  (`story:annexb-regexp-compile`).
 - An ordinary non-strict function has an own data property `caller` whose value is `undefined`
   (not writable, not enumerable, configurable); the real caller is not built
   (`story:annexb-function-caller`).
 - `WeakRef` with `deref()` (`story:weak-ref-and-kept-objects`): a target that `deref()` returns
   or the constructor receives is kept until the next microtask checkpoint that returns normally
   with no synchronous execution under way. The test262 runner gains `$262.gc`.
+- The [[IsHTMLDDA]] internal slot (B.3.6, `story:annexb-html-dda`): a host function made by
+  `Cx::new_html_dda_function` is `"undefined"` to `typeof`, `false` to ToBoolean and equal to
+  `null` and `undefined` by `==`; every other operation sees an ordinary function. The test262
+  runner gains `$262.IsHTMLDDA`.
+- `ArrayBuffer` (`story:array-buffer`): the constructor with `maxByteLength`, `isView`,
+  `@@species`, the accessors `byteLength`, `maxByteLength`, `resizable` and `detached`,
+  `slice`, `resize`, `transfer` and `transferToFixedLength`, and detaching. A data block that
+  the memory budget or the allocator refuses is a `RangeError` the script can catch, with the
+  agent `Alive`; a zero-fill and a copy of bytes charge one step per 64 bytes. A resizable
+  buffer charges its length, not its `maxByteLength`. The test262 runner gains
+  `$262.detachArrayBuffer`.
+- `DataView` (`story:data-view-ground`): the constructor with the out-of-bounds and
+  length-tracking rules of `GetViewByteLength` and `IsViewOutOfBounds`, the accessors `buffer`,
+  `byteLength` and `byteOffset`, `@@toStringTag`, and `ArrayBuffer.isView` for a DataView. The
+  `get` and `set` methods follow in `story:data-view-get-and-set`.
+- `Iterator` (`story:iterator-constructor-helper-objects-and-from`): the constructor (a call
+  and `new Iterator()` throw a `TypeError`; a subclass constructs), the accessors `constructor`
+  and `@@toStringTag` of `%Iterator.prototype%`, and `Iterator.from` with its wrapper objects.
+  The helper methods follow in later stories of the slice.
+- `Symbol.dispose`, `Symbol.asyncDispose` and `SuppressedError`
+  (`story:resources-symbols-suppressed-error-and-disposal-core`), with
+  `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]`.
+  `DisposableStack`, `AsyncDisposableStack`, `using` and `await using` follow in later stories
+  of the slice.
+
+
+- `bench/`: the measurement harness of K2 to K5 and its first result
+  (`story:bench-image-and-first-measurements`).
+  - `bench/run.sh` (POSIX sh, jq and awk) runs one pool job per (configuration, suite) on the
+    build node, one at a time: 11 configurations of 8 engines (`bench/image/configs.tsv`) times
+    bench-v8 version 7, are-we-fast-yet and the start workloads. `bench/tool` times one process
+    and reads its peak RSS (`ru_maxrss` of `getrusage(RUSAGE_CHILDREN)`); it is the one crate
+    of the repository that takes a crate from outside (`nix`), and no engine crate depends on
+    it. The engines and suite files are pinned by sha256 and downloaded into one directory on
+    the node; no container is used. Each measured process runs without network
+    (`unshare -rn`), on two named CPUs (`taskset -c`) and under a data limit of 4 GiB
+    (`prlimit --data`). No measurement runs on the machine that starts the run.
+  - A job and `prepare` refuse an inner iteration count the suite does not verify, and a
+    failed benchmark's row is `not-measured` with the engine's own message as its reason.
+  - The run waits before each job until the build node runs no pool job (at most 600 s),
+    needs `BENCH_NODE_STATE` (a command that prints the node's job list) or
+    `BENCH_ALLOW_UNWATCHED=1`, and records the pool jobs that ran beside each job. Every row
+    measured beside another job, under a load over 1.0 per CPU, or without a record of the
+    node is `loaded: true` with `loaded_reason` (`neighbour`, `load`, `unwatched`, or a list).
+  - The result format `swell-bench/1` (`bench/schema/swell-bench-1.json`).
+    `task bench-schema-check`, a step of `task check`, refuses a result file with a row
+    without `version` or `runs`, a loaded row without its reason and a reason on a row that
+    is not loaded. `task bench-run` (manual) makes a run through the pool.
+  - The first result: `bench/results/2026-11-27-1d9989f.json`, 33 jobs, 314 rows. 214 rows
+    are `loaded: true` (`neighbour`: 23 of the 33 jobs had another pool job on the node), 94
+    are measured alone. 12 rows are `not-measured` with a reason: swell's 6 (swell gets its
+    configuration with `story:swell-in-the-benchmarks`), `are-we-fast-yet/DeltaBlue` of boa
+    0.20 and of hermes, `bench-v8/Crypto` of quickjs-ng, and the geomean of each of those
+    three suites.
+  - The compare page marks a figure measured while another job ran on the build node:
+    `site-data` copies a result row's `loaded` (and `loaded_reason`) into the figure's cell of
+    `website/data/engines.json`, and a geomean's cell is loaded when it or any row it is made
+    of is. A loaded figure does not rank: every figure of a result file carries `ranks`, and
+    the page marks no figure of a comparison "best of the picked" when one of its figures has
+    `ranks: false`. A geomean reads as "geometric mean of the benchmark medians, n
+    benchmarks, each the median of r runs", without runs, min and max of its own.
+  - The KPI page says where the result files are, what `loaded` means, that no container is
+    used, and that K4 reads `ru_maxrss`.
 
 ### Changed
 
@@ -1165,6 +1240,24 @@ Every number below comes from the gate, `task check`, on the released commit.
   computed key are unchanged.
 - The own keys of an ordinary non-strict function are `length`, `name`, `prototype`, `caller`;
   a for-in over such a function visits one more key and spends one more step.
+- `a ?? b`, `a ??= b` and each `?.` test their value with the new instruction
+  `JumpIfNullish` (strict, for `undefined` and `null`) where they compiled `== null` before.
+  The answer is the same for every value without the [[IsHTMLDDA]] slot; a loop spends fewer
+  steps (`o ?? 0` 22 per turn where it spent 24, `o?.a?.b` 25 where it spent 31,
+  `o?.a?.b ?? 0` 27 where it spent 35).
+- The gate no longer runs the planted-defect scripts of `tests/gate/` as a timed test step: its
+  step `gate-selftest-check` compares a committed digest of their sources
+  (`tests/gate/sources.txt`, `tests/gate/selftest.digest`, written only by
+  `task gate-selftest-digest` after all of them pass), and the lane `slow` runs them in its new
+  part `gate-selftest` when a change touches one of those sources, and on every push to `main`.
+  The collector's pass after marking reads one list of the kinds it serves (`AfterMark`), so a
+  collection skips the pass in a heap with no Map, Set, WeakMap, WeakSet or WeakRef.
+- A flat script of millions of statements fits the memory budget: the frontend holds 80 bytes
+  per empty block of a flat list where it held 232 (the statement node is 56 bytes where it was
+  144; the early errors, the resolver and the compile step walk a flat list one statement at a
+  time). `test/staging/sm/regress/regress-610026.js` (4,194,303 blocks) passes under the 512 MiB
+  of the test262 runner (`story:a-script-of-millions-of-statements-fits-the-memory-budget`).
+
 
 ### Fixed
 
@@ -1419,6 +1512,23 @@ Every number below comes from the gate, `task check`, on the released commit.
   `HOST-89` and `HOST-131` have tests (`swell::builtins_weak_ref::host_<n>_*`). A microtask
   checkpoint that a host function makes inside a running script, call or job does not perform
   ClearKeptObjects.
+
+- `new_html_dda_function` (new, slice 18, a method of `Cx`) makes a host function with the
+  [[IsHTMLDDA]] internal slot. `HostObjectSpec` loses its field `is_html_dda`: a host object
+  never has the slot. `HOST-115` (changed, slice 18) is worded for a host function and has a
+  test; `HOST-320` (new, slice 18) has a test (`swell::host_objects::host_<n>_*`).
+
+- `detach_array_buffer` (new, slice 13, a method of `Cx`) detaches an `ArrayBuffer` whose
+  detach key is `undefined`; a value that is not an `ArrayBuffer` is a `Throw` of a
+  `TypeError`. `HOST-230` and `HOST-231` (new, slice 13) have tests
+  (`swell::array_buffer_limits::host_<n>_*`), and so have `HOST-11` and `HOST-122`. `HOST-122`
+  (changed, slice 13) says that after `Handled` from `host_resize_array_buffer` the buffer
+  keeps the length it had.
+- `ErrorKind::SuppressedError` (new, slice 15): `error_summary` of a `SuppressedError` answers
+  this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
+  message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is
+  `#[non_exhaustive]`, so the variant is no break.
+
 
 ## [0.12.0] - 2026-11-25
 

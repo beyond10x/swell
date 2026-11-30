@@ -1017,6 +1017,25 @@ the story that built it.
   and the targets inside an assignment pattern keep the early error "invalid assignment
   target". The compiler emits the rest of the assignment after the throw; a later check of the
   stack depth per instruction treats the code after a `ThrowReferenceError` as unreachable.
+- If-clause and labelled function declarations (`story:annexb-if-and-labelled-functions`). In
+  non-strict code the clause of an `if` (B.3.3,
+  `#sec-functiondeclarations-in-ifstatement-statement-clauses`) that is a plain function
+  declaration is a `Stmt::Block` that holds that one `Stmt::FunctionDeclaration`, with the span
+  of the declaration: the scope analysis gives it the scope of any block. A labelled function
+  declaration (B.3.1, `#sec-labelled-function-declarations`) is the `Stmt::FunctionDeclaration`
+  itself: the parser drops the `Stmt::Labelled` nodes of the chain `L: M: function f() {}` and
+  returns the declaration to the list that holds it, so the compiler and the resolver find it
+  where they find every declaration of its level and no `break` or `continue` can name its
+  label. The `Stmt::Labelled` node reserved for a dropped label stays in the arena as a
+  `Stmt::Empty` that no list reaches (the arena cannot be shortened); it is charged like any
+  node, one per dropped label, and the bytes of its name are credited. Strict code, a generator
+  or `async` declaration and a labelled function that is the statement of a loop or an `if`
+  clause stay `SyntaxError`s. The duplicate label is checked by the parser, which keeps the
+  labels that enclose the statement being parsed in the function (or static block) that holds
+  it and answers `duplicate label <name>` as the walk does. Two early checks of `Walker::label`
+  are lost with the dropped node and are not taken yet: a label `yield` in a generator body and
+  a label `await` in an async function body, before a function declaration
+  (`story:a-yield-or-await-label-before-a-function-declaration-is-an-early-error`).
 
 **Annex B built-ins.** Added on 2026-11-30 for slice 18.
 
@@ -1048,6 +1067,33 @@ the story that built it.
 - `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object of
   `toUTCString`. `setYear` follows the step order of the pinned draft: the local time is read
   before the year is converted.
+- String and global functions (`story:annexb-string-and-escape-functions`). `String.prototype`
+  has the thirteen HTML methods (CreateHTML, `#sec-createhtml`), `substr` (B.2.2.1) and
+  `trimLeft` and `trimRight`; the global object has `escape` and `unescape` (B.2.1.1, B.2.1.2).
+  `trimLeft` and `trimRight` are the function objects of `trimStart` and `trimEnd`
+  (`String.prototype.trimLeft.name` is `"trimStart"`), defined after the groups of
+  `String.prototype`. The result of CreateHTML and of `escape` has a length known before a unit
+  is written, so it is asked of `string_length` (a `RangeError`) and of the memory budget before
+  the copy (`Agent::exact_builder`). Steps: a code unit of a String that `escape`, `unescape` and
+  the attribute value of CreateHTML read is charged before the copy (`charged_units`); every
+  code unit written into the result is charged by the builder (`append_units`,
+  `append_string_range`); `substr` and the String of CreateHTML are read in place and charged
+  when appended. `%escape%` and `%unescape%` are intrinsics held in `UriFunctions` beside the
+  four URI functions.
+
+**[[IsHTMLDDA]].** Added on 2026-11-30 for slice 18. An object with the [[IsHTMLDDA]] slot
+(B.3.6, `#sec-IsHTMLDDA-internal-slot`) is an object for every operation of the language but
+three, which read the slot through `Agent::is_html_dda` (`ops/testing.rs`): `typeof`
+(`ops/operators.rs`) answers `"undefined"`, ToBoolean (`ops/conversion.rs`) answers `false`, and
+IsLooselyEqual (`ops/testing.rs`) answers `true` against `null` or `undefined` in either order.
+`===`, SameValue, `??`, `?.`, default parameters and destructuring defaults, GetMethod and
+every `x === undefined` see the object. The compiler therefore tests `a ?? b`, `a ??= b` and
+each `?.` with the instruction `JumpIfNullish(t)` (a strict test for `undefined` and `null`; the
+value stays on the stack either way) where it compiled `== null` before; the instruction costs
+fewer steps (`o ?? 0` 22 per turn of a loop where it was 24, `o?.a?.b` 25 where it was 31). The
+slot is a flag of a host function made by `Cx::new_html_dda_function`; a host object made by
+`new_host_object` never has it. The runner's `$262.IsHTMLDDA` is such a function and answers
+`null` to every call.
 
 **Optional chains, a call of a call.** A call whose callee is a call of the open chain
 (`a?.()()`, `a?.b()()`) evaluates the callee first and puts its `undefined` this value under the
@@ -2329,6 +2375,79 @@ leaves the graph as HOST-74, HOST-75 and HOST-76 say.
    a module record stays at 296. Rejected: one list of the realm for every script, whose dead
    entries a later `import()` would read, a step each, for as long as the realm lives.
 
+**Iterator helper objects.** Added on 2026-11-30 for slice 15. An Iterator Helper object is a
+native state machine, not a generator frame: `ObjectKind::IteratorHelper(Box<IteratorHelper>)`
+holds [[GeneratorState]] (`SuspendedStart`, `SuspendedYield`, `Executing`, `Completed`) and the
+kind-specific state as one sum, `HelperKind`, with a variant per method group (`Lazy(LazyState)` in
+`builtins/iterator/lazy.rs`, `Statics(StaticsState)` in `statics.rs`), each in a file of its own
+with `step`, `close` and `trace`. `%IteratorHelperPrototype%.next` and `.return` are written once
+in `builtins/iterator/helper.rs` and follow GeneratorResume and GeneratorResumeAbrupt: a call into
+an `Executing` helper throws a `TypeError`; `return` on `SuspendedStart` completes the helper and
+closes the underlying iterator. `Agent::make_iterator_helper` is the one constructor, the box
+charged to the memory budget with the object. `%WrapForValidIteratorPrototype%` objects
+(`OrdinaryData::WrapForValidIterator { iterator, next }`) keep [[Iterated]] as two slots: the
+iterator object and its `next` method. `get_iterator_direct` is `pub(crate)` and
+`get_iterator_flattenable` (with `PrimitiveHandling`) sits after it in `ops/iteration.rs`. Charges:
+one step before each `step`, one per property read of GetIteratorFlattenable, each wrapper call is
+a builtin call. A termination in a helper runs no `return` of an underlying iterator and completes
+the helper, as "A termination closes nothing" says.
+
+**Explicit resource management.** Added on 2026-11-30 for slice 15. What a script sees, the
+standard's
+(`ecma262:sec-disposableresource-records`, `ecma262:sec-disposeresources`): the well-known
+symbols `Symbol.dispose` and `Symbol.asyncDispose` (the 14th and 15th of `WellKnown`),
+`SuppressedError`, the disposal of a list of resources, and, in later stories of the slice,
+`DisposableStack`, `AsyncDisposableStack`, `using` and `await using`. The engine's part of the
+first story (`story:resources-symbols-suppressed-error-and-disposal-core`) is one file,
+`ops/disposal.rs`, that every later story of the resources calls:
+
+- A DisposableResource Record is `DisposableResource { value, hint, method }`: `hint` is the
+  [[Kind]] (`DisposeHint::Sync` or `Async`), `method` an `Option<ResourceMethod>`. The method
+  forms the slice needs are values of one enum, run by one function, `Agent::call_resource_method`:
+  `Function` (a method called with the value as `this`, or the `onDispose` of `defer`), `Adopt`
+  (the closure of `adopt`: the callback called with the argument and an undefined `this`) and
+  `SyncToAsync` (the closure of GetDisposeMethod that wraps `[Symbol.dispose]` for an async scope:
+  a promise resolved with undefined, or rejected with what the method threw). No function object,
+  `Slots` variant or `BuiltinId` is made for them. A resource of null or undefined in an async
+  scope has no method: it only makes the disposal await.
+- The list is a `ResourceList`, a `ChargedVec<DisposableResource>`, charged to the memory budget by
+  capacity before it grows (`push_vec`); it is not a `Vec`. Every loop of the core charges one
+  step before each round, and `call_resource_method` charges one for each call.
+- `dispose_resources_sync(list, completion)` calls the methods in reverse order; a throw while an
+  error is pending becomes a SuppressedError (`create_suppressed_error(error, suppressed)`), the
+  new error as [[error]] and the pending one as [[suppressed]]. It keeps every value the list and
+  the completion hold while it runs.
+- The async form is one resumable value, `DisposalProgress` (the list, the index, `needsAwait`,
+  `hasAwaited`, the pending completion, what it waits for), driven by `dispose_async_begin`,
+  `dispose_async_next` (answers `Await(value)` for the caller to await, or `Done(completion)`)
+  and `dispose_async_resume` (how the await settled). `disposeAsync` of a stack and the compiled
+  `await using` scope both drive it. The owner of a progress, or of a list outside a stack
+  object, traces it (`DisposalProgress::trace`, `trace_resources`) for as long as it lives.
+- What `dispose_async_next` holds itself: during a call, every value of the list and of the
+  pending completion and each error it makes, in a kept room reserved and charged before the first
+  method runs (`5n + 3` entries for a list of `n`: three values of each resource, the completion's
+  value, the error and the new pending error of each earlier round, the error of the last round and
+  the three a SuppressedError holds while it is made); the caller holds nothing across a call but
+  the answer it gets. What the owner must hold: while the disposal waits (from an answer of `Await`
+  until the next call), the `DisposalProgress` itself, by `DisposalProgress::trace`, and the value
+  it awaits. `dispose_async_resume` keeps what it needs for its one allocation itself.
+  `dispose_resources_sync` reserves the same `5n + 3`.
+- A termination out of a dispose method propagates at once and calls no further method
+  ("A termination closes nothing"); only a throw is chained. A termination handed in as the
+  completion (`dispose_resources_sync`, or `dispose_async_begin` and the first
+  `dispose_async_next`) is answered at once with no method called.
+- A stack is one object kind, `ObjectKind::DisposableStack(Box<DisposableStack>)`, for
+  `DisposableStack` and `AsyncDisposableStack` (the flag `asynchronous` tells them apart; its
+  `default_prototype` is the prototype `move` gives the new stack). The method bodies are written
+  once (`stack_construct`, `stack_use`, `stack_adopt`, `stack_defer`, `stack_move`,
+  `stack_disposed`, `stack_begin_dispose`), each with the brand check of its kind first.
+  `stack_begin_dispose` takes the list out of the stack: its caller keeps the list reachable.
+- `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]` are plain
+  builtins; the second calls `return` with no argument, as the pinned draft says.
+
+`story:disposable-stack`, `story:async-disposable-stack` and `story:using-declarations-run` add
+their own parts to this paragraph.
+
 ## 4. Values and the heap without unsafe code
 
 **Value.** A Rust enum: `Undefined`, `Null`, `Boolean`, `Number(f64)`, and `String`, `Symbol`,
@@ -2448,6 +2567,24 @@ instead of an abort. Over the budget: `new ArrayBuffer` and the typed array cons
 lower bound, since the run ends at the first growth refused whatever was left below it, so the
 host makes room (roots dropped and a collection, or its own charges given back) before the next
 entry (`host-interface.md`, decision 10, HOST-188 to HOST-190; added on 2026-11-22).
+
+The frontend holds a bounded number of bytes per statement of a flat statement list, and no
+structure of one entry per statement beside the tree (added on 2026-11-30,
+`story:a-script-of-millions-of-statements-fits-the-memory-budget`). The statement node is 56
+bytes (`Stmt` 32): the records of `for`, `for`-`in` and `try` and the labels of `break`,
+`continue` and a labelled statement are boxed. The three walks that held one entry per statement
+of a list (the early errors, the resolver, the compile step) take a flat list one statement at a
+time. Measured with a flat script of 65,535 empty blocks in agents whose room beyond the realm
+was bisected to 1,024 bytes
+(`budgets::a_flat_script_of_empty_blocks_is_charged_a_bounded_number_of_bytes_per_block`):
+232 bytes per block before (the node was 144 bytes), 80 after, 5,242,880 bytes for the script.
+That is 336 MB for the 4,194,303 blocks of `test/staging/sm/regress/regress-610026.js`, under
+the 512 MiB of the test262 runner (`crates/test262/src/run.rs`, `LIMITS.memory_bytes`). Not
+covered: a list of that length nested in a block, a function body, an arrow body, a `case`
+clause, a static block or a `try` block still holds an entry per statement in the walks of the
+early errors and of the scopes, and ends in the memory budget in the room in which the flat list
+answers (`story:a-nested-statement-list-of-millions-of-statements-fits-the-memory-budget`, a
+backlog draft).
 
 The reading `heap_bytes()` after a script depends on what the budget made the agent do, and
 not only on what the script left live. The arenas count their capacity, and a collection is
@@ -3571,8 +3708,8 @@ The mechanism:
    program as a box of its own: the instructions, the flags of [[RegExpRecord]], the number of
    capturing groups and their names. Its tag for the dispatch is a `KindTag` of its own that
    every internal method takes by its ordinary arm. Kind site of the collector: the two
-   Strings; the program holds no handle. Not kept: [[LegacyFeaturesEnabled]] and the [[Realm]]
-   of RegExpAlloc, which only `legacy-regexp` (excluded) and `RegExp.prototype.compile` read.
+   Strings; the program holds no handle. [[LegacyFeaturesEnabled]] and the [[Realm]] of
+   RegExpAlloc are kept since slice 18 (item 4); the [[Realm]] handle is not traced.
    Rejected: a variant of `OrdinaryData` that holds a handle into an arena of programs, a
    seventh arena with its two sites of the collector for a record that one object names.
 2. Charges. The compile step charges the program through the trait as it grows; when the
@@ -3587,6 +3724,21 @@ The mechanism:
    RegExpInitialize on an object that exists, so the three slots of the record are replaced in
    place, the new program charged before it is made and the old one credited when it is
    replaced, with the bytes the record owns changed by the difference.
+   Built by `story:annexb-regexp-compile` (2026-11-30). The record (`object/regexp.rs`) keeps
+   [[Realm]], the current realm when the object is made, and [[LegacyFeaturesEnabled]], true
+   when RegExpAlloc's `newTarget` is that realm's `%RegExp%` (`RegExp ( )` called as a
+   function, a literal and RegExpCreate are true; an instance of a subclass is false).
+   `compile` throws a `TypeError` when [[Realm]] is not the current realm or the slot is
+   false, makes the new program before it touches the object (a refusal of a budget leaves
+   the object as it was), then stores source, flags and program at once, credits the replaced
+   program and sets the owned bytes of the record to those of the new program
+   (`Arena::set_owned`). The [[Realm]] handle is only compared with the current realm's and
+   never dereferenced, and a handle carries the generation of its slot, so the record does
+   not trace it: a RegExp does not keep the realm it was made in alive. Steps 3 and 4 of
+   `compile` (the realm and the legacy slot) are not in the pinned draft's B.2.4.1; they come
+   from the legacy RegExp features, whose two cases of test262 carry the excluded feature
+   `legacy-regexp`, so the unit's tests are their check. The static properties of `RegExp`
+   of that feature stay excluded.
 
 **A regular expression literal: checked at parse time, compiled at each evaluation.** Added on
 2026-11-23 for slice 5. What a script sees, the standard's: a pattern that is not valid with its
@@ -3843,8 +3995,10 @@ platform objects (3.9: named and indexed properties, such as `HTMLCollection` an
 the `WindowProxy` exotic object (HTML 7.2.3) and for `Location`, the host may override the
 internal methods [[GetPrototypeOf]] to [[OwnPropertyKeys]]; the engine checks what an override
 returns against the invariants of 6.1.7.3 and ends the run with `EngineFault` when one is broken,
-since that is a host bug. `document.all` (HTML 2.6.4.1) is a host object with the [[IsHTMLDDA]]
-slot (B.3.6), which the engine supports. Web IDL's conversions (3.2: integers, sequences,
+since that is a host bug. `document.all` (HTML 2.6.4.1) has the [[IsHTMLDDA]] slot (B.3.6): the
+engine gives the slot to a host function (`Cx::new_html_dda_function`); a host object with
+overrides cannot have it yet (a story of the backlog).
+Web IDL's conversions (3.2: integers, sequences,
 dictionaries, records, unions, promises) belong to surf's binding layer, written over the
 engine's abstract operations (`to_number`, `to_string`, `get`, `call`, iteration), which the
 interface exposes.
@@ -4204,6 +4358,14 @@ every run passed, and with the same check (`awk -f slices.awk` over this block a
 inventory's `meta.tsv`, counting slice `12`): `12 391 779`. Every case that comes in leaves slice
 15 or 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to
 53,801 and 103,360.
+
+Slice 17 had 35 cases and 35 runs by its rules (its one line, `feature tail-call-optimization 17`,
+and the order of delivery); 31 of the cases carry `onlyStrict` and 4 `noStrict`, so each runs once.
+35 cases and 35 runs are what slice 17 counts after its close: no case needs a later slice and no
+case comes into it (the paragraph "Slice 17's cases that need a later slice"). Measured on
+2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
+`test262-slice 17 35 35 0 0 35 35 0 0`, every run passed. No case changes its slice, so slices 1 to
+19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
 
 What each slice builds, and the directories it raises most (paths under `test/`, cases):
 
@@ -5137,6 +5299,90 @@ passes because its BigInt literal parses, and a line `dir <file> 12` would count
 slice 15) is a negative case that passes on another parse error than the one it is written for,
 as the paragraph "Slice 11's cases that need a later slice" says. Slice 15 passes 87 cases on the
 base of this close and 86 after it, slice 19 passes 617 and 608: the 10 that come in leave them.
+
+**Slice 17's cases that need a later slice.** Measured at the close of slice 17 (2026-11-30,
+`story:slice-17-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after
+`story:tail-calls-replace-the-frame` was merged (`887c437a`; the run before the close was made on
+`a3160ff5`, a head that holds that story): none of the 35 cases of slice 17 fails, in none of its
+35 runs. At the start of the slice (`2fd4ca91`, the last full run before its first story) 34 of
+the 35 failed, every one with `threw RangeError: frame_depth exceeded` (a recursion of 100,000
+calls on the frame stack); the 35th, `built-ins/Proxy/revocable/tco-fn-realm`, passed then
+already. None of the 85,556 runs of all slices that passed at the start fails now. No case of
+slice 17 needs a later slice: no case moves, `conformance/test262/moves.tsv` and
+`later-parts.tsv` gain no line, and `docs/plan/slice-17/close-later.tsv` stays empty. None of the
+35 case files, nor `harness/tcoHelper.js`, which 34 of them include, holds a token of a slice
+delivered after 17 of `later-parts.tsv`; their features are `tail-call-optimization`, `Proxy`
+(slice 9) and `coalesce-expression`. No case of slice 18 or 19 includes `tcoHelper.js`; the one
+other case that names it is `test/harness/tcoHelper.js`, the helper's own test, in slice 1.
+
+No case comes into slice 17, and `docs/plan/slice-17/close-into-17.tsv` is empty. 251 cases
+did not pass in every run at the start and pass in every run on the base, 5 of slice 13, 31 of
+slice 16, 34 of slice 17, 142 of slice 18 and 39 of slice 19 (the cases that the list of the
+story read, counted in the slice the block gives them). The 34 of slice 17 pass by the story of
+this slice; the 217 others pass by the stories of their own slices. The rule "A case that comes into a slice from one delivered later" takes a case
+that the code of the slice makes pass, and what slice 17 builds is the replacement of the frame:
+the failure of such a case at the start is the message `frame_depth exceeded`. No case of
+another slice has that message at the start, and none fails with it on the base. The one case of
+the 251 with "recursion" in its path, `staging/sm/extensions/recursion.js` (slice 19, `noStrict`,
+`host-gc-required`), failed at the start with `threw TypeError: the value is not a function`. It
+holds two recursions and neither is a tail call: `function eval() { eval(); }`, called from
+`DoWhile_3` inside a `try` whose `catch` is empty, in non-strict code; and `test`, `foopy`,
+`for (var i of f())` and the generator `f`, which calls `test` again, inside a `try` whose
+`catch` calls `$262.gc()` once the depth `RangeError` is caught. The runner did not provide
+`$262.gc` at the start and provides it since the unit of slice 16 that added `WeakRef`, so the
+`catch` threw the `TypeError` at the start and runs now. It stays in slice 19, with no line.
+
+The section of ECMA-262 that slice 17 completes, `sec-tail-position-calls` (15.10), is listed in
+`conformance/test262/sections.txt` with 18 `path` lines, prefixes that name only its 35 cases
+(`call/tco-`, `coalesce/tco-`, `comma/tco-`, `conditional/tco-`, `logical-and/tco-`,
+`logical-or/tco-`, `tagged-template/tco-` and `tco-pos.js` under `language/expressions/`;
+`block/`, `do-while/`, `for/`, `if/`, `switch/`, `try/` and `while/tco-`, `labeled/tco.js` and
+`return/tco.js` under `language/statements/`; `built-ins/Proxy/revocable/tco-fn-realm.js`), and
+with two `decision-3` omissions, like the line of `[[Call]]` (`frame-depth-limit`: a recursion
+not in tail position still ends in the `RangeError`). Each omission is a form for which the
+draft performs `PrepareForTailCall` (15.10.3) and that the engine runs as an ordinary call
+(section 3, "Tail calls"), so that a recursion through it ends in the smaller of `frame_depth`
+and `reentry_depth` and is not eliminated:
+
+- `tail-call-in-construct-frame`, on the sentences "Not replaced ... a frame that [[Construct]]
+  made (its return rule needs it)" and "a derived constructor" in the list of code that has no
+  tail call. A call in tail position of a constructor's body is a call in a `FunctionBody` for
+  which `EvaluateCall` (13.3.6.2) performs `PrepareForTailCall`; the draft's `IsInTailPosition`
+  excludes constructors. The engine decides it by the frame, not by the kind of code: the
+  compiler emits a `TailCall` instruction in every body that is not a derived constructor's, and
+  the interpreter runs it as a `Call` when the running frame is one that [[Construct]] made (a
+  base class, a plain function called with `new`, `Reflect.construct`); the call in a derived
+  constructor is compiled as a `Call`. The same function called without `new` is eliminated. The
+  omission costs one frame per `new`. A recursion that goes through a constructed frame holds a
+  `new` of the constructor, and `new` is never a tail call (15.10.2 returns false for `new
+  MemberExpression Arguments` and for `NewExpression`), so the omission cannot make a recursion
+  overflow that would end otherwise: it grows by one frame per cycle and ends in `frame_depth`
+  either way.
+- `tail-call-through-builtin-callee`, on the sentence "Not replaced ... a builtin, host, bound or
+  Proxy callee (each keeps the re-entry it made)". The draft performs `PrepareForTailCall` for
+  `Function.prototype.apply` (20.2.3.1, when `argArray` is `undefined` or `null`),
+  `Function.prototype.call` (20.2.3.3) and `Reflect.apply` (28.1.1), and in `EvaluateCall`
+  (13.3.6.2) for any callee in tail position, a bound function (10.4.1.1) and a Proxy (10.5.12)
+  among them. The engine calls the function from Rust in each of these, so a recursion through
+  one ends in the smaller of `frame_depth` and `reentry_depth`. A direct `eval` is not in this
+  line: the draft evaluates it through `PerformEval` before it reads `IsInTailPosition`
+  (13.3.6.1), so it is no tail call.
+
+The rest of what section 3 says is no tail call is no omission, because the draft makes it no
+tail call either: the `try` block of a `try` with a `catch` clause, and the `try` and `catch`
+blocks of a `try` with a `finally` block (15.10.2, the `TryStatement` rules: only the `catch`
+block of the first and the `finally` block of the second count); the body of a `for`-`of` (15.10.2
+returns false for its three heads); a script, eval code and module code (15.10.1, step 2: not
+within a function body); a generator, an async function and an async generator (15.10.1, steps 4
+to 6 of the eight the pinned draft numbers, and step 7 for the body of an async arrow function);
+a class field initializer and a static block (not a function body); and the code after a `using`
+declaration in a block (15.10.2, Note 3: no `using` is compiled on this head, and the story that
+compiles it raises the compiler's tail blocker around the rest of the block). A section with an
+omission is `incomplete` in `expected.txt`: the line is `test262-section sec-tail-position-calls
+incomplete 35 35 2`. The `[[Call]]` section
+`sec-ecmascript-function-objects-call-thisargument-argumentslist` holds the 6 cases of `call/tco-`
+as well, and reads `92 92 1`.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21

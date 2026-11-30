@@ -3,6 +3,7 @@ mod annexb_targets;
 mod html_comments;
 mod identifiers;
 mod import_call;
+mod list_order;
 mod modules;
 mod regexp_literals;
 mod sources;

@@ -23,7 +23,7 @@ scope:
   path: crates/swell/src/realm/global_object.rs
 - confidence: cited
   path: crates/swell/src/realm/intrinsics.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:19Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:19Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -69,3 +69,34 @@ The runner passes every run, in every mode, of the 71 cases of the list, with `g
 ## Out of scope
 
 `getInt8` to `setBigUint64` (`story:data-view-get-and-set`); typed arrays (`story:typed-array-ground`); `SharedArrayBuffer`-backed views (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `dataview` (`impl/dataview`: `ec267f42`, the
+correction `182f0e93`, the wave branch taken in `1297208a`, and `3f1b7c87`, on the base
+`74d2511e`), read by one adversary pass and by the coordinator.
+
+- `DataViewBuiltin` has no `ToStringTag` variant: `@@toStringTag` is a data property made
+  by `define_to_string_tag`.
+- `crates/swell/src/builtins/data_view/get_set.rs` is a stub without an
+  `expect(dead_code)`: `GetSetBuiltin` is an empty enum, `METHODS` an empty table, and
+  the constructor's `install` already defines the group, so
+  `DataViewBuiltin::GetSet` is made in live code. `story:data-view-get-and-set` fills the
+  enum, `METHODS` and `run_get_set_builtin(&mut self, id, this, args)` in that file only.
+- `view_byte_length(&self, view) -> Option<usize>` answers `None` for a view that is out
+  of bounds, and `is_view_out_of_bounds(&self, view) -> bool`: both take `&self` and
+  cannot throw. A handle that is no DataView is out of bounds; a view whose buffer handle
+  is no ArrayBuffer reads as a view of a detached buffer.
+- `ObjectKind::DataView` is a `Box<DataView>` (40 bytes, charged with the object);
+  `ObjectKind` and `ObjectRecord` keep their sizes.
+- Outside the story's writes: one `expect(dead_code)` line removed in
+  `crates/swell/src/object/builtin_function.rs` (it names this story); the trace site of
+  the ArrayBuffer kind counted in `object/array_buffer.rs` and listed in the collector's
+  layout test (`heap/collect.rs`), which had no entry for it.
+- A DataView holds its buffer through its trace; it has no entry in `AfterMark`.
+- Tests: 15 in `crates/swell/tests/builtins_data_view.rs` and 6 library tests in
+  `object/data_view.rs` (the story names none; they are the adversary's cases, adopted in
+  the correction). The loop of views runs 12 views with a collection at every safe point
+  and 1,000 in the default mode.
+- The realm gains 4 places.
+- The part run of the story, on `3f1b7c87`: `passed 4588 bound 4588 B 4517 F 71 R 0`.

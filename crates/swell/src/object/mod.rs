@@ -38,6 +38,7 @@ use alloc::vec::Vec;
 
 pub(crate) mod arguments;
 pub(crate) mod array;
+pub(crate) mod array_buffer;
 pub(crate) mod async_builtin;
 pub(crate) mod async_function;
 pub(crate) mod async_generator;
@@ -45,6 +46,7 @@ pub(crate) mod bound_function;
 pub(crate) mod builtin_function;
 pub(crate) mod class_constructor;
 pub(crate) mod collection;
+pub(crate) mod data_view;
 pub(crate) mod ecmascript_function;
 pub(crate) mod generator;
 pub(crate) mod host_overrides;
@@ -71,11 +73,13 @@ use crate::host::{Abrupt, Completion, Host, Termination};
 use crate::value::{ObjectRef, Value};
 use arguments::ArgumentsObject;
 use array::Array;
+use array_buffer::ArrayBuffer;
 use async_builtin::AsyncBuiltinActivation;
 use async_function::AsyncActivation;
 use async_generator::AsyncGenerator;
 use bound_function::BoundFunction;
 use builtin_function::BuiltinFunction;
+use data_view::DataView;
 use ecmascript_function::EcmascriptFunction;
 use generator::Generator;
 use module_namespace::ModuleNamespace;
@@ -254,6 +258,16 @@ pub(crate) enum ObjectKind {
     /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
     /// `story:module-namespace-objects` (`object/module_namespace.rs`).
     ModuleNamespace(ModuleNamespace),
+    /// An Iterator Helper object (27.1.2), with [[GeneratorState]] and the state of its closure
+    /// in a box of its kind, `story:iterator-constructor-helper-objects-and-from`
+    /// (`builtins/iterator/helper.rs`).
+    IteratorHelper(alloc::boxed::Box<crate::builtins::iterator::helper::IteratorHelper>),
+    /// A DataView instance (25.3.4), with [[ViewedArrayBuffer]], [[ByteLength]] and [[ByteOffset]]
+    /// in a box of its kind, `story:data-view-ground` (`object/data_view.rs`).
+    DataView(alloc::boxed::Box<DataView>),
+    /// An ArrayBuffer instance (25.1.5), with [[ArrayBufferData]] and the rest in a box of its
+    /// kind, `story:array-buffer` (`object/array_buffer.rs`).
+    ArrayBuffer(alloc::boxed::Box<ArrayBuffer>),
 }
 
 /// Which kind an object is, for the dispatch.
@@ -282,6 +296,9 @@ pub(crate) enum KindTag {
     WeakCollection,
     WeakRef,
     ModuleNamespace,
+    IteratorHelper,
+    DataView,
+    ArrayBuffer,
 }
 
 impl ObjectRecord {
@@ -299,6 +316,7 @@ impl ObjectRecord {
 
     /// Kind site of the collector: [[Prototype]], the property keys and values, the private
     /// elements (each one's Private Name and its values), then the slots of the object's kind.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/mod.rs ObjectRecord::trace");
         if let Some(prototype) = self.prototype {
@@ -331,6 +349,9 @@ impl ObjectRecord {
             ObjectKind::WeakCollection(table) => table.trace(mark),
             ObjectKind::WeakRef(data) => data.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
+            ObjectKind::IteratorHelper(helper) => helper.trace(mark),
+            ObjectKind::DataView(view) => view.trace(mark),
+            ObjectKind::ArrayBuffer(buffer) => buffer.trace(mark),
         }
     }
 
@@ -362,6 +383,9 @@ impl ObjectRecord {
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
             ObjectKind::WeakRef(_) => KindTag::WeakRef,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
+            ObjectKind::IteratorHelper(_) => KindTag::IteratorHelper,
+            ObjectKind::DataView(_) => KindTag::DataView,
+            ObjectKind::ArrayBuffer(_) => KindTag::ArrayBuffer,
         }
     }
 }
