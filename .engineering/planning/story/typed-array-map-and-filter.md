@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/map_filter.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_map_filter.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:24Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:24Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,34 @@ The runner passes every run, in every mode, of the 174 cases of the list, with `
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tamap` (`impl/tamap`: `6dd2e104`, the correction
+`f1b24450` and the corrected ground taken in `645a8c56`, on the base `faebee43`), read by
+one adversary pass and by the coordinator.
+
+- `map` and `filter` of `%TypedArray%.prototype`, in
+  `builtins/typed_array/map_filter.rs`. The realm gains 2 places.
+- `filter` keeps the values it takes on the agent's kept stack (`reserve_kept`, then `keep`:
+  one slot a value, the room charged by capacity before it grows), not in a
+  `ChargedVec<Value>`: a BigInt read from the bytes is held by nothing else, and the kept
+  stack is a root.
+- Steps: the tests count 2 an element for `map` and 3 for `filter`.
+- The story's step test (length 2^22, budget 2^20) is delivered at length 2^18 and budget
+  2^14: at 2^22 the one test took 7.3 s with a collection at every safe point.
+- The story names one test; the unit has 19 in
+  `crates/swell/tests/typed_array_map_filter.rs`. The rule of the gate's collect step keeps
+  three of them (655 tests on the unit's branch).
+- Three lines are held by no test, and the module's doc comment says why:
+  - the reservation of the slot of `filter`'s result: only a search for the one memory
+    budget at the capacity of the kept stack shows it, over many agents;
+  - the keep of `filter`'s result across the copy: only primitives are converted there, no
+    script runs, so no safe point lies between;
+  - the keep of `map`'s answer across its conversion: the `valueOf` or getter that runs
+    holds the object as its `this`.
+  The two keeps stay for the day a safe point moves.
+- The marks `expect(dead_code)` of `typed_array_species_create`,
+  `typed_array_create_from_constructor`, `typed_array_element_get` and
+  `typed_array_element_set` in `create.rs` are removed: the unit calls them.
+- The part run of the story reads `passed 3186 bound 3186 B 3012 F 174 R 0`.

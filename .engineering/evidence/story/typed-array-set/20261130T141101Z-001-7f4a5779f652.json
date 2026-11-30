@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T14:11:01Z",
+  "actor": "human:operator",
+  "artifact": "story:typed-array-set",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:taset-coordinator-read",
+    "review": "review-result:taset-coordinator-read",
+    "outcome": "no-op"
+  }
+}

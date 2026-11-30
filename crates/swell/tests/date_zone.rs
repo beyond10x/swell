@@ -1211,18 +1211,39 @@ fn sized(local: &IsoDateTime) -> Vec<i128> {
 }
 
 /// The list of the epoch hook is charged 16 bytes per element before an element is read: a
-/// million instants under a budget of 1 MiB end the entry in `Terminated(MemoryBudget)` with no
-/// offset call, and the next entry runs. A list that fits is credited when it is dropped: a
-/// list of more than half the room left is answered three times in a row.
+/// million instants under a budget of 512 KiB over the realm's room end the entry in
+/// `Terminated(MemoryBudget)` with no offset call, and the next entry runs. A list that fits is
+/// credited when it is dropped: a list of more than half the room left is answered three times
+/// in a row. The budget is over the room of a probe that parsed the three scripts of the test
+/// (`support::host::realm_room`), as the agent does before the first: a budget of 1 MiB over the
+/// bare realm left 238 KiB at 400 host functions of `task test-realm-sizes`, and the parses grow
+/// an arena once where the realm leaves it full.
 #[test]
 fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
+    const SCRIPTS: [&str; 3] = [
+        "new Date(2020, 0, 1);",
+        "new Date(0).getUTCHours();",
+        "new Date(2020, 0, 1).getTime();",
+    ];
     let mut budget = limits();
-    budget.memory_bytes = 1 << 20;
+    budget.memory_bytes = support::host::realm_room(|agent, realm| {
+        for source in SCRIPTS {
+            support::script::parse(agent, realm, source);
+        }
+    })
+    .bytes
+        + (1 << 19);
     let mut agent = agent_with(budget).unwrap();
     agent.host_mut().zone_epochs = Some(a_million);
     let realm = realm(&mut agent);
+    let [million, hours, source] =
+        SCRIPTS.map(|source| support::script::parse(&mut agent, &realm, source));
+    let answer = |agent: &mut Agent<TestHost>, script: &swell::Script| {
+        let outcome = agent.evaluate_script(script).unwrap();
+        describe(agent, &realm, outcome)
+    };
     assert_eq!(
-        eval_text(&mut agent, &realm, "new Date(2020, 0, 1);"),
+        answer(&mut agent, &million),
         Outcome::Terminated(Termination::MemoryBudget)
     );
     assert_eq!(
@@ -1232,29 +1253,32 @@ fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
             format!("{ZONE_EPOCHS} UTC 2020-01-01T00:00:00.000")
         ]
     );
-    assert_eq!(
-        eval_text(&mut agent, &realm, "new Date(0).getUTCHours();"),
-        normal("0")
-    );
+    assert_eq!(answer(&mut agent, &hours), normal("0"));
 
     agent.host_mut().zone_epochs = Some(sized);
     LENGTH.with(|length| length.set(1));
-    let source = "new Date(2020, 0, 1).getTime();";
-    assert_eq!(
-        eval_text(&mut agent, &realm, source),
-        normal("1577836800000")
-    );
+    assert_eq!(answer(&mut agent, &source), normal("1577836800000"));
+    // The room is read after that run and a collection, and each round starts after a
+    // collection: a round's records then take the slots the run before left free, and none
+    // grows an arena the realm leaves full (by 114,688 bytes at 11 host functions of `task
+    // test-realm-sizes`, more than the 64 KiB the list leaves). A list a round does not credit
+    // stays in `heap_bytes()` through the collections.
+    agent.collect().unwrap();
     let used = agent.heap_bytes().unwrap();
-    let room = (1 << 20) - used;
+    let room = budget.memory_bytes - used;
     assert!(room > 256 * 1024, "{used} bytes used");
     let length = usize::try_from((room - 64 * 1024) / 16).unwrap();
     LENGTH.with(|cell| cell.set(length));
     for round in 0..3 {
+        agent.collect().unwrap();
         assert_eq!(
-            eval_text(&mut agent, &realm, source),
+            answer(&mut agent, &source),
             normal("1577836800000"),
             "round {round}, {length} instants, {used} bytes used before"
         );
     }
-    println!("a list of {length} instants with {used} of 1048576 bytes used, three times");
+    println!(
+        "a list of {length} instants with {used} of {} bytes used, three times",
+        budget.memory_bytes
+    );
 }

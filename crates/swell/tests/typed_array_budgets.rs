@@ -107,58 +107,77 @@ fn each_element_of_a_typed_array_built_from_an_array_like_costs_the_same_steps()
 /// The steps per element of the loop above.
 const EXPECTED_STEPS_PER_ELEMENT: u64 = 2;
 
-/// Each internal method of a typed array charges one step (10.4.5, `#sec-integer-indexed-exotic-
-/// objects`): the same script over a typed array and over an ordinary object
-/// differs by one step for each call. The difference per call of each
-/// of the seven methods is pinned.
-#[test]
-fn each_internal_method_of_a_typed_array_charges_its_step() {
-    // Two rounds are enough (the first round of the loop may cost more, and the difference of
-    // 4 and 2 rounds leaves it out); with a collection at every safe point each round is dear.
+/// An internal method of a typed array charges one step (10.4.5, `#sec-integer-indexed-exotic-
+/// objects`): the same script over a typed array and over an ordinary object differs by one step
+/// for each call. Two rounds are enough (the first round of the loop may cost more, and the
+/// difference of 4 and 2 rounds leaves it out); with a collection at every safe point each round
+/// is dear.
+fn one_step_more_than_an_ordinary_object(on_typed: &'static str, on_ordinary: &'static str) {
     const N: u64 = 2;
-    let ops: &[(&str, &str, &str, u64)] = &[
-        ("[[Get]]", "t[0]", "o[0]", 1),
-        ("[[Set]]", "t[0] = 1", "o[0] = 1", 1),
-        ("[[HasProperty]]", "0 in t", "0 in o", 1),
-        ("[[Delete]]", "delete t[0]", "delete o[0]", 1),
-        (
-            "[[DefineOwnProperty]]",
-            "Reflect.defineProperty(t, '0', { value: 1 })",
-            "Reflect.defineProperty(o, '0', { value: 1 })",
-            1,
-        ),
-        (
-            "[[GetOwnProperty]]",
-            "Reflect.getOwnPropertyDescriptor(t, '0')",
-            "Reflect.getOwnPropertyDescriptor(o, '0')",
-            1,
-        ),
-        (
-            "[[PreventExtensions]]",
-            "Reflect.preventExtensions(t)",
-            "Reflect.preventExtensions(o)",
-            1,
-        ),
-    ];
-    let mut report = Vec::new();
-    for (name, on_typed, on_ordinary, expected) in ops {
-        let rounds = |statement: &'static str| {
-            let statement = statement.to_string();
-            move |n: u64| {
-                format!(
-                    "var t = new Uint8Array(8), o = {{ 0: 0 }}; \
-                     for (var i = 0; i < {n}; i++) {{ {statement}; }} 'x'"
-                )
-            }
-        };
-        let typed = steps_per_round(N, rounds(on_typed));
-        let ordinary = steps_per_round(N, rounds(on_ordinary));
-        if typed.wrapping_sub(ordinary) != *expected {
-            report.push(format!(
-                "{name}: {typed} steps a call on the typed array, {ordinary} on the ordinary \
-                 object, {expected} more expected"
-            ));
+    let rounds = |statement: &'static str| {
+        move |n: u64| {
+            format!(
+                "var t = new Uint8Array(8), o = {{ 0: 0 }}; \
+                 for (var i = 0; i < {n}; i++) {{ {statement}; }} 'x'"
+            )
         }
-    }
-    assert!(report.is_empty(), "{}", report.join("\n"));
+    };
+    let typed = steps_per_round(N, rounds(on_typed));
+    let ordinary = steps_per_round(N, rounds(on_ordinary));
+    assert_eq!(
+        typed.wrapping_sub(ordinary),
+        1,
+        "{typed} steps a call of `{on_typed}`, {ordinary} of `{on_ordinary}`, one more expected"
+    );
+}
+
+/// `[[Get]]` charges its step.
+#[test]
+fn the_get_of_a_typed_array_charges_its_step() {
+    one_step_more_than_an_ordinary_object("t[0]", "o[0]");
+}
+
+/// `[[Set]]` charges its step.
+#[test]
+fn the_set_of_a_typed_array_charges_its_step() {
+    one_step_more_than_an_ordinary_object("t[0] = 1", "o[0] = 1");
+}
+
+/// `[[HasProperty]]` charges its step.
+#[test]
+fn the_has_property_of_a_typed_array_charges_its_step() {
+    one_step_more_than_an_ordinary_object("0 in t", "0 in o");
+}
+
+/// `[[Delete]]` charges its step.
+#[test]
+fn the_delete_of_a_typed_array_charges_its_step() {
+    one_step_more_than_an_ordinary_object("delete t[0]", "delete o[0]");
+}
+
+/// `[[DefineOwnProperty]]` charges its step.
+#[test]
+fn the_define_own_property_of_a_typed_array_charges_its_step() {
+    one_step_more_than_an_ordinary_object(
+        "Reflect.defineProperty(t, '0', { value: 1 })",
+        "Reflect.defineProperty(o, '0', { value: 1 })",
+    );
+}
+
+/// `[[GetOwnProperty]]` charges its step.
+#[test]
+fn the_get_own_property_of_a_typed_array_charges_its_step() {
+    one_step_more_than_an_ordinary_object(
+        "Reflect.getOwnPropertyDescriptor(t, '0')",
+        "Reflect.getOwnPropertyDescriptor(o, '0')",
+    );
+}
+
+/// `[[PreventExtensions]]` charges its step.
+#[test]
+fn the_prevent_extensions_of_a_typed_array_charges_its_step() {
+    one_step_more_than_an_ordinary_object(
+        "Reflect.preventExtensions(t)",
+        "Reflect.preventExtensions(o)",
+    );
 }
