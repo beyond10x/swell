@@ -487,4 +487,9 @@ global.Int8Array.prototype.[[Prototype]].find
 global.Int8Array.prototype.[[Prototype]].findIndex
 global.Int8Array.prototype.[[Prototype]].findLast
 global.Int8Array.prototype.[[Prototype]].findLastIndex
+global.Int8Array.prototype.[[Prototype]].every
+global.Int8Array.prototype.[[Prototype]].some
+global.Int8Array.prototype.[[Prototype]].forEach
+global.Int8Array.prototype.[[Prototype]].reduce
+global.Int8Array.prototype.[[Prototype]].reduceRight
 global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get
