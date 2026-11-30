@@ -1244,12 +1244,19 @@ fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
         eval_text(&mut agent, &realm, source),
         normal("1577836800000")
     );
+    // The room is read after that run and a collection, and each round starts after a
+    // collection: a round's records then take the slots the run before left free, and none
+    // grows an arena the realm leaves full (by 114,688 bytes at 11 host functions of `task
+    // test-realm-sizes`, more than the 64 KiB the list leaves). A list a round does not credit
+    // stays in `heap_bytes()` through the collections.
+    agent.collect().unwrap();
     let used = agent.heap_bytes().unwrap();
     let room = (1 << 20) - used;
     assert!(room > 256 * 1024, "{used} bytes used");
     let length = usize::try_from((room - 64 * 1024) / 16).unwrap();
     LENGTH.with(|cell| cell.set(length));
     for round in 0..3 {
+        agent.collect().unwrap();
         assert_eq!(
             eval_text(&mut agent, &realm, source),
             normal("1577836800000"),

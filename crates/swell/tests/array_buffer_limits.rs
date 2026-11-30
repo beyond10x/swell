@@ -789,7 +789,10 @@ fn buffer_bytes_are_charged_and_given_back() {
 }
 
 /// A `transfer` to the same length needs the second block while the first is held: the peak is
-/// twice the block, a RangeError when the second does not fit, the first untouched.
+/// twice the block, a RangeError when the second does not fit, the first untouched. What the
+/// refusal leaves is read as `live_bytes()`: the RangeError may take the last free slot of an
+/// arena the realm leaves full and grow it once (114,688 bytes at 11 host functions of `task
+/// test-realm-sizes`), and the arenas keep their capacity (`docs/design/engine.md`, decision 4).
 #[test]
 fn transfer_of_the_same_length_needs_room_for_two_blocks() {
     const MIB: u64 = 1 << 20;
@@ -801,7 +804,7 @@ fn transfer_of_the_same_length_needs_room_for_two_blocks() {
     let setup = "var a = new ArrayBuffer(1 << 20); 'ok'";
     assert_eq!(eval_text(&mut agent, &realm, setup), text("ok"));
     agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
+    let before = agent.live_bytes().unwrap();
     let attempt = try_range("a.transfer()");
     assert_eq!(eval_text(&mut agent, &realm, &attempt), text("RangeError"));
     assert_eq!(
@@ -814,7 +817,7 @@ fn transfer_of_the_same_length_needs_room_for_two_blocks() {
     );
     assert_eq!(agent.state(), AgentState::Alive);
     agent.collect().unwrap();
-    assert_eq!(agent.heap_bytes().unwrap(), before);
+    assert_eq!(agent.live_bytes().unwrap(), before);
     // To a shorter length it fits, and the buffer is then detached.
     assert_eq!(
         eval_text(
@@ -1222,20 +1225,33 @@ fn resizable_transfer_needs_the_old_block_and_one_more() {
     assert_eq!(agent.state(), AgentState::Alive);
 }
 
-/// The script of the edge test: `new ArrayBuffer(4096)`, a caught RangeError answered as such.
-const EDGE: &str = "(function () { try { new ArrayBuffer(4096); return 'done'; } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other'; } })()";
+/// The script of the edge test: `new ArrayBuffer(1 MiB)`, a caught RangeError answered as such.
+/// The block is the most the run asks at once, more than the parse of the script and more than
+/// a growth of an arena at every size of `task test-realm-sizes`: with a block of 4 KiB the
+/// least budget was set by whichever of those was the largest, which moved with the realm.
+const EDGE: &str = "(function () { try { new ArrayBuffer(1048576); return 'done'; } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other'; } })()";
 
-/// What `new ArrayBuffer(4096)` does under the memory budget `memory_bytes`.
+/// The warm-up of the edge test: the records of both ways of [`EDGE`] (the function, a buffer of
+/// no bytes, a RangeError of a length past the most), garbage once it answers. Its run and a
+/// collection leave free slots for the records of the edge run, so that no record of that run
+/// grows an arena the realm leaves full (by 114,688 bytes at 11 host functions of `task
+/// test-realm-sizes`, where the window between the block and the record was that growth wide).
+const EDGE_WARM: &str = "(function () { new ArrayBuffer(0); try { new ArrayBuffer(1e300); return 'none'; } catch (e) { return e instanceof RangeError ? 'warm' : 'other'; } })()";
+
+/// What `new ArrayBuffer(1 MiB)` does under the memory budget `memory_bytes`, after the warm-up
+/// and a collection.
 fn edge_run(memory_bytes: u64) -> (Outcome, AgentState) {
     let mut limits = limits();
     limits.memory_bytes = memory_bytes;
     let mut agent = agent_with(limits).unwrap();
     let realm = realm(&mut agent);
+    assert_eq!(eval_text(&mut agent, &realm, EDGE_WARM), text("warm"));
+    agent.collect().unwrap();
     let outcome = eval_text(&mut agent, &realm, EDGE);
     (outcome, agent.state())
 }
 
-/// Every fourth budget around the least one under which `new ArrayBuffer(4096)` ends normally,
+/// Every fourth budget around the least one under which `new ArrayBuffer(1 MiB)` ends normally,
 /// from 256 below it to 8 above (the window of the record is 72 wide): the budgets go from a `RangeError` (the block is refused, the script
 /// catches it) through a narrow window of `Terminated(MemoryBudget)` (the block fits and the
 /// 72-byte record of the object does not: the record is charged as every object is) to a normal
@@ -1252,14 +1268,14 @@ fn the_exact_edge_of_the_memory_budget_around_a_block() {
         }
     }
     let done = text("done");
-    // The room of a probe that ran the script once: its records grow an arena once where the
-    // realm leaves it full (114,688 bytes at 17 host functions of `task test-realm-sizes`, more
-    // than the 16 KiB of the search), and every agent of the search grows it the same way.
+    // The room of a probe that ran the warm-up: its records grow an arena once where the realm
+    // leaves it full (114,688 bytes at 17 host functions of `task test-realm-sizes`), and every
+    // agent of the search grows it the same way. The search is the block and 16 KiB above it.
     let base = support::host::realm_room(|agent, realm| {
-        assert_eq!(eval_text(agent, realm, EDGE), done);
+        assert_eq!(eval_text(agent, realm, EDGE_WARM), text("warm"));
     })
     .bytes;
-    let (mut low, mut high) = (base, base + (1 << 14));
+    let (mut low, mut high) = (base, base + (1 << 20) + (1 << 14));
     assert_eq!(edge_run(high).0, done);
     while high - low > 1 {
         let middle = low + (high - low) / 2;

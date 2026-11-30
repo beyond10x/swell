@@ -1095,13 +1095,13 @@ fn a_memory_refusal_at_every_limit_near_the_need_leaves_the_object() {
             "r.compile(lp)",
         )
     };
-    let (mut agent, realm) = agent_and_realm(limits());
-    assert_eq!(
-        eval_text(&mut agent, &realm, &attempt_setup(&literal)),
-        Outcome::Normal("0".to_string())
-    );
-    agent.collect().unwrap();
-    let mut low = agent.heap_bytes().unwrap();
+    // The least limit is the reading of a probe brought to the reading before the compile as
+    // every attempt is: its four parses and its setup may grow an arena the realm leaves full (by
+    // 114,688 bytes at 128 host functions of `task test-realm-sizes`, more than the 64 KiB of the
+    // search), which a probe that only ran the setup did not.
+    let (probe, _realm, _scripts) =
+        attempt_ready(attempt_limits(|_| {}), &literal, "r.compile(lp)").unwrap();
+    let mut low = probe.heap_bytes().unwrap();
     let mut high = low + (1 << 16);
     assert_eq!(attempt(high), Ok(None));
     assert!(attempt(low) != Ok(None));
@@ -1186,16 +1186,23 @@ fn attempt_setup(literal: &str) -> String {
     )
 }
 
-/// One attempt of the compile `call` with the limits `adjust` makes: `None` when it ended
-/// `Normal`, else the termination, after the object was read back as it was.
-fn attempt_compile(
-    adjust: impl Fn(&mut Limits),
-    literal: &str,
-    call: &str,
-) -> Result<Option<Termination>, Termination> {
+/// The limits of an attempt: the test limits with a step budget of 2^30, then `adjust`.
+fn attempt_limits(adjust: impl Fn(&mut Limits)) -> Limits {
     let mut limits = limits();
     limits.steps_per_entry = 1 << 30;
     adjust(&mut limits);
+    limits
+}
+
+/// An agent with `limits` brought to the reading before the compile `call` of an attempt: the
+/// setup, the compile, the check and the read parsed, the setup run, and a collection; with its
+/// realm and the four scripts, in that order. `Err` when a parse or the setup ended in a
+/// termination.
+fn attempt_ready(
+    limits: Limits,
+    literal: &str,
+    call: &str,
+) -> Result<(Agent<TestHost>, Realm, Vec<swell::Script>), Termination> {
     let (mut agent, realm) = agent_and_realm(limits);
     let mut scripts = Vec::new();
     for source in [
@@ -1222,10 +1229,22 @@ fn attempt_compile(
         "setup: {outcome:?}"
     );
     drop(outcome);
+    agent.collect().unwrap();
+    Ok((agent, realm, scripts))
+}
+
+/// One attempt of the compile `call` with the limits `adjust` makes: `None` when it ended
+/// `Normal`, else the termination, after the object was read back as it was.
+fn attempt_compile(
+    adjust: impl Fn(&mut Limits),
+    literal: &str,
+    call: &str,
+) -> Result<Option<Termination>, Termination> {
+    let limits = attempt_limits(adjust);
+    let (mut agent, realm, mut scripts) = attempt_ready(limits, literal, call)?;
     let read = scripts.pop().unwrap();
     let check = scripts.pop().unwrap();
     let compile = scripts.pop().unwrap();
-    agent.collect().unwrap();
     let before = agent.heap_bytes().unwrap();
     let live = agent.live_bytes().unwrap();
     let outcome = agent.evaluate_script(&compile).unwrap();

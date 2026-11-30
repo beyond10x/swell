@@ -337,13 +337,20 @@ fn a_memory_budget_termination_leaves_the_kept_list() {
 
 /// A sweep of the memory budget over a loop of `new WeakRef({})` and `deref()`: every budget
 /// ends in a termination with the agent alive, and after a checkpoint and a collection the
-/// counter is where it started.
+/// counter is where it started. The rooms are over the room of a probe that ran the setup, the
+/// statement each cycle ends with and a checkpoint (`support::host::realm_room`): a parse of the
+/// setup may take the last free slot of an arena the realm leaves full and grow it (by 114,688
+/// bytes at 64 host functions of `task test-realm-sizes`, more than the least room).
 #[test]
 fn memory_budget_sweep_returns_the_counter() {
-    let probe = {
-        let (agent, _realm) = world(limits());
-        bytes(&agent)
-    };
+    const SETUP: &str = "var w = 0, n = 0; 0";
+    let probe = support::host::realm_room(|agent, realm| {
+        furnish(agent, realm);
+        run(agent, realm, SETUP);
+        run(agent, realm, "w = 0; 0");
+        checkpoint(agent);
+    })
+    .bytes;
     let rooms: &[u64] = if cfg!(feature = "collect-every-safe-point") {
         &[9]
     } else {
@@ -354,7 +361,7 @@ fn memory_budget_sweep_returns_the_counter() {
             memory_bytes: probe + kib * 1024,
             ..limits()
         });
-        run(&mut agent, &realm, "var w = 0, n = 0; 0");
+        run(&mut agent, &realm, SETUP);
         checkpoint(&mut agent);
         collect(&mut agent);
         let base_live = agent.live_bytes().unwrap();
