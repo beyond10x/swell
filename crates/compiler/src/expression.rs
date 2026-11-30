@@ -62,7 +62,16 @@ pub(crate) enum Target {
         hops: u32,
         slot: u32,
     },
+    /// A call with arguments in non-strict code
+    /// (`#sec-runtime-errors-for-function-call-assignment-targets`): its reference evaluates
+    /// the call, drops the value and throws a `ReferenceError`, so nothing is read or put.
+    Call {
+        call: ExprId,
+    },
 }
+
+/// The message of the `ReferenceError` of a call used as a target.
+const CALL_TARGET: &str = "invalid assignment target: the result of a function call";
 
 impl Target {
     /// How many operand stack entries the evaluated reference takes.
@@ -71,7 +80,7 @@ impl Target {
             Target::Binding(Binding::Global(_) | Binding::Dynamic(_))
             | Target::Member { .. }
             | Target::Private { .. } => 1,
-            Target::Binding(_) => 0,
+            Target::Binding(_) | Target::Call { .. } => 0,
             Target::Index { .. } | Target::SuperNamed { .. } => 2,
             Target::SuperIndex { .. } => 3,
         }
@@ -158,6 +167,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 }),
                 _ => Err(malformed("a private name outside its private record")),
             },
+            // Strict code never gets here with a call: the early check refuses it first.
+            Expr::Call { .. } if !self.strict => Ok(Target::Call { call: e }),
             _ => Err(malformed("an assignment target that is no reference")),
         }
     }
@@ -212,6 +223,14 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 t.push(Task::Expr(*key))?;
                 t.push(Task::Emit(Instruction::SuperBase, span))?;
             }
+            // The call is evaluated, its value dropped, and the throw ends the reference: the
+            // code after it (the right side, the read, the put) is never reached.
+            Target::Call { call } => {
+                let message = self.string(CALL_TARGET)?;
+                t.push(Task::Expr(*call))?;
+                t.push(Task::Emit(Instruction::Pop, span))?;
+                t.push(Task::Emit(Instruction::ThrowReferenceError(message), span))?;
+            }
         }
         Ok(t)
     }
@@ -250,6 +269,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     span,
                 ))?;
             }
+            // Nothing is read: the reference threw.
+            Target::Call { .. } => {}
         }
         Ok(t)
     }
@@ -304,6 +325,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 hops: *hops,
                 slot: *slot,
             },
+            // The reference threw before this is reached.
+            Target::Call { .. } => Instruction::ThrowReferenceError(self.string(CALL_TARGET)?),
             // A `const` binding throws for every assignment, a `let` one before its declaration.
             Target::Binding(Binding::Lexical {
                 at, name, constant, ..

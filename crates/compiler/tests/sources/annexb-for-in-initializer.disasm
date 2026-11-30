@@ -1,0 +1,36 @@
+script locals 0
+  var "a"
+  declare 0
+  0000 2:1 Undefined
+  0001 2:1 StoreCompletion
+  0002 2:10 ResolveGlobal "a"
+  0003 2:14 Number 0
+  0004 2:10 PutGlobalRef "a"
+  0005 2:10 Pop
+  0006 2:19 GetGlobal "o"
+  0007 2:1 ForInStart
+  0008 2:1 ForInNext 0014
+  0009 2:10 ResolveGlobal "a"
+  0010 2:10 Bury 1
+  0011 2:10 PutGlobalRef "a"
+  0012 2:10 Pop
+  0013 2:1 LoopJump 0008
+  0014 2:1 Pop
+  0015 0:0 LoadCompletion
+  0016 0:0 Return
+
+function 0 declaration "h" length 0 locals 1
+  0000 3:29 Number 1
+  0001 3:25 SetLocal 0
+  0002 3:25 Pop
+  0003 3:34 GetGlobal "o"
+  0004 3:16 ForInStart
+  0005 3:16 ForInNext 0009
+  0006 3:25 SetLocal 0
+  0007 3:25 Pop
+  0008 3:16 LoopJump 0005
+  0009 3:16 Pop
+  0010 3:46 GetLocal 0
+  0011 3:39 Return
+  0012 3:1 Undefined
+  0013 3:1 Return
