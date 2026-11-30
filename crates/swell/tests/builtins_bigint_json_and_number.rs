@@ -1523,9 +1523,10 @@ fn json_stringify_step_budgets() {
 /// The TypeError of `JSON.stringify(1n)` and of a BigInt object refused at the
 /// memory budget. Every script is parsed first; then filler takes the budget until its own
 /// entry is refused (Strings of 1,024 code units in an array, then a chain of objects, so that
-/// no room of an array's growth is left), and links of the chain are let go in doubling
-/// numbers. Each run of the entry ends in `Terminated(MemoryBudget)`, after which a collection
-/// gives the live reading of before the entry and the agent answers, or answers the TypeError
+/// no room of an array's growth is left), and links of the chain and Strings of the array are
+/// let go in doubling numbers (the entry needs a free slot of the arena of Strings, and where
+/// the padded realm fills that arena to its capacity the first filler leaves none). Each run of
+/// the entry ends in `Terminated(MemoryBudget)`, after which a collection gives the live reading of before the entry and the agent answers, or answers the TypeError
 /// once there is room; never a fault or another answer, and the first run, with the least
 /// room, is refused.
 #[test]
@@ -1535,7 +1536,7 @@ fn json_stringify_at_the_memory_budget() {
             "try {{ JSON.stringify(v); 'no throw'; }} catch (e) {{ e.message === '{BIGINT_MESSAGE}'; }}"
         );
         let setup = format!("var v = {value}, bulk = [], fill = null, drop = 0; 1");
-        let pop_source = "drop = drop ? drop * 2 : 1; for (var k = 0; k < drop && fill !== null; k++) fill = fill.n; drop";
+        let pop_source = "drop = drop ? drop * 2 : 1; for (var k = 0; k < drop && fill !== null; k++) fill = fill.n; for (var j = 0; j < drop && bulk.length > 0; j++) bulk.pop(); drop";
         let fill_sources = [
             "for (;;) bulk.push(String(bulk.length).padStart(1024, 'y'))",
             "for (;;) fill = { n: fill }",
@@ -1553,6 +1554,16 @@ fn json_stringify_at_the_memory_budget() {
             let pop = support::script::parse(agent, realm, pop_source);
             let check = support::script::parse(agent, realm, "v === v");
             let fills = fill_sources.map(|source| support::script::parse(agent, realm, source));
+            // The entry, run once and its objects let go: the run makes a wrapper, a TypeError
+            // and Strings, and where an arena of the padded realm is full to its capacity the
+            // first run grows it by tens of KiB. Run here, in the base's agent and in the
+            // agent under the budget alike, that growth is in the base, and the runs under
+            // the budget find the slots the first run took.
+            let warm = agent.evaluate_script(&script).unwrap();
+            assert_eq!(
+                support::script::describe(agent, realm, warm),
+                normal("true")
+            );
             (script, pop, check, fills)
         };
         let base = {

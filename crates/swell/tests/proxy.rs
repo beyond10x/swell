@@ -1307,13 +1307,6 @@ fn memory_budget_in_a_trap_at_depth_leaves_no_count_and_no_bytes() {
     let mut budget = limits();
     budget.reentry_depth = EXACT_DEPTH;
     budget.steps_per_entry = 1 << 40;
-    let mut probe = agent_with(budget).unwrap();
-    let probe_realm = realm(&mut probe);
-    reaches_the_full_bound(&mut probe, &probe_realm, "nothing");
-    collect(&mut probe);
-    budget.memory_bytes = probe.heap_bytes().unwrap() + MEMORY_ROOM;
-    let mut agent = agent_with(budget).unwrap();
-    let realm = realm(&mut agent);
     let script = |n: &str| {
         format!(
             "(function () {{ var base = {{ x: 1 }};\n\
@@ -1321,12 +1314,24 @@ fn memory_budget_in_a_trap_at_depth_leaves_no_count_and_no_bytes() {
                var p = base; for (var i = 0; i < 8; i++) p = new Proxy(p, h); return p.x; }})();"
         )
     };
-    assert_eq!(
-        eval_text(&mut agent, &realm, &script("4")),
-        Outcome::Normal("4".to_string())
-    );
-    reaches_the_full_bound(&mut agent, &realm, "the warm-up");
-    collect(&mut agent);
+    // The warm-up of the agent under the budget, made by the probe first: its reading is then
+    // the reading after the entries the agent makes before the budget is reached, the growths
+    // of the arenas and tables they take (tens of KiB where the realm's size puts one) in it.
+    let warm_up = |agent: &mut swell::Agent<support::host::TestHost>, realm: &swell::Realm| {
+        assert_eq!(
+            eval_text(agent, realm, &script("4")),
+            Outcome::Normal("4".to_string())
+        );
+        reaches_the_full_bound(agent, realm, "the warm-up");
+        collect(agent);
+    };
+    let mut probe = agent_with(budget).unwrap();
+    let probe_realm = realm(&mut probe);
+    warm_up(&mut probe, &probe_realm);
+    budget.memory_bytes = probe.heap_bytes().unwrap() + MEMORY_ROOM;
+    let mut agent = agent_with(budget).unwrap();
+    let realm = realm(&mut agent);
+    warm_up(&mut agent, &realm);
     let before = agent.live_bytes().unwrap();
     let outcome = eval(&mut agent, &realm, &script("Infinity"));
     assert!(
