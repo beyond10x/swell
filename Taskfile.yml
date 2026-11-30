@@ -2321,7 +2321,7 @@ tasks:
         if [ -n "$changed" ]; then
           n=$(grep -c . "$changed" || true)
           if touched=$(sh taskfiles/gate-selftest-sources.sh -l "$list" touches "$changed"); then
-            echo "slow-gate-selftest: $from $(echo "$touched" | sed 's/^touches /touch the source /'); the scripts run"
+            echo "slow-gate-selftest: in $from, the source $(echo "$touched" | sed 's/^touches //') changed; the scripts run"
           else
             echo "slow-gate-selftest: not run: none of the $n changed path(s) is a source of the planted scripts ($list)"
             run=0
