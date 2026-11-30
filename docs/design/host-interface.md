@@ -191,7 +191,8 @@ nested entry that got a fresh budget would let a script loop for ever through on
 function. `string_length` is a String's length as 6.1.4 measures it: "up to a maximum length
 of 2^53 - 1 elements" (`ecma262:sec-ecmascript-language-types-string-type`); a value above
 2^53 - 1 acts as 2^53 - 1. A String from source text or from the host is bounded by the memory
-budget, not by `string_length`.
+budget, not by `string_length`. A call in tail position of strict code replaces its execution
+context, so it does not count against `frame_depth` again (HOST-226).
 
 A builtin charges steps in proportion to its work and before it (`engine.md` decision 3, "The
 step budget"); added on 2026-11-22: a comparison of two Strings and a String made a property key
@@ -284,6 +285,22 @@ limit off; `AGENTS.md`: "Each limit ends in an outcome the host reads"); a wall-
 **HOST-10** (swell:D2) A script that allocates without end (`var a = []; while (true) a.push({});`) with `memory_bytes` M and a step budget large enough answers `Terminated(MemoryBudget)`, and `heap_bytes()` then reads at most M. [slice 1]
 
 **HOST-11** (ecma262:sec-createbytedatablock) `new ArrayBuffer(n)` with n larger than what is left of the memory budget throws a `RangeError` the script can catch, and the agent stays `Alive`. [slice 13]
+
+Where a data block is made (`new ArrayBuffer(n)`, `maxByteLength`, `resize`, `transfer`,
+`transferToFixedLength`, and the `slice` of a species that makes a buffer), the memory budget
+and the allocator are asked before any byte is written: a refusal of a data block is a
+`RangeError` the script can catch, and the agent stays `Alive`. The record of the buffer
+object is charged as every object is, and the budget refusing that record ends the run in
+`Terminated(MemoryBudget)` as it does for any object. A resizable buffer charges its length,
+not its `maxByteLength`: the max is asked of the budget and of the allocator and given back
+before the block is made, and a resize charges the bytes it adds. A zero-fill and a copy of
+bytes charge one step per 64 bytes before the work, and a resize charges its steps before it
+reserves the room, so a run that the step budget cuts leaves nothing charged. The same rule
+binds every later allocation of a data block (the `grow` of a shared buffer in slice 14).
+
+**HOST-230** (ecma262:sec-detacharraybuffer) A host function that calls `cx.detach_array_buffer` on an `ArrayBuffer` whose detach key is `undefined` gets `Ok` with a normal completion, and `byteLength` then reads 0 and `detached` reads true; on a value that is not an `ArrayBuffer` it gets `Ok` with a `Throw` completion of a `TypeError` and detaches nothing. [slice 13]
+
+**HOST-231** (ecma262:sec-createbytedatablock) `resize`, `transfer` and `transferToFixedLength` of a buffer to a length larger than what is left of the memory budget throw a `RangeError` the script can catch, nothing stays charged, the buffer keeps its length, and the agent stays `Alive`. [slice 13]
 
 **HOST-12** (swell:D2) With `memory_bytes` 0, `create_realm` answers `Terminated(MemoryBudget)` and the agent stays `Alive`. [slice 1]
 
@@ -551,6 +568,28 @@ own, for a list no host needs to grow).
 
 **HOST-202** (swell:D4) `new_error(realm, ErrorKind::AggregateError, "m")` runs no code and answers an object for which the script `e instanceof AggregateError && Object.getPrototypeOf(e) === AggregateError.prototype && Array.isArray(e.errors) && e.errors.length === 0 && e.message === "m" && !Object.prototype.propertyIsEnumerable.call(e, "errors")`, run in that realm with `e` a global holding it, answers `true`, and `error_summary` of it answers kind `AggregateError`. [slice 10]
 
+**The kind of a SuppressedError.** Added on 2026-11-30 for slice 15. What a host sees:
+
+- `ErrorKind` has the variant `SuppressedError` after `AggregateError`
+  (`ecma262:sec-suppressederror-objects`). `ErrorKind::name` answers "SuppressedError" for it.
+  `ErrorKind::ALL` does not hold it, as it does not hold `AggregateError`. The enum stays
+  `#[non_exhaustive]`, so the variant is no break; the line
+  `ErrorKind::SuppressedError SuppressedError` is in `conformance/host/surface.txt`.
+- `error_summary` (decision 13) of a SuppressedError, made by a script
+  (`ecma262:sec-suppressederror`) or by the engine (DisposeResources,
+  `ecma262:sec-disposeresources`), answers kind `SuppressedError` and its own message, if it has
+  one. Its `error` and `suppressed` are own data properties
+  (CreateNonEnumerableDataPropertyOrThrow), not part of the kind or of [[ErrorData]]: the host
+  reads them as any property, with `cx.get`.
+- `new_error(realm, ErrorKind::SuppressedError, message)` makes, without running code, the object
+  `new SuppressedError(undefined, undefined, message)` makes in that realm: its [[Prototype]] is
+  the realm's `%SuppressedError.prototype%`, it has the own properties `message`, `error` and
+  `suppressed` in that order, the last two holding undefined, each writable, configurable and
+  not enumerable. It charges the object.
+- The host interface has no `WellKnownSymbol::Dispose` or `WellKnownSymbol::AsyncDispose`: a host
+  that needs the symbols reads `Symbol.dispose` and `Symbol.asyncDispose` as any other property
+  of the `Symbol` constructor; a later story adds them if a host asks.
+
 **HOST-28** (swell:D4) An object held only by a `Root` survives `collect`, and the root then reads the same object. [slice 1]
 
 **HOST-29** (swell:D4) After the host drops the last `Root` of an object that nothing else reaches, the second `collect` after the drop reports a lower `live_bytes()` than before the drop. [slice 1]
@@ -718,6 +757,12 @@ the `Ok` or `Abrupt::Throw` value of an override (decision 15), is HOST-222.
 **HOST-44** (ecma262:sec-moduleevaluation) A host function called by module code during `evaluate_module` that calls `cx.evaluate_module` of any module answers `Err(HostError::EvaluationInProgress)`, and the outer evaluation continues. [slice 11]
 
 **HOST-225** (swell:D11) A host function called by module code during `evaluate_module` that calls `cx.perform_microtask_checkpoint` gets `Normal` with both counts 0 at once: no job runs, the outer evaluation continues, and the checkpoint the host makes after `evaluate_module` returned runs the queued jobs in their order. [slice 11]
+
+**HOST-226** (ecma262:sec-tail-position-calls) With `frame_depth` 8, the script `"use strict"; function f(n) { return n === 0 ? 0 : f(n - 1); } f(m)` answers `Normal(0)` for any `m`, and the script `"use strict"; function f(n) { return n === 0 ? 0 : 1 + f(n - 1); } f(m)` with an `m` above 8 answers `Throw` of a `RangeError` of its realm. [slice 17]
+
+**HOST-227** (ecma262:sec-tail-position-calls) With `steps_per_entry` set to n, the script `"use strict"; function f() { return f(); } try { f(); } catch (e) { x = 1; }` answers `Terminated(StepBudget)`, `last_entry_steps()` reads n and the global `x` stays `undefined`, for any n. [slice 17]
+
+**HOST-228** (ecma262:sec-tail-position-calls) `interrupt()` called from another thread while the script `"use strict"; function f() { return f(); } f();` runs, and `interrupt()` called by a host function `h` in tail position (`"use strict"; function f() { return h(); } f();`, `h` answering `Ok` or `Err(Abrupt::Throw(v))`), makes the script answer `Terminated(Interrupted)` with `is_set()` false after. [slice 17]
 
 **HOST-45** (swell:D6) A `Realm` of agent A given to `parse_script` of agent B answers `Err(HostError::ForeignHandle)`; so does a `Root` or `Script` of A given to any call of B. [slice 1]
 
@@ -1195,6 +1240,12 @@ Why:
   ("Perform ClearKeptObjects().", `html:perform-a-microtask-checkpoint`). The host performs
   HTML's other steps (notify about rejected promises, Indexed Database clean-up) after the call
   returns; they run no script, so the order is not observable.
+- The checkpoint performs ClearKeptObjects at its end only when it returns normally and no
+  synchronous execution is under way: a checkpoint made through `with_cx` or
+  `Agent::perform_microtask_checkpoint` empties the kept list; a checkpoint a host function
+  makes inside a running script, call or job runs its jobs and leaves the list, because the
+  code that called the host function may still `deref()` what it holds (added on 2026-11-30
+  with `WeakRef`).
 - A checkpoint called while a checkpoint runs returns at once with nothing run: "If the event
   loop's performing a microtask checkpoint is true, then return." (`html:perform-a-microtask-checkpoint`).
 
@@ -1808,8 +1859,9 @@ a call of a script function with an empty body, and what the host charges with
 Rust type that implements `HostData`, and optionally a table of internal-method overrides.
 The engine traces host data through `HostData::trace`. After each override returns, the engine
 checks the result against the invariants of 6.1.7.3, read as facts of the object's own
-earlier answers, and a broken invariant ends the run with `Terminated(EngineFault)`. An
-object may carry [[IsHTMLDDA]].** (`engine.md` decision 9, kept.)
+earlier answers, and a broken invariant ends the run with `Terminated(EngineFault)`. A
+host function may carry [[IsHTMLDDA]] (`Cx::new_html_dda_function`); a host object never
+does.** (`engine.md` decision 9; the slot is on a host function since slice 18.)
 
 Why: "Any implementation provided exotic objects must also maintain these invariants for those
 objects. Violation of these invariants may cause ECMAScript code to have unpredictable
@@ -1923,7 +1975,6 @@ pub struct HostObjectSpec<H: Host> {
     /// `Some(kind)` gives the object an [[ErrorData]] slot of that kind.
     pub error_kind: Option<ErrorKind>,
     pub overrides: Option<&'static Overrides<H>>,
-    pub is_html_dda: bool,
 }
 /// The intrinsics a host can name: the closed list of decision 7.
 #[non_exhaustive]
@@ -1996,7 +2047,17 @@ box is the host's to charge with `charge_host_bytes` (decision 14). Making one s
 
 **HOST-223** (swell:D6) A `host_ensure_can_add_private_element` is called before a private method or accessor is added to a host object with an override table, as before a private field; a `Throw` from it is the add's throw and the element is not added; a `Throw` value that holds a stale handle or a handle of another agent ends the run with `Terminated(EngineFault)`, no element is added, `state()` then reads `Faulted`, every entry point and read but `state()` and `refusals()` answers `Err(HostError::Faulted)`, and nothing panics. The same-kind duty of HOST-119 holds for the adds of methods and accessors: a getter and a setter of one name are one element and call the hook once, for the half that stands first in the source, and an element between the halves that the hook refuses leaves the accessor with its first half only. [slice 8]
 
-**HOST-115** (ecma262:sec-IsHTMLDDA-internal-slot) For a host object with `is_html_dda`, the script `typeof o` answers `"undefined"`, `!o` answers `true` and `o == null` answers `true`. [slice 18]
+`Cx::new_html_dda_function(realm, name, length, steps, data) -> Result<Completion<ObjectRef>,
+HostError>` makes a host function as `new_host_function` does (never a constructor) and gives
+it the [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`). The flag is a field of the
+record every host function carries in its behaviour; the record is inline, so the function's
+byte charge is that of the same function without the slot. `HostObjectSpec` has no field for
+the slot (the field `is_html_dda` is removed in slice 18): a host object made by
+`new_host_object` never has it.
+
+**HOST-115** (ecma262:sec-IsHTMLDDA-internal-slot) A host function made with the [[IsHTMLDDA]] slot is `"undefined"` to `typeof`, `false` to ToBoolean and equal to `null` and `undefined` by `==` in both orders; it is an object to `===`, `Object.is`, `??`, `?.` and a default parameter. [slice 18]
+
+**HOST-320** (ecma262:sec-IsHTMLDDA-internal-slot) A host function made by `new_html_dda_function` answers `typeof` `"undefined"`, ToBoolean `false` and `== null` true, is callable, and is an ordinary function in every other operation. [slice 18]
 
 ## 16. The hook trait
 
@@ -2078,7 +2139,7 @@ HostEnsureCanAddPrivateElement where the draft says "If the host is a web browse
 
 **HOST-121** (ecma262:sec-host-promise-rejection-tracker) The script `Promise.reject(1)` calls `host_promise_rejection_tracker` with `Reject`, and adding a handler to that promise in a later entry calls it with `Handle`. [slice 10]
 
-**HOST-122** (ecma262:sec-hostresizearraybuffer) `buffer.resize(n)` on a resizable `ArrayBuffer` calls `host_resize_array_buffer` with n; after `Handled` the engine does not resize and `byteLength` reads what the host set, after `Unhandled` the engine resizes to n. [slice 13]
+**HOST-122** (ecma262:sec-hostresizearraybuffer) `buffer.resize(n)` on a resizable `ArrayBuffer` calls `host_resize_array_buffer` with n; after `Handled` the engine does not resize and `byteLength` reads the length the buffer had before the call (a hook has no method that sets a buffer's length: the host that answers `Handled` has taken the resize over), after `Unhandled` the engine resizes to n. [slice 13]
 
 **HOST-123** (ecma262:sec-hostgrowsharedarraybuffer) `sab.grow(n)` calls `host_grow_shared_array_buffer` with n, and `Unhandled` makes the engine grow the buffer to n. [slice 14]
 
@@ -2234,6 +2295,15 @@ cleanup deterministic. Neither ClearKeptObjects nor cleanup "may interrupt synch
 ECMAScript execution" (`ecma262:sec-weakref-processing-model`), so `collect` runs no code. A
 `deref`ed target is kept: "it adds the target to a list that will point strongly at the target
 until ClearKeptObjects is called" (`ecma262:sec-addtokeptobjects`).
+
+Added on 2026-11-30 with slice 16: `Cx::request_collection(&mut self)` asks the agent for a
+collection at its next safe point; if the entry ends first, the collection runs at the end of
+the outermost entry. It never collects inside the call, spends no step, runs no code and
+answers nothing; several requests before that point make one collection. The test262 host's
+`$262.gc()` calls it. A WeakRef target that `deref()` returned, or that the constructor was
+given, stays alive until the microtask checkpoint that returns normally with no synchronous
+execution under way (ClearKeptObjects), so a script cannot observe a cleared target in the
+entry that made or read it; HOST-89 and HOST-131 are tested by that rule.
 
 ```rust
 impl<H: Host> Agent<H> {

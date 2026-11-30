@@ -123,8 +123,9 @@ tasks:
       the clock runs makes it fail as well. A tree without
       <dir>/*/deps fails too: the build phase writes it. It reads these directories only: a
       planted script of gate-selftest that builds a crate of its own builds it in a target
-      directory under .out/gate-tests/ (or CARGO_TARGET_DIR), a small crate whose build is part
-      of what the step measures, on the forge as here.
+      directory under .out/gate-tests/ (or CARGO_TARGET_DIR), a small crate; gate-selftest is
+      not a step of the gate now (the lane slow runs it, part slow-gate-selftest, and the gate
+      compares the digest of its sources, gate-selftest-check).
     silent: true
     vars:
       GATE_TIME_BUDGET: '{{.GATE_TIME_BUDGET | default "120"}}'
@@ -372,8 +373,9 @@ tasks:
       with TEST262_YARDSTICK=1 (slow-test262 sets it) runs "swell-test262 yardstick" of the
       release runner it counts with (crates/test262/src/yardstick.rs: integer mixing over a
       table of 1 MiB, a fixed count of rounds, about half a CPU second, nothing of the engine
-      called) in a loop beside the count (taskfiles/slow-yardstick.sh: one run, then 4 s of
-      sleep; one core at most, its CPU seconds not in the count's) and writes YARDSTICK_FILE
+      called) in a loop beside the count (taskfiles/slow-yardstick.sh: one run, then 12 s of
+      sleep, 4 s when the bound below was read; one core at most, its CPU seconds not in the
+      count's) and writes YARDSTICK_FILE
       (default .out/test262/yardstick): "slow-yardstick <count cpu> <runs> <mean cpu of a run>
       <lowest> <highest>". A slower engine slows the count and not the yardstick, so the line
       moves the way the count moves.
@@ -409,7 +411,12 @@ tasks:
       while the count ran, a count that is no whole run) prints "slow-yardstick slow-test262:
       not read (<reason>); no bound decides" and passes, as gate-cpu does with no entry for its
       core count. No file, a line of no such form (a reading of other than 6 fields), or a bound
-      that is not a number fails, on every machine.
+      that is not a number fails, on every machine. So does a reading of fewer than 8 runs, the
+      floor this task alone holds (floor in its command): after the reading line it prints
+      "slow-yardstick: <runs> runs of the yardstick ended while the test262 run ran, under the
+      floor of 8; a mean of fewer runs is no reading". At 12 s of sleep the build node's count
+      of about 310 s gave 24 runs; 8 leaves room for a count three times as fast, and a loop
+      that stopped early is refused, not read.
 
       The bound decides only on the CPU model it was read on, SLOW_YARDSTICK_MODEL (default
       "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz", the build node's). The ratio sets the
@@ -443,7 +450,8 @@ tasks:
         cpu=$(awk -F ':[ \t]*' '/^model name[ \t]*:/ { print $2; exit }' "$cpuinfo" 2>/dev/null) || cpu=
         decides=0
         if [ -z "$cpu" ]; then cpu="cpu not read"; elif [ "$cpu" = "$model" ]; then decides=1; fi
-        awk -v bound="$bound" -v file="$file" -v model="$model" -v cpu="$cpu" -v decides="$decides" '
+        floor=8
+        awk -v bound="$bound" -v file="$file" -v model="$model" -v cpu="$cpu" -v decides="$decides" -v floor="$floor" '
           NR == 1 && /^slow-yardstick not read: / {
             sub(/^slow-yardstick not read: /, "")
             printf "slow-yardstick slow-test262: not read (%s); no bound decides\n", $0
@@ -460,6 +468,10 @@ tasks:
             r = $2 / $4
             printf "slow-yardstick slow-test262 %.1f of %s: test262 %.1f cpu s over %.4f cpu s per run of swell-test262 yardstick (%d runs, %.4f to %.4f)\n", r, bound, $2, $4, $3, $5, $6
             done = 1
+            if ($3 + 0 < floor + 0) {
+              printf "slow-yardstick: %d runs of the yardstick ended while the test262 run ran, under the floor of %d; a mean of fewer runs is no reading\n", $3, floor
+              exit 1
+            }
             if (decides != 1) {
               printf "slow-yardstick slow-test262: the bound %s was read on %s; this machine is %s; no bound decides\n", bound, model, cpu
               exit 0

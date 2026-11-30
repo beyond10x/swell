@@ -932,7 +932,8 @@ dispatch's store keep a value there and grow a full kept stack (`is_less_than` o
   holds for them.
 - ECMAScript calls: frames on the engine stack, counted. Exceeded: a `RangeError` in the script.
   A suspended frame is not on that stack and is not counted; a resumption is counted as a call
-  ("Suspended frames" below, item 4).
+  ("Suspended frames" below, item 4). A call in tail position of strict code replaces the frame
+  of its caller and is not counted again ("Tail calls" below).
 - Re-entry from Rust into the interpreter: counted with the frames, and separately against a
   limit derived from the Rust stack the host guarantees (decision 9). Exceeded: a `RangeError`.
 - `JSON.parse`: a loop with an explicit stack, bounded by the memory budget.
@@ -949,6 +950,165 @@ dispatch's store keep a value there and grow a full kept stack (`is_less_than` o
 
 A `RangeError` for depth is what the script sees, and the script can catch it; a script that
 catches it and recurses again ends at the step budget, which it cannot catch.
+
+**Tail calls.** Added on 2026-11-30 for slice 17 (ECMA-262 15.10, `#sec-tail-position-calls`). A
+`return` of a call in tail position of strict function code replaces the running frame; the
+draft requires it in strict code only, so sloppy code is not changed. The compiler decides, from
+the syntax and nowhere else (`crates/compiler/src/tail.rs`): `IsInTailPosition` for the call of a
+`return` statement, through the last operand of a comma, both branches of `?:`, the right operand
+of `&&`, `||` and `??`, the last link of an optional chain, a tagged template and a spread call;
+the body of an arrow with an expression body is a `return`. It emits `TailCall(n)`,
+`TailCallEval(n)`, `TailCallSpread` and `TailCallEvalSpread` in place of the `Call*` instruction,
+and keeps the `Return` after it. Not in tail position: the `try` block of a `try` with a `catch`
+clause, the blocks of a `try` with a `finally` block, the body of a `for`-`of` (the iterator is
+closed after it), and every code that is not the strict body of a function that returns its own
+value: a script, eval code, module code, a generator (the `finally` region around its body holds
+it), an async function, an async generator, a derived constructor, a class field initializer and
+a static block.
+
+The interpreter replaces the frame when the callee is an ECMAScript function and the running
+frame is a plain call frame. The order is that of `Call(n)` up to the push: the `TypeError` for
+a value that is not callable, the step of the call, `make_frame` (the callee's bytes are charged
+while the caller's still are, so a refusal ends the run with the caller's frame still on the
+stack), then `replace_frame`, which credits the caller's frame and puts the callee's at the same
+index, then the interrupt check. The number of frames does not change, so `frame_depth` is not
+asked and nothing is thrown for depth (HOST-226); the call spends the step of its instruction
+and the step of the call, so a recursion that never ends ends in `Terminated(StepBudget)`
+(HOST-227); the interrupt is checked once per call, since a loop of tail calls has no backward
+jump (HOST-228); `reentry_depth` counts nothing, since a replacement is no re-entry; a recursion
+of any length holds the bytes of one frame. Not replaced, the instruction being the call it
+stands for and the `Return` after it running: a builtin, host, bound or Proxy callee (each
+keeps the re-entry it made), a frame that [[Construct]] made (its return rule needs it), and a
+direct `eval` with `%eval%` as callee. Each tail form runs in a function of its own marked
+`#[inline(never)]`, so the frame of `Agent::execute` and `Limits::min_stack_bytes` are as they
+were. Rejected: replacing a [[Construct]] frame and eliminating a recursion through a builtin or
+a bound function (recorded by the close of the slice as deliberate omissions).
+
+**Annex B forms of the parser and the compiler.** Added on 2026-11-30 for slice 18, each with
+the story that built it.
+
+- HTML-like comments (B.1.1, `#sec-html-like-comments`). The Script goal has two more comments,
+  and the lexer reads both as trivia in `skip_trivia`, to the end of the line, as it reads a `//`
+  comment. `<!--` is a SingleLineHTMLOpenComment anywhere. `-->` is a
+  SingleLineHTMLCloseComment where only white space and comments without a line terminator
+  precede it on its line: at the start of the input, after a line terminator, or after a
+  multi-line comment that holds a line terminator. The Module goal (`Lexer::module`) has neither:
+  `<!--` and `-->` stay the punctuators. In a dynamic function's parts the same rule holds through
+  the assembled text (`function anonymous(<parameters>\n) {\n<body>\n}`): a `-->` after other
+  parameter text is a `SyntaxError`, one at the start of the body or after a line terminator of
+  the parameter text is a comment.
+- The initializer of a for-in head (B.3.5, `#sec-initializers-in-forin-statement-heads`), in
+  non-strict code only: `for (var a = init in obj) body`, with `var` and one BindingIdentifier.
+  The syntax tree holds the head as `ForInTarget::VarInit(BindingTarget, ExprId)`: the name,
+  never a pattern, and the initializer. A `let`, a `const`, a pattern, a for-of head and strict
+  code keep their grammar errors. The name is a `var` of the function or script. The compiler
+  evaluates the initializer once, puts it to the `var` binding, and goes on as for
+  `ForInTarget::Var`: the head's expression, then each key. An anonymous function definition in
+  the initializer takes the name of the `var`.
+- A call as an assignment target
+  (`#sec-runtime-errors-for-function-call-assignment-targets`), in non-strict code only:
+  `f() = 1`, `f() += 1`, `f()++`, `++f()`, `f()--`, `--f()`, `for (f() in x)`, `for (f() of x)`
+  and `for await (f() of x)` are no early errors. An optional call, `new f()`, `super()` and
+  `import()` stay invalid. The compiler's `Target::Call` evaluates the call, drops its value and
+  emits `Instruction::ThrowReferenceError(k)` (the message is the string constant `k`) as the
+  reference, so the right side of `=` and `+=` and the read of an update are never evaluated; in
+  a for-in or for-of head the throw is at the assignment of each value, inside the loop's own
+  handlers. Strict code (a class body included), the logical assignments (`&&=`, `||=`, `??=`)
+  and the targets inside an assignment pattern keep the early error "invalid assignment
+  target". The compiler emits the rest of the assignment after the throw; a later check of the
+  stack depth per instruction treats the code after a `ThrowReferenceError` as unreachable.
+- If-clause and labelled function declarations (`story:annexb-if-and-labelled-functions`). In
+  non-strict code the clause of an `if` (B.3.3,
+  `#sec-functiondeclarations-in-ifstatement-statement-clauses`) that is a plain function
+  declaration is a `Stmt::Block` that holds that one `Stmt::FunctionDeclaration`, with the span
+  of the declaration: the scope analysis gives it the scope of any block. A labelled function
+  declaration (B.3.1, `#sec-labelled-function-declarations`) is the `Stmt::FunctionDeclaration`
+  itself: the parser drops the `Stmt::Labelled` nodes of the chain `L: M: function f() {}` and
+  returns the declaration to the list that holds it, so the compiler and the resolver find it
+  where they find every declaration of its level and no `break` or `continue` can name its
+  label. The `Stmt::Labelled` node reserved for a dropped label stays in the arena as a
+  `Stmt::Empty` that no list reaches (the arena cannot be shortened); it is charged like any
+  node, one per dropped label, and the bytes of its name are credited. Strict code, a generator
+  or `async` declaration and a labelled function that is the statement of a loop or an `if`
+  clause stay `SyntaxError`s. The duplicate label is checked by the parser, which keeps the
+  labels that enclose the statement being parsed in the function (or static block) that holds
+  it and answers `duplicate label <name>` as the walk does. Two early checks of `Walker::label`
+  are lost with the dropped node and are not taken yet: a label `yield` in a generator body and
+  a label `await` in an async function body, before a function declaration
+  (`story:a-yield-or-await-label-before-a-function-declaration-is-an-early-error`).
+
+**Annex B built-ins.** Added on 2026-11-30 for slice 18.
+
+- Five properties of `%Object.prototype%` (`#sec-object.prototype.__proto__`,
+  `#sec-object.prototype.__definegetter__` and the three after it): the group `legacy` of
+  `crates/swell/src/builtins/object/legacy.rs`, the fourth group of `builtins/object/`. The
+  methods `__defineGetter__` and `__defineSetter__` (length 2), `__lookupGetter__` and
+  `__lookupSetter__` (length 1) come after the methods of `enumeration`; the accessor `__proto__`
+  (`get __proto__` of length 0, `set __proto__` of length 1, not enumerable, configurable) is
+  defined by `Agent::define_object_proto_accessor` right after the methods of the base and
+  before those of the groups. `__lookupGetter__` and `__lookupSetter__` walk the chain for the
+  script: a step per object, a Proxy in the chain asked through its `getOwnPropertyDescriptor`
+  and `getPrototypeOf` traps, the current object held in one kept slot across each trap. A [[Set]]
+  of the key `__proto__` on an ordinary object (`Object.assign` among the callers) calls the
+  setter: the prototype changes and no own property is made. The `__proto__: v` of an object
+  literal (`#sec-__proto__-property-names-in-object-initializers`), `JSON.parse`, the spread and
+  a literal's computed key are unchanged.
+- The `caller` property of a function. An ordinary non-strict function made by a
+  FunctionDeclaration, a FunctionExpression or `Function(...)` has an own data property `caller`
+  with { [[Value]]: undefined, [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]:
+  true }, made at the end of `instantiate_function` after `length`, `name` and `prototype`. An
+  arrow, a method, an accessor, a generator, an async function, a class constructor and every
+  strict function have no own `caller`: reading it finds the accessor of `%Function.prototype%`
+  whose getter and setter are `%ThrowTypeError%`. The value is never a function, as Forbidden
+  Extensions (`#sec-forbidden-extensions`) requires. The real caller (the nearest non-strict
+  calling function, else `null`) is not built: it is a non-standard extension that hands a callee
+  a reference to its caller, and ECMA-262 asks for no value. Thirteen cases of `test/staging/sm/`
+  that assert such a value stay out of the run by name.
+- `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object of
+  `toUTCString`. `setYear` follows the step order of the pinned draft: the local time is read
+  before the year is converted.
+- String and global functions (`story:annexb-string-and-escape-functions`). `String.prototype`
+  has the thirteen HTML methods (CreateHTML, `#sec-createhtml`), `substr` (B.2.2.1) and
+  `trimLeft` and `trimRight`; the global object has `escape` and `unescape` (B.2.1.1, B.2.1.2).
+  `trimLeft` and `trimRight` are the function objects of `trimStart` and `trimEnd`
+  (`String.prototype.trimLeft.name` is `"trimStart"`), defined after the groups of
+  `String.prototype`. The result of CreateHTML and of `escape` has a length known before a unit
+  is written, so it is asked of `string_length` (a `RangeError`) and of the memory budget before
+  the copy (`Agent::exact_builder`). Steps: a code unit of a String that `escape`, `unescape` and
+  the attribute value of CreateHTML read is charged before the copy (`charged_units`); every
+  code unit written into the result is charged by the builder (`append_units`,
+  `append_string_range`); `substr` and the String of CreateHTML are read in place and charged
+  when appended. `%escape%` and `%unescape%` are intrinsics held in `UriFunctions` beside the
+  four URI functions.
+
+**[[IsHTMLDDA]].** Added on 2026-11-30 for slice 18. An object with the [[IsHTMLDDA]] slot
+(B.3.6, `#sec-IsHTMLDDA-internal-slot`) is an object for every operation of the language but
+three, which read the slot through `Agent::is_html_dda` (`ops/testing.rs`): `typeof`
+(`ops/operators.rs`) answers `"undefined"`, ToBoolean (`ops/conversion.rs`) answers `false`, and
+IsLooselyEqual (`ops/testing.rs`) answers `true` against `null` or `undefined` in either order.
+`===`, SameValue, `??`, `?.`, default parameters and destructuring defaults, GetMethod and
+every `x === undefined` see the object. The compiler therefore tests `a ?? b`, `a ??= b` and
+each `?.` with the instruction `JumpIfNullish(t)` (a strict test for `undefined` and `null`; the
+value stays on the stack either way) where it compiled `== null` before; the instruction costs
+fewer steps (`o ?? 0` 22 per turn of a loop where it was 24, `o?.a?.b` 25 where it was 31). The
+slot is a flag of a host function made by `Cx::new_html_dda_function`; a host object made by
+`new_host_object` never has it. The runner's `$262.IsHTMLDDA` is such a function and answers
+`null` to every call.
+
+**Optional chains, a call of a call.** A call whose callee is a call of the open chain
+(`a?.()()`, `a?.b()()`) evaluates the callee first and puts its `undefined` this value under the
+function afterwards (`Undefined`, `Bury(1)`), so the `?.` of the inner call jumps to the end of
+the chain with only its own values on the stack and skips the outer call too
+(`#sec-optional-chaining-evaluation`).
+
+**The `using` holds.** Added on 2026-11-30 for slice 15. `swell-syntax` parses the `using` and
+`await using` declarations with their early errors and holds the construct until the run
+stories lift it: `HOLDS` has the two lines `("using declaration", 15)` and `("await using
+declaration", 15)`, each hit by one call of `Parser::hold` in `Parser::hold_using`
+(`parser/statement.rs`), made at the keyword where the declaration is accepted, in a
+statement-list item and in a `for` head. `using of` in a `for` head declares `of` only before
+`=`, `;` or `,`; before a for-of's `of` it is the expression `using`. `await using` at the top
+level of a module sets [[HasTLA]]. The run stories delete the two calls and the two lines.
 
 **Suspended frames.** Added on 2026-11-23 for slice 7, written so that slice 10 uses it as it
 is. What a script sees, the standard's: a generator's code runs in an execution context of its
@@ -2215,6 +2375,79 @@ leaves the graph as HOST-74, HOST-75 and HOST-76 say.
    a module record stays at 296. Rejected: one list of the realm for every script, whose dead
    entries a later `import()` would read, a step each, for as long as the realm lives.
 
+**Iterator helper objects.** Added on 2026-11-30 for slice 15. An Iterator Helper object is a
+native state machine, not a generator frame: `ObjectKind::IteratorHelper(Box<IteratorHelper>)`
+holds [[GeneratorState]] (`SuspendedStart`, `SuspendedYield`, `Executing`, `Completed`) and the
+kind-specific state as one sum, `HelperKind`, with a variant per method group (`Lazy(LazyState)` in
+`builtins/iterator/lazy.rs`, `Statics(StaticsState)` in `statics.rs`), each in a file of its own
+with `step`, `close` and `trace`. `%IteratorHelperPrototype%.next` and `.return` are written once
+in `builtins/iterator/helper.rs` and follow GeneratorResume and GeneratorResumeAbrupt: a call into
+an `Executing` helper throws a `TypeError`; `return` on `SuspendedStart` completes the helper and
+closes the underlying iterator. `Agent::make_iterator_helper` is the one constructor, the box
+charged to the memory budget with the object. `%WrapForValidIteratorPrototype%` objects
+(`OrdinaryData::WrapForValidIterator { iterator, next }`) keep [[Iterated]] as two slots: the
+iterator object and its `next` method. `get_iterator_direct` is `pub(crate)` and
+`get_iterator_flattenable` (with `PrimitiveHandling`) sits after it in `ops/iteration.rs`. Charges:
+one step before each `step`, one per property read of GetIteratorFlattenable, each wrapper call is
+a builtin call. A termination in a helper runs no `return` of an underlying iterator and completes
+the helper, as "A termination closes nothing" says.
+
+**Explicit resource management.** Added on 2026-11-30 for slice 15. What a script sees, the
+standard's
+(`ecma262:sec-disposableresource-records`, `ecma262:sec-disposeresources`): the well-known
+symbols `Symbol.dispose` and `Symbol.asyncDispose` (the 14th and 15th of `WellKnown`),
+`SuppressedError`, the disposal of a list of resources, and, in later stories of the slice,
+`DisposableStack`, `AsyncDisposableStack`, `using` and `await using`. The engine's part of the
+first story (`story:resources-symbols-suppressed-error-and-disposal-core`) is one file,
+`ops/disposal.rs`, that every later story of the resources calls:
+
+- A DisposableResource Record is `DisposableResource { value, hint, method }`: `hint` is the
+  [[Kind]] (`DisposeHint::Sync` or `Async`), `method` an `Option<ResourceMethod>`. The method
+  forms the slice needs are values of one enum, run by one function, `Agent::call_resource_method`:
+  `Function` (a method called with the value as `this`, or the `onDispose` of `defer`), `Adopt`
+  (the closure of `adopt`: the callback called with the argument and an undefined `this`) and
+  `SyncToAsync` (the closure of GetDisposeMethod that wraps `[Symbol.dispose]` for an async scope:
+  a promise resolved with undefined, or rejected with what the method threw). No function object,
+  `Slots` variant or `BuiltinId` is made for them. A resource of null or undefined in an async
+  scope has no method: it only makes the disposal await.
+- The list is a `ResourceList`, a `ChargedVec<DisposableResource>`, charged to the memory budget by
+  capacity before it grows (`push_vec`); it is not a `Vec`. Every loop of the core charges one
+  step before each round, and `call_resource_method` charges one for each call.
+- `dispose_resources_sync(list, completion)` calls the methods in reverse order; a throw while an
+  error is pending becomes a SuppressedError (`create_suppressed_error(error, suppressed)`), the
+  new error as [[error]] and the pending one as [[suppressed]]. It keeps every value the list and
+  the completion hold while it runs.
+- The async form is one resumable value, `DisposalProgress` (the list, the index, `needsAwait`,
+  `hasAwaited`, the pending completion, what it waits for), driven by `dispose_async_begin`,
+  `dispose_async_next` (answers `Await(value)` for the caller to await, or `Done(completion)`)
+  and `dispose_async_resume` (how the await settled). `disposeAsync` of a stack and the compiled
+  `await using` scope both drive it. The owner of a progress, or of a list outside a stack
+  object, traces it (`DisposalProgress::trace`, `trace_resources`) for as long as it lives.
+- What `dispose_async_next` holds itself: during a call, every value of the list and of the
+  pending completion and each error it makes, in a kept room reserved and charged before the first
+  method runs (`5n + 3` entries for a list of `n`: three values of each resource, the completion's
+  value, the error and the new pending error of each earlier round, the error of the last round and
+  the three a SuppressedError holds while it is made); the caller holds nothing across a call but
+  the answer it gets. What the owner must hold: while the disposal waits (from an answer of `Await`
+  until the next call), the `DisposalProgress` itself, by `DisposalProgress::trace`, and the value
+  it awaits. `dispose_async_resume` keeps what it needs for its one allocation itself.
+  `dispose_resources_sync` reserves the same `5n + 3`.
+- A termination out of a dispose method propagates at once and calls no further method
+  ("A termination closes nothing"); only a throw is chained. A termination handed in as the
+  completion (`dispose_resources_sync`, or `dispose_async_begin` and the first
+  `dispose_async_next`) is answered at once with no method called.
+- A stack is one object kind, `ObjectKind::DisposableStack(Box<DisposableStack>)`, for
+  `DisposableStack` and `AsyncDisposableStack` (the flag `asynchronous` tells them apart; its
+  `default_prototype` is the prototype `move` gives the new stack). The method bodies are written
+  once (`stack_construct`, `stack_use`, `stack_adopt`, `stack_defer`, `stack_move`,
+  `stack_disposed`, `stack_begin_dispose`), each with the brand check of its kind first.
+  `stack_begin_dispose` takes the list out of the stack: its caller keeps the list reachable.
+- `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]` are plain
+  builtins; the second calls `return` with no argument, as the pinned draft says.
+
+`story:disposable-stack`, `story:async-disposable-stack` and `story:using-declarations-run` add
+their own parts to this paragraph.
+
 ## 4. Values and the heap without unsafe code
 
 **Value.** A Rust enum: `Undefined`, `Null`, `Boolean`, `Number(f64)`, and `String`, `Symbol`,
@@ -2296,6 +2529,16 @@ spare capacity. Triggers count bytes, never time, so for the same inputs and bud
 are collected at the same points, and `WeakRef` and `FinalizationRegistry` results are
 deterministic. Weak references are cleared after marking (9.9); finalization callbacks become
 cleanup jobs through `HostEnqueueFinalizationRegistryCleanupJob`.
+
+**WeakRef and the kept list.** Added on 2026-11-30 for slice 16. The agent's [[KeptAlive]] list
+is a root: a set keyed by the target, its table charged before it grows. The constructor of a
+`WeakRef` and every `deref()` that finds a target add the target to it, one step per call.
+Inside a collection the order is: mark (the list is the seventh root site), the ephemeron
+fixpoint and the clearing of the weak tables, then the targets of the WeakRefs (a marked
+WeakRef whose target is not marked gets an empty target; a WeakRef traces nothing, so a target
+reachable only through the value of an entry with an unmarked key is cleared), the sweep, the
+hooks. The list is emptied by a microtask checkpoint that returns normally with no synchronous
+execution under way, which credits its table at once (`host-interface.md`, sections 11 and 18).
 
 **Host-held values.** The host holds values through a root table: a `Root` is an index and
 generation into it, released explicitly or when its owner drops it. Values the host keeps inside
@@ -3719,8 +3962,10 @@ platform objects (3.9: named and indexed properties, such as `HTMLCollection` an
 the `WindowProxy` exotic object (HTML 7.2.3) and for `Location`, the host may override the
 internal methods [[GetPrototypeOf]] to [[OwnPropertyKeys]]; the engine checks what an override
 returns against the invariants of 6.1.7.3 and ends the run with `EngineFault` when one is broken,
-since that is a host bug. `document.all` (HTML 2.6.4.1) is a host object with the [[IsHTMLDDA]]
-slot (B.3.6), which the engine supports. Web IDL's conversions (3.2: integers, sequences,
+since that is a host bug. `document.all` (HTML 2.6.4.1) has the [[IsHTMLDDA]] slot (B.3.6): the
+engine gives the slot to a host function (`Cx::new_html_dda_function`); a host object with
+overrides cannot have it yet (a story of the backlog).
+Web IDL's conversions (3.2: integers, sequences,
 dictionaries, records, unions, promises) belong to surf's binding layer, written over the
 engine's abstract operations (`to_number`, `to_string`, `get`, `call`, iteration), which the
 interface exposes.
@@ -3822,7 +4067,10 @@ first.
   ends, and the lines the runner prints stay independent of when it runs.
 - **Budgets.** Every run has a step budget and a memory budget, so a hanging case is a failed
   case, printed as `budget`. First values: 2^30 steps and 512 MiB, chosen, not derived; the runner
-  prints the twenty most expensive cases by steps so the values can be set from data.
+  prints the twenty most expensive cases by steps so the values can be set from data. The
+  runner's `string_length` is 2^26 code units so that `memory_bytes` is at least 8 x
+  `string_length`, the premise of HOST-20: a String that is too long for the memory budget is
+  refused with a `RangeError`, not ended by the memory budget.
 - **Output and the gate.** One line per directory (the second level, and the third under
   `language/expressions` and `language/statements`): `test262 <dir> <exist> <excluded>
   <not-applicable> <run> <passed> <failed> <budget>`, then one `total` line. The gate compares the
@@ -3933,14 +4181,14 @@ The rule:
 | 9 | `collections-proxy-reflect` | 1,858 | 3,678 |
 | 10 | `promises-and-async` | 3,759 | 7,258 |
 | 11 | `modules` | 1,294 | 1,846 |
-| 12 | `bigint` | 381 | 760 |
+| 12 | `bigint` | 391 | 779 |
 | 13 | `binary-data` | 3,066 | 6,088 |
 | 14 | `shared-memory` | 598 | 1,192 |
-| 15 | `iterator-helpers-and-resources` | 1,094 | 2,170 |
+| 15 | `iterator-helpers-and-resources` | 1,093 | 2,168 |
 | 16 | `weak-references` | 82 | 164 |
 | 17 | `tail-calls` | 35 | 35 |
 | 18 | `annex-b` | 1,138 | 1,459 |
-| 19 | `staging` | 1,072 | 1,994 |
+| 19 | `staging` | 1,063 | 1,977 |
 | | slices 1 to 19 | 44,931 | 85,794 |
 | 20 | `temporal` (excluded at first) | 4,617 | 9,234 |
 | 21 | `intl402` (excluded at first) | 1,662 | 3,324 |
@@ -4065,6 +4313,18 @@ slice, `test262-slice 11 1294 1846 0 0 1294 1294 0 0`, every run passed, and wit
 (`awk -f slices.awk` over this block and the inventory's `meta.tsv`, counting slice `11`): `11
 1294 1846`. Every case that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases
 and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 12 had 381 cases and 760 runs by its rules (its `dir`, `feature` and `flag` lines, the
+lines of the closes of slices 2, 3, 4, 6, 9 and 10 that gave it 64 cases, and the order of
+delivery). 391 cases and 779 runs are what slice 12 counts after its close: no case needs a later
+slice (the paragraph "Slice 12's cases that need a later slice"), and 10 cases (19 runs) come
+into it, 1 from slice 15 and 9 from slice 19, by the lines of the same paragraph ("A case that
+comes into a slice from one delivered later" above). Measured on 2026-11-29 with the slice line of
+`task test262-expected` on the code of the slice, `test262-slice 12 391 779 0 0 391 391 0 0`,
+every run passed, and with the same check (`awk -f slices.awk` over this block and the
+inventory's `meta.tsv`, counting slice `12`): `12 391 779`. Every case that comes in leaves slice
+15 or 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to
+53,801 and 103,360.
 
 What each slice builds, and the directories it raises most (paths under `test/`, cases):
 
@@ -4952,6 +5212,52 @@ than the one it is written for: its run ends with `parse: SyntaxError: unexpecte
 (18:18)` in the head `for (await using x of [])`, since the parser reads no `using` declaration
 before slice 15, and not on the `var x` of the body that declares `x` again. Slice 19 passes 620
 cases on the base of this close and 607 after it: the 13 that come in leave it.
+
+**Slice 12's cases that need a later slice.** Measured at the close of slice 12 (2026-11-29,
+`story:slice-12-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+and the close of slice 11 were merged (`ce8b09cb`; the run before the close was made on `aa906455`,
+the same code): none of the 381 cases of slice 12 fails, in none of its 760 runs. At the start of
+the slice (`f962c324`, the last full run before its first story) 342 of the 381 failed, and none of
+the 71,670 runs of all slices that passed then fails now. No case of slice 12 needs a later slice:
+no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line, and
+`docs/plan/slice-12/close-later.tsv` stays empty. The five tokens of slice 12 in `later-parts.tsv`
+that name "BigInt literal is not supported before slice 12" (`42n`, `0n`, `4n`, `1n`, `2n`) stay,
+though the parser makes no such refusal any more: they are the evidence of 56 of the 64 cases that
+earlier closes moved into slice 12, which `test262-moves-check` finds in the cases, and it never
+compares their item (the third field) with a source. The 4 cases under
+`language/expressions/dynamic-import/import-attributes/` that call `import()` with a second
+argument (`docs/plan/slice-12/close-slice-11.cases.txt`) pass in both of their runs, 8 runs, on the
+code of slices 11 and 12.
+
+10 cases (19 runs) come into slice 12, by the rule "A case that comes into a slice from one
+delivered later" above. The run before the close shows 12 cases of slices delivered after 12
+that did not pass in every run at the start and pass in every run now (1,271 cases of slice 11
+do too; they are that slice's own). Each of the 10 is counted by the block in
+slice 15 (1) or 19 (9), failed in every run at the start on the refusal "BigInt literal is not
+supported before slice 12" (the optional chain case on 8 such refusals), passes in every run on the
+code of the slice, has no `feature` or `flag` line of a slice delivered after 12 (`Symbol.iterator`
+is slice 6; the flag `noStrict` of `short-circuit-compound-assignment` has no line), and holds no
+token of a slice delivered after 12 of `conformance/test262/later-parts.tsv`, read as
+`test262-moves-check` reads a case; the only one that names a harness file in `includes` is
+`staging/sm/BigInt/property-name` (`compareArray.js`, which holds none). By directory: `staging/sm/BigInt/`
+5, `staging/sm/expressions/` 2, `staging/sm/fields/` 1, `staging/sm/syntax/` 1 and
+`built-ins/Iterator/` 1 (`prototype/Symbol.iterator/return-val`, which calls `@@iterator` of
+`%IteratorPrototype%` with a BigInt `this` value and needs nothing of slice 15). Every case of
+`test/staging/sm/BigInt/` comes in (its 5 files), and the directory gets one line `dir
+test/staging/sm/BigInt/ 12`; each of the other 5 gets a line `dir <file> 12`. All 10 are listed in
+`docs/plan/slice-12/close-into-12.tsv` with the slice they leave, the line that takes them, the
+runner's message of their failed run at the start and the part of slice 12 they failed on; each
+passes in every one of its runs (the close's check (4) over that file), and none has a line of
+`moves.tsv`. Two other cases of slices delivered after 12 failed at the start and pass in every
+run now, and stay in their slice with no line, each with a `feature` line of a slice delivered
+after 12. `staging/sm/Iterator/prototype/take-drop-throw-eagerly-on-non-integer` (`iterator-helpers`,
+slice 15; its directory line gives 19, which is delivered after 15, so the case stays in 19): it
+passes because its BigInt literal parses, and a line `dir <file> 12` would count it in 15, not in
+12. `language/statements/for-of/head-await-using-bound-names-in-stmt` (`explicit-resource-management`,
+slice 15) is a negative case that passes on another parse error than the one it is written for,
+as the paragraph "Slice 11's cases that need a later slice" says. Slice 15 passes 87 cases on the
+base of this close and 86 after it, slice 19 passes 617 and 608: the 10 that come in leave them.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21
@@ -7229,6 +7535,12 @@ dir test/staging/sm/fields/await-identifier-module-3.js 11
 dir test/staging/sm/misc/future-reserved-words.js 11
 dir test/staging/sm/module/ 11
 dir test/staging/top-level-await/tla-hang-entry.js 11
+dir test/built-ins/Iterator/prototype/Symbol.iterator/return-val.js 12
+dir test/staging/sm/BigInt/ 12
+dir test/staging/sm/expressions/optional-chain-first-expression.js 12
+dir test/staging/sm/expressions/short-circuit-compound-assignment.js 12
+dir test/staging/sm/fields/numeric-fields.js 12
+dir test/staging/sm/syntax/syntax-parsed-arrow-then-bigint.js 12
 dir test/built-ins/Number/ 4
 dir test/built-ins/Math/ 4
 dir test/built-ins/Date/ 4
@@ -7705,14 +8017,14 @@ Its output on this document:
 09 1858 3678
 10 3759 7258
 11 1294 1846
-12 381 760
+12 391 779
 13 3066 6088
 14 598 1192
-15 1094 2170
+15 1093 2168
 16 82 164
 17 35 35
 18 1138 1459
-19 1072 1994
+19 1063 1977
 20 4617 9234
 21 1662 3324
 x-stage3 2591 5008

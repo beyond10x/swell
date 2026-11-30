@@ -431,6 +431,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             } => {
                 self.reset_completion(span, &mut t)?;
                 let (top, exit) = (self.label(), self.label());
+                if let ForInTarget::VarInit(name, init) = target {
+                    self.for_in_initializer(id, name, *init, &mut t)?;
+                }
                 t.push(Task::Expr(*object))?;
                 t.push(Task::Emit(Instruction::ForInStart, span))?;
                 t.push(Task::ItemsUp)?;
@@ -471,7 +474,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Stmt::Return(e) => {
                 match e {
                     Some(e) => {
-                        t.push(Task::Expr(*e))?;
+                        if self.is_tail_return() {
+                            t.push(Task::TailExpr(*e))?;
+                        } else {
+                            t.push(Task::Expr(*e))?;
+                        }
                         if let (Some(_), Some(slot)) = (self.generator, self.asynchronous) {
                             self.await_value(slot, span, &mut t)?;
                         }
@@ -811,6 +818,24 @@ impl<'a, 'm> Compiler<'a, 'm> {
         t.push(Task::Emit(Instruction::Pop, name_span))
     }
 
+    /// The initializer of the head `for (var name = init in ...)` of the for-in `id`, in
+    /// non-strict code: evaluated, and put to the `var` binding once, before the head's
+    /// expression (`#sec-initializers-in-forin-statement-heads`, steps 2 to 5).
+    fn for_in_initializer(
+        &mut self,
+        id: StmtId,
+        name: &BindingTarget,
+        init: ExprId,
+        t: &mut Tasks<'_, '_>,
+    ) -> Result<(), CompileError> {
+        let target = Target::Binding(self.binding(Site::ForInVar(id))?);
+        let span = name.span();
+        t.append(self.reference(&target, false, span)?)?;
+        t.push(Task::Expr(init))?;
+        t.push(Task::Emit(self.put(&target)?, span))?;
+        t.push(Task::Emit(Instruction::Pop, span))
+    }
+
     /// The value on top, a key or a value of the iterator, goes to the `var` or left-hand side
     /// head of the for-in or for-of `id`, and is dropped: each iteration evaluates the target's
     /// reference, then puts, or destructures the value with the pattern of the head
@@ -825,6 +850,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     ) -> Result<(), CompileError> {
         let pattern = match target {
             ForInTarget::Var(_, target) => target.pattern(),
+            ForInTarget::VarInit(..) => None,
             ForInTarget::Expression(e) => self
                 .ast
                 .expr(*e)
@@ -842,7 +868,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             return t.push(Task::Emit(Instruction::Pop, pspan));
         }
         let (target, target_span) = match target {
-            ForInTarget::Var(_, name) => (
+            ForInTarget::Var(_, name) | ForInTarget::VarInit(name, _) => (
                 Target::Binding(self.binding(Site::ForInVar(id))?),
                 name.span(),
             ),
@@ -1100,6 +1126,12 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 closes: false,
             }))?;
         }
+        // The catch block sees what a call in the try block throws, so no call there is in tail
+        // position (`tail.rs`); a `finally` block is a `Control::Finally` entry already.
+        let blocks_tail = finalizer.is_none();
+        if blocks_tail {
+            t.push(Task::TailBlocker(true))?;
+        }
         let record = self.enter_scope(ScopeKey::Try(id), span, t)?;
         self.block_functions(block, t)?;
         t.extend(block.iter().map(|s| Task::Stmt(*s)))?;
@@ -1114,6 +1146,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             let catch_end = self.label();
             t.push(Task::Goto(normal, span))?;
             t.push(Task::Bind(block_end))?;
+            if blocks_tail {
+                t.push(Task::TailBlocker(false))?;
+            }
             // The exception is on top: it initializes the parameter, in an environment of its
             // own when a function inside the clause uses it. A `catch` without a parameter
             // drops it and makes no environment (`Catch : catch Block`).
@@ -1177,6 +1212,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             catch_end
         } else {
             t.push(Task::Bind(block_end))?;
+            if blocks_tail {
+                t.push(Task::TailBlocker(false))?;
+            }
             block_end
         };
         match finalizer {

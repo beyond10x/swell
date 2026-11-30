@@ -582,8 +582,8 @@ fn a_private_method_recursion_stops_at_frame_depth() {
         limits.steps_per_entry = 5_000;
     }
     let source = "class A {\n\
-           #m(n) { return this.#m(n + 1); }\n\
-           static #s(n) { return A.#s(n + 1); }\n\
+           #m(n) { return 1 + this.#m(n + 1); }\n\
+           static #s(n) { return 1 + A.#s(n + 1); }\n\
            get #g() { return this.#g; }\n\
            set #t(v) { this.#t = v; }\n\
            m() { return this.#m(0); } static s() { return A.#s(0); }\n\

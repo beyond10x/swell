@@ -528,6 +528,8 @@ impl<H: Host> Agent<H> {
             I::ArrayGrow(count) => self.array_grow(count),
             I::CallSpread => self.call_spread(),
             I::CallEvalSpread => self.call_eval_spread(strict),
+            I::TailCallSpread => self.tail_call_spread(),
+            I::TailCallEvalSpread => self.tail_call_eval_spread(strict),
             I::NewSpread => self.new_spread(),
             // ---- derived classes (`interp/class.rs`) ----
             I::GetSuperConstructor
@@ -574,6 +576,8 @@ impl<H: Host> Agent<H> {
             // ---- calls ----
             I::Call(count) => self.call_instruction(count),
             I::CallEval(count) => self.call_eval_instruction(count, strict),
+            I::TailCall(count) => self.tail_call_instruction(count),
+            I::TailCallEval(count) => self.tail_call_eval_instruction(count, strict),
             I::New(count) => self.new_instruction(count),
 
             // ---- control ----
@@ -595,6 +599,7 @@ impl<H: Host> Agent<H> {
             I::AsyncIteratorClosed => self.async_iterator_closed_instruction(),
             I::Throw => self.throw_instruction(),
             I::ThrowSyntaxError(index) => self.throw_syntax_error(index),
+            I::ThrowReferenceError(index) => self.throw_reference_error(index),
             I::Return => self.return_instruction(),
             I::PushEnv(slots) => self.push_env(slots),
             I::PushNamedEnv(table) => self.push_named_env(table),
@@ -634,6 +639,7 @@ impl<H: Host> Agent<H> {
             I::JumpIfNotUndefined(target) => {
                 self.jump_if_not_undefined(target).map(|()| Flow::Next)
             }
+            I::JumpIfNullish(target) => self.jump_if_nullish(target).map(|()| Flow::Next),
             I::RestArguments(slot) => self.rest_arguments(slot).map(|()| Flow::Next),
             I::PushVarEnv(table) => self.push_var_env(table).map(|()| Flow::Next),
             // ---- object patterns (`interp/patterns.rs`) ----
@@ -1256,6 +1262,13 @@ impl<H: Host> Agent<H> {
         Err(self.throw_error(ErrorKind::SyntaxError, &message))
     }
 
+    /// `ThrowReferenceError(k)`: the `ReferenceError` of a call used as a target, message
+    /// String constant `k`.
+    fn throw_reference_error(&mut self, index: u32) -> Completion<Flow> {
+        let message = self.constant_text(index);
+        Err(self.throw_error(ErrorKind::ReferenceError, &message))
+    }
+
     /// `Return`.
     fn return_instruction(&mut self) -> Completion<Flow> {
         let value = self.pop_value()?;
@@ -1653,7 +1666,7 @@ impl<H: Host> Agent<H> {
     /// once (`docs/design/engine.md`, "Memory budget"): into a plain list the frame takes over
     /// at once, or, for a call from Rust, into a list charged before it is made
     /// ([`Agent::charged_arguments`]).
-    fn call_instruction(&mut self, count: u32) -> Completion<Flow> {
+    pub(super) fn call_instruction(&mut self, count: u32) -> Completion<Flow> {
         let count = usize::try_from(count).unwrap_or(usize::MAX);
         let function = self.peek_value(count)?;
         let Value::Object(object) = function else {
@@ -1739,7 +1752,7 @@ impl<H: Host> Agent<H> {
     /// replaces the `count + 2` entries of the call; any other function is called as `Call(n)`
     /// calls it. Not inlined, so that the run loop's frame holds none of its locals.
     #[inline(never)]
-    fn call_eval_instruction(&mut self, count: u32, strict: bool) -> Completion<Flow> {
+    pub(super) fn call_eval_instruction(&mut self, count: u32, strict: bool) -> Completion<Flow> {
         let entries = usize::try_from(count)
             .unwrap_or(usize::MAX)
             .saturating_add(2);

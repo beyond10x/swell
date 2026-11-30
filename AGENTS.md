@@ -736,7 +736,20 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
 - A gate task lives in an include file under `taskfiles/` that the root `Taskfile.yml`
   includes; the coordinator adds its `- task:` line to `check`. A planted-defect test is a
   script `tests/gate/<name>.sh` that prints `<name>: ok` and exits 0 when the defect is
-  refused; `gate-selftest` runs all of them. A script works only under `.out/gate-tests/`.
+  refused; `gate-selftest` runs all of them. The gate does not run them: its step
+  `gate-selftest-check` compares the SHA-256 of their sources, the paths
+  `tests/gate/sources.txt` names (read only by `taskfiles/gate-selftest-sources.sh`), with the
+  line of `tests/gate/selftest.digest`, and checks that each listed path is in each `paths:`
+  block of `.github/workflows/slow.yml`. The scripts run in the lane `slow` (part
+  `gate-selftest`, task `slow-gate-selftest`): on a pull request when the change touches a
+  listed path, on a push to `main` and by hand always. After changing any listed path (a task
+  file, a script or fixture under `tests/gate/`, a workflow, the cargo or nextest
+  configuration), run `slot --timeout 30m task gate-selftest-digest` before the commit: it is
+  the one writer of `tests/gate/selftest.digest`, and it writes only when every planted script
+  passed and no source changed during the run. A new source of a planted script (a file
+  outside the list that a script reads) is added to `tests/gate/sources.txt` and to both
+  `paths:` blocks of `slow.yml` in the same change. A script works only under
+  `.out/gate-tests/`.
 - Task facts, measured in wave 1 (Task 3.54):
   - Task takes a variable from the environment when none is passed on the command line. A
     gate variable therefore carries a prefix (`GATE_`, `TEST262_`, `TEST_`, `UNICODE_DATA_`,
@@ -1195,7 +1208,7 @@ session coordinates; this section is its procedure, taken from how surf is run
   (`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`): `task test262` with
   `TEST262_YARDSTICK=1` (which `slow-test262` sets) builds the release runner and runs the
   count through `taskfiles/slow-yardstick.sh`, which runs `swell-test262 yardstick` of the
-  same binary in a loop beside it (one run, then 4 s of sleep, one core at most). The
+  same binary in a loop beside it (one run, then 12 s of sleep, one core at most). The
   yardstick is a fixed computation of the runner's crate (`crates/test262/src/yardstick.rs`:
   integer mixing over a table of 1 MiB, 500 rounds, about half a CPU second on the build
   node) that calls nothing of `swell` or of any engine crate, so a slower engine moves the

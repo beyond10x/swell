@@ -1,0 +1,47 @@
+script locals 0
+  0000 2:1 Undefined
+  0001 2:1 GetGlobal "f"
+  0002 2:1 Call 0
+  0003 2:1 Pop
+  0004 2:1 ThrowReferenceError "invalid assignment target: the result of a function call"
+  0005 2:7 Undefined
+  0006 2:7 GetGlobal "g"
+  0007 2:7 Call 0
+  0008 2:1 ThrowReferenceError "invalid assignment target: the result of a function call"
+  0009 2:1 StoreCompletion
+  0010 3:1 Undefined
+  0011 3:1 GetGlobal "f"
+  0012 3:1 Call 0
+  0013 3:1 Pop
+  0014 3:1 ThrowReferenceError "invalid assignment target: the result of a function call"
+  0015 3:8 Number 1
+  0016 3:1 Add
+  0017 3:1 ThrowReferenceError "invalid assignment target: the result of a function call"
+  0018 3:1 StoreCompletion
+  0019 4:1 Undefined
+  0020 4:1 GetGlobal "f"
+  0021 4:1 Call 0
+  0022 4:1 Pop
+  0023 4:1 ThrowReferenceError "invalid assignment target: the result of a function call"
+  0024 4:1 ToNumeric
+  0025 4:1 Dup
+  0026 4:1 Increment
+  0027 4:1 ThrowReferenceError "invalid assignment target: the result of a function call"
+  0028 4:1 Pop
+  0029 4:1 StoreCompletion
+  0030 5:1 Undefined
+  0031 5:1 StoreCompletion
+  0032 5:13 GetGlobal "o"
+  0033 5:1 ForInStart
+  0034 5:1 ForInNext 0043
+  0035 5:6 Undefined
+  0036 5:6 GetGlobal "f"
+  0037 5:6 Call 0
+  0038 5:6 Pop
+  0039 5:6 ThrowReferenceError "invalid assignment target: the result of a function call"
+  0040 5:6 ThrowReferenceError "invalid assignment target: the result of a function call"
+  0041 5:6 Pop
+  0042 5:1 LoopJump 0034
+  0043 5:1 Pop
+  0044 0:0 LoadCompletion
+  0045 0:0 Return

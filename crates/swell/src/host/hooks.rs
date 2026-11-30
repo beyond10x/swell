@@ -452,7 +452,11 @@ pub trait Host: Sized + 'static {
     }
 
     /// HostResizeArrayBuffer (`#sec-hostresizearraybuffer`): the default "Return
-    /// NormalCompletion(unhandled)".
+    /// NormalCompletion(unhandled)". `ArrayBuffer.prototype.resize` calls it with the new length
+    /// after its checks. The engine owns every data block, so `Handled` means the host has
+    /// refused or taken over the resize: the engine's buffer stays as it was and `byteLength`
+    /// reads the length it had before. `Unhandled` leaves the resize to the engine. A `Throw` is
+    /// the throw of `resize`.
     fn host_resize_array_buffer(
         _cx: &mut HookCx<'_, Self>,
         _buffer: ObjectRef,

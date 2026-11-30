@@ -87,6 +87,7 @@ impl Array {
     }
 
     /// Kind site of the collector: the dense elements.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/array.rs Array::trace");
         for value in self.elements.iter().flatten() {
@@ -156,6 +157,11 @@ fn holds_indices_in_its_list(kind: &ObjectKind) -> bool {
         | ObjectKind::AsyncGenerator(_)
         | ObjectKind::AsyncBuiltinActivation(_)
         | ObjectKind::WeakCollection(_)
+        | ObjectKind::WeakRef(_)
+        | ObjectKind::IteratorHelper(_)
+        // An ArrayBuffer's methods are all ordinary (`#sec-properties-of-arraybuffer-instances`).
+        | ObjectKind::ArrayBuffer(_)
+        | ObjectKind::DisposableStack(_)
         | ObjectKind::FinalizationRegistry(_) => true,
     }
 }

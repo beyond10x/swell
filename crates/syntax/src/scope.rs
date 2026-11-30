@@ -106,7 +106,7 @@ fn push_lexical(ast: &Ast, s: StmtId, names: &mut Vec<LexicalName>) {
     for name in declarators.iter().flat_map(|d| d.target.names()) {
         names.push(LexicalName {
             name: name.clone(),
-            constant: *kind == DeclKind::Const,
+            constant: kind.is_constant(),
             declaration: s,
         });
     }
@@ -346,7 +346,7 @@ fn push_lexical_charged(m: &Meter<'_>, ast: &Ast, s: StmtId, names: &mut Vec<Lex
                 name,
                 span: bound.span,
             },
-            constant: *kind == DeclKind::Const,
+            constant: kind.is_constant(),
             declaration: s,
         };
         if m.push(names, lexical).is_err() {
@@ -489,7 +489,7 @@ fn collect_stmt(ast: &Ast, id: StmtId, c: &mut Collect, m: &Meter<'_>) {
             }
         }
         Some(Stmt::ForIn {
-            target: ForInTarget::Var(DeclKind::Var, target),
+            target: ForInTarget::Var(DeclKind::Var, target) | ForInTarget::VarInit(target, _),
             ..
         }) => {
             for name in target.names() {

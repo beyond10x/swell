@@ -92,9 +92,16 @@ pub(crate) struct Mark {
     /// The slot of the object being traced plus one, 0 between objects: the link a weak table
     /// gives an entry it puts on a pending list ([`Mark::pend`]).
     tracing: u32,
-    /// The sites called, in order, in the counting build of the tests.
+    /// Whether a weak table put an entry on a pending list in this mark phase ([`Mark::pend`]).
+    /// Until one does, every pending list is empty, so a marked key has none to release.
+    pended: bool,
+    /// Whether the mark phase traced an object of a kind the pass after marking serves
+    /// ([`AfterMark::of`]). Without one, that pass would visit the marked objects for nothing.
+    tables: bool,
+    /// The sites called, in order, in the counting build of the tests; `None` in the Mark of
+    /// a collection, whose sites no test reads.
     #[cfg(test)]
-    calls: Vec<&'static str>,
+    calls: Option<Vec<&'static str>>,
     /// The counting build: pushes a worklist had no room for.
     #[cfg(test)]
     allocations: u64,
@@ -121,8 +128,10 @@ impl Mark {
             stale: false,
             registries: false,
             tracing: 0,
+            pended: false,
+            tables: false,
             #[cfg(test)]
-            calls: Vec::new(),
+            calls: Some(Vec::new()),
             #[cfg(test)]
             allocations: 0,
             #[cfg(test)]
@@ -146,6 +155,7 @@ impl Mark {
 
     /// Report `item`: mark it, and put it on its arena's worklist the first time. A report for
     /// a slot marked by another generation or of another agent is a stale handle.
+    #[inline]
     pub(crate) fn push(&mut self, item: Item) {
         let (workspace, handle) = match item {
             Item::String(handle) => (&mut self.strings, handle),
@@ -189,6 +199,7 @@ impl Mark {
     }
 
     /// Report the handle `value` holds, if any.
+    #[inline]
     pub(crate) fn value(&mut self, value: Value) {
         match value {
             Value::Undefined | Value::Null | Value::Boolean(_) | Value::Number(_) => {}
@@ -200,6 +211,7 @@ impl Mark {
     }
 
     /// Report an object.
+    #[inline]
     pub(crate) fn object(&mut self, object: ObjectRef) {
         self.push(Item::Object(object.handle));
     }
@@ -211,9 +223,12 @@ impl Mark {
     }
 
     /// Every site calls this first with its name; the counting build of the tests records it.
+    #[inline]
     pub(crate) fn count(&mut self, site: &'static str) {
         #[cfg(test)]
-        self.calls.push(site);
+        if let Some(calls) = &mut self.calls {
+            calls.push(site);
+        }
         #[cfg(not(test))]
         let _ = site;
     }
@@ -227,7 +242,7 @@ impl Mark {
     /// The sites called so far, in order.
     #[cfg(test)]
     pub(crate) fn calls(&self) -> &[&'static str] {
-        &self.calls
+        self.calls.as_deref().unwrap_or(&[])
     }
 
     /// Whether `item` is marked: a weak table reads it for the key of each entry.
@@ -267,6 +282,7 @@ impl Mark {
     /// key of no weak arena, of another agent or with no slot is a stale handle. Allocates
     /// nothing.
     pub(crate) fn pend(&mut self, key: Item) -> u32 {
+        self.pended = true;
         let link = self.tracing;
         let replaced = match self.weak_slot(key) {
             Some((workspace, index)) if link != 0 => workspace.pend(index, link),
@@ -296,6 +312,7 @@ impl Mark {
     }
 
     /// The next marked item to trace, as the handle it was marked by.
+    #[inline]
     fn pop(&mut self) -> Option<Item> {
         let key = self.key;
         let handle = |(index, generation): (u32, u32)| Handle {
@@ -347,6 +364,7 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
     crate::realm::trace_roots(agent, mark);
     crate::object::builtin_function::trace_roots(agent, mark);
     crate::interp::trace_roots(agent, mark);
+    crate::object::weak_ref::trace_roots(agent, mark);
 
     let heap = &agent.heap;
     let stale = |_: Access| Stale;
@@ -354,7 +372,9 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
         if mark.stale {
             return Err(Stale);
         }
-        release_pending(heap, mark, item)?;
+        if mark.pended {
+            release_pending(heap, mark, item)?;
+        }
         match item {
             Item::String(handle) => heap.strings.get(handle).map_err(stale)?.trace(mark),
             Item::Symbol(handle) => heap.symbols.get(handle).map_err(stale)?.trace(mark),
@@ -363,6 +383,9 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
             }
             Item::Object(handle) => {
                 let record = heap.objects.get(handle).map_err(stale)?;
+                if AfterMark::of(&record.kind).is_some() {
+                    mark.tables = true;
+                }
                 mark.tracing = handle.index.saturating_add(1);
                 record.trace(mark);
                 mark.tracing = 0;
@@ -400,6 +423,93 @@ fn release_pending(heap: &Heap, mark: &mut Mark, item: Item) -> Result<(), Stale
     Ok(())
 }
 
+/// What the pass after marking does for a marked object, by its kind: the one list of the
+/// kinds that pass serves. The mark phase sets [`Mark::tables`] for an object [`AfterMark::of`]
+/// names, and the pass reaches an object only through [`AfterMark::of`] and
+/// [`AfterMark::release`], so a kind the pass serves always runs it. A kind added to the pass
+/// is a variant here, an arm of `of` and an arm of `release`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AfterMark {
+    /// `story:map-and-set`: a Map or a Set releases the cursors of iterators that were not
+    /// marked; the bytes of a cursor list left empty are credited.
+    Cursors,
+    /// `story:weak-map-and-weak-set`: a WeakMap or a WeakSet drops its entries whose key is
+    /// not marked, an object key read by the pass's test and a Symbol key by the Symbols
+    /// arena's.
+    WeakEntries,
+    /// `story:weak-ref-and-kept-objects`: a WeakRef makes its target empty when the target is
+    /// not marked, an object by the pass's test and a Symbol by the Symbols arena's; an
+    /// unmarked WeakRef is freed by the sweep with its record.
+    WeakRefTarget,
+    /// `story:finalization-registry-and-cleanup-jobs`: a FinalizationRegistry empties the
+    /// targets and the tokens of its cells that are not marked, an object by the pass's test
+    /// and a Symbol by the Symbols arena's; it sets its `emptied` flag, which `collect` counts
+    /// to hand cleanup jobs out after the sweep. An unmarked registry is freed by the sweep
+    /// with its record.
+    RegistryCells,
+}
+
+impl AfterMark {
+    /// Every variant, for the test that each runs the pass.
+    #[cfg(test)]
+    const ALL: [AfterMark; 4] = [
+        AfterMark::Cursors,
+        AfterMark::WeakEntries,
+        AfterMark::WeakRefTarget,
+        AfterMark::RegistryCells,
+    ];
+
+    /// What the pass does for an object of `kind`, if anything.
+    #[inline]
+    pub(crate) fn of(kind: &ObjectKind) -> Option<AfterMark> {
+        match kind {
+            ObjectKind::Collection(_) => Some(AfterMark::Cursors),
+            ObjectKind::WeakCollection(_) => Some(AfterMark::WeakEntries),
+            ObjectKind::WeakRef(_) => Some(AfterMark::WeakRefTarget),
+            ObjectKind::FinalizationRegistry(_) => Some(AfterMark::RegistryCells),
+            _ => None,
+        }
+    }
+
+    /// Do it for `kind`, the kind [`AfterMark::of`] answered `self` for; the bytes released.
+    fn release(
+        self,
+        kind: &mut ObjectKind,
+        objects: &dyn Fn(Handle) -> bool,
+        symbols: &dyn Fn(Handle) -> bool,
+    ) -> u64 {
+        match self {
+            AfterMark::Cursors => {
+                let ObjectKind::Collection(collection) = kind else {
+                    return 0;
+                };
+                collection.release_cursors(objects)
+            }
+            AfterMark::WeakEntries => {
+                let ObjectKind::WeakCollection(table) = kind else {
+                    return 0;
+                };
+                table.clear_unmarked(objects, symbols)
+            }
+            AfterMark::WeakRefTarget => {
+                let ObjectKind::WeakRef(data) = kind else {
+                    return 0;
+                };
+                data.clear_unmarked(objects, symbols)
+            }
+            AfterMark::RegistryCells => {
+                let ObjectKind::FinalizationRegistry(registry) = kind else {
+                    return 0;
+                };
+                // No bytes are released: the answer is the registry's `emptied` flag, read by
+                // `collect`.
+                registry.clear_unmarked(objects, symbols);
+                0
+            }
+        }
+    }
+}
+
 /// A full collection: release the dropped roots, mark, and sweep every arena and the atom
 /// table. On a stale handle nothing is swept and the caller faults the agent. The collection
 /// threshold is set by the caller, `Agent::collect_now`, once every credit of the collection
@@ -411,7 +521,12 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<(CollectReport, u
     agent.heap.roots.drain();
     let heap_bytes_before = agent.heap.bytes();
     let mut mark = Mark::take(&mut agent.heap);
+    #[cfg(test)]
+    {
+        mark.calls = None;
+    }
     let marked = mark_phase(agent, &mut mark);
+    let tables = mark.tables;
     #[cfg(test)]
     let (allocations, peak) = (mark.allocations, mark.peak);
     let registries = mark.registries;
@@ -424,11 +539,9 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<(CollectReport, u
     }
     #[cfg(test)]
     let growths = heap.free_list_growths();
-    // `story:map-and-set`: before the sweep, every marked Map and Set releases the cursors of
-    // iterators that were not marked, and the bytes of a cursor list that is left empty are
-    // credited with the sweep's. `story:weak-map-and-weak-set`: in the same pass, after
-    // marking, every marked WeakMap and WeakSet drops its entries whose key is not marked, an
-    // object key read by the pass's test and a Symbol key by the Symbols arena's.
+    // The pass after marking ([`AfterMark`]), before the sweep; the bytes it releases are
+    // credited with the sweep's. Without a marked object of a kind it serves it has nothing to
+    // release and does not run.
     // `story:finalization-registry-and-cleanup-jobs`: first a read-only pass: no cell of a marked
     // registry holds the handle of a record freed before (a stale handle ends the collection
     // before anything is swept); then, in the pass below, every marked registry empties the
@@ -454,24 +567,38 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<(CollectReport, u
         heap.clear_marks();
         return Err(Stale);
     }
+    #[cfg(test)]
+    let mut served: u64 = 0;
     let mut flagged = 0;
-    let released = heap
-        .objects
-        .visit_marked_mut(|record, is_marked| match &mut record.kind {
-            crate::object::ObjectKind::Collection(collection) => {
-                collection.release_cursors(is_marked)
+    let released = if tables {
+        heap.objects.visit_marked_mut(|record, is_marked| {
+            let Some(after) = AfterMark::of(&record.kind) else {
+                return 0;
+            };
+            #[cfg(test)]
+            {
+                served += 1;
             }
-            crate::object::ObjectKind::WeakCollection(table) => {
-                table.clear_unmarked(is_marked, &|symbol| symbols.is_marked(symbol))
+            let bytes = after.release(&mut record.kind, is_marked, &|symbol| {
+                symbols.is_marked(symbol)
+            });
+            // A registry that emptied a target (and has no job held by the host) is handed a
+            // cleanup job after the sweep: `release` leaves that in its `emptied` flag.
+            if after == AfterMark::RegistryCells
+                && let crate::object::ObjectKind::FinalizationRegistry(registry) = &record.kind
+                && registry.emptied
+            {
+                flagged += 1;
             }
-            crate::object::ObjectKind::FinalizationRegistry(registry) => {
-                if registry.clear_unmarked(is_marked, &|symbol| symbols.is_marked(symbol)) {
-                    flagged += 1;
-                }
-                0
-            }
-            _ => 0,
-        });
+            bytes
+        })
+    } else {
+        0
+    };
+    #[cfg(test)]
+    {
+        heap.after_mark_served = served;
+    }
     let mut credited = heap.objects.sweep().saturating_add(released);
     credited = credited.saturating_add(heap.strings.sweep());
     credited = credited.saturating_add(heap.symbols.sweep());
@@ -500,7 +627,7 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<(CollectReport, u
 
 #[cfg(test)]
 mod tests {
-    use super::{Item, Mark, mark_phase};
+    use super::{AfterMark, Item, Mark, mark_phase};
     use crate::builtins::async_iteration::AsyncFromSyncIterator;
     use crate::env::EnvironmentRecord;
     use crate::heap::bigint::BigIntRecord;
@@ -517,7 +644,7 @@ mod tests {
     use crate::object::async_generator::AsyncGenerator;
     use crate::object::bound_function::BoundFunction;
     use crate::object::builtin_function::BuiltinFunction;
-    use crate::object::collection::{Collection, CollectionIterator};
+    use crate::object::collection::{Collection, CollectionIterator, CollectionKind};
     use crate::object::ecmascript_function::EcmascriptFunction;
     use crate::object::finalization_registry::FinalizationRegistry;
     use crate::object::generator::Generator;
@@ -529,6 +656,7 @@ mod tests {
     use crate::object::regexp::RegExpObject;
     use crate::object::string::StringObject;
     use crate::object::weak_collection::{WeakCollection, WeakKey, WeakKind};
+    use crate::object::weak_ref::WeakRefData;
     use crate::object::{ObjectKind, ObjectRecord};
     use crate::realm::RealmRecord;
     use crate::script::ScriptRecord;
@@ -540,13 +668,14 @@ mod tests {
     use alloc::vec::Vec;
 
     /// The root sites, in the order the mark phase calls them.
-    const ROOT_SITES: [&str; 6] = [
+    const ROOT_SITES: [&str; 7] = [
         "heap/roots.rs trace_roots",
         "heap/mod.rs trace_registry",
         "host/agent.rs trace_roots",
         "realm/mod.rs trace_roots",
         "object/builtin_function.rs trace_roots",
         "interp/mod.rs trace_roots",
+        "object/weak_ref.rs trace_roots",
     ];
 
     /// The trace function of each kind of the layout but the common object record, which is
@@ -574,6 +703,7 @@ mod tests {
         "object/async_builtin.rs AsyncBuiltinActivation::trace",
         "object/proxy.rs ProxyObject::trace",
         "object/weak_collection.rs WeakCollection::trace",
+        "object/weak_ref.rs WeakRef::trace",
         "object/module_namespace.rs ModuleNamespace::trace",
         "object/finalization_registry.rs FinalizationRegistry::trace",
         "realm/mod.rs RealmRecord::trace",
@@ -707,6 +837,15 @@ mod tests {
                 .allocate(ObjectRecord::new(None, weak), 0)
                 .unwrap(),
         );
+        // A WeakRef whose target is the ordinary object, which the agent's kept list holds
+        // below.
+        let weak_ref =
+            ObjectKind::WeakRef(Box::new(WeakRefData::new(WeakKey::Object(named.handle))));
+        let weak_ref = heap
+            .objects
+            .allocate(ObjectRecord::new(None, weak_ref), 0)
+            .unwrap();
+        objects.push(weak_ref);
         // A FinalizationRegistry names its realm and its callback: the ordinary object stands
         // for the callback and for the target and the held value of its one cell.
         let registry = FinalizationRegistry::new(realm, JobCallback::new(named, None));
@@ -732,6 +871,8 @@ mod tests {
             .unwrap();
         let script = heap.scripts.allocate(ScriptRecord::for_test(), 0).unwrap();
         let bigint = heap.bigints.allocate(BigIntRecord::for_test(), 0).unwrap();
+        // The kept list holds the WeakRef: the root site of the list is called once.
+        agent.kept_alive.insert_for_test(WeakKey::Object(weak_ref));
 
         let mut mark = Mark::take(&mut agent.heap);
         mark.push(Item::String(string));
@@ -1121,6 +1262,81 @@ mod tests {
         }
     }
 
+    /// Makes, in the agent it is given, the kind of a record the pass after marking serves.
+    type ServedKind = fn(&mut Agent<NoHooks>) -> ObjectKind;
+
+    /// The kinds of object the pass after marking serves for `after`, one maker each.
+    fn served_kinds(after: AfterMark) -> Vec<ServedKind> {
+        match after {
+            AfterMark::Cursors => vec![
+                |_| ObjectKind::Collection(Box::new(Collection::new(CollectionKind::Map))),
+                |_| ObjectKind::Collection(Box::new(Collection::new(CollectionKind::Set))),
+            ],
+            AfterMark::WeakEntries => vec![
+                |agent| {
+                    ObjectKind::WeakCollection(Box::new(WeakCollection::new(
+                        WeakKind::Map,
+                        agent.heap.hasher,
+                    )))
+                },
+                |agent| {
+                    ObjectKind::WeakCollection(Box::new(WeakCollection::new(
+                        WeakKind::Set,
+                        agent.heap.hasher,
+                    )))
+                },
+            ],
+            AfterMark::WeakRefTarget => vec![|agent| {
+                let target = agent.heap.new_object(ordinary(), 0).unwrap();
+                ObjectKind::WeakRef(Box::new(WeakRefData::new(WeakKey::Object(target.handle))))
+            }],
+            AfterMark::RegistryCells => vec![|agent| {
+                let realm = agent
+                    .heap
+                    .realms
+                    .allocate(RealmRecord::for_test(), 0)
+                    .unwrap();
+                let callback = agent.heap.new_object(ordinary(), 0).unwrap();
+                ObjectKind::FinalizationRegistry(Box::new(FinalizationRegistry::new(
+                    realm,
+                    JobCallback::new(callback, None),
+                )))
+            }],
+        }
+    }
+
+    /// The pass after marking runs for every kind it serves: in a heap whose only object of
+    /// such a kind is one Map, Set, WeakMap, WeakSet, WeakRef or FinalizationRegistry in turn,
+    /// the mark phase sets its flag and the pass serves that one record. A kind the pass serves
+    /// that the flag missed would be skipped in every heap without another (`AfterMark` is the
+    /// one list both read). In a heap with none, the pass does not run.
+    #[test]
+    fn the_pass_after_marking_runs_for_each_kind_it_serves() {
+        let mut agent = test_host::agent_with(test_host::limits());
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        assert_eq!(
+            agent.heap.after_mark_served, 0,
+            "a heap with no such object"
+        );
+        for after in AfterMark::ALL {
+            let kinds = served_kinds(after);
+            assert!(!kinds.is_empty(), "{after:?} names no kind");
+            for make in kinds {
+                let mut agent = test_host::agent_with(test_host::limits());
+                let kind = make(&mut agent);
+                assert_eq!(AfterMark::of(&kind), Some(after));
+                let object = agent
+                    .heap
+                    .new_object(ObjectRecord::new(None, kind), 0)
+                    .unwrap();
+                let _root = agent.heap.roots.add(Value::Object(object));
+                assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+                assert_eq!(agent.heap.after_mark_served, 1, "{after:?}");
+                assert!(lives(&agent, object));
+            }
+        }
+    }
+
     /// The tables of the chain test and the test of allocations.
     const CHAIN: usize = 1_000;
 
@@ -1223,6 +1439,49 @@ mod tests {
         drop(chain.first);
         assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
         assert_eq!(agent.heap.collect_allocations, 0, "the chain dropped");
+    }
+
+    /// As [`a_collection_allocates_nothing`], with WeakRefs (`story:weak-ref-and-kept-objects`):
+    /// the counting build's `collect_allocations` is 0 in the collections of a heap whose script
+    /// made WeakRefs with targets kept by a variable, by the kept list and by nothing (cleared by
+    /// the collection after the checkpoint), and a Symbol target. It counts what
+    /// [`the_ephemeron_pass_allocates_nothing`] counts; the pass of the WeakRefs makes no vector,
+    /// it reads one slot of each marked WeakRef.
+    #[test]
+    fn a_collection_allocates_nothing_with_weak_refs() {
+        let (mut agent, realm) = test_host::agent_with_realm();
+        evaluate(
+            &mut agent,
+            &realm,
+            "var kept = [], refs = []; \
+             for (var i = 0; i < 20; i++) { \
+               var o = { n: i }; refs.push(new WeakRef(o)); \
+               if (i % 2) kept.push(o); \
+             } \
+             refs.push(new WeakRef(Symbol('s'))); refs[3].deref(); 1",
+        );
+        for round in 0..2 {
+            assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+            assert_eq!(
+                agent.heap.collect_allocations, 0,
+                "collection {round}, targets kept: vectors made or grown"
+            );
+        }
+        assert!(matches!(
+            agent.perform_microtask_checkpoint(),
+            Ok(Outcome::Normal(_))
+        ));
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        assert_eq!(
+            agent.heap.collect_allocations, 0,
+            "the collection that cleared the targets"
+        );
+        evaluate(
+            &mut agent,
+            &realm,
+            "if (refs[0].deref() !== undefined || refs[1].deref() !== kept[0] \
+                 || refs[20].deref() !== undefined) throw new Error('not cleared as expected'); 1",
+        );
     }
 
     /// A WeakMap nothing reaches holds nothing: its record is freed, and so are the values of

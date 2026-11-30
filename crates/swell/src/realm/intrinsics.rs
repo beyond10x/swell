@@ -120,11 +120,6 @@ pub(crate) enum Intrinsic {
     /// `%Symbol.prototype%` (20.4.3).
     SymbolPrototype,
     /// `%Iterator.prototype%` (27.1.3.3), `story:iterator-protocol-and-array-string-iterators`.
-    /// The realm holds it; no operation of slice 6 asks for it by name.
-    #[expect(
-        dead_code,
-        reason = "%Iterator.prototype% by name: story:the-host-names-the-iteration-intrinsics-of-web-idl"
-    )]
     IteratorPrototype,
     /// `%ArrayIteratorPrototype%` (23.1.5.2).
     ArrayIteratorPrototype,
@@ -237,10 +232,31 @@ pub(crate) enum Intrinsic {
     WeakSet,
     /// `%WeakSet.prototype%` (24.4.3).
     WeakSetPrototype,
+    /// `%WeakRef%` (26.1.1), `story:weak-ref-and-kept-objects`: the global `WeakRef`.
+    WeakRef,
+    /// `%WeakRef.prototype%` (26.1.3).
+    WeakRefPrototype,
     /// `%BigInt%` (21.2.1), `story:bigint-constructor-and-prototype`: the global `BigInt`.
     BigInt,
     /// `%BigInt.prototype%` (21.2.3).
     BigIntPrototype,
+    /// `%Iterator%` (27.1.3.1), `story:iterator-constructor-helper-objects-and-from`: the global
+    /// `Iterator`.
+    Iterator,
+    /// `%IteratorHelperPrototype%` (27.1.2.1), the [[Prototype]] of an Iterator Helper object.
+    IteratorHelperPrototype,
+    /// `%WrapForValidIteratorPrototype%` (27.1.3.2.2.1), the [[Prototype]] of the wrapper
+    /// `Iterator.from` makes.
+    WrapForValidIteratorPrototype,
+    /// `%ArrayBuffer%` (25.1.4), `story:array-buffer`: the global `ArrayBuffer`.
+    ArrayBuffer,
+    /// `%ArrayBuffer.prototype%` (25.1.6).
+    ArrayBufferPrototype,
+    /// `%escape%` (B.2.1.1, `#sec-escape-string`),
+    /// `story:annexb-string-and-escape-functions`: the global `escape`.
+    Escape,
+    /// `%unescape%` (B.2.1.2, `#sec-unescape-string`): the global `unescape`.
+    Unescape,
     /// `%FinalizationRegistry%` (26.2.1), `story:finalization-registry-and-cleanup-jobs`: the
     /// global `FinalizationRegistry`.
     FinalizationRegistry,
@@ -279,6 +295,9 @@ pub(crate) struct Intrinsics {
     errors: [ErrorIntrinsics; 7],
     /// `%AggregateError%` and `%AggregateError.prototype%`, which `ErrorKind::ALL` does not hold.
     aggregate_error: ErrorIntrinsics,
+    /// `%SuppressedError%` and `%SuppressedError.prototype%`, which `ErrorKind::ALL` does not
+    /// hold.
+    suppressed_error: ErrorIntrinsics,
     object: ObjectRef,
     array: ObjectRef,
     string: ObjectRef,
@@ -322,8 +341,15 @@ pub(crate) struct Intrinsics {
     weak_map_prototype: ObjectRef,
     weak_set: ObjectRef,
     weak_set_prototype: ObjectRef,
+    weak_ref: ObjectRef,
+    weak_ref_prototype: ObjectRef,
     bigint: ObjectRef,
     bigint_prototype: ObjectRef,
+    iterator: ObjectRef,
+    iterator_helper_prototype: ObjectRef,
+    wrap_for_valid_iterator_prototype: ObjectRef,
+    array_buffer: ObjectRef,
+    array_buffer_prototype: ObjectRef,
     finalization_registry: ObjectRef,
     finalization_registry_prototype: ObjectRef,
 }
@@ -401,8 +427,17 @@ impl Intrinsics {
             Intrinsic::WeakMapPrototype => self.weak_map_prototype,
             Intrinsic::WeakSet => self.weak_set,
             Intrinsic::WeakSetPrototype => self.weak_set_prototype,
+            Intrinsic::WeakRef => self.weak_ref,
+            Intrinsic::WeakRefPrototype => self.weak_ref_prototype,
             Intrinsic::BigInt => self.bigint,
             Intrinsic::BigIntPrototype => self.bigint_prototype,
+            Intrinsic::Iterator => self.iterator,
+            Intrinsic::IteratorHelperPrototype => self.iterator_helper_prototype,
+            Intrinsic::WrapForValidIteratorPrototype => self.wrap_for_valid_iterator_prototype,
+            Intrinsic::ArrayBuffer => self.array_buffer,
+            Intrinsic::ArrayBufferPrototype => self.array_buffer_prototype,
+            Intrinsic::Escape => self.uri.escape,
+            Intrinsic::Unescape => self.uri.unescape,
             Intrinsic::FinalizationRegistry => self.finalization_registry,
             Intrinsic::FinalizationRegistryPrototype => self.finalization_registry_prototype,
         }
@@ -419,6 +454,7 @@ impl Intrinsics {
             ErrorKind::TypeError => type_error,
             ErrorKind::UriError => uri,
             ErrorKind::AggregateError => self.aggregate_error,
+            ErrorKind::SuppressedError => self.suppressed_error,
         }
     }
 
@@ -488,14 +524,27 @@ impl Intrinsics {
             self.weak_map_prototype,
             self.weak_set,
             self.weak_set_prototype,
+            self.weak_ref,
+            self.weak_ref_prototype,
             self.bigint,
             self.bigint_prototype,
+            self.iterator,
+            self.iterator_helper_prototype,
+            self.wrap_for_valid_iterator_prototype,
+            self.array_buffer,
+            self.array_buffer_prototype,
+            self.uri.escape,
+            self.uri.unescape,
             self.finalization_registry,
             self.finalization_registry_prototype,
         ] {
             mark.object(object);
         }
-        for error in self.errors.iter().chain([&self.aggregate_error]) {
+        for error in self
+            .errors
+            .iter()
+            .chain([&self.aggregate_error, &self.suppressed_error])
+        {
             mark.object(error.constructor);
             mark.object(error.prototype);
         }
@@ -633,6 +682,7 @@ impl<H: Host> Agent<H> {
         let errors = self.create_error_intrinsics(realm, object_prototype, function_prototype)?;
         let [error, ..] = errors;
         let aggregate_error = self.create_aggregate_error_intrinsics(realm, error)?;
+        let suppressed_error = self.create_suppressed_error_intrinsics(realm, error)?;
         // Every realm record holds the well-known symbols from its creation (`realm/mod.rs`).
         let Some(symbols) = self.realm_record(realm)?.symbols else {
             return Err(self.fault());
@@ -695,7 +745,12 @@ impl<H: Host> Agent<H> {
         let reflect = self.create_reflect_object(making)?;
         let (weak_map, weak_map_prototype) = self.create_weak_map_constructor(making)?;
         let (weak_set, weak_set_prototype) = self.create_weak_set_constructor(making)?;
+        let (weak_ref, weak_ref_prototype) = self.create_weak_ref_constructor(making)?;
         let (bigint, bigint_prototype) = self.create_bigint_constructor(making)?;
+        let (iterator, iterator_helper_prototype, wrap_for_valid_iterator_prototype) =
+            self.create_iterator_constructor(making, iterator_prototypes.iterator)?;
+        let (array_buffer, array_buffer_prototype) =
+            self.create_array_buffer_constructor(making)?;
         let (finalization_registry, finalization_registry_prototype) =
             self.create_finalization_registry_constructor(making)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
@@ -716,6 +771,7 @@ impl<H: Host> Agent<H> {
             throw_type_error,
             errors,
             aggregate_error,
+            suppressed_error,
             object,
             array,
             string,
@@ -759,8 +815,15 @@ impl<H: Host> Agent<H> {
             weak_map_prototype,
             weak_set,
             weak_set_prototype,
+            weak_ref,
+            weak_ref_prototype,
             bigint,
             bigint_prototype,
+            iterator,
+            iterator_helper_prototype,
+            wrap_for_valid_iterator_prototype,
+            array_buffer,
+            array_buffer_prototype,
             finalization_registry,
             finalization_registry_prototype,
         };

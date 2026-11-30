@@ -745,6 +745,66 @@ Every number below comes from the gate, `task check`, on the released commit.
   are held by tests. With this story no script with a BigInt ends in
   `Terminated(EngineFault)` for a part of the slice that is not built.
 
+- `swell-syntax` parses the `using` and `await using` declarations
+  (`#sec-let-and-const-declarations`, `#sec-for-in-and-for-of-statements`,
+  `story:using-declarations-syntax-and-early-errors`): the statement-list item, the head of a
+  `for` and of a for-of or for-await-of, each early error with a message of its own. The
+  construct is held (`using declaration is not supported before slice 15`, `await using
+  declaration is not supported before slice 15`) until the run stories lift it. `DeclKind` gains
+  `Using` and `AwaitUsing`. No public name of the host interface changes.
+- `swell-num` gains `float16` (`f64_to_f16_bits`, `f16_bits_to_f64`, `f16round`: binary16 with
+  one rounding, ties to even, the canonical quiet NaN `0x7e00`) and `element` (`ElementType` and
+  the pure codecs of the twelve typed array element types in either byte order).
+  `Math.f16round` is added to the realm (`story:float16-and-element-codecs`).
+- Script source accepts HTML-like comments (`<!--` anywhere, `-->` at a line start); Module
+  source does not (`#sec-html-like-comments`, `story:annexb-html-like-comments`).
+- The initializer of a for-in head (`for (var a = init in obj)`) and a call as an assignment
+  target (`f() = 1`, a `ReferenceError` when it runs) in non-strict code
+  (`#sec-initializers-in-forin-statement-heads`,
+  `#sec-runtime-errors-for-function-call-assignment-targets`,
+  `story:annexb-for-in-initializer-and-call-targets`). `swell-compiler` gains
+  `Instruction::ThrowReferenceError(u32)`, the syntax tree `ForInTarget::VarInit`.
+- A function declaration as the clause of an `if` and after a label, in non-strict code:
+  `if (c) function f() {}` and `L: function f() {}` are no syntax errors
+  (`#sec-functiondeclarations-in-ifstatement-statement-clauses`,
+  `#sec-labelled-function-declarations`, `story:annexb-if-and-labelled-functions`).
+- `Object.prototype.__proto__` (accessor), `__defineGetter__`, `__defineSetter__`,
+  `__lookupGetter__` and `__lookupSetter__` (`story:annexb-object-proto-and-accessors`).
+- `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object
+  of `toUTCString` (`story:annexb-date-methods`).
+- `String.prototype.anchor`, `big`, `blink`, `bold`, `fixed`, `fontcolor`, `fontsize`,
+  `italics`, `link`, `small`, `strike`, `sub`, `sup`, `substr`, `trimLeft` (the function of
+  `trimStart`) and `trimRight` (the function of `trimEnd`), and the global functions `escape`
+  and `unescape` (ECMA-262 Annex B.2.1 and B.2.2,
+  `story:annexb-string-and-escape-functions`).
+- An ordinary non-strict function has an own data property `caller` whose value is `undefined`
+  (not writable, not enumerable, configurable); the real caller is not built
+  (`story:annexb-function-caller`).
+- `WeakRef` with `deref()` (`story:weak-ref-and-kept-objects`): a target that `deref()` returns
+  or the constructor receives is kept until the next microtask checkpoint that returns normally
+  with no synchronous execution under way. The test262 runner gains `$262.gc`.
+- The [[IsHTMLDDA]] internal slot (B.3.6, `story:annexb-html-dda`): a host function made by
+  `Cx::new_html_dda_function` is `"undefined"` to `typeof`, `false` to ToBoolean and equal to
+  `null` and `undefined` by `==`; every other operation sees an ordinary function. The test262
+  runner gains `$262.IsHTMLDDA`.
+- `ArrayBuffer` (`story:array-buffer`): the constructor with `maxByteLength`, `isView`,
+  `@@species`, the accessors `byteLength`, `maxByteLength`, `resizable` and `detached`,
+  `slice`, `resize`, `transfer` and `transferToFixedLength`, and detaching. A data block that
+  the memory budget or the allocator refuses is a `RangeError` the script can catch, with the
+  agent `Alive`; a zero-fill and a copy of bytes charge one step per 64 bytes. A resizable
+  buffer charges its length, not its `maxByteLength`. The test262 runner gains
+  `$262.detachArrayBuffer`.
+- `Iterator` (`story:iterator-constructor-helper-objects-and-from`): the constructor (a call
+  and `new Iterator()` throw a `TypeError`; a subclass constructs), the accessors `constructor`
+  and `@@toStringTag` of `%Iterator.prototype%`, and `Iterator.from` with its wrapper objects.
+  The helper methods follow in later stories of the slice.
+- `Symbol.dispose`, `Symbol.asyncDispose` and `SuppressedError`
+  (`story:resources-symbols-suppressed-error-and-disposal-core`), with
+  `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]`.
+  `DisposableStack`, `AsyncDisposableStack`, `using` and `await using` follow in later stories
+  of the slice.
+
+
 ### Changed
 
 - The test262 count spends about a third fewer CPU seconds
@@ -1129,6 +1189,26 @@ Every number below comes from the gate, `task check`, on the released commit.
   `limits_scripts::min_stack_bytes_is_enough_through_builtins` runs a fifth route, `Math.max`
   through a `valueOf`.
 
+- A [[Set]] of the key `__proto__` on an ordinary object (`Object.assign` among the callers)
+  calls the setter of `Object.prototype.__proto__`: the prototype changes and no own property is
+  made, where an own data property was made before. `JSON.parse`, the spread and a literal's
+  computed key are unchanged.
+- The own keys of an ordinary non-strict function are `length`, `name`, `prototype`, `caller`;
+  a for-in over such a function visits one more key and spends one more step.
+- `a ?? b`, `a ??= b` and each `?.` test their value with the new instruction
+  `JumpIfNullish` (strict, for `undefined` and `null`) where they compiled `== null` before.
+  The answer is the same for every value without the [[IsHTMLDDA]] slot; a loop spends fewer
+  steps (`o ?? 0` 22 per turn where it spent 24, `o?.a?.b` 25 where it spent 31,
+  `o?.a?.b ?? 0` 27 where it spent 35).
+- The gate no longer runs the planted-defect scripts of `tests/gate/` as a timed test step: its
+  step `gate-selftest-check` compares a committed digest of their sources
+  (`tests/gate/sources.txt`, `tests/gate/selftest.digest`, written only by
+  `task gate-selftest-digest` after all of them pass), and the lane `slow` runs them in its new
+  part `gate-selftest` when a change touches one of those sources, and on every push to `main`.
+  The collector's pass after marking reads one list of the kinds it serves (`AfterMark`), so a
+  collection skips the pass in a heap with no Map, Set, WeakMap, WeakSet or WeakRef.
+
+
 ### Fixed
 
 - The lane's background build of the profile collect ends with the lane on the forge too:
@@ -1145,6 +1225,12 @@ Every number below comes from the gate, `task check`, on the released commit.
   every run. Each selftest of `site-data` now writes all its outputs under its own directory,
   and `gate-selftest` fails, naming the files, when its scripts change a tracked file
   (`story:gate-selftests-write-no-tracked-file`).
+
+- A call of a call inside an open optional chain (`a?.()()`, `a?.b()()`) with a nullish `a` is
+  `undefined`; it threw "the value is not a function" (`story:optional-chain-evaluation-defect`).
+- A function declaration named like a destructured parameter of its function no longer ends the
+  parse in `Terminated(EngineFault)`
+  (`story:function-declaration-named-like-a-destructured-parameter`).
 
 ### Host interface
 
@@ -1363,6 +1449,36 @@ Every number below comes from the gate, `task check`, on the released commit.
     and `HOST-98` have tests (`swell::modules::host_<n>_*`); `HOST-150` has a
     `compile_fail` doc test and `HOST-157` a test of the fault points `ParseModule` and
     `Link` (`swell::faults::*`).
+- Tail calls (`#sec-tail-position-calls`, `story:tail-calls-replace-the-frame`): a `return` of a
+  call in tail position of strict function code replaces the running frame. Four instructions
+  (`TailCall`, `TailCallEval`, `TailCallSpread`, `TailCallEvalSpread`), the compiler's rule in
+  `crates/compiler/src/tail.rs` and `replace_frame` in the interpreter. `frame_depth`, the step
+  budget, the interrupt, `reentry_depth` and `memory_bytes` hold for them; three requirements,
+  `HOST-226`, `HOST-227` and `HOST-228` (new, slice 17), no public name changes.
+
+- `request_collection` (new, slice 16, a method of `Cx`) asks for a collection at the next safe
+  point of the running entry, or at the end of the outermost entry; it never collects inside
+  the call.
+  `HOST-89` and `HOST-131` have tests (`swell::builtins_weak_ref::host_<n>_*`). A microtask
+  checkpoint that a host function makes inside a running script, call or job does not perform
+  ClearKeptObjects.
+
+- `new_html_dda_function` (new, slice 18, a method of `Cx`) makes a host function with the
+  [[IsHTMLDDA]] internal slot. `HostObjectSpec` loses its field `is_html_dda`: a host object
+  never has the slot. `HOST-115` (changed, slice 18) is worded for a host function and has a
+  test; `HOST-320` (new, slice 18) has a test (`swell::host_objects::host_<n>_*`).
+
+- `detach_array_buffer` (new, slice 13, a method of `Cx`) detaches an `ArrayBuffer` whose
+  detach key is `undefined`; a value that is not an `ArrayBuffer` is a `Throw` of a
+  `TypeError`. `HOST-230` and `HOST-231` (new, slice 13) have tests
+  (`swell::array_buffer_limits::host_<n>_*`), and so have `HOST-11` and `HOST-122`. `HOST-122`
+  (changed, slice 13) says that after `Handled` from `host_resize_array_buffer` the buffer
+  keeps the length it had.
+- `ErrorKind::SuppressedError` (new, slice 15): `error_summary` of a `SuppressedError` answers
+  this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
+  message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is
+  `#[non_exhaustive]`, so the variant is no break.
+
 
 ## [0.12.0] - 2026-11-25
 

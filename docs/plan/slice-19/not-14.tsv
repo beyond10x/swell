@@ -1,0 +1,5 @@
+test/staging/sm/Proxy/revoked-get-function-realm-typeerror.js	the text only guards the name SharedArrayBuffer (typeof or a property read); the case needs slice 13 first
+test/staging/sm/Reflect/isExtensible.js	the text only guards the name SharedArrayBuffer (typeof or a property read); the case needs slice 13 first
+test/staging/sm/class/extendBuiltinConstructors.js	the text only guards the name SharedArrayBuffer (typeof or a property read); the case needs slice 13 first
+test/staging/sm/TypedArray/slice-memcpy.js	the text only guards the name SharedArrayBuffer (typeof or a property read); the case needs slice 13 first
+test/staging/sm/TypedArray/constructor-typedarray-species-other-global.js	the text only guards the name SharedArrayBuffer (typeof or a property read); the case needs slice 13 first

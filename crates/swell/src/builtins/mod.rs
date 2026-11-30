@@ -43,11 +43,13 @@
 //! as before.
 
 pub(crate) mod array;
+pub(crate) mod array_buffer;
 pub(crate) mod async_function;
 pub(crate) mod async_generator;
 pub(crate) mod async_iteration;
 pub(crate) mod bigint;
 pub(crate) mod boolean;
+pub(crate) mod data_view;
 pub(crate) mod date;
 pub(crate) mod error;
 pub(crate) mod finalization_registry;
@@ -68,7 +70,9 @@ pub(crate) mod regexp;
 pub(crate) mod set;
 pub(crate) mod string;
 pub(crate) mod symbol;
+pub(crate) mod typed_array;
 pub(crate) mod weak_map;
+pub(crate) mod weak_ref;
 pub(crate) mod weak_set;
 
 use crate::host::Host;

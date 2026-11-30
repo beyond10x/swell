@@ -1,0 +1,5 @@
+test/staging/built-ins/Object/preventExtensions/preventExtensions-variable-length-typed-arrays.js
+test/staging/built-ins/Object/seal/seal-variable-length-typed-arrays.js
+test/staging/built-ins/Reflect/preventExtensions/preventExtensions-variable-length-typed-arrays.js
+test/staging/sm/Atomics/cross-compartment.js
+test/staging/sm/Atomics/detached-buffers.js
