@@ -8,7 +8,7 @@ HOST-7 test swell::budgets::host_7_next_entry_gets_the_whole_budget
 HOST-8 test swell::budgets::host_8_nested_entry_spends_the_outer_budget
 HOST-9 test swell::budgets::host_9_zero_steps_ends_before_the_first
 HOST-10 test swell::limits_scripts::host_10_endless_allocation_ends_in_memory_budget
-HOST-11 pending slice 13
+HOST-11 test swell::array_buffer_limits::host_11_new_array_buffer_over_the_budget_throws_a_range_error
 HOST-12 test swell::realms::host_12_create_realm_with_zero_memory_is_memory_budget
 HOST-13 test swell::budgets::host_13_frame_depth_counts_the_script_context
 HOST-14 test swell::budgets::host_14_zero_frame_depth_throws_range_error
@@ -112,14 +112,14 @@ HOST-111 test swell::host_objects::host_111_host_data_is_dropped_with_its_object
 HOST-112 test swell::host_overrides::host_112_a_non_configurable_property_reported_absent_later_faults_the_agent
 HOST-113 test swell::host_overrides::host_113_a_descriptor_that_is_not_fully_populated_faults_the_agent
 HOST-114 test swell::host_overrides::host_114_each_override_runs_and_a_missing_one_runs_the_ordinary_method
-HOST-115 pending slice 18
+HOST-115 test swell::host_objects::host_115_a_host_function_with_is_html_dda_is_undefined_to_typeof_false_to_not_and_equal_to_null
 HOST-116 test swell::eval::host_116_eval_asks_the_host_before_parsing
 HOST-117 test swell::dynamic_function::host_117_function_asks_the_host_with_its_parts
 HOST-118 test swell::eval::host_118_eval_of_an_object_asks_host_get_code_for_eval
 HOST-119 test swell::private_element_hook::host_119_a_throw_from_the_hook_is_the_field_adds_throw
 HOST-120 test swell::builtins_function_source::host_120_no_source_text_gives_a_native_function_string
 HOST-121 test swell::promise_reads::host_121_a_rejection_with_no_handler_is_tracked_and_a_later_handler_withdraws_it
-HOST-122 pending slice 13
+HOST-122 test swell::array_buffer_limits::host_122_resize_calls_the_hook_and_obeys_handled_and_unhandled
 HOST-123 pending slice 14
 HOST-124 test swell::hooks::host_124_*
 HOST-125 test swell::date_clock::host_125_date_now_calls_the_clock_hook_once_and_floors_to_milliseconds
@@ -226,3 +226,6 @@ HOST-225 test swell::top_level_await::host_225_a_checkpoint_inside_evaluate_modu
 HOST-226 test swell::tail_calls::host_226_a_tail_recursion_past_frame_depth_ends_normally
 HOST-227 test swell::tail_calls::host_227_a_tail_recursion_that_never_ends_ends_in_the_step_budget
 HOST-228 test swell::tail_calls::host_228_an_interrupt_ends_a_loop_of_tail_calls
+HOST-230 test swell::array_buffer_limits::host_230_a_host_function_detaches_a_buffer
+HOST-231 test swell::array_buffer_limits::host_231_resize_and_transfer_over_the_budget_throw_a_range_error
+HOST-320 test swell::host_objects::host_320_a_host_function_made_as_html_dda_is_callable_and_undefined_to_typeof

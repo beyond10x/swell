@@ -38,7 +38,11 @@ check() {
     SITE_DATA_ENGINES="$dir/out/engines.json" "$@"
 }
 
-cp "$status" "$dir/status.json" || fail "cannot copy $status"
+# The unchanged copy is made here, as task site-data writes the file, not copied from
+# $status: the committed file is current only at a commit whose inputs did not move since, which
+# site-data-check in the gate holds; this script holds that the check refuses each defect.
+task -d . -t taskfiles/site.yml site-data SITE_DATA_OUT="$dir/made" SITE_DATA_FILE="$dir/status.json" SITE_DATA_ENGINES="$dir/made-engines.json" > "$dir/made.out" 2>&1 ||
+  fail "task site-data could not write the unchanged copy ($dir/made.out)"
 check SITE_DATA_FILE="$dir/status.json" > "$dir/unplanted.out" 2>&1 ||
   { tail -n 5 "$dir/unplanted.out"; fail "site-data-check refused the unchanged copy of $status ($dir/unplanted.out)"; }
 grep -q '^site-data-check: .* equals its regeneration from ' "$dir/unplanted.out" ||
@@ -60,14 +64,14 @@ grep -q "at line $line:" "$dir/typed.out" ||
 awk '$1 == "test262" && $2 == "total" { $7 = $7 + 1 } { print }' "$expected" > "$dir/expected.txt" ||
   fail "cannot plant the moved input"
 cmp -s "$expected" "$dir/expected.txt" && fail "the planted expected counts equal $expected"
-if check SITE_DATA_FILE="$status" SITE_DATA_EXPECTED="$dir/expected.txt" > "$dir/moved.out" 2>&1; then
+if check SITE_DATA_FILE="$dir/status.json" SITE_DATA_EXPECTED="$dir/expected.txt" > "$dir/moved.out" 2>&1; then
   fail "site-data-check accepted $status against expected counts that moved ($dir/moved.out)"
 fi
 grep -q 'differs from its regeneration at line [0-9]*:' "$dir/moved.out" ||
   fail "site-data-check did not name the differing line for the moved input ($dir/moved.out)"
 
 # A file cut short: the last line removed.
-sed '$d' "$status" > "$dir/short.json" || fail "cannot plant the short copy"
+sed '$d' "$dir/status.json" > "$dir/short.json" || fail "cannot plant the short copy"
 if check SITE_DATA_FILE="$dir/short.json" > "$dir/short.out" 2>&1; then
   fail "site-data-check accepted a copy of $status without its last line ($dir/short.out)"
 fi

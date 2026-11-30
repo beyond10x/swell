@@ -1017,6 +1017,25 @@ the story that built it.
   and the targets inside an assignment pattern keep the early error "invalid assignment
   target". The compiler emits the rest of the assignment after the throw; a later check of the
   stack depth per instruction treats the code after a `ThrowReferenceError` as unreachable.
+- If-clause and labelled function declarations (`story:annexb-if-and-labelled-functions`). In
+  non-strict code the clause of an `if` (B.3.3,
+  `#sec-functiondeclarations-in-ifstatement-statement-clauses`) that is a plain function
+  declaration is a `Stmt::Block` that holds that one `Stmt::FunctionDeclaration`, with the span
+  of the declaration: the scope analysis gives it the scope of any block. A labelled function
+  declaration (B.3.1, `#sec-labelled-function-declarations`) is the `Stmt::FunctionDeclaration`
+  itself: the parser drops the `Stmt::Labelled` nodes of the chain `L: M: function f() {}` and
+  returns the declaration to the list that holds it, so the compiler and the resolver find it
+  where they find every declaration of its level and no `break` or `continue` can name its
+  label. The `Stmt::Labelled` node reserved for a dropped label stays in the arena as a
+  `Stmt::Empty` that no list reaches (the arena cannot be shortened); it is charged like any
+  node, one per dropped label, and the bytes of its name are credited. Strict code, a generator
+  or `async` declaration and a labelled function that is the statement of a loop or an `if`
+  clause stay `SyntaxError`s. The duplicate label is checked by the parser, which keeps the
+  labels that enclose the statement being parsed in the function (or static block) that holds
+  it and answers `duplicate label <name>` as the walk does. Two early checks of `Walker::label`
+  are lost with the dropped node and are not taken yet: a label `yield` in a generator body and
+  a label `await` in an async function body, before a function declaration
+  (`story:a-yield-or-await-label-before-a-function-declaration-is-an-early-error`).
 
 **Annex B built-ins.** Added on 2026-11-30 for slice 18.
 
@@ -1048,6 +1067,33 @@ the story that built it.
 - `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object of
   `toUTCString`. `setYear` follows the step order of the pinned draft: the local time is read
   before the year is converted.
+- String and global functions (`story:annexb-string-and-escape-functions`). `String.prototype`
+  has the thirteen HTML methods (CreateHTML, `#sec-createhtml`), `substr` (B.2.2.1) and
+  `trimLeft` and `trimRight`; the global object has `escape` and `unescape` (B.2.1.1, B.2.1.2).
+  `trimLeft` and `trimRight` are the function objects of `trimStart` and `trimEnd`
+  (`String.prototype.trimLeft.name` is `"trimStart"`), defined after the groups of
+  `String.prototype`. The result of CreateHTML and of `escape` has a length known before a unit
+  is written, so it is asked of `string_length` (a `RangeError`) and of the memory budget before
+  the copy (`Agent::exact_builder`). Steps: a code unit of a String that `escape`, `unescape` and
+  the attribute value of CreateHTML read is charged before the copy (`charged_units`); every
+  code unit written into the result is charged by the builder (`append_units`,
+  `append_string_range`); `substr` and the String of CreateHTML are read in place and charged
+  when appended. `%escape%` and `%unescape%` are intrinsics held in `UriFunctions` beside the
+  four URI functions.
+
+**[[IsHTMLDDA]].** Added on 2026-11-30 for slice 18. An object with the [[IsHTMLDDA]] slot
+(B.3.6, `#sec-IsHTMLDDA-internal-slot`) is an object for every operation of the language but
+three, which read the slot through `Agent::is_html_dda` (`ops/testing.rs`): `typeof`
+(`ops/operators.rs`) answers `"undefined"`, ToBoolean (`ops/conversion.rs`) answers `false`, and
+IsLooselyEqual (`ops/testing.rs`) answers `true` against `null` or `undefined` in either order.
+`===`, SameValue, `??`, `?.`, default parameters and destructuring defaults, GetMethod and
+every `x === undefined` see the object. The compiler therefore tests `a ?? b`, `a ??= b` and
+each `?.` with the instruction `JumpIfNullish(t)` (a strict test for `undefined` and `null`; the
+value stays on the stack either way) where it compiled `== null` before; the instruction costs
+fewer steps (`o ?? 0` 22 per turn of a loop where it was 24, `o?.a?.b` 25 where it was 31). The
+slot is a flag of a host function made by `Cx::new_html_dda_function`; a host object made by
+`new_host_object` never has it. The runner's `$262.IsHTMLDDA` is such a function and answers
+`null` to every call.
 
 **Optional chains, a call of a call.** A call whose callee is a call of the open chain
 (`a?.()()`, `a?.b()()`) evaluates the callee first and puts its `undefined` this value under the
@@ -2328,6 +2374,79 @@ leaves the graph as HOST-74, HOST-75 and HOST-76 say.
    record (section 9 of `host-interface.md`); a script record is 80 bytes with its pointer and
    a module record stays at 296. Rejected: one list of the realm for every script, whose dead
    entries a later `import()` would read, a step each, for as long as the realm lives.
+
+**Iterator helper objects.** Added on 2026-11-30 for slice 15. An Iterator Helper object is a
+native state machine, not a generator frame: `ObjectKind::IteratorHelper(Box<IteratorHelper>)`
+holds [[GeneratorState]] (`SuspendedStart`, `SuspendedYield`, `Executing`, `Completed`) and the
+kind-specific state as one sum, `HelperKind`, with a variant per method group (`Lazy(LazyState)` in
+`builtins/iterator/lazy.rs`, `Statics(StaticsState)` in `statics.rs`), each in a file of its own
+with `step`, `close` and `trace`. `%IteratorHelperPrototype%.next` and `.return` are written once
+in `builtins/iterator/helper.rs` and follow GeneratorResume and GeneratorResumeAbrupt: a call into
+an `Executing` helper throws a `TypeError`; `return` on `SuspendedStart` completes the helper and
+closes the underlying iterator. `Agent::make_iterator_helper` is the one constructor, the box
+charged to the memory budget with the object. `%WrapForValidIteratorPrototype%` objects
+(`OrdinaryData::WrapForValidIterator { iterator, next }`) keep [[Iterated]] as two slots: the
+iterator object and its `next` method. `get_iterator_direct` is `pub(crate)` and
+`get_iterator_flattenable` (with `PrimitiveHandling`) sits after it in `ops/iteration.rs`. Charges:
+one step before each `step`, one per property read of GetIteratorFlattenable, each wrapper call is
+a builtin call. A termination in a helper runs no `return` of an underlying iterator and completes
+the helper, as "A termination closes nothing" says.
+
+**Explicit resource management.** Added on 2026-11-30 for slice 15. What a script sees, the
+standard's
+(`ecma262:sec-disposableresource-records`, `ecma262:sec-disposeresources`): the well-known
+symbols `Symbol.dispose` and `Symbol.asyncDispose` (the 14th and 15th of `WellKnown`),
+`SuppressedError`, the disposal of a list of resources, and, in later stories of the slice,
+`DisposableStack`, `AsyncDisposableStack`, `using` and `await using`. The engine's part of the
+first story (`story:resources-symbols-suppressed-error-and-disposal-core`) is one file,
+`ops/disposal.rs`, that every later story of the resources calls:
+
+- A DisposableResource Record is `DisposableResource { value, hint, method }`: `hint` is the
+  [[Kind]] (`DisposeHint::Sync` or `Async`), `method` an `Option<ResourceMethod>`. The method
+  forms the slice needs are values of one enum, run by one function, `Agent::call_resource_method`:
+  `Function` (a method called with the value as `this`, or the `onDispose` of `defer`), `Adopt`
+  (the closure of `adopt`: the callback called with the argument and an undefined `this`) and
+  `SyncToAsync` (the closure of GetDisposeMethod that wraps `[Symbol.dispose]` for an async scope:
+  a promise resolved with undefined, or rejected with what the method threw). No function object,
+  `Slots` variant or `BuiltinId` is made for them. A resource of null or undefined in an async
+  scope has no method: it only makes the disposal await.
+- The list is a `ResourceList`, a `ChargedVec<DisposableResource>`, charged to the memory budget by
+  capacity before it grows (`push_vec`); it is not a `Vec`. Every loop of the core charges one
+  step before each round, and `call_resource_method` charges one for each call.
+- `dispose_resources_sync(list, completion)` calls the methods in reverse order; a throw while an
+  error is pending becomes a SuppressedError (`create_suppressed_error(error, suppressed)`), the
+  new error as [[error]] and the pending one as [[suppressed]]. It keeps every value the list and
+  the completion hold while it runs.
+- The async form is one resumable value, `DisposalProgress` (the list, the index, `needsAwait`,
+  `hasAwaited`, the pending completion, what it waits for), driven by `dispose_async_begin`,
+  `dispose_async_next` (answers `Await(value)` for the caller to await, or `Done(completion)`)
+  and `dispose_async_resume` (how the await settled). `disposeAsync` of a stack and the compiled
+  `await using` scope both drive it. The owner of a progress, or of a list outside a stack
+  object, traces it (`DisposalProgress::trace`, `trace_resources`) for as long as it lives.
+- What `dispose_async_next` holds itself: during a call, every value of the list and of the
+  pending completion and each error it makes, in a kept room reserved and charged before the first
+  method runs (`5n + 3` entries for a list of `n`: three values of each resource, the completion's
+  value, the error and the new pending error of each earlier round, the error of the last round and
+  the three a SuppressedError holds while it is made); the caller holds nothing across a call but
+  the answer it gets. What the owner must hold: while the disposal waits (from an answer of `Await`
+  until the next call), the `DisposalProgress` itself, by `DisposalProgress::trace`, and the value
+  it awaits. `dispose_async_resume` keeps what it needs for its one allocation itself.
+  `dispose_resources_sync` reserves the same `5n + 3`.
+- A termination out of a dispose method propagates at once and calls no further method
+  ("A termination closes nothing"); only a throw is chained. A termination handed in as the
+  completion (`dispose_resources_sync`, or `dispose_async_begin` and the first
+  `dispose_async_next`) is answered at once with no method called.
+- A stack is one object kind, `ObjectKind::DisposableStack(Box<DisposableStack>)`, for
+  `DisposableStack` and `AsyncDisposableStack` (the flag `asynchronous` tells them apart; its
+  `default_prototype` is the prototype `move` gives the new stack). The method bodies are written
+  once (`stack_construct`, `stack_use`, `stack_adopt`, `stack_defer`, `stack_move`,
+  `stack_disposed`, `stack_begin_dispose`), each with the brand check of its kind first.
+  `stack_begin_dispose` takes the list out of the stack: its caller keeps the list reachable.
+- `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]` are plain
+  builtins; the second calls `return` with no argument, as the pinned draft says.
+
+`story:disposable-stack`, `story:async-disposable-stack` and `story:using-declarations-run` add
+their own parts to this paragraph.
 
 ## 4. Values and the heap without unsafe code
 
@@ -3843,8 +3962,10 @@ platform objects (3.9: named and indexed properties, such as `HTMLCollection` an
 the `WindowProxy` exotic object (HTML 7.2.3) and for `Location`, the host may override the
 internal methods [[GetPrototypeOf]] to [[OwnPropertyKeys]]; the engine checks what an override
 returns against the invariants of 6.1.7.3 and ends the run with `EngineFault` when one is broken,
-since that is a host bug. `document.all` (HTML 2.6.4.1) is a host object with the [[IsHTMLDDA]]
-slot (B.3.6), which the engine supports. Web IDL's conversions (3.2: integers, sequences,
+since that is a host bug. `document.all` (HTML 2.6.4.1) has the [[IsHTMLDDA]] slot (B.3.6): the
+engine gives the slot to a host function (`Cx::new_html_dda_function`); a host object with
+overrides cannot have it yet (a story of the backlog).
+Web IDL's conversions (3.2: integers, sequences,
 dictionaries, records, unions, promises) belong to surf's binding layer, written over the
 engine's abstract operations (`to_number`, `to_string`, `get`, `call`, iteration), which the
 interface exposes.

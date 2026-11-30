@@ -388,15 +388,13 @@
     }
   ],
   "host_requirements": {
-    "total": 228,
-    "test": 216,
-    "pending": 12,
+    "total": 231,
+    "test": 222,
+    "pending": 9,
     "omitted": 0,
     "pending_by_slice": [
-      {"slice": 13, "count": 2},
       {"slice": 14, "count": 6},
-      {"slice": 16, "count": 3},
-      {"slice": 18, "count": 1}
+      {"slice": 16, "count": 3}
     ]
   },
   "moves": {
