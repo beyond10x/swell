@@ -1211,13 +1211,15 @@ fn sized(local: &IsoDateTime) -> Vec<i128> {
 }
 
 /// The list of the epoch hook is charged 16 bytes per element before an element is read: a
-/// million instants under a budget of 1 MiB end the entry in `Terminated(MemoryBudget)` with no
-/// offset call, and the next entry runs. A list that fits is credited when it is dropped: a
-/// list of more than half the room left is answered three times in a row.
+/// million instants under a budget of 512 KiB over the realm's room end the entry in
+/// `Terminated(MemoryBudget)` with no offset call, and the next entry runs. A list that fits is
+/// credited when it is dropped: a list of more than half the room left is answered three times
+/// in a row. The budget is over the room of a probe's realm (`support::host::realm_room`): a
+/// budget of 1 MiB left 238 KiB at 400 host functions of `task test-realm-sizes`.
 #[test]
 fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
     let mut budget = limits();
-    budget.memory_bytes = 1 << 20;
+    budget.memory_bytes = support::host::realm_room(|_, _| {}).bytes + (1 << 19);
     let mut agent = agent_with(budget).unwrap();
     agent.host_mut().zone_epochs = Some(a_million);
     let realm = realm(&mut agent);
@@ -1251,7 +1253,7 @@ fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
     // stays in `heap_bytes()` through the collections.
     agent.collect().unwrap();
     let used = agent.heap_bytes().unwrap();
-    let room = (1 << 20) - used;
+    let room = budget.memory_bytes - used;
     assert!(room > 256 * 1024, "{used} bytes used");
     let length = usize::try_from((room - 64 * 1024) / 16).unwrap();
     LENGTH.with(|cell| cell.set(length));
@@ -1263,5 +1265,8 @@ fn a_vec_over_the_memory_budget_ends_before_it_is_read() {
             "round {round}, {length} instants, {used} bytes used before"
         );
     }
-    println!("a list of {length} instants with {used} of 1048576 bytes used, three times");
+    println!(
+        "a list of {length} instants with {used} of {} bytes used, three times",
+        budget.memory_bytes
+    );
 }
