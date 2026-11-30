@@ -778,6 +778,13 @@ Every number below comes from the gate, `task check`, on the released commit.
   `Cx::new_html_dda_function` is `"undefined"` to `typeof`, `false` to ToBoolean and equal to
   `null` and `undefined` by `==`; every other operation sees an ordinary function. The test262
   runner gains `$262.IsHTMLDDA`.
+- `ArrayBuffer` (`story:array-buffer`): the constructor with `maxByteLength`, `isView`,
+  `@@species`, the accessors `byteLength`, `maxByteLength`, `resizable` and `detached`,
+  `slice`, `resize`, `transfer` and `transferToFixedLength`, and detaching. A data block that
+  the memory budget or the allocator refuses is a `RangeError` the script can catch, with the
+  agent `Alive`; a zero-fill and a copy of bytes charge one step per 64 bytes. A resizable
+  buffer charges its length, not its `maxByteLength`. The test262 runner gains
+  `$262.detachArrayBuffer`.
 
 ### Changed
 
@@ -1433,6 +1440,13 @@ Every number below comes from the gate, `task check`, on the released commit.
   [[IsHTMLDDA]] internal slot. `HostObjectSpec` loses its field `is_html_dda`: a host object
   never has the slot. `HOST-115` (changed, slice 18) is worded for a host function and has a
   test; `HOST-320` (new, slice 18) has a test (`swell::host_objects::host_<n>_*`).
+
+- `detach_array_buffer` (new, slice 13, a method of `Cx`) detaches an `ArrayBuffer` whose
+  detach key is `undefined`; a value that is not an `ArrayBuffer` is a `Throw` of a
+  `TypeError`. `HOST-230` and `HOST-231` (new, slice 13) have tests
+  (`swell::array_buffer_limits::host_<n>_*`), and so have `HOST-11` and `HOST-122`. `HOST-122`
+  (changed, slice 13) says that after `Handled` from `host_resize_array_buffer` the buffer
+  keeps the length it had.
 
 ## [0.12.0] - 2026-11-25
 

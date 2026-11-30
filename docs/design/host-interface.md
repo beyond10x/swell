@@ -286,6 +286,22 @@ limit off; `AGENTS.md`: "Each limit ends in an outcome the host reads"); a wall-
 
 **HOST-11** (ecma262:sec-createbytedatablock) `new ArrayBuffer(n)` with n larger than what is left of the memory budget throws a `RangeError` the script can catch, and the agent stays `Alive`. [slice 13]
 
+Where a data block is made (`new ArrayBuffer(n)`, `maxByteLength`, `resize`, `transfer`,
+`transferToFixedLength`, and the `slice` of a species that makes a buffer), the memory budget
+and the allocator are asked before any byte is written: a refusal of a data block is a
+`RangeError` the script can catch, and the agent stays `Alive`. The record of the buffer
+object is charged as every object is, and the budget refusing that record ends the run in
+`Terminated(MemoryBudget)` as it does for any object. A resizable buffer charges its length,
+not its `maxByteLength`: the max is asked of the budget and of the allocator and given back
+before the block is made, and a resize charges the bytes it adds. A zero-fill and a copy of
+bytes charge one step per 64 bytes before the work, and a resize charges its steps before it
+reserves the room, so a run that the step budget cuts leaves nothing charged. The same rule
+binds every later allocation of a data block (the `grow` of a shared buffer in slice 14).
+
+**HOST-230** (ecma262:sec-detacharraybuffer) A host function that calls `cx.detach_array_buffer` on an `ArrayBuffer` whose detach key is `undefined` gets `Ok` with a normal completion, and `byteLength` then reads 0 and `detached` reads true; on a value that is not an `ArrayBuffer` it gets `Ok` with a `Throw` completion of a `TypeError` and detaches nothing. [slice 13]
+
+**HOST-231** (ecma262:sec-createbytedatablock) `resize`, `transfer` and `transferToFixedLength` of a buffer to a length larger than what is left of the memory budget throw a `RangeError` the script can catch, nothing stays charged, the buffer keeps its length, and the agent stays `Alive`. [slice 13]
+
 **HOST-12** (swell:D2) With `memory_bytes` 0, `create_realm` answers `Terminated(MemoryBudget)` and the agent stays `Alive`. [slice 1]
 
 **HOST-169** (swell:D2) With `memory_bytes` enough for a flat source's copy and its script record but not for its tree, `parse_script` of that source answers `Parsed::Terminated(MemoryBudget)`, and `heap_bytes()` then reads what it read before the call. [slice 6]
@@ -2101,7 +2117,7 @@ HostEnsureCanAddPrivateElement where the draft says "If the host is a web browse
 
 **HOST-121** (ecma262:sec-host-promise-rejection-tracker) The script `Promise.reject(1)` calls `host_promise_rejection_tracker` with `Reject`, and adding a handler to that promise in a later entry calls it with `Handle`. [slice 10]
 
-**HOST-122** (ecma262:sec-hostresizearraybuffer) `buffer.resize(n)` on a resizable `ArrayBuffer` calls `host_resize_array_buffer` with n; after `Handled` the engine does not resize and `byteLength` reads what the host set, after `Unhandled` the engine resizes to n. [slice 13]
+**HOST-122** (ecma262:sec-hostresizearraybuffer) `buffer.resize(n)` on a resizable `ArrayBuffer` calls `host_resize_array_buffer` with n; after `Handled` the engine does not resize and `byteLength` reads the length the buffer had before the call (a hook has no method that sets a buffer's length: the host that answers `Handled` has taken the resize over), after `Unhandled` the engine resizes to n. [slice 13]
 
 **HOST-123** (ecma262:sec-hostgrowsharedarraybuffer) `sab.grow(n)` calls `host_grow_shared_array_buffer` with n, and `Unhandled` makes the engine grow the buffer to n. [slice 14]
 
