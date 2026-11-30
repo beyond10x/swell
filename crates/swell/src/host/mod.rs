@@ -20,6 +20,7 @@ pub(crate) mod hooks;
 pub(crate) mod host_bytes;
 pub(crate) mod host_object;
 pub(crate) mod interrupt;
+pub(crate) mod job;
 pub(crate) mod jobs;
 pub(crate) mod limits;
 pub(crate) mod outcome;

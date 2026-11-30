@@ -50,6 +50,7 @@ pub(crate) mod bigint;
 pub(crate) mod boolean;
 pub(crate) mod date;
 pub(crate) mod error;
+pub(crate) mod finalization_registry;
 pub(crate) mod function;
 pub(crate) mod generator;
 pub(crate) mod global;

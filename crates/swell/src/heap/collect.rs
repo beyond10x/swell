@@ -86,6 +86,9 @@ pub(crate) struct Mark {
     modules: Workspace,
     /// A site reported a stale handle, or one of another agent.
     stale: bool,
+    /// The trace of a FinalizationRegistry ran: the passes after marking walk the marked records
+    /// for registries only when one did (`Mark::saw_registry`).
+    registries: bool,
     /// The slot of the object being traced plus one, 0 between objects: the link a weak table
     /// gives an entry it puts on a pending list ([`Mark::pend`]).
     tracing: u32,
@@ -116,6 +119,7 @@ impl Mark {
             bigints: heap.bigints.take_workspace(),
             modules: heap.modules.take_workspace(),
             stale: false,
+            registries: false,
             tracing: 0,
             #[cfg(test)]
             calls: Vec::new(),
@@ -212,6 +216,12 @@ impl Mark {
         self.calls.push(site);
         #[cfg(not(test))]
         let _ = site;
+    }
+
+    /// A FinalizationRegistry is being traced: the collection walks the marked records for
+    /// registries after marking.
+    pub(crate) fn saw_registry(&mut self) {
+        self.registries = true;
     }
 
     /// The sites called so far, in order.
@@ -393,14 +403,18 @@ fn release_pending(heap: &Heap, mark: &mut Mark, item: Item) -> Result<(), Stale
 /// A full collection: release the dropped roots, mark, and sweep every arena and the atom
 /// table. On a stale handle nothing is swept and the caller faults the agent. The collection
 /// threshold is set by the caller, `Agent::collect_now`, once every credit of the collection
-/// is made.
-pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, Stale> {
+/// is made. The second answer is the number of registries the pass flagged for a cleanup job
+/// (`story:finalization-registry-and-cleanup-jobs`): marked, with a cell whose target is empty
+/// (emptied now or left by an earlier job) and no job of it held by the host. `collect_now`
+/// hands those registries cleanup jobs after the sweep.
+pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<(CollectReport, usize), Stale> {
     agent.heap.roots.drain();
     let heap_bytes_before = agent.heap.bytes();
     let mut mark = Mark::take(&mut agent.heap);
     let marked = mark_phase(agent, &mut mark);
     #[cfg(test)]
     let (allocations, peak) = (mark.allocations, mark.peak);
+    let registries = mark.registries;
     mark.give_back(&mut agent.heap);
 
     let heap = &mut agent.heap;
@@ -415,7 +429,32 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, St
     // credited with the sweep's. `story:weak-map-and-weak-set`: in the same pass, after
     // marking, every marked WeakMap and WeakSet drops its entries whose key is not marked, an
     // object key read by the pass's test and a Symbol key by the Symbols arena's.
+    // `story:finalization-registry-and-cleanup-jobs`: first a read-only pass: no cell of a marked
+    // registry holds the handle of a record freed before (a stale handle ends the collection
+    // before anything is swept); then, in the pass below, every marked registry empties the
+    // targets and the tokens of its cells that are not marked and is counted when it emptied a
+    // target.
     let symbols = &heap.symbols;
+    // The read-only pass runs only when the marking traced a registry: a heap with none walks
+    // nothing it did not walk before.
+    #[cfg(test)]
+    if registries {
+        heap.registry_walks += 1;
+    }
+    let alive = !registries
+        || heap
+            .objects
+            .all_marked_ok(|record, is_alive| match &record.kind {
+                crate::object::ObjectKind::FinalizationRegistry(registry) => {
+                    registry.handles_alive(is_alive, &|symbol| symbols.get(symbol).is_ok())
+                }
+                _ => true,
+            });
+    if !alive {
+        heap.clear_marks();
+        return Err(Stale);
+    }
+    let mut flagged = 0;
     let released = heap
         .objects
         .visit_marked_mut(|record, is_marked| match &mut record.kind {
@@ -424,6 +463,12 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, St
             }
             crate::object::ObjectKind::WeakCollection(table) => {
                 table.clear_unmarked(is_marked, &|symbol| symbols.is_marked(symbol))
+            }
+            crate::object::ObjectKind::FinalizationRegistry(registry) => {
+                if registry.clear_unmarked(is_marked, &|symbol| symbols.is_marked(symbol)) {
+                    flagged += 1;
+                }
+                0
             }
             _ => 0,
         });
@@ -444,10 +489,13 @@ pub(crate) fn collect<H: Host>(agent: &mut Agent<H>) -> Result<CollectReport, St
         heap.collect_allocations = allocations + (heap.free_list_growths() - growths);
         heap.collect_peak_work = peak;
     }
-    Ok(CollectReport {
-        heap_bytes_before,
-        heap_bytes_after: heap.bytes(),
-    })
+    Ok((
+        CollectReport {
+            heap_bytes_before,
+            heap_bytes_after: heap.bytes(),
+        },
+        flagged,
+    ))
 }
 
 #[cfg(test)]
@@ -471,10 +519,11 @@ mod tests {
     use crate::object::builtin_function::BuiltinFunction;
     use crate::object::collection::{Collection, CollectionIterator};
     use crate::object::ecmascript_function::EcmascriptFunction;
+    use crate::object::finalization_registry::FinalizationRegistry;
     use crate::object::generator::Generator;
     use crate::object::module_namespace::ModuleNamespace;
     use crate::object::ordinary::Ordinary;
-    use crate::object::promise::Promise;
+    use crate::object::promise::{JobCallback, Promise};
     use crate::object::property::{Key, Property};
     use crate::object::proxy::ProxyObject;
     use crate::object::regexp::RegExpObject;
@@ -526,6 +575,7 @@ mod tests {
         "object/proxy.rs ProxyObject::trace",
         "object/weak_collection.rs WeakCollection::trace",
         "object/module_namespace.rs ModuleNamespace::trace",
+        "object/finalization_registry.rs FinalizationRegistry::trace",
         "realm/mod.rs RealmRecord::trace",
         "env/global.rs RealmGlobalEnv::trace",
         "env/mod.rs EnvironmentRecord::trace",
@@ -575,6 +625,8 @@ mod tests {
             .unwrap();
         // The module record, which the namespace below names as its [[Module]].
         let module = heap.modules.allocate(ModuleRecord::for_test(), 0).unwrap();
+        // The realm, which the registry below names as its [[Realm]].
+        let realm = heap.realms.allocate(RealmRecord::for_test(), 0).unwrap();
         let kinds = [
             ObjectKind::Ordinary(Ordinary::for_test()),
             ObjectKind::Array(Array::for_test_with(vec![
@@ -655,6 +707,17 @@ mod tests {
                 .allocate(ObjectRecord::new(None, weak), 0)
                 .unwrap(),
         );
+        // A FinalizationRegistry names its realm and its callback: the ordinary object stands
+        // for the callback and for the target and the held value of its one cell.
+        let registry = FinalizationRegistry::new(realm, JobCallback::new(named, None));
+        objects.push(
+            heap.objects
+                .allocate(
+                    ObjectRecord::new(None, ObjectKind::FinalizationRegistry(Box::new(registry))),
+                    0,
+                )
+                .unwrap(),
+        );
         let array = heap.objects.get_mut(objects[1]).unwrap();
         let element = Property::data(
             Value::String(StringRef { handle: sparse }),
@@ -663,7 +726,6 @@ mod tests {
             true,
         );
         array.properties.push(Key::Index(5_000), element).unwrap();
-        let realm = heap.realms.allocate(RealmRecord::for_test(), 0).unwrap();
         let environment = heap
             .environments
             .allocate(EnvironmentRecord::for_test(), 0)
@@ -761,6 +823,88 @@ mod tests {
                 "collection {round}: vectors made or grown"
             );
         }
+    }
+
+    /// As [`a_collection_allocates_nothing`], with registries (`story:finalization-registry-and-cleanup-jobs`):
+    /// two registries, one whose cells have a held value and the other an unregister token, half
+    /// of their targets garbage, so each collection of the rounds empties cells and flags both.
+    /// The counting build reads the pass only: the roots of the jobs the hook is then handed are
+    /// made after the collection (`Agent::enqueue_cleanup_jobs`), outside it, and their bytes
+    /// were charged by `register`
+    /// (`cells_and_jobs_are_charged_before_they_are_made_and_credited_when_freed`).
+    #[test]
+    fn a_collection_allocates_nothing_with_registries() {
+        let (mut agent, realm) = test_host::agent_with_realm();
+        evaluate(
+            &mut agent,
+            &realm,
+            "var kept = [], tok = {}, \
+             fr1 = new FinalizationRegistry(function () {}), \
+             fr2 = new FinalizationRegistry(function () {}); \
+             function fill(n) { \
+               for (var i = 0; i < n; i++) { \
+                 var o = { n: i }; fr1.register(o, { held: i }); fr2.register(o, i, tok); \
+                 if (i % 2) kept.push(o); \
+               } \
+             } \
+             fill(20); 1",
+        );
+        for round in 0..3 {
+            assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+            assert_eq!(
+                agent.heap.collect_allocations, 0,
+                "collection {round}: vectors made or grown"
+            );
+            evaluate(&mut agent, &realm, "fill(10); 1");
+        }
+    }
+
+    /// The collector's walk over the records for registries (`Arena::all_marked_ok` and the pass
+    /// that clears cells) runs only when the mark phase traced a registry, read as a count
+    /// (`Heap::registry_walks`), not a time: a heap with no registry collects with no walk, a
+    /// heap that holds one walks once for each collection that marked it, and a collection that
+    /// frees the registry walks no more.
+    #[test]
+    fn the_registry_walk_runs_only_when_a_registry_was_marked() {
+        let (mut agent, realm) = test_host::agent_with_realm();
+        evaluate(
+            &mut agent,
+            &realm,
+            "var kept = { s: 'a' + 1, a: [1, 2, 3] }; \
+             for (var i = 0; i < 20; i++) { var o = { n: i }; } 1",
+        );
+        let none = agent.heap.registry_walks;
+        for _ in 0..3 {
+            assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        }
+        assert_eq!(
+            agent.heap.registry_walks, none,
+            "no registry: no walk in three collections"
+        );
+        evaluate(
+            &mut agent,
+            &realm,
+            "var fr = new FinalizationRegistry(function () {}); fr.register({}, 1); 1",
+        );
+        let before = agent.heap.registry_walks;
+        for round in 1..=3 {
+            assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+            assert!(
+                agent.heap.registry_walks >= before + round,
+                "a registry was marked in collection {round}: {} walks after {before}",
+                agent.heap.registry_walks
+            );
+        }
+        evaluate(&mut agent, &realm, "fr = null; 1");
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        let freed = agent.heap.registry_walks;
+        for _ in 0..3 {
+            assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        }
+        assert_eq!(
+            agent.heap.registry_walks, freed,
+            "the registry is freed: no walk"
+        );
     }
 
     /// An Array of 100,000 elements that all name one object: the worklists hold at most one

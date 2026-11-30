@@ -46,6 +46,7 @@ pub(crate) mod builtin_function;
 pub(crate) mod class_constructor;
 pub(crate) mod collection;
 pub(crate) mod ecmascript_function;
+pub(crate) mod finalization_registry;
 pub(crate) mod generator;
 pub(crate) mod host_overrides;
 pub(crate) mod invariants;
@@ -242,6 +243,10 @@ pub(crate) enum ObjectKind {
     /// [[WeakSetData]] in a box of its kind, `story:weak-map-and-weak-set`
     /// (`object/weak_collection.rs`).
     WeakCollection(alloc::boxed::Box<weak_collection::WeakCollection>),
+    /// A FinalizationRegistry instance (26.2.4), with [[Realm]], [[CleanupCallback]] and
+    /// [[Cells]] in a box, `story:finalization-registry-and-cleanup-jobs`
+    /// (`object/finalization_registry.rs`).
+    FinalizationRegistry(alloc::boxed::Box<finalization_registry::FinalizationRegistry>),
     /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
     /// `story:module-namespace-objects` (`object/module_namespace.rs`).
     ModuleNamespace(ModuleNamespace),
@@ -270,6 +275,7 @@ pub(crate) enum KindTag {
     AsyncBuiltinActivation,
     Proxy,
     WeakCollection,
+    FinalizationRegistry,
     ModuleNamespace,
 }
 
@@ -317,6 +323,7 @@ impl ObjectRecord {
             ObjectKind::AsyncBuiltinActivation(activation) => activation.trace(mark),
             ObjectKind::Proxy(proxy) => proxy.trace(mark),
             ObjectKind::WeakCollection(table) => table.trace(mark),
+            ObjectKind::FinalizationRegistry(registry) => registry.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
         }
     }
@@ -346,6 +353,7 @@ impl ObjectRecord {
             ObjectKind::AsyncBuiltinActivation(_) => KindTag::AsyncBuiltinActivation,
             ObjectKind::Proxy(_) => KindTag::Proxy,
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
+            ObjectKind::FinalizationRegistry(_) => KindTag::FinalizationRegistry,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
         }
     }

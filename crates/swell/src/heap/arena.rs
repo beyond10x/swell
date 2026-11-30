@@ -520,6 +520,54 @@ impl<T> Arena<T> {
         answered
     }
 
+    /// For the collector, after the mark phase and before the pass that changes records: call
+    /// `check` on every marked record, in slot order, with a test whether a handle of this arena
+    /// names a record that is alive (marked or not), and stop at the first call that answers
+    /// `false`; answers whether every call answered `true`. Reads only; allocates nothing
+    /// (`story:finalization-registry-and-cleanup-jobs`: the cells of a registry hold no handle
+    /// of a record freed before this collection).
+    pub(crate) fn all_marked_ok(
+        &self,
+        mut check: impl FnMut(&T, &dyn Fn(Handle) -> bool) -> bool,
+    ) -> bool {
+        let is_alive = |handle: Handle| self.slot(handle).is_ok();
+        for (index, slot) in self.slots.iter().enumerate() {
+            if !self
+                .workspace
+                .marks
+                .get(index)
+                .is_some_and(|&word| word != 0)
+            {
+                continue;
+            }
+            if let Some(record) = slot.value.as_ref()
+                && !check(record, &is_alive)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The handle of the first record at a slot index of `from` or more that `wanted` answers
+    /// `true` for, in slot order; `None` when there is none. Reads only; allocates nothing
+    /// (`story:finalization-registry-and-cleanup-jobs`: after a collection the marks are
+    /// cleared, and the registries with emptied cells are found by walking the live records).
+    pub(crate) fn next_from(&self, from: usize, wanted: impl Fn(&T) -> bool) -> Option<Handle> {
+        for (index, slot) in self.slots.iter().enumerate().skip(from) {
+            if let Some(record) = slot.value.as_ref()
+                && wanted(record)
+            {
+                return Some(Handle {
+                    key: self.key,
+                    index: u32::try_from(index).ok()?,
+                    generation: slot.generation,
+                });
+            }
+        }
+        None
+    }
+
     /// For the collector, after the mark phase and before the sweep: whether `handle` names a
     /// slot of this arena marked for its generation (`story:weak-map-and-weak-set`: the clearing
     /// of the weak tables reads the Symbols arena with it while it visits the objects with
