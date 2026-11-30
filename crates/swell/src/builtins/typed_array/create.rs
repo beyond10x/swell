@@ -72,10 +72,6 @@ impl<H: Host> Agent<H> {
     }
 
     /// TypedArraySpeciesCreate ( exemplar, argumentList ) (`#sec-typedarrayspeciescreate`).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn typed_array_species_create(
         &mut self,
         exemplar: ObjectRef,
@@ -107,10 +103,6 @@ impl<H: Host> Agent<H> {
 
     /// TypedArrayCreateFromConstructor ( constructor, argumentList )
     /// (`#sec-typedarraycreatefromconstructor`): `constructor` is a constructor.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn typed_array_create_from_constructor(
         &mut self,
         constructor: ObjectRef,
@@ -141,10 +133,6 @@ impl<H: Host> Agent<H> {
     /// TypedArrayCreateSameType ( exemplar, length ) (`#sec-typedarray-create-same-type`): a
     /// TypedArray of the element type of `exemplar` made by the intrinsic constructor of the
     /// type, whose length is at least `length`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn typed_array_create_same_type(
         &mut self,
         exemplar: ObjectRef,
@@ -164,10 +152,6 @@ impl<H: Host> Agent<H> {
 
     /// TypedArrayGetElement ( ta, index ) for an index of a loop (`#sec-typedarraygetelement`):
     /// `undefined` when the index is not valid. Charges nothing.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn typed_array_element_get(
         &mut self,
         ta: ObjectRef,
@@ -180,10 +164,6 @@ impl<H: Host> Agent<H> {
     /// TypedArraySetElement ( ta, index, value ) for an index of a loop
     /// (`#sec-typedarraysetelement`): `value` is converted first, which may run script, and
     /// written only when the index is valid then. Charges nothing.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn typed_array_element_set(
         &mut self,
         ta: ObjectRef,
@@ -292,10 +272,6 @@ impl<H: Host> Agent<H> {
     /// `default`). 2. If relativeIndex is -∞, let index be 0. 3. Else if relativeIndex < 0, let
     /// index be max(length + relativeIndex, 0). 4. Else, let index be min(relativeIndex,
     /// length).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the method stories of slice 13")
-    )]
     pub(crate) fn relative_index(
         &mut self,
         value: Value,

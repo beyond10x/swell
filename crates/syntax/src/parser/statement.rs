@@ -652,7 +652,6 @@ impl<'a, 'm> Parser<'a, 'm> {
         let start = self.start();
         let id = self.reserve_declaration();
         let kind = self.declaration_kind();
-        self.hold_using(kind, start);
         self.declaration_keyword(kind)?;
         self.var_declarations(id, false)?;
         self.semicolon()?;
@@ -688,18 +687,6 @@ impl<'a, 'm> Parser<'a, 'm> {
             self.advance()?;
         }
         self.advance()
-    }
-
-    /// Holds the declaration of `kind` that starts at `span`, when it is an `await using` one
-    /// (slice 15): the parse goes on, so the grammar and the early errors of the declaration are
-    /// reported first. A `using` declaration is no longer held (`story:using-declarations-run`).
-    /// The call of [`Parser::hold`] here is the one `story:await-using-declarations-run`
-    /// deletes, with its line of `HOLDS`.
-    #[inline(never)]
-    fn hold_using(&mut self, kind: DeclKind, span: Span) {
-        if kind == DeclKind::AwaitUsing {
-            self.hold("await using declaration", 15, span);
-        }
     }
 
     /// Whether the name after the `using` that follows the current `await`, on their line, starts
@@ -1022,8 +1009,6 @@ impl<'a, 'm> Parser<'a, 'm> {
         self.expect(Punct::LParen)?;
         if self.for_head_declares()? {
             let kind = self.declaration_kind();
-            let declaration = self.start();
-            self.hold_using(kind, declaration);
             self.declaration_keyword(kind)?;
             self.set_for_init(id, ForInit::Var(kind, Vec::new()));
             self.var_declarations(id, true)?;

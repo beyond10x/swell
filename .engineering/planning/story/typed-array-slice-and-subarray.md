@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/slice_subarray.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_slice_subarray.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:28Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:28Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,31 @@ The runner passes every run, in every mode, of the 167 cases of the list, with `
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `taslice` (`impl/taslice`: `da5794e5`, the correction
+`840fda92` and the corrected ground taken in `d2582990`, on the base `faebee43`), read by
+one adversary pass and by the coordinator.
+
+- `slice` and `subarray` of `%TypedArray%.prototype`, in
+  `builtins/typed_array/slice_subarray.rs`. The realm gains 2 places.
+- `install` has the form of the ground's stub: `install<H: Host>(agent, making, target)`.
+- The bytes of a `slice` of equal types are moved with `copy_data_block_bytes`, one step
+  per 64 bytes. Where the result is a view of the source's own buffer behind the source
+  and overlapping it, the clause's loop copies forward byte by byte, so the first bytes
+  repeat: that case is copied in chunks of the smaller of 64 and the distance between the
+  two ranges, one step a chunk (a slice of 2^16 bytes costs 1,024 steps at a distance of
+  64, 8,192 at 8 and 65,536 at 1).
+- A `slice` into another element type charges one step an element. A BigInt result is
+  copied as the 8 bytes of each element; no BigInt is made.
+- The story names one test with 2^24 bytes; the unit has 17 in
+  `crates/swell/tests/typed_array_slice_subarray.rs` and takes 2^22 bytes (2^24 cost
+  seconds of CPU). Two tests compare 200 generated cases each with a model of the
+  clause's loops (270 under `SWELL_FULL_COUNTS=1`, 1 with a collection at every safe
+  point).
+- The keep of the result is held by no test: nothing between the species call and the
+  return reaches a safe point. It stays for the day a safe point moves.
+- The part run of the story reads `passed 3181 bound 3181 B 3012 F 169 R 0`: the 167 cases
+  of the list and the two `HasProperty/**/inherited-property.js` cases of the ground's
+  story, which need `slice`.

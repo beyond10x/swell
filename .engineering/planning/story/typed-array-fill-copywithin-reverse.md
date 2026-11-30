@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/fill_copy_reverse.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_fill_copy_reverse.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:21Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:22Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,30 @@ The runner passes every run, in every mode, of the 143 cases of the list, with `
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tafill` (`impl/tafill`: `70522245`, the correction
+`bad0fc50` and the corrected ground taken in `469fc9af`, on the base `faebee43`), read by
+one adversary pass and by the coordinator.
+
+- `copyWithin`, `fill` and `reverse` of `%TypedArray%.prototype` (23.2.3.6, 23.2.3.9,
+  23.2.3.25), in `builtins/typed_array/fill_copy_reverse.rs`. The realm gains 3 places.
+- `install` has the form of the ground's stub: `install<H: Host>(agent, making, target)`.
+- `fill` converts its value once and encodes it into 8 bytes, then writes those bytes to
+  each element, a step an element; no BigInt is held across the conversions of `start`
+  and `end`. `reverse` charges a step for each swapped pair. `copyWithin` moves its bytes
+  in the way of `memmove` (`copy_data_block_bytes`), a step for each 64 bytes.
+- Each method reads the length again after the conversions of its arguments and throws a
+  `TypeError` for an array that went out of bounds or was detached: a second call of
+  `validate_typed_array` on the same object.
+- The helpers of the ground the unit calls are `validate_typed_array`, `relative_index`
+  (its mark `expect(dead_code)` is removed) and the byte operations; the element helpers
+  are not called.
+- The story names one test; 13 are delivered in
+  `crates/swell/tests/typed_array_fill_copy_reverse.rs`, three of them against a model of
+  the bytes. The rule of the gate's collect step keeps two (653 tests on the unit's
+  branch).
+- The keep of the array is held by no test: the activation of the builtin holds `this`
+  and the arguments. The module's doc comment says so.
+- The part run of the story reads `passed 3155 bound 3155 B 3012 F 143 R 0`.
