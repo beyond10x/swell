@@ -16,7 +16,7 @@ scope:
   path: crates/swell/tests/fixtures/realm_places.txt
 - confidence: cited
   path: crates/swell/tests/regexp_objects.rs
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:16Z", actor: "human:operator", revision: 4, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:17Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
@@ -79,3 +79,27 @@ The statics of `legacy-regexp` (`RegExp.$1`, `RegExp.input`, `RegExp.lastMatch` 
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `recompile` (`impl/recompile`, two commits `cf164d0a`
+and `de4319e9` on the base `c4a79e4a`), read by one adversary pass and by the
+coordinator.
+
+- `RegExp.prototype.compile` is the first property of `PROTOTYPE_PROPERTIES`, as the story
+  says.
+- `RegExpObject.realm` is an `Option<Handle>` (the engine's handle type, as a builtin
+  function and a script function hold their [[Realm]]), where the story names a
+  `RealmRef`. It is `None` only in `RegExpObject::for_test`. The record does not trace it:
+  `compile` compares it with the current realm's handle and never dereferences it, and a
+  handle carries the generation of its slot. A RegExp does not keep its realm alive.
+- `crates/swell/src/heap/arena.rs` gains `Arena::set_owned`, outside the story's writes:
+  the owned bytes of a slot must change when `compile` replaces the program, and no method
+  wrote them.
+- The pinned draft's B.2.4.1 has no steps 3 and 4 (the realm and the legacy slot); the
+  story orders them from the legacy RegExp features. The two cases of test262 for them
+  carry the feature `legacy-regexp` and do not run; the unit's tests are their check.
+- The realm gains one place.
+- Tests: 39 in the filter `regexp_objects::` (the story counts 3; 16 come from the
+  adversary's cases, one is new for the collected realm).
+- The part run of the story, on `de4319e9`: `passed 24 bound 24 B 0 F 24 R 0`.
