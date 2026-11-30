@@ -4474,13 +4474,13 @@ The rule:
 | 10 | `promises-and-async` | 3,759 | 7,258 |
 | 11 | `modules` | 1,294 | 1,846 |
 | 12 | `bigint` | 391 | 779 |
-| 13 | `binary-data` | 3,066 | 6,088 |
+| 13 | `binary-data` | 3,206 | 6,361 |
 | 14 | `shared-memory` | 598 | 1,192 |
 | 15 | `iterator-helpers-and-resources` | 1,093 | 2,168 |
 | 16 | `weak-references` | 82 | 164 |
 | 17 | `tail-calls` | 35 | 35 |
 | 18 | `annex-b` | 1,138 | 1,459 |
-| 19 | `staging` | 1,063 | 1,977 |
+| 19 | `staging` | 923 | 1,704 |
 | | slices 1 to 19 | 44,931 | 85,794 |
 | 20 | `temporal` (excluded at first) | 4,617 | 9,234 |
 | 21 | `intl402` (excluded at first) | 1,662 | 3,324 |
@@ -4617,6 +4617,17 @@ every run passed, and with the same check (`awk -f slices.awk` over this block a
 inventory's `meta.tsv`, counting slice `12`): `12 391 779`. Every case that comes in leaves slice
 15 or 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to
 53,801 and 103,360.
+
+Slice 13 had 3,066 cases and 6,088 runs by its rules (its `dir`, `feature` and `flag` lines, the
+lines of the closes of slices 3, 6, 8 and 10 that gave it 22 cases, and the order of delivery).
+3,206 cases and 6,361 runs are what slice 13 counts after its close: no case needs a later slice
+(the paragraph "Slice 13's cases that need a later slice"), and 140 cases (273 runs) come into
+it from slice 19, by the lines of the same paragraph ("A case that comes into a slice from one
+delivered later" above). Measured on 2026-11-30 with the slice line of `task test262-expected` on
+the code of the slice, `test262-slice 13 3206 6361 0 0 3206 3206 0 0`, every run passed, and with
+the same check (`awk -f slices.awk` over this block and the inventory's `meta.tsv`, counting
+slice `13`): `13 3206 6361`. Every case that comes in leaves slice 19, so slices 1 to 19 still
+hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
 
 Slice 17 had 35 cases and 35 runs by its rules (its one line, `feature tail-call-optimization 17`,
 and the order of delivery); 31 of the cases carry `onlyStrict` and 4 `noStrict`, so each runs once.
@@ -5558,6 +5569,84 @@ passes because its BigInt literal parses, and a line `dir <file> 12` would count
 slice 15) is a negative case that passes on another parse error than the one it is written for,
 as the paragraph "Slice 11's cases that need a later slice" says. Slice 15 passes 87 cases on the
 base of this close and 86 after it, slice 19 passes 617 and 608: the 10 that come in leave them.
+
+**Slice 13's cases that need a later slice.** Measured at the close of slice 13 (2026-11-30,
+`story:slice-13-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+were merged (`32c5b36a`; the join's run before the close was made on `dbb4b8a1`, which differs
+from it in `expected.txt` and `expected.digest` only): none of the 3,066 cases of slice 13 fails,
+in none of its 6,088 runs. At the start of the slice (`2fd4ca91`, the last full run before the
+first unit of slices 13 to 19) all 3,066 failed in every run, 6,088 of 6,088, since no
+`ArrayBuffer`, typed array or `DataView` could be made, and none of the 74,176 runs of all slices
+that passed then fails now. The 14 cases of `docs/plan/slice-13/close-joint.cases.txt`, which read
+the parts of two stories, pass in all 28 of their runs; each of the 16 story lists and the four
+guard lists passes with no run that failed, regressed or is missing. No case of slice 13 needs a
+later slice: no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line,
+and `docs/plan/slice-13/close-later.tsv` stays empty. The 14 tokens of slice 13 in
+`later-parts.tsv` (`ArrayBuffer`, `DataView` and the twelve names of the typed arrays) stay: they
+are the evidence of the 22 cases that the closes of slices 3 (14), 6 (2), 8 (5) and 10 (1) moved
+here, which `test262-moves-check` finds in the cases.
+
+140 cases (273 runs) come into slice 13, by the rule "A case that comes into a slice from one
+delivered later" above. The run before the close shows 5,588 cases that did not pass in every
+run at the start and pass in every run now: 3,066 of slice 13, 34 of slice 17 (its own story),
+and 2,488 of slices 15, 16, 18 and 19. Of the 2,488, 2,334 are on a story list of their own slice
+and fail at the start on a name of that slice. 11 of them, all of slice 19, fail at the start on
+a value of slice 13 and stay in 19: they are on the lists `later-16.cases.txt` (5; the flag
+`host-gc-required`, slice 16) and `later-18.cases.txt` (6; the token `.__proto__` of `annex-b`,
+slice 18), so each needs a later slice as well. The other 154 are on no list of their own slice
+or on a list that waits for slice 13. 140 are the cases of
+`docs/plan/slice-19/later-13.cases.txt`; each is counted by the block in slice 19 (`dir
+test/staging/ 19`), failed in every run at the start on a missing value of slice 13 (a
+`ReferenceError` for `Int8Array` 69, `Int32Array` 19, `Float64Array` 16, `ArrayBuffer` 16,
+`Uint8Array` 8, `Float32Array` 3, `Uint8ClampedArray` 2, `DataView` 1 and `BigInt64Array` 1; `the
+value is not a function` for `Math.f16round` 1; and 4 whose assertion read a `ReferenceError` where
+it expected a `TypeError` or a `RangeError`), passes in every run on the code of the slice, and
+has no `feature` or `flag` line of a slice delivered after 13 (134 carry no feature; the other 6
+carry `TypedArray`, `Float16Array`, `Float32Array`, `Float64Array` or `uint8array-base64`, slice
+13, and `Symbol`, slice 6; the flags `noStrict` and `onlyStrict` have no line). Its text holds no token of a slice delivered after 13 of
+`conformance/test262/later-parts.tsv` but two. `SharedArrayBuffer` (slice 14) is named by 55 of
+them, in the case file behind a test of the name (5) or in the harness file
+`sm/non262-TypedArray-shell.js`, which makes its shared constructors only when `typeof
+SharedArrayBuffer === "function"` (52; two cases do both), and no global `SharedArrayBuffer`
+exists on the code of slice 13, so no branch that makes one runs; `Atomics` (slice 14) is named by
+1, in a comment of `testTypedArray.js`. By directory under `test/staging/`: `sm/TypedArray/` 93,
+`sm/Math/` 17 (15 through the harness file `sm/non262-Math-shell.js`, which makes a
+`Float64Array`, one with a `Float32Array` and `f16round`), `sm/extensions/` 8, `sm/ArrayBuffer/`
+5, `sm/Reflect/` 4, `sm/Array/` 3, `sm/DataView/` 3, `sm/Symbol/` 2, and 1 each of `sm/class/`,
+`sm/generators/`, `sm/object/`, `sm/Proxy/` and `Uint8Array/fromBase64/`. Every case of
+`test/staging/sm/ArrayBuffer/` (its 5 files) and of `test/staging/sm/DataView/` (its 3) comes in,
+and each directory gets one line, `dir test/staging/sm/ArrayBuffer/ 13` and `dir
+test/staging/sm/DataView/ 13`; `sm/TypedArray/` holds 96 cases and 3 of them wait for slice 18, so
+it gets no directory line, and each of the other 132 cases gets a line `dir <file> 13`: 134 lines
+in all. All 140 are listed in `docs/plan/slice-13/close-into-13.tsv` with the slice they leave
+(19), the line that takes them, the runner's message of their failed run at the start and the part
+of slice 13 they failed on; each passes in every one of its runs (the close's check (4) over that
+file), and none has a line of `moves.tsv`. The 14 others of the 154 stay in their slice with no
+line. 2 are of slice 16 (`built-ins/Map/valid-keys` and `built-ins/Set/valid-values`, the list
+`docs/plan/slice-16/close-slice-13.cases.txt`): they fail at the start on `Int32Array`, and have
+the feature `WeakRef`, slice 16, so a line `dir <file> 13` would count them in 16, not in 13. 1 is
+of slice 18 (`annexB/built-ins/TypedArrayConstructors/from/iterator-method-emulates-undefined`,
+the feature `IsHTMLDDA`, slice 18). 11 are of slice 15 (`DisposableStack` and
+`AsyncDisposableStack` `prototype/*/this-does-not-have-internal-*-state` 10, and
+`Iterator/concat/result-is-iterator-helper` 1): they fail at the start on a name of slice 15 and
+need nothing of slice 13. Slice 19 passes 1,041 cases on the base of this close and 901 after it:
+the 140 that come in leave it.
+
+`conformance/test262/sections.txt` gains no line. The outcomes that the stories of the slice
+deliver and a clause of ECMA-262 does not give are limits of the agent's budgets, decision 3: a
+loop over a typed array ends in `Terminated(StepBudget)` at its budget; a byte length over what
+the memory budget leaves is a `RangeError` that the script can catch (HOST-11, HOST-231 and
+HOST-232, which the draft allows for `CreateByteDataBlock`); `Uint8Array.fromBase64` over a String
+longer than the room the memory budget leaves ends in `Terminated(MemoryBudget)` where the clause
+ends in a `SyntaxError`; and the own keys of a typed array of 2^32 elements or more end in
+`Terminated(EngineFault)`. No case of test262 reaches one of them, since every case of the slice
+passes, and the file holds no section for the typed arrays (it has `sec-arraybuffer-objects` and
+`sec-dataview-objects` only, each with every case passing), so no `omit` line is decided here.
+The features of the cases of slice 13 that have no `feature` line of the block are
+`cross-realm` (22 cases), `change-array-by-copy` (11), `Array.prototype.values` (3),
+`Array.prototype.flatMap` (2) and `array-find-from-last` (2); each such case also carries a
+feature or a directory of slice 13, so none is in the slice by one of them.
 
 **Slice 17's cases that need a later slice.** Measured at the close of slice 17 (2026-11-30,
 `story:slice-17-conformance-close`), with the run lines of the runner on the code of the slice
@@ -7925,6 +8014,140 @@ dir test/staging/sm/expressions/optional-chain-first-expression.js 12
 dir test/staging/sm/expressions/short-circuit-compound-assignment.js 12
 dir test/staging/sm/fields/numeric-fields.js 12
 dir test/staging/sm/syntax/syntax-parsed-arrow-then-bigint.js 12
+dir test/staging/Uint8Array/fromBase64/invalid-options.js 13
+dir test/staging/sm/Array/fill.js 13
+dir test/staging/sm/Array/from_errors.js 13
+dir test/staging/sm/Array/sort-typedarray-with-own-length.js 13
+dir test/staging/sm/ArrayBuffer/ 13
+dir test/staging/sm/DataView/ 13
+dir test/staging/sm/Math/acosh-approx.js 13
+dir test/staging/sm/Math/acosh-exact.js 13
+dir test/staging/sm/Math/asinh-approx.js 13
+dir test/staging/sm/Math/atanh-approx.js 13
+dir test/staging/sm/Math/atanh-exact.js 13
+dir test/staging/sm/Math/cbrt-approx.js 13
+dir test/staging/sm/Math/cosh-approx.js 13
+dir test/staging/sm/Math/expm1-approx.js 13
+dir test/staging/sm/Math/f16round.js 13
+dir test/staging/sm/Math/fround.js 13
+dir test/staging/sm/Math/log10-approx.js 13
+dir test/staging/sm/Math/log1p-approx.js 13
+dir test/staging/sm/Math/log1p-exact.js 13
+dir test/staging/sm/Math/log2-approx.js 13
+dir test/staging/sm/Math/sinh-approx.js 13
+dir test/staging/sm/Math/tanh-approx.js 13
+dir test/staging/sm/Math/trunc.js 13
+dir test/staging/sm/Proxy/revoked-get-function-realm-typeerror.js 13
+dir test/staging/sm/Reflect/get.js 13
+dir test/staging/sm/Reflect/isExtensible.js 13
+dir test/staging/sm/Reflect/ownKeys.js 13
+dir test/staging/sm/Reflect/preventExtensions.js 13
+dir test/staging/sm/Symbol/species.js 13
+dir test/staging/sm/Symbol/typed-arrays.js 13
+dir test/staging/sm/TypedArray/Tconstructor-fromTypedArray-byteLength.js 13
+dir test/staging/sm/TypedArray/at.js 13
+dir test/staging/sm/TypedArray/bug1526838.js 13
+dir test/staging/sm/TypedArray/constructor-ArrayBuffer-species-wrap.js 13
+dir test/staging/sm/TypedArray/constructor-ArrayBuffer-species.js 13
+dir test/staging/sm/TypedArray/constructor-buffer-sequence.js 13
+dir test/staging/sm/TypedArray/constructor-byteoffsets-bounds.js 13
+dir test/staging/sm/TypedArray/constructor-iterator-primitive.js 13
+dir test/staging/sm/TypedArray/constructor-non-detached.js 13
+dir test/staging/sm/TypedArray/constructor-not-callable.js 13
+dir test/staging/sm/TypedArray/constructor-typedarray-species-other-global.js 13
+dir test/staging/sm/TypedArray/constructor-undefined-args.js 13
+dir test/staging/sm/TypedArray/constructor_bad-args.js 13
+dir test/staging/sm/TypedArray/detached-array-buffer-checks.js 13
+dir test/staging/sm/TypedArray/element-setting-converts-using-ToNumber.js 13
+dir test/staging/sm/TypedArray/entries.js 13
+dir test/staging/sm/TypedArray/every-and-some.js 13
+dir test/staging/sm/TypedArray/fill-detached.js 13
+dir test/staging/sm/TypedArray/fill.js 13
+dir test/staging/sm/TypedArray/filter-species.js 13
+dir test/staging/sm/TypedArray/find-and-findIndex.js 13
+dir test/staging/sm/TypedArray/findLast-and-findLastIndex.js 13
+dir test/staging/sm/TypedArray/forEach.js 13
+dir test/staging/sm/TypedArray/from_basics.js 13
+dir test/staging/sm/TypedArray/from_constructor.js 13
+dir test/staging/sm/TypedArray/from_errors.js 13
+dir test/staging/sm/TypedArray/from_iterable.js 13
+dir test/staging/sm/TypedArray/from_mapping.js 13
+dir test/staging/sm/TypedArray/from_realms.js 13
+dir test/staging/sm/TypedArray/from_string.js 13
+dir test/staging/sm/TypedArray/from_this.js 13
+dir test/staging/sm/TypedArray/from_typedarray_fastpath_detached.js 13
+dir test/staging/sm/TypedArray/getter-name.js 13
+dir test/staging/sm/TypedArray/includes.js 13
+dir test/staging/sm/TypedArray/indexOf-and-lastIndexOf.js 13
+dir test/staging/sm/TypedArray/indexOf-never-returns-negative-zero.js 13
+dir test/staging/sm/TypedArray/iterator-next-with-detached.js 13
+dir test/staging/sm/TypedArray/iterator.js 13
+dir test/staging/sm/TypedArray/join.js 13
+dir test/staging/sm/TypedArray/keys.js 13
+dir test/staging/sm/TypedArray/lastIndexOf-never-returns-negative-zero.js 13
+dir test/staging/sm/TypedArray/map-and-filter.js 13
+dir test/staging/sm/TypedArray/map-species.js 13
+dir test/staging/sm/TypedArray/object-defineproperty.js 13
+dir test/staging/sm/TypedArray/prototype-constructor-identity.js 13
+dir test/staging/sm/TypedArray/reduce-and-reduceRight.js 13
+dir test/staging/sm/TypedArray/reverse.js 13
+dir test/staging/sm/TypedArray/seal-and-freeze.js 13
+dir test/staging/sm/TypedArray/set-detached-bigint.js 13
+dir test/staging/sm/TypedArray/set-detached.js 13
+dir test/staging/sm/TypedArray/set-negative-offset.js 13
+dir test/staging/sm/TypedArray/set-same-buffer-different-source-target-types.js 13
+dir test/staging/sm/TypedArray/set-tointeger.js 13
+dir test/staging/sm/TypedArray/set-toobject.js 13
+dir test/staging/sm/TypedArray/set-with-receiver.js 13
+dir test/staging/sm/TypedArray/set-wrapped.js 13
+dir test/staging/sm/TypedArray/set.js 13
+dir test/staging/sm/TypedArray/slice-bitwise-same.js 13
+dir test/staging/sm/TypedArray/slice-conversion.js 13
+dir test/staging/sm/TypedArray/slice-detached.js 13
+dir test/staging/sm/TypedArray/slice-memcpy.js 13
+dir test/staging/sm/TypedArray/slice-species.js 13
+dir test/staging/sm/TypedArray/slice.js 13
+dir test/staging/sm/TypedArray/sort-negative-nan.js 13
+dir test/staging/sm/TypedArray/sort-non-function.js 13
+dir test/staging/sm/TypedArray/sort_byteoffset.js 13
+dir test/staging/sm/TypedArray/sort_comparators.js 13
+dir test/staging/sm/TypedArray/sort_compare_nan.js 13
+dir test/staging/sm/TypedArray/sort_errors.js 13
+dir test/staging/sm/TypedArray/sort_globals.js 13
+dir test/staging/sm/TypedArray/sort_large_countingsort.js 13
+dir test/staging/sm/TypedArray/sort_modifications.js 13
+dir test/staging/sm/TypedArray/sort_small.js 13
+dir test/staging/sm/TypedArray/sort_snans.js 13
+dir test/staging/sm/TypedArray/sort_sorted.js 13
+dir test/staging/sm/TypedArray/sort_stable.js 13
+dir test/staging/sm/TypedArray/sorting_buffer_access.js 13
+dir test/staging/sm/TypedArray/subarray-species.js 13
+dir test/staging/sm/TypedArray/subarray.js 13
+dir test/staging/sm/TypedArray/test-integrity-level-detached.js 13
+dir test/staging/sm/TypedArray/test-integrity-level.js 13
+dir test/staging/sm/TypedArray/toLocaleString-detached.js 13
+dir test/staging/sm/TypedArray/toLocaleString-nointl.js 13
+dir test/staging/sm/TypedArray/toLocaleString.js 13
+dir test/staging/sm/TypedArray/toReversed-detached.js 13
+dir test/staging/sm/TypedArray/toSorted-detached.js 13
+dir test/staging/sm/TypedArray/toString.js 13
+dir test/staging/sm/TypedArray/toStringTag-cross-compartment.js 13
+dir test/staging/sm/TypedArray/uint8clamped-constructor.js 13
+dir test/staging/sm/TypedArray/values.js 13
+dir test/staging/sm/TypedArray/with-detached.js 13
+dir test/staging/sm/TypedArray/with.js 13
+dir test/staging/sm/TypedArray/write-out-of-bounds-tonumber.js 13
+dir test/staging/sm/class/extendBuiltinConstructors.js 13
+dir test/staging/sm/extensions/TypedArray-set-object-funky-length-detaches.js 13
+dir test/staging/sm/extensions/TypedArray-subarray-arguments-detaching.js 13
+dir test/staging/sm/extensions/arraybuffer-prototype.js 13
+dir test/staging/sm/extensions/element-setting-ToNumber-detaches.js 13
+dir test/staging/sm/extensions/reviver-mutates-holder-array-nonnative.js 13
+dir test/staging/sm/extensions/reviver-mutates-holder-object-nonnative.js 13
+dir test/staging/sm/extensions/typedarray-copyWithin-arguments-detaching.js 13
+dir test/staging/sm/extensions/typedarray-subarray-of-subarray.js 13
+dir test/staging/sm/generators/iterator-next-non-object.js 13
+dir test/staging/sm/object/values-entries-typedarray.js 13
 dir test/built-ins/Number/ 4
 dir test/built-ins/Math/ 4
 dir test/built-ins/Date/ 4
@@ -8402,13 +8625,13 @@ Its output on this document:
 10 3759 7258
 11 1294 1846
 12 391 779
-13 3066 6088
+13 3206 6361
 14 598 1192
 15 1093 2168
 16 82 164
 17 35 35
 18 1138 1459
-19 1063 1977
+19 923 1704
 20 4617 9234
 21 1662 3324
 x-stage3 2591 5008
