@@ -19,7 +19,7 @@ scope:
   path: crates/swell/src/host/limits.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_bigint_json_and_number.rs
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:01Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:02Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
@@ -99,3 +99,29 @@ the code holds:
   `FinalizationRegistry`) answer a `ReferenceError` until the slice of those globals.
 - The part run of the story's check on `5b122a72`: 341 cases, `passed 341 bound 341 B 334
   F 7 R 0`; the 43 cases of the list pass.
+
+A correction of the story's tests, wave big-4, 2026-11-30 (`impl/realmjson`: `116e3b95`,
+`f0c5f0c2`, the wave branch taken in `aff1ea4b`, the correction `d9f19925` and `b111325e`, on
+the base `a8247f02`), read by one adversary pass (`review-result:adversary-realmjson-pass-1`)
+and by the coordinator (`review-result:realmjson-coordinator-read`). No engine code changed.
+
+- `json_stringify_at_the_memory_budget` was red in the lane `test-realm-sizes` at realm size 200
+  with a collection at every safe point: it read its base before a run that grows the table of
+  atoms once. It reads the base after that run now.
+- Ten more tests of the same form in eight other files (`bigint_arithmetic.rs`, `classes.rs`,
+  `proxy.rs`, `termination.rs`, `private_methods.rs`, `builtins_map_upsert.rs`,
+  `builtins_weak_collections.rs`, `generators.rs`) read their base after the run that grows an
+  arena or a table once, through helpers of `tests/support/host.rs` that leave slots free.
+- A run before the base hides a charge made once for each agent. Two readings of a fresh agent's
+  first entry hold it: `the_first_entry_of_a_fresh_agent_keeps_what_the_second_keeps` and a
+  block of `bigint_arithmetic::a_long_result_over_the_limit_is_refused_before_any_charge`. Both
+  read `live_bytes()`, which leaves the room of arenas and tables out.
+- The weak and map tests take their slot count from `support::host::bytes_kept_by_a_turn`, a
+  reading of one turn in an agent of its own, where they divided the room by 400.
+- `private_methods::memory_budget_at_every_8_bytes_across_two_levels` repeats 100 failed
+  constructions at its last budget in the gate and 1,000 under `SWELL_FULL_COUNTS=1`; its sweep
+  is whole. It reads 0.91 CPU seconds in the default mode (1.39 before).
+- `tests/free_slot_helpers.rs` holds two tests of the helpers' promise, from the pass.
+- The eleven tests are green at every realm size from 0 to 400 in three modes (the pass). The
+  lane on `b111325e` has 14 red runs, each in a test of another unit;
+  `story:the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm` holds those.

@@ -400,6 +400,13 @@ global.Iterator.prototype.filter
 global.Iterator.prototype.flatMap
 global.Iterator.prototype.map
 global.Iterator.prototype.take
+global.Iterator.prototype.every
+global.Iterator.prototype.find
+global.Iterator.prototype.forEach
+global.Iterator.prototype.includes
+global.Iterator.prototype.reduce
+global.Iterator.prototype.some
+global.Iterator.prototype.toArray
 global.Iterator.prototype.chunks
 global.Iterator.prototype.windows
 global.Iterator.prototype[Symbol(Symbol.iterator)]

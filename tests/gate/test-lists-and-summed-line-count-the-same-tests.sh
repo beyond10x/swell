@@ -24,8 +24,11 @@
 #    plain::outside_the_stack): it runs at opt-level 0 and the one of swell::main at opt-level 1.
 # 3. The JSON list of the workspace exits 0 and prints nothing: task test fails, saying it
 #    cannot read the JSON, and runs no test.
-# 4. The list of the run at opt-level 1 exits 0 and prints nothing: task test fails, naming a
+# 4. The list of the run at opt-level 1 names no test that matches: task test fails, naming a
 #    moved test in neither run, and runs no test.
+# Each case runs "task test-split test": the build phase takes the lists (task test-split, the
+# JSON of each run with the path of each binary, tests/gate/fixtures/oneline-json.awk), the step
+# reads them.
 # Run from the repository root: sh tests/gate/test-lists-and-summed-line-count-the-same-tests.sh
 unset CI GITHUB_ACTIONS FORCE_COLOR CLICOLOR_FORCE CARGO_TARGET_DIR SWELL_FULL_COUNTS SWELL_NO_STACK_TESTS STUB_JSON_EMPTY STUB_OPT1_EMPTY
 export NO_COLOR=1 CARGO_TERM_COLOR=never
@@ -64,13 +67,13 @@ printf '%s\n' '#!/bin/sh' \
   '  pkgs=$(printf "%s\n" "$line" | grep -o "package(=[^)]*)" | sed "s/^package(=//; s/)\$//" | tr "\n" " ")' \
   '  pairs=$(printf "%s\n" "$line" | grep -o "binary_id(=[^)]*) & test(=[^)]*)" | sed "s/^binary_id(=//; s/) & test(=/ /; s/)\$//" | tr "\n" "|")' \
   'fi' \
-  'if [ "$2" = list ] && [ "$fmt" = json-pretty ]; then' \
+  'if [ "$2" = list ] && [ "$fmt" = json-pretty ] && [ -z "$cfg" ]; then' \
   '  [ "${STUB_JSON_EMPTY:-}" = 1 ] && exit 0' \
   '  cat "$STUB_JSON"' \
   '  exit 0' \
   'fi' \
   'if [ "$2" = list ]; then' \
-  '  [ "${STUB_OPT1_EMPTY:-}" = 1 ] && [ "$kind" = only ] && exit 0' \
+  '  [ "${STUB_OPT1_EMPTY:-}" = 1 ] && [ "$kind" = only ] && kind=empty' \
   '  while read -r bin test; do' \
   '    [ -n "$bin" ] || continue' \
   '    if [ "$bin" = swell::main ]; then' \
@@ -83,8 +86,9 @@ printf '%s\n' '#!/bin/sh' \
   '      none) echo "$bin $test" ;;' \
   '      only) if [ "$one" = yes ]; then echo "$bin $test"; fi ;;' \
   '      not) if [ "$one" = no ]; then echo "$bin $test"; fi ;;' \
+  '      empty) ;;' \
   '    esac' \
-  '  done < "$STUB_ALL"' \
+  '  done < "$STUB_ALL" | if [ "$fmt" = json-pretty ]; then mkdir -p target/stub-bins && awk -v bindir="$(pwd)/target/stub-bins" -v universe="$STUB_ALL" -f "$(dirname "$0")/oneline-json.awk"; else cat; fi' \
   '  exit 0' \
   'fi' \
   'printf "run profile %s config-%s\n" "$profile" "$kind" >> "$STUB_LOG"' \
@@ -95,6 +99,7 @@ printf '%s\n' '#!/bin/sh' \
   'echo "     Summary [   0.100s] $n tests run: $n passed, 0 skipped"' \
   'exit 0' > "$dir/bin/cargo" || fail "cannot write the stub cargo"
 chmod +x "$dir/bin/cargo"
+cp tests/gate/fixtures/oneline-json.awk "$dir/bin/" || fail "cannot copy tests/gate/fixtures/oneline-json.awk"
 
 printf '%s\n' \
   'swell::main deep::on_the_promised_stack' \
@@ -106,8 +111,13 @@ printf '%s\n' \
   'swell-test262::main run::prints_a_line' \
   'swell-syntax::main sources::nests' > "$dir/all.txt" || fail "cannot write $dir/all.txt"
 
+bins="$root/$dir/run/target/stub-bins"
+# path <binary-id>: the path the planted JSON names for the binary.
+path() {
+  printf '%s/%s' "$bins" "$(printf '%s' "$1" | tr ':' '_')"
+}
 suite() {
-  printf '    "%s": {\n      "package-name": "%s",\n      "binary-id": "%s",\n      "kind": "test",\n      "status": "listed",\n      "testcases": {\n' "$1" "${1%%::*}" "$1"
+  printf '    "%s": {\n      "package-name": "%s",\n      "binary-id": "%s",\n      "binary-path": "%s",\n      "kind": "test",\n      "status": "listed",\n      "testcases": {\n' "$1" "${1%%::*}" "$1" "$(path "$1")"
 }
 case_() {
   if [ "$2" = true ]; then
@@ -141,13 +151,14 @@ end_suite() {
   case_ run::at_the_nesting_limit false
   case_ run::prints_a_line false
   end_suite
-  printf '    "swell-unicode": {\n      "package-name": "swell-unicode",\n      "binary-id": "swell-unicode",\n      "kind": "lib",\n      "status": "listed",\n      "testcases": {}\n    }\n  }\n}\n'
+  printf '    "swell-unicode": {\n      "package-name": "swell-unicode",\n      "binary-id": "swell-unicode",\n      "binary-path": "%s",\n      "kind": "lib",\n      "status": "listed",\n      "testcases": {}\n    }\n  }\n}\n' "$(path swell-unicode)"
 } > "$dir/all.json" || fail "cannot write $dir/all.json"
 total=$(sed -n 's/^  "test-count": \([0-9]*\),$/\1/p' "$dir/all.json")
 [ "$total" = 10 ] || fail "the planted JSON list does not hold a test-count of 10 ($dir/all.json)"
 
 run="$dir/run"
 mkdir -p "$run/crates/swell/tests/support" "$run/crates/swell/src" "$run/.out" "$run/.config" || fail "cannot make $run"
+for b in swell swell::main swell-num::main swell-syntax::main swell-test262::main swell-unicode; do mkdir -p "$bins" && : > "$(path "$b")" || fail "cannot make the binary $(path "$b") the planted JSON names"; done
 grep -q '^  TEST_OPT0_TESTS: ' Taskfile.yml || fail "Taskfile.yml has no line \"  TEST_OPT0_TESTS: <pairs>\" to plant a pair in"
 cp -R "$root/taskfiles" "$run/taskfiles" || fail "cannot copy taskfiles"
 cp "$root/.config/nextest.toml" "$run/.config/" || fail "cannot copy .config/nextest.toml"
@@ -170,7 +181,7 @@ step() {
   label=$1
   shift
   : > "$dir/stub-$label.log"
-  env "$@" STUB_JSON="$root/$dir/all.json" STUB_ALL="$root/$dir/all.txt" STUB_LOG="$root/$dir/stub-$label.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/$label.out" 2>&1
+  env "$@" STUB_JSON="$root/$dir/all.json" STUB_ALL="$root/$dir/all.txt" STUB_LOG="$root/$dir/stub-$label.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/$label.out" 2>&1
 }
 
 # 1. The split as it is.

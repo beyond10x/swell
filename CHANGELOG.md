@@ -835,6 +835,22 @@ Every number below comes from the gate, `task check`, on the released commit.
 - `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `Iterator.prototype.chunks` and
   `Iterator.prototype.windows` (`story:iterator-concat-zip-chunks-and-windows`), built to the
   pinned draft: `windows(windowSize [, undersized])` takes `"only-full"` or `"allow-partial"`.
+- The seven consuming methods of `%Iterator.prototype%` (`#sec-iteratorprototype.every`,
+  `.find`, `.foreach`, `.includes`, `.reduce`, `.some`, `.toarray`; `includes` is the feature
+  `iterator-includes`), in `builtins/iterator/consumers.rs`: each reads the iterator to its end
+  or to the first decisive value and makes no helper. A this that is no Object, and a callback
+  that is not callable, throw a `TypeError`, the second after IteratorClose of the this value;
+  `some`, `every` and `find` close the iterator on the first decisive value and on a throw of
+  the callback, `forEach`, `reduce` and `toArray` on a throw of the callback only (`toArray`
+  takes none); `reduce` of an empty iterator with no initial value throws a `TypeError`;
+  `includes` validates `skippedElements` (undefined is 0; a value that is not `+Infinity`,
+  `-Infinity` or an integral Number is a `TypeError`; a negative one and a finite one above
+  2^53 - 1 a `RangeError`, each after the close) and skips that many values before it compares
+  by SameValueZero. Every round charges one step beside the steps of the calls of `next` and of
+  the callback; `toArray` defines each element with CreateDataPropertyOrThrow, so an endless
+  iterator ends in `Terminated(MemoryBudget)`; a termination out of a callback or of `next`
+  calls no `return`. Seven places are added to the walk of the realm
+  (`story:iterator-consumers`).
 - Block functions of non-strict function code get the `var` binding of Annex B, B.3.2.1
   (`story:annexb-function-code-hoisting`), assigned when the declaration is evaluated, and a
   block of non-strict code may declare a function twice (B.3.2.4). Script code
@@ -888,6 +904,23 @@ Every number below comes from the gate, `task check`, on the released commit.
 
 ### Changed
 
+- The gate's test steps end far under their budget on a loaded build node
+  (story the-gate-test-steps-end-within-their-budget-on-a-loaded-node): 145.4 s of 120
+  before at a load of 39 on 32 cores; 27.6, 40.4 and 31.0 s at loads of 22 to 35; 17.5,
+  16.2 and 16.0 s on a node that was not loaded. What changed:
+  - `test-collect` runs the tests the rule `COLLECT_GATE_FILTER` keeps
+    (`taskfiles/collect-mode.yml`; 651 of the tests of `swell`) and fails when fewer than
+    `COLLECT_GATE_COUNT` pass; `task collect-gate-count` writes the count. Nine of ten
+    planted collector faults fail a test the rule keeps.
+  - The lane `slow` has a new part, `slow-test-collect`: every test of `swell::main` in the
+    collect mode that `slow-tests` does not run, each bounded at 20 s, and the doc tests of
+    `swell` in that mode. The lane's parts together run every test of the mode.
+  - `build-tests` takes the three lists of the step `test` before the clock starts;
+    `test-split-check` refuses a list whose binary differs in size or time of change.
+  - Inside the clock a step calls cargo in three named forms only
+    (`tests/gate/fixtures/clock.awk`).
+  - `builtins_object::a_lookup_through_fresh_proxies_survives_collections` walks 10 Proxy
+    levels in the gate and 50 under `SWELL_FULL_COUNTS=1` in the lane.
 - The test262 count spends about a third fewer CPU seconds
   (story slow-test262-keeps-room-under-its-bound-on-the-slower-runner): the whole count with
   4 workers, base and head at the same time on the build node, 1,479.2 CPU seconds against

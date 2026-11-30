@@ -49,11 +49,11 @@ printf '%s\n' '#!/bin/sh' \
   'fi' \
   'all="swell::main deep::on_any_stack|swell::main deep::on_the_promised_stack|swell::main plain::outside_the_stack|swell::main realm_padding::the_profile_keeps_debug_assertions_and_overflow_checks_on"' \
   'extra=$(sed -n "s/^  TEST_OPT0_TESTS: //p" Taskfile.yml | tr " " "\n" | paste -d " " - - | tr "\n" "|")' \
-  'if [ "$2" = list ] && [ "$fmt" = json-pretty ]; then' \
+  'if [ "$2" = list ] && [ "$fmt" = json-pretty ] && [ -z "$cfg" ]; then' \
   '  printf "{\n  \"test-count\": %s,\n  \"rust-suites\": {\n" "$(printf "%s\n" "$all|$extra" | tr "|" "\n" | grep -c " ")"' \
   '  printf "%s\n" "$all|$extra" | tr "|" "\n" | while read -r bin test; do' \
   '    [ -n "$bin" ] || continue' \
-  '    [ "$bin" = "${last:-}" ] || printf "    \"%s\": {\n      \"binary-id\": \"%s\",\n      \"testcases\": {\n" "$bin" "$bin"' \
+  '    if [ "$bin" != "${last:-}" ]; then b=$(printf "%s" "$bin" | tr ":" "_"); mkdir -p target/stub-bins; [ -e "target/stub-bins/$b" ] || : > "target/stub-bins/$b"; printf "    \"%s\": {\n      \"binary-id\": \"%s\",\n      \"binary-path\": \"%s/target/stub-bins/%s\",\n      \"testcases\": {\n" "$bin" "$bin" "$(pwd)" "$b"; fi' \
   '    last=$bin' \
   '    printf "        \"%s\": {\n          \"kind\": \"test\",\n          \"ignored\": false,\n          \"filter-match\": {\n            \"status\": \"matches\"\n          }\n        },\n" "$test"' \
   '  done' \
@@ -73,7 +73,7 @@ printf '%s\n' '#!/bin/sh' \
   '      only) [ "$named" = no ] || echo "$bin $test" ;;' \
   '      not) [ "$named" = yes ] || echo "$bin $test" ;;' \
   '    esac' \
-  '  done' \
+  '  done | if [ "$fmt" = json-pretty ]; then mkdir -p target/stub-bins && awk -v bindir="$(pwd)/target/stub-bins" -f "$(dirname "$0")/oneline-json.awk"; else cat; fi' \
   '  exit 0' \
   'fi' \
   'printf "run profile %s guard %s\n" "$profile" "${SWELL_NO_STACK_TESTS:-unset}" >> "$STUB_LOG"' \
@@ -88,6 +88,7 @@ printf '%s\n' '#!/bin/sh' \
   'fi' \
   'exit 0' > "$dir/bin/cargo" || fail "cannot write the stub cargo"
 chmod +x "$dir/bin/cargo"
+cp tests/gate/fixtures/oneline-json.awk "$dir/bin/" || fail "cannot copy tests/gate/fixtures/oneline-json.awk"
 
 run="$dir/run"
 mkdir -p "$run/crates/swell/tests/support" "$run/crates/swell/src" "$run/.out" "$run/.config" || fail "cannot make $run"
@@ -120,7 +121,7 @@ mkdir -p "$dir/rel" && ln -sf "$exe" "$dir/rel/task" || fail "cannot link $dir/r
 
 # 1. The task executable named by a path relative to the caller's directory.
 : > "$dir/stub-rel.log"
-(cd "$dir" && STUB_LOG="$root/$dir/stub-rel.log" PATH="$root/$dir/bin:$PATH" ./rel/task -d run test) > "$dir/rel.out" 2>&1 ||
+(cd "$dir" && STUB_LOG="$root/$dir/stub-rel.log" PATH="$root/$dir/bin:$PATH" ./rel/task -d run test-split test) > "$dir/rel.out" 2>&1 ||
   fail "./rel/task -d run test exited non-zero although every test passed: $(grep -v '^test: swell::main' "$dir/rel.out" | head -n 2 | tr '\n' ';') ($dir/rel.out)"
 grep -qxE '[0-9]+ test binaries: 3 passed, 0 failed, [0-9]+ ignored' "$dir/rel.out" ||
   fail "./rel/task -d run test did not print the summed line of both runs ($dir/rel.out)"
@@ -136,7 +137,7 @@ grep -qxE '[0-9]+ test binaries: 3 passed, 0 failed, [0-9]+ ignored' "$dir/abs.o
 # 3. The task executable named by a relative path without a leading ./ (rel/task): a path that
 #    names a directory is the caller's, whatever its first part.
 : > "$dir/stub-nodot.log"
-(cd "$dir" && STUB_LOG="$root/$dir/stub-nodot.log" PATH="$root/$dir/bin:$PATH" rel/task -d run test) > "$dir/nodot.out" 2>&1 ||
+(cd "$dir" && STUB_LOG="$root/$dir/stub-nodot.log" PATH="$root/$dir/bin:$PATH" rel/task -d run test-split test) > "$dir/nodot.out" 2>&1 ||
   fail "rel/task -d run test exited non-zero although every test passed: $(grep -v '^test: swell::main' "$dir/nodot.out" | head -n 2 | tr '\n' ';') ($dir/nodot.out)"
 grep -qxE '[0-9]+ test binaries: 3 passed, 0 failed, [0-9]+ ignored' "$dir/nodot.out" ||
   fail "rel/task -d run test did not print the summed line of both runs ($dir/nodot.out)"

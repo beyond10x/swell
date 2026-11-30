@@ -289,6 +289,24 @@ fn weak_maps_filled_in_a_loop_end_at_the_memory_budget() {
     } else {
         &shapes[..]
     };
+    // The collect mode runs the first shape: a turn of it keeps a WeakMap and its key, two
+    // objects. The slots the host leaves free for them are what the room holds of such turns,
+    // from the bytes one turn keeps, read here in an agent of its own at this size of the realm,
+    // so that a turn made cheaper or dearer by the engine moves no constant of the test.
+    const OBJECTS_PER_TURN: u64 = 2;
+    let slots = if collect_mode() {
+        let (mut turn_agent, turn_realm) = agent_and_realm(|_| {});
+        let bytes = support::host::bytes_kept_by_a_turn(
+            &mut turn_agent,
+            &turn_realm,
+            "var all = [], m, k, i;",
+            "for (i = 0; i < 16; i++) { m = new WeakMap(); k = {}; m.set(k, i); all.push(m, k); }",
+            16,
+        );
+        usize::try_from(room / bytes * OBJECTS_PER_TURN).unwrap()
+    } else {
+        0
+    };
     for &(warm, endless) in shapes {
         let warm = if collect_mode() {
             warm.to_string()
@@ -298,6 +316,15 @@ fn weak_maps_filled_in_a_loop_end_at_the_memory_budget() {
             )
         };
         let warmed = |agent: &mut Agent<TestHost>, realm: &Realm| {
+            // In the collect mode the first script makes no objects (each costs collections), so
+            // the host leaves the arena of objects the free slots the room can fill: where the
+            // arena stands at its capacity depends on the size of the realm, and a run that meets
+            // its growth first ends at the budget before it has used half the room. A turn of the
+            // loop keeps at least the bytes read above, so the room holds at most `slots`
+            // objects.
+            if collect_mode() {
+                support::host::leave_free_object_slots(agent, realm, slots);
+            }
             assert_eq!(
                 eval_text(agent, realm, &warm),
                 Outcome::Normal("undefined".to_string())

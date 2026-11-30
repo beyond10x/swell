@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The gate's test steps end within their budget on a loaded build node
 summary: The build node read the test steps of check at 145.4 s of 120 under load after the gate-room unit; the lists leave the clock and the gate's collect step runs the tests a collection can change, the full collect run moves to the lane slow.
-revision: 3
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T05:04:55Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-30T05:04:55Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -109,3 +109,44 @@ the head runs every test of `test-collect` of the base in the collect mode and p
 three planted collector defects each fail a test of the gate's `test-collect`. No test of
 the gate's `test-collect` reads over 2 s in its `gate-slowest` lines. `GATE_TIME_BUDGET`
 and `GATE_CPU_BOUNDS` are unchanged or lower. `task check-runner` exits 0 on the head.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `gatetime` (`impl/gatetime`: `f954f64b`, the correction
+`79b10750`, the wave branch taken in `9efa3a1b` and `52363f38`, on the base `1a5c7be2`), read by
+one adversary pass and by the coordinator.
+
+- The rule `COLLECT_GATE_FILTER` and the count `COLLECT_GATE_COUNT` are in
+  `taskfiles/collect-mode.yml`, not at the top of `Taskfile.yml`: a planted script includes only
+  that file, and go-task 3.54 gives the value of an included file over one from the command
+  line. The step refuses a value that differs from its line.
+- The rule keeps the library tests under `heap::`, the modules `tracing` and `tagged_templates`,
+  and every test of `swell` whose full name holds `collect`, `surviv`, `weak`, `finaliz`,
+  `sweep`, `garbage`, `safe_point`, `trace`, `root`, `kept`, `keeps`, `held`, `holds`, `freed`,
+  `alive` or `await`, or `eval` as a word of its own: 651 of the tests of the merged wave.
+  Two library tests of the kept stack's room are left out by name (1.4 to 2.2 s each in the
+  mode); the lane runs them.
+- Nine planted collector faults each fail a gate test under the rule; with the first rule of
+  289 tests three failed tests of the lane only.
+- The step fails when fewer than `COLLECT_GATE_COUNT` tests pass. A change that adds such tests
+  runs `task collect-gate-count` and commits the line.
+- `builtins_object::a_lookup_through_fresh_proxies_survives_collections` walks 10 Proxy levels
+  in the gate and 50 under `SWELL_FULL_COUNTS=1`; the module `builtins_object` runs in the
+  lane's part `slow-tests` at full counts for that reason.
+- The lane `slow` has a new part, `slow-test-collect`: every test of `swell::main` in the
+  collect mode that `slow-tests` does not run, each bounded at 20 s of wall time, and the doc
+  tests of `swell` in that mode. Together the lane's parts run every test of the mode.
+- `build-tests` takes the three lists of the step `test` before the clock starts and writes each
+  binary's size and time of change beside its path; the step refuses a list whose binary
+  differs.
+- Inside the clock the steps call cargo only in three named forms;
+  `tests/gate/fixtures/clock.awk` refuses any other.
+- Readings of the test steps: 145.4 s of 120 on the base at a load of 39; 27.6, 40.4 and 31.0 s
+  on the first delivery at loads of 22 to 35; 17.5, 16.2 and 16.0 s after the correction at
+  loads of 13 to 15.
+- The lane on the forge read 955.5 s of its 900 before the unit of
+  `story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner` and 833.1 s after it, on
+  the pushed head of the wave branch; the new part adds 10.6 to 14.3 s on 4 test threads on the
+  build node. No bound was raised. The lane with this unit has no forge reading yet.
+- `task check-runner` exits 201 on the head as on the base: the expected file of test262 is
+  written at the next join.

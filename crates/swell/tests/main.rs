@@ -63,6 +63,10 @@ mod builtins_function_source;
 mod builtins_global;
 #[cfg(any(not(test_modules), test_modules = "builtins_global_this"))]
 mod builtins_global_this;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_consumers"))]
+mod builtins_iterator_consumers;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_consumers_draft"))]
+mod builtins_iterator_consumers_draft;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterator_ground"))]
 mod builtins_iterator_ground;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterator_lazy"))]
@@ -181,6 +185,8 @@ mod finalization_registry;
 mod for_await;
 #[cfg(any(not(test_modules), test_modules = "for_of"))]
 mod for_of;
+#[cfg(any(not(test_modules), test_modules = "free_slot_helpers"))]
+mod free_slot_helpers;
 #[cfg(any(not(test_modules), test_modules = "frontend_ledger"))]
 mod frontend_ledger;
 #[cfg(any(not(test_modules), test_modules = "fuzz"))]
