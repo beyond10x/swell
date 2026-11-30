@@ -13,7 +13,9 @@
 //! (`#sec-%stringiteratorprototype%-%symbol.tostringtag%`), made by
 //! `String.prototype[%Symbol.iterator%]` (`builtins/string/mod.rs`).
 //!
-//! The other properties of `%Iterator.prototype%` and the `%Iterator%` constructor are slice
+//! `[%Symbol.dispose%]` of `%Iterator.prototype%` (`#sec-%iteratorprototype%-%symbol.dispose%`) is
+//! `story:resources-symbols-suppressed-error-and-disposal-core`. The other properties of
+//! `%Iterator.prototype%` and the `%Iterator%` constructor are slice
 //! 15. The pinned draft states the String Iterator as a generator made by
 //! CreateIteratorFromClosure, whose `next` is GeneratorResume with the brand
 //! "%StringIteratorPrototype%"; generators are slice 7, so an iterator here holds the state the
@@ -49,6 +51,9 @@ pub(crate) enum IteratorBuiltin {
     ArrayIteratorNext,
     /// `%StringIteratorPrototype%.next ( )` (22.1.5.1.1).
     StringIteratorNext,
+    /// `%Iterator.prototype% [ %Symbol.dispose% ] ( )` (27.1.4.1,
+    /// `#sec-%iteratorprototype%-%symbol.dispose%`).
+    Dispose,
 }
 
 /// [[ArrayLikeIterationKind]] of an Array Iterator (23.1.5.3, Table 70).
@@ -95,6 +100,18 @@ impl<H: Host> Agent<H> {
             iterator,
             Key::Symbol(making.symbols.iterator),
             Property::data(Value::Object(answer_this), true, false, true),
+        )?;
+        // `#sec-%iteratorprototype%-%symbol.dispose%`: "length" 0, "name" "[Symbol.dispose]".
+        let dispose = self.create_builtin(
+            making,
+            "[Symbol.dispose]",
+            0,
+            BuiltinId::Iterator(IteratorBuiltin::Dispose),
+        )?;
+        self.add_property(
+            iterator,
+            Key::Symbol(making.symbols.dispose),
+            Property::data(Value::Object(dispose), true, false, true),
         )?;
         let array_iterator = self.create_iterator_kind_prototype(
             making,
@@ -144,7 +161,20 @@ impl<H: Host> Agent<H> {
             IteratorBuiltin::Iterator => Ok(this),
             IteratorBuiltin::ArrayIteratorNext => self.array_iterator_next(this),
             IteratorBuiltin::StringIteratorNext => self.string_iterator_next(this),
+            IteratorBuiltin::Dispose => self.iterator_dispose(this),
         }
+    }
+
+    /// `%Iterator.prototype% [ %Symbol.dispose% ] ( )` (`#sec-%iteratorprototype%-%symbol.dispose%`).
+    fn iterator_dispose(&mut self, this: Value) -> Completion<Value> {
+        // 1. Let O be the this value. 2. Let return be ? GetMethod(O, "return").
+        let key = self.name_key("return")?;
+        // 3. If return is not undefined, then a. Perform ? Call(return, O, « »).
+        if let Some(method) = self.get_method(this, key)? {
+            self.call_value(method, this, &[])?;
+        }
+        // 4. Return NormalCompletion(undefined).
+        Ok(Value::Undefined)
     }
 
     /// `Array.prototype.values ( )` (`#sec-array.prototype.values`), `keys ( )`

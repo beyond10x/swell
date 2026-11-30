@@ -156,7 +156,8 @@ fn holds_indices_in_its_list(kind: &ObjectKind) -> bool {
         | ObjectKind::AsyncGenerator(_)
         | ObjectKind::AsyncBuiltinActivation(_)
         | ObjectKind::WeakCollection(_)
-        | ObjectKind::WeakRef(_) => true,
+        | ObjectKind::WeakRef(_)
+        | ObjectKind::DisposableStack(_) => true,
     }
 }
 
