@@ -285,6 +285,9 @@ pub(crate) struct Intrinsics {
     errors: [ErrorIntrinsics; 7],
     /// `%AggregateError%` and `%AggregateError.prototype%`, which `ErrorKind::ALL` does not hold.
     aggregate_error: ErrorIntrinsics,
+    /// `%SuppressedError%` and `%SuppressedError.prototype%`, which `ErrorKind::ALL` does not
+    /// hold.
+    suppressed_error: ErrorIntrinsics,
     object: ObjectRef,
     array: ObjectRef,
     string: ObjectRef,
@@ -435,6 +438,7 @@ impl Intrinsics {
             ErrorKind::TypeError => type_error,
             ErrorKind::UriError => uri,
             ErrorKind::AggregateError => self.aggregate_error,
+            ErrorKind::SuppressedError => self.suppressed_error,
         }
     }
 
@@ -516,7 +520,11 @@ impl Intrinsics {
         ] {
             mark.object(object);
         }
-        for error in self.errors.iter().chain([&self.aggregate_error]) {
+        for error in self
+            .errors
+            .iter()
+            .chain([&self.aggregate_error, &self.suppressed_error])
+        {
             mark.object(error.constructor);
             mark.object(error.prototype);
         }
@@ -654,6 +662,7 @@ impl<H: Host> Agent<H> {
         let errors = self.create_error_intrinsics(realm, object_prototype, function_prototype)?;
         let [error, ..] = errors;
         let aggregate_error = self.create_aggregate_error_intrinsics(realm, error)?;
+        let suppressed_error = self.create_suppressed_error_intrinsics(realm, error)?;
         // Every realm record holds the well-known symbols from its creation (`realm/mod.rs`).
         let Some(symbols) = self.realm_record(realm)?.symbols else {
             return Err(self.fault());
@@ -740,6 +749,7 @@ impl<H: Host> Agent<H> {
             throw_type_error,
             errors,
             aggregate_error,
+            suppressed_error,
             object,
             array,
             string,

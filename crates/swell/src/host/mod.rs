@@ -44,7 +44,8 @@ use crate::value::{
 };
 
 /// The kind of an error object (20.5.5, `#sec-native-error-types-used-in-this-standard`,
-/// `Error`, and `AggregateError`, `#sec-aggregate-error-objects`), for `new_error`. Its variants
+/// `Error`, `AggregateError`, `#sec-aggregate-error-objects`, and `SuppressedError`,
+/// `#sec-suppressederror-objects`), for `new_error`. Its variants
 /// follow a list of the draft that grows, so it is `#[non_exhaustive]`: a `match` outside swell
 /// has a wildcard arm (`docs/design/host-interface.md`, "The kind of an AggregateError, and kinds
 /// to come").
@@ -59,6 +60,7 @@ pub enum ErrorKind {
     TypeError,
     UriError,
     AggregateError,
+    SuppressedError,
 }
 
 impl ErrorKind {
@@ -84,6 +86,7 @@ impl ErrorKind {
             ErrorKind::TypeError => "TypeError",
             ErrorKind::UriError => "URIError",
             ErrorKind::AggregateError => "AggregateError",
+            ErrorKind::SuppressedError => "SuppressedError",
         }
     }
 }

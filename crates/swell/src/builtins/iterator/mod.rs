@@ -13,6 +13,8 @@
 //! (`#sec-%stringiteratorprototype%-%symbol.tostringtag%`), made by
 //! `String.prototype[%Symbol.iterator%]` (`builtins/string/mod.rs`).
 //!
+//! `[%Symbol.dispose%]` of `%Iterator.prototype%` (`#sec-%iteratorprototype%-%symbol.dispose%`) is
+//! `story:resources-symbols-suppressed-error-and-disposal-core`.
 //! Slice 15 adds the `%Iterator%` constructor (`#sec-iterator-constructor`) and the global
 //! `Iterator`, the accessors `constructor` and `[%Symbol.toStringTag%]` of `%Iterator.prototype%`
 //! (`#sec-iteratorprototype-constructor`, `#sec-iteratorprototype-%symbol.tostringtag%`, with
@@ -95,6 +97,9 @@ pub(crate) enum IteratorBuiltin {
     Consumers(ConsumerBuiltin),
     /// A builtin of the group `statics.rs`.
     Statics(StaticsBuiltin),
+    /// `%Iterator.prototype% [ %Symbol.dispose% ] ( )` (27.1.4.1,
+    /// `#sec-%iteratorprototype%-%symbol.dispose%`).
+    Dispose,
 }
 
 /// The steps of a builtin of the group `lazy.rs`, as a `BuiltinId`.
@@ -185,6 +190,18 @@ impl<H: Host> Agent<H> {
                 ("get [Symbol.toStringTag]", IteratorBuiltin::GetToStringTag),
                 ("set [Symbol.toStringTag]", IteratorBuiltin::SetToStringTag),
             ],
+        )?;
+        // `#sec-%iteratorprototype%-%symbol.dispose%`: "length" 0, "name" "[Symbol.dispose]".
+        let dispose = self.create_builtin(
+            making,
+            "[Symbol.dispose]",
+            0,
+            BuiltinId::Iterator(IteratorBuiltin::Dispose),
+        )?;
+        self.add_property(
+            iterator,
+            Key::Symbol(making.symbols.dispose),
+            Property::data(Value::Object(dispose), true, false, true),
         )?;
         let array_iterator = self.create_iterator_kind_prototype(
             making,
@@ -347,6 +364,7 @@ impl<H: Host> Agent<H> {
             IteratorBuiltin::Statics(id) => {
                 statics::run_statics_builtin(self, id, function, this, args, new_target)
             }
+            IteratorBuiltin::Dispose => self.iterator_dispose(this),
         }
     }
 
@@ -493,6 +511,18 @@ impl<H: Host> Agent<H> {
             // 7. Return ? Call(returnMethod, iterator).
             Some(method) => self.call_value(method, Value::Object(iterator), &[]),
         }
+    }
+
+    /// `%Iterator.prototype% [ %Symbol.dispose% ] ( )` (`#sec-%iteratorprototype%-%symbol.dispose%`).
+    fn iterator_dispose(&mut self, this: Value) -> Completion<Value> {
+        // 1. Let O be the this value. 2. Let return be ? GetMethod(O, "return").
+        let key = self.name_key("return")?;
+        // 3. If return is not undefined, then a. Perform ? Call(return, O, « »).
+        if let Some(method) = self.get_method(this, key)? {
+            self.call_value(method, this, &[])?;
+        }
+        // 4. Return NormalCompletion(undefined).
+        Ok(Value::Undefined)
     }
 
     /// `Array.prototype.values ( )` (`#sec-array.prototype.values`), `keys ( )`

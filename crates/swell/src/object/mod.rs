@@ -225,6 +225,11 @@ pub(crate) enum ObjectKind {
     Collection(alloc::boxed::Box<collection::Collection>),
     /// A Map or Set Iterator (24.1.5, 24.2.6), `story:map-and-set` (`object/collection.rs`).
     CollectionIterator(collection::CollectionIterator),
+    /// A DisposableStack or an AsyncDisposableStack instance (`#sec-disposablestack-objects`,
+    /// `#sec-asyncdisposablestack-objects`), with its state and its list of resources in a box of
+    /// its kind, one kind for both (`ops/disposal.rs`),
+    /// `story:resources-symbols-suppressed-error-and-disposal-core`.
+    DisposableStack(alloc::boxed::Box<crate::ops::disposal::DisposableStack>),
     /// The activation of an `async` function (`docs/design/engine.md`, decision 3, "`async`
     /// functions on suspended frames", item 1), `story:async-functions-and-await`.
     AsyncActivation(AsyncActivation),
@@ -277,6 +282,7 @@ pub(crate) enum KindTag {
     Promise,
     Collection,
     CollectionIterator,
+    DisposableStack,
     AsyncActivation,
     AsyncFromSyncIterator,
     AsyncGenerator,
@@ -327,6 +333,7 @@ impl ObjectRecord {
             ObjectKind::Promise(promise) => promise.trace(mark),
             ObjectKind::Collection(collection) => collection.trace(mark),
             ObjectKind::CollectionIterator(iterator) => iterator.trace(mark),
+            ObjectKind::DisposableStack(stack) => stack.trace(mark),
             ObjectKind::AsyncActivation(activation) => activation.trace(mark),
             ObjectKind::AsyncFromSyncIterator(iterator) => iterator.trace(mark),
             ObjectKind::AsyncGenerator(generator) => generator.trace(mark),
@@ -359,6 +366,7 @@ impl ObjectRecord {
             ObjectKind::Promise(_) => KindTag::Promise,
             ObjectKind::Collection(_) => KindTag::Collection,
             ObjectKind::CollectionIterator(_) => KindTag::CollectionIterator,
+            ObjectKind::DisposableStack(_) => KindTag::DisposableStack,
             ObjectKind::AsyncActivation(_) => KindTag::AsyncActivation,
             ObjectKind::AsyncFromSyncIterator(_) => KindTag::AsyncFromSyncIterator,
             ObjectKind::AsyncGenerator(_) => KindTag::AsyncGenerator,

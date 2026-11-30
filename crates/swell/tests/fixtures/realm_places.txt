@@ -25,6 +25,7 @@ global.Promise
 global.Map
 global.Set
 global.AggregateError
+global.SuppressedError
 global.Date
 global.WeakMap
 global.WeakSet
@@ -373,6 +374,7 @@ global.Iterator.prototype.constructor set
 global.Iterator.prototype[Symbol(Symbol.iterator)]
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
+global.Iterator.prototype[Symbol(Symbol.dispose)]
 global.ArrayBuffer.prototype.byteLength get
 global.ArrayBuffer.prototype.detached get
 global.ArrayBuffer.prototype.maxByteLength get
@@ -382,3 +384,4 @@ global.ArrayBuffer.prototype.slice
 global.ArrayBuffer.prototype.transfer
 global.ArrayBuffer.prototype.transferToFixedLength
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
+%AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]

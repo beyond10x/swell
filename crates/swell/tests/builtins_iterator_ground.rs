@@ -139,7 +139,7 @@ out.join(";");"#
         ),
         "TE;TE;TE;TE;true;true;true;0;Iterator;false,false,false;false,false,true;false,false,true;\
          function;true,false,true;true;true;true,false,true;true;\
-         constructor|Symbol(Symbol.iterator)|Symbol(Symbol.toStringTag);length|name|from|prototype;\
+         constructor|Symbol(Symbol.iterator)|Symbol(Symbol.toStringTag)|Symbol(Symbol.dispose);length|name|from|prototype;\
          from;1;true,false,true;TE;true",
     );
 }

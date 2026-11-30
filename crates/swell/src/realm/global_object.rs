@@ -65,7 +65,8 @@ impl<H: Host> Agent<H> {
         // (`story:regexp-objects-exec-and-literals`); the constructor property `Promise` (19.3.26)
         // of slice 10 (`story:promise-constructor-then-and-jobs`); the constructor property
         // `AggregateError` (19.3.1, `#sec-constructor-properties-of-the-global-object-aggregate-error`)
-        // of slice 10 (`story:promise-statics-finally-and-aggregate-error`), which the loop over
+        // of slice 10 (`story:promise-statics-finally-and-aggregate-error`) and `SuppressedError`
+        // (20.5.8) of slice 15 (`story:resources-symbols-suppressed-error-and-disposal-core`), which the loop over
         // `ErrorKind::ALL` above does not reach; the constructor property `Date` (19.3.10,
         // `#sec-constructor-properties-of-the-global-object-date`) of slice 4
         // (`story:date-object-clock-and-time-value`); the function properties `parseFloat` and
@@ -94,6 +95,10 @@ impl<H: Host> Agent<H> {
             (
                 "AggregateError",
                 Intrinsic::Error(ErrorKind::AggregateError),
+            ),
+            (
+                "SuppressedError",
+                Intrinsic::Error(ErrorKind::SuppressedError),
             ),
             ("Date", Intrinsic::Date),
             ("Reflect", Intrinsic::Reflect),

@@ -120,6 +120,10 @@ pub(crate) enum BuiltinId {
     /// `AggregateError ( errors, message [ , options ] )` (20.5.7.1.1), whose steps take
     /// `errors` before `message` (`story:promise-statics-finally-and-aggregate-error`).
     AggregateErrorConstructor,
+    /// `SuppressedError ( error, suppressed, message )` (20.5.8.1.1), whose steps take `error`
+    /// and `suppressed` before `message`
+    /// (`story:resources-symbols-suppressed-error-and-disposal-core`).
+    SuppressedErrorConstructor,
     /// The builtins of `%AsyncGeneratorPrototype%` and the two functions of
     /// AsyncGeneratorAwaitReturn, with the slots [`Slots::Await`]
     /// (`story:async-generators-and-their-request-queue`).
@@ -911,6 +915,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_) => Self::run_builtin_part_c,
             BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
@@ -976,6 +981,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
@@ -1035,6 +1041,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
@@ -1104,6 +1111,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Symbol(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
@@ -1135,8 +1143,8 @@ impl<H: Host> Agent<H> {
             BuiltinId::PromiseStatics(id) => {
                 self.run_promise_statics_builtin(id, function, this, args)
             }
-            BuiltinId::AggregateErrorConstructor => {
-                self.aggregate_error_constructor(function, args, new_target)
+            BuiltinId::AggregateErrorConstructor | BuiltinId::SuppressedErrorConstructor => {
+                self.extra_error_constructor(id, function, args, new_target)
             }
             BuiltinId::AsyncGenerator(id) => {
                 self.run_async_generator_builtin(id, function, this, args)
@@ -1233,6 +1241,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
