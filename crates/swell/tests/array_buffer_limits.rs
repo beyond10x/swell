@@ -1026,7 +1026,10 @@ fn a_transfer_cut_by_the_step_budget_leaves_no_capacity_charged() {
         assert_eq!(eval_text(&mut agent, &realm, setup), text("ok"));
     }
     agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
+    // `live_bytes()`: an attempt's records may take the last free slot of an arena the realm
+    // leaves full and grow it (by 57,344 bytes at 64 host functions of `task test-realm-sizes`),
+    // and the arenas keep their capacity; capacity left charged is in both readings.
+    let before = agent.live_bytes().unwrap();
     for attempt in [
         "c.transfer()",
         "c.transferToFixedLength()",
@@ -1054,7 +1057,7 @@ fn a_transfer_cut_by_the_step_budget_leaves_no_capacity_charged() {
         );
         agent.collect().unwrap();
         assert_eq!(
-            agent.heap_bytes().unwrap(),
+            agent.live_bytes().unwrap(),
             before,
             "{attempt} left capacity charged"
         );

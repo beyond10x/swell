@@ -776,9 +776,12 @@ fn compile_replaces_the_program_and_moves_the_bytes_by_the_difference() {
 
 /// A `compile` whose program the memory budget refuses ends the entry as every refusal of the
 /// budget does, before anything of the object is replaced: `source`, `flags` and `exec` answer
-/// as before, `lastIndex` is as it was, and a collection leaves `heap_bytes()` at the reading
+/// as before, `lastIndex` is as it was, and a collection leaves `live_bytes()` at the reading
 /// before the call. The pattern is a String of 160,000 code units that fits the budget; its
-/// program does not (8 MiB).
+/// program does not (8 MiB). The reading is `live_bytes()`, not `heap_bytes()`: the refused
+/// entry may take the last free slot of an arena the realm leaves full and grow it (by 57,344
+/// bytes at 64 host functions of `task test-realm-sizes`), and the arenas keep their capacity
+/// (`docs/design/engine.md`, decision 4); a charge the refusal leaves held is in both readings.
 #[test]
 fn a_compile_the_budget_refuses_leaves_the_object_as_it_was() {
     let mut limits = limits();
@@ -799,7 +802,7 @@ fn a_compile_the_budget_refuses_leaves_the_object_as_it_was() {
     let outcome = agent.evaluate_script(&setup).unwrap();
     drop(outcome);
     agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
+    let before = agent.live_bytes().unwrap();
     let outcome = agent.evaluate_script(&refused).unwrap();
     assert!(
         matches!(outcome, HostOutcome::Terminated(Termination::MemoryBudget)),
@@ -807,7 +810,7 @@ fn a_compile_the_budget_refuses_leaves_the_object_as_it_was() {
     );
     drop(outcome);
     agent.collect().unwrap();
-    assert_eq!(agent.heap_bytes().unwrap(), before);
+    assert_eq!(agent.live_bytes().unwrap(), before);
     assert_eq!(
         eval_text(
             &mut agent,
@@ -1035,22 +1038,7 @@ fn a_budget_near_the_base_ends_a_compile_loop_as_a_new_regexp_loop_does() {
     let (long, literal) = long_pattern();
     let program = program_bytes(&long, "g");
     let n = mode_count(400, 40);
-    let measure = |script: &str| -> u64 {
-        let (mut agent, realm) = agent_and_realm(limits());
-        let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); {script}");
-        assert_eq!(
-            eval_text(&mut agent, &realm, &setup),
-            Outcome::Normal("0".to_string())
-        );
-        agent.collect().unwrap();
-        agent.heap_bytes().unwrap()
-    };
-    let with_short = measure("0");
-    let room = with_short + 3 * program;
-    let mut bounded = limits();
-    bounded.memory_bytes = room;
-    bounded.steps_per_entry = 1 << 30;
-    let overflow = format!("var big = \"x\".repeat({}); big.length", 4 * room);
+    let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); 0");
     let loops = [
         format!("for (var i = 0; i < {n}; i++) {{ r.compile(i % 2 ? \"a\" : lp, \"g\"); }} 0"),
         format!("for (var i = 0; i < {n}; i++) {{ r = new RegExp(i % 2 ? \"a\" : lp, \"g\"); }} 0"),
@@ -1058,10 +1046,29 @@ fn a_budget_near_the_base_ends_a_compile_loop_as_a_new_regexp_loop_does() {
             "for (var i = 0; i < {n}; i++) {{ r.compile(lp, \"g\"); r = new RegExp(lp, \"g\"); }} 0"
         ),
     ];
+    let mut bounded = limits();
+    bounded.steps_per_entry = 1 << 30;
+    // The reading with the short program is that of a probe that ran the setup and the compile
+    // loop (it ends on the short program) and collected: the loop's records may grow an arena
+    // the realm leaves full (by 57,344 bytes at 64 host functions of `task test-realm-sizes`,
+    // more than the room of three programs), and the arenas keep their capacity.
+    let with_short = {
+        let (mut agent, realm) = agent_and_realm(bounded);
+        for script in [&setup, &loops[0]] {
+            assert_eq!(
+                eval_text(&mut agent, &realm, script),
+                Outcome::Normal("0".to_string())
+            );
+        }
+        agent.collect().unwrap();
+        agent.heap_bytes().unwrap()
+    };
+    let room = with_short + 3 * program;
+    bounded.memory_bytes = room;
+    let overflow = format!("var big = \"x\".repeat({}); big.length", 4 * room);
     let mut ends = Vec::new();
     for body in &loops {
         let (mut agent, realm) = agent_and_realm(bounded);
-        let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); 0");
         assert_eq!(
             eval_text(&mut agent, &realm, &setup),
             Outcome::Normal("0".to_string())
