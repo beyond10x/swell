@@ -14,12 +14,22 @@
 //! builtin returns, on every way out; the list of values is room of the kept stack charged by its
 //! capacity before it grows (`Agent::reserve_kept`). The mapper, its this value and `source` are
 //! held by the activation of the builtin. Each loop charges one step per element before its
-//! work.
+//! work. The kept stack grows only in room charged by its capacity: the room is reserved with
+//! `Agent::reserve_kept`, and the growth that a call of `next` makes by pushing into a full stack
+//! is charged after the call (`Agent::charge_kept_capacity`, with [`LIST_MARGIN`]).
+//!
+//! Two keeps hold no test, because no safe point lies where they stand: the iterator method is
+//! the callee of the activation of its one call, `get_iterator_from_method`, which is the first
+//! code that runs after it is kept, and the mapped value is `this` of the activation of each
+//! conversion call (`valueOf`, `toString`) that is the only code that runs while it is kept;
+//! `trace_roots` marks the callee and `this` of every activation, so the root that holds the
+//! value at every safe point is the activation, and each keep stands for the day a safe point
+//! moves.
 
 use crate::builtins::object::argument;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
-use crate::host::{ErrorKind, Host};
+use crate::host::{ErrorKind, Host, Termination};
 use crate::object::builtin_function::{BuiltinId, KeptRoom};
 use crate::object::property::Key;
 use crate::realm::intrinsics::Making;
@@ -37,7 +47,20 @@ pub(crate) enum FromOfBuiltin {
 }
 
 /// The room the list of `from` leaves free above its last value, for what the call of `next` keeps
-/// there while it runs (a few slots): the stack grows only through `Agent::reserve_kept`.
+/// there while it runs, so that the stack does not grow inside the call.
+///
+/// What a call keeps there is one slot for each step the call is inside of that keeps its
+/// receiver with `Agent::keep`, which pushes and reserves nothing (the nested builtins such as
+/// `Array.prototype.forEach`, `run_array_iteration_builtin`, and the interpreter's property
+/// reads and calls, `interp/dispatch.rs`): a usual `next` keeps a handful, a `next` that
+/// recurses through `[1].forEach(...)` keeps one more for each level, and no number bounds it
+/// (`Limits::reentry_depth` bounds the builtins' re-entries, 256 in the host of the tests, and
+/// each level keeps one or more). A call that keeps more than the margin pushes into a full
+/// stack, which grows by doubling and charges nothing. That growth is charged all the same:
+/// [`Agent::charge_kept_capacity`] runs after every call of `next` and charges the room the
+/// slots the stack holds beyond what the room has paid for. No answer changes with the value of
+/// the margin: it moves the charge of a growth to before the call, where a usual `next` leaves
+/// it, and the capacity read after the call finds nothing left to pay.
 const LIST_MARGIN: usize = 64;
 
 /// The mapper of `from` when mapping is true, and its this value; both are held by the
@@ -74,6 +97,29 @@ impl<H: Host> Agent<H> {
             Value::Object(constructor) if self.is_constructor(this)? => Ok(constructor),
             _ => Err(self.throw_error(ErrorKind::TypeError, message)),
         }
+    }
+
+    /// Charge `room` for the slots the kept stack holds beyond what the room has paid for: its
+    /// capacity when the room was taken, and the slots its charge covers. A push of `keep` into
+    /// a full stack grows it by doubling and charges nothing; a call that runs script can do
+    /// that, and the list of `from` would then grow into room that no budget saw. Over the
+    /// budget the run ends in `Terminated(MemoryBudget)`; the room, when it ends, gives the
+    /// capacity back and the charge is credited.
+    fn charge_kept_capacity(&mut self, room: &mut KeptRoom) -> Completion<()> {
+        let slot = u64::try_from(size_of::<Value>()).unwrap_or(u64::MAX);
+        let paid = room.capacity.saturating_add(
+            usize::try_from(room.charge.bytes() / slot.max(1)).unwrap_or(usize::MAX),
+        );
+        let Some(slots) = self.kept.capacity().checked_sub(paid).filter(|&s| s > 0) else {
+            return Ok(());
+        };
+        let bytes = u64::try_from(slots)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(slot);
+        if room.charge.grow(&mut self.heap.accounting, bytes).is_err() {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        Ok(())
     }
 
     /// `%TypedArray%.from ( source [ , mapper [ , thisArg ] ] )` (`#sec-%typedarray%.from`).
@@ -138,12 +184,14 @@ impl<H: Host> Agent<H> {
         let start = self.kept.len();
         loop {
             self.charge_steps(1)?;
-            let Some(value) = self.iterator_step_value(&mut record)? else {
+            let stepped = self.iterator_step_value(&mut record)?;
+            // What the call kept above the list may have grown the stack by a push, uncharged.
+            self.charge_kept_capacity(room)?;
+            let Some(value) = stepped else {
                 break;
             };
             // The room asked is the value and a margin for what the steps of `next` keep on the
-            // stack above the list: a push into a full stack would grow it, uncharged, by
-            // doubling, and the growth of the list would never be charged.
+            // stack above the list ([`LIST_MARGIN`]).
             self.reserve_kept(room, LIST_MARGIN)?;
             self.keep(value);
         }
@@ -286,4 +334,82 @@ pub(crate) fn install<H: Host>(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::host::agent::Agent;
+    use crate::host::hooks::test_host::{NoHooks, agent_with_realm_and, enter, limits};
+    use crate::host::outcome::Abrupt;
+    use crate::value::Value;
+    use crate::{Realm, Termination};
+
+    /// An agent with a memory budget of 256 MiB over what its realm holds, its realm entered,
+    /// and a kept stack with no room to spare.
+    fn roomy() -> (Agent<NoHooks>, Realm) {
+        let mut limits = limits();
+        limits.steps_per_entry = u64::MAX;
+        limits.memory_bytes = 1 << 30;
+        let (mut agent, realm) = agent_with_realm_and(limits);
+        let roomy_limit = agent.heap.bytes() + (1 << 28);
+        agent.heap.accounting.set_limit(roomy_limit);
+        enter(&mut agent, &realm);
+        agent.kept.shrink_to_fit();
+        (agent, realm)
+    }
+
+    /// `charge_kept_capacity` charges the room, once, for the slots that pushes of `keep` into a
+    /// full kept stack grew it by (doubling, which charges nothing), reads nothing where the
+    /// stack did not grow, and the end of the room gives the capacity back and the drop of the
+    /// room credits the charge. This is what the loop of `from` runs after each call of `next`,
+    /// whatever that call kept above the list (`LIST_MARGIN`).
+    #[test]
+    fn the_room_pays_for_the_slots_a_push_grew_the_kept_stack_by() {
+        let (mut agent, _realm) = roomy();
+        let mark = agent.kept.len();
+        let capacity = agent.kept.capacity();
+        let used = agent.heap.accounting.used();
+        let slot = u64::try_from(size_of::<Value>()).unwrap();
+        let mut room = agent.kept_room();
+        agent.charge_kept_capacity(&mut room).unwrap();
+        assert_eq!(room.charge.bytes(), 0, "the stack did not grow");
+        for _ in 0..=(capacity - mark) {
+            agent.keep(Value::Undefined);
+        }
+        let grown = agent.kept.capacity();
+        assert!(grown > capacity);
+        assert_eq!(agent.heap.accounting.used(), used, "a push charges nothing");
+        agent.charge_kept_capacity(&mut room).unwrap();
+        let charged = u64::try_from(grown - capacity).unwrap() * slot;
+        assert_eq!(room.charge.bytes(), charged);
+        assert_eq!(agent.heap.accounting.used(), used + charged);
+        agent.charge_kept_capacity(&mut room).unwrap();
+        assert_eq!(room.charge.bytes(), charged, "charged once");
+        agent.end_kept_room(mark, &room);
+        assert_eq!((agent.kept.len(), agent.kept.capacity()), (mark, capacity));
+        drop(room);
+        assert_eq!(agent.heap.accounting.used(), used);
+    }
+
+    /// A growth by a push that the budget refuses ends the run in `Terminated(MemoryBudget)`
+    /// and charges nothing.
+    #[test]
+    fn a_push_growth_over_the_budget_ends_in_the_memory_budget() {
+        let (mut agent, _realm) = roomy();
+        let mark = agent.kept.len();
+        let used = agent.heap.accounting.used();
+        let mut room = agent.kept_room();
+        for _ in 0..=(agent.kept.capacity() - mark) {
+            agent.keep(Value::Undefined);
+        }
+        agent.heap.accounting.set_limit(used + 1);
+        assert_eq!(
+            agent.charge_kept_capacity(&mut room),
+            Err(Abrupt::Terminated(Termination::MemoryBudget))
+        );
+        assert_eq!(room.charge.bytes(), 0);
+        agent.end_kept_room(mark, &room);
+        drop(room);
+        assert_eq!(agent.heap.accounting.used(), used);
+    }
 }
