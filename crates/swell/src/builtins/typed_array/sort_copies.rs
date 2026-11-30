@@ -7,18 +7,36 @@
 //! `%TypedArray.prototype%` by [`install`], in the order `sort`, `toReversed`, `toSorted`,
 //! `with`.
 //!
-//! A sort reads the elements of the array into a [`ChargedVec`] of [`Item`]s, the raw numeric
-//! each element holds, so that no handle is held across a comparator: a Number or a 64-bit
-//! integer that a BigInt element stands for is made into a value only for the call of the
-//! comparator, kept for the call, and for the write. The sort is a stable merge sort, bottom up,
-//! through a second list of as many items, which is charged before the sort starts; a step is
-//! charged for each element read (before the list is made), for each comparison, for each
-//! element a pass moves and for each element written. A comparator may detach, shrink or grow the
-//! buffer: the values are written with TypedArraySetElement, which checks the index against the
-//! array as it is then.
+//! A sort reads the elements of the array into a [`ChargedVec`] of 64-bit words, the raw numeric
+//! each element holds ([`pack`]), so that no handle is held across a comparator. The sort is a
+//! stable merge sort, bottom up, through a second list of as many words, which is charged before
+//! the sort starts; a step is charged for each element read (before the list is made), for each
+//! comparison, for each element a pass moves and for each element written. A comparator may
+//! detach, shrink or grow the buffer: the items are written as the bytes of the element, at the
+//! indices that are valid as the array is then, which is what TypedArraySetElement does.
+//!
+//! A BigInt value (an object of the heap) is made in one place only,
+//! `typed_sort_call_comparator`, as an argument of the call of a comparator; the encoders take a
+//! transient number of `swell_num` that no collector sees. The budget holds there because a call
+//! is a safe point: the garbage of the BigInts of the calls before it is collected there, whereas
+//! a loop that makes a BigInt for each element and runs no call holds all of them until it ends
+//! (a `BigInt64Array` of 65,536 elements under 4 MiB ended in `Terminated(MemoryBudget)` that
+//! way). So the write of a sort, `toReversed` and `with` move the bytes of the elements (the
+//! encoders of `set_value_in_buffer`, or a copy of the bytes) and make no value; `with` writes the
+//! one converted value as a value. The lists of the sort hold 64 bits for each element, since
+//! they count as live heap and so raise the size of the garbage a collection waits for (the
+//! trigger is the larger of the live bytes and 1 MiB). The two `keep`s of the arguments of a
+//! comparator (`keep(x)`, `keep(y)`) stay as a guard and no test can turn their removal red: the
+//! activation's `this` and arguments already root the values, and no safe point lies between
+//! their making and the call. The removal of the keep of the result of `toReversed` is equivalent
+//! the same way: no call runs in its loop, so nothing collects there. So is the removal of the
+//! NaN to +0 of the answer of a comparator: the merge asks only whether the answer is greater than
+//! zero, which a NaN is not.
 
 use swell_num::bigint::BigInt;
-use swell_num::element::{ElementType, decode_bigint_bits, decode_number};
+use swell_num::element::{
+    ElementType, decode_bigint_bits, decode_number, encode_bigint, encode_number,
+};
 
 use crate::builtins::object::argument;
 use crate::heap::accounting::ChargedVec;
@@ -45,8 +63,7 @@ pub(crate) enum SortCopiesBuiltin {
     With,
 }
 
-/// An element a sort holds: the Number the element is, or the integer a BigInt element is. A list
-/// of these holds nothing the collector needs to see.
+/// An element a sort works on: the Number the element is, or the integer a BigInt element is.
 #[derive(Clone, Copy, Debug)]
 enum Item {
     /// An element of a type whose content type is Number.
@@ -55,6 +72,46 @@ enum Item {
     Signed(i64),
     /// An element of `BigUint64Array`.
     Unsigned(u64),
+}
+
+/// What the items of one array are; the lists of a sort hold them as 64 bits ([`pack`]), so that
+/// the two lists of a sort take 16 bytes for each element and hold nothing the collector needs to
+/// see.
+#[derive(Clone, Copy, Debug)]
+enum Content {
+    /// The elements of a type whose content type is Number.
+    Number,
+    /// The elements of `BigInt64Array`.
+    Signed,
+    /// The elements of `BigUint64Array`.
+    Unsigned,
+}
+
+/// The content of the elements of `element`.
+fn content_of(element: ElementType) -> Content {
+    match element {
+        ElementType::BigInt64 => Content::Signed,
+        ElementType::BigUint64 => Content::Unsigned,
+        _ => Content::Number,
+    }
+}
+
+/// The 64 bits a list holds for `item`.
+fn pack(item: Item) -> u64 {
+    match item {
+        Item::Number(number) => number.to_bits(),
+        Item::Signed(integer) => integer.cast_unsigned(),
+        Item::Unsigned(integer) => integer,
+    }
+}
+
+/// The item of `content` that `bits` hold, as [`pack`] made them.
+fn unpack(content: Content, bits: u64) -> Item {
+    match content {
+        Content::Number => Item::Number(f64::from_bits(bits)),
+        Content::Signed => Item::Signed(bits.cast_signed()),
+        Content::Unsigned => Item::Unsigned(bits),
+    }
 }
 
 /// The order of CompareTypedArrayElements ( x, y, comparator ) (23.2.4.8) with no comparator:
@@ -102,8 +159,8 @@ fn ordering_value(ordering: core::cmp::Ordering) -> f64 {
     }
 }
 
-/// The item at `index` of `list`; a place past its end is an engine bug.
-fn item_at<H: Host>(agent: &mut Agent<H>, list: &[Item], index: usize) -> Completion<Item> {
+/// The 64 bits at `index` of `list`; a place past its end is an engine bug.
+fn item_at<H: Host>(agent: &mut Agent<H>, list: &[u64], index: usize) -> Completion<u64> {
     match list.get(index) {
         Some(&item) => Ok(item),
         None => Err(agent.fault()),
@@ -113,9 +170,9 @@ fn item_at<H: Host>(agent: &mut Agent<H>, list: &[Item], index: usize) -> Comple
 /// Put `item` at `index` of `list`; a place past its end is an engine bug.
 fn put_item<H: Host>(
     agent: &mut Agent<H>,
-    list: &mut [Item],
+    list: &mut [u64],
     index: usize,
-    item: Item,
+    item: u64,
 ) -> Completion<()> {
     match list.get_mut(index) {
         Some(slot) => {
@@ -135,8 +192,9 @@ fn put_item<H: Host>(
 /// abrupt completion of the comparator stops the sort where it stands.
 fn merge_sort<H: Host>(
     agent: &mut Agent<H>,
-    items: &mut [Item],
-    buffer: &mut [Item],
+    items: &mut [u64],
+    buffer: &mut [u64],
+    content: Content,
     comparator: Value,
 ) -> Completion<()> {
     let count = items.len();
@@ -162,8 +220,8 @@ fn merge_sort<H: Host>(
                     false
                 } else {
                     agent.charge_steps(1)?;
-                    let x = item_at(agent, source, left)?;
-                    let y = item_at(agent, source, right)?;
+                    let x = unpack(content, item_at(agent, source, left)?);
+                    let y = unpack(content, item_at(agent, source, right)?);
                     agent.compare_typed_array_elements(x, y, comparator)? > 0.0
                 };
                 let from = if take_right { &mut right } else { &mut left };
@@ -296,15 +354,12 @@ impl<H: Host> Agent<H> {
         // 5. Let k be 0. 6. Repeat, while k < length, a. Let from be length - k - 1. b. Let
         // fromValue be TypedArrayGetElement(obj, 𝔽(from)). c. Perform ! TypedArraySetElement(
         // resultArray, 𝔽(k), fromValue).
+        // No script runs between the creation of the result and the end of the loop, so the bytes
+        // of element `from` are what the Get and the Set of the clause move.
         for k in 0..length {
             self.charge_steps(1)?;
             let from = length.saturating_sub(k).saturating_sub(1);
-            let mark = self.kept.len();
-            let value = self.typed_array_element_get(witness.object, from)?;
-            self.keep(value);
-            let done = self.typed_array_element_set(result, k, value);
-            self.release(mark);
-            done?;
+            self.typed_copy_element(witness.object, from, result, k)?;
         }
         // 7. Return resultArray.
         Ok(Value::Object(result))
@@ -341,18 +396,15 @@ impl<H: Host> Agent<H> {
         // 9. Let k be 0. 10. Repeat, while k < length, a. If k = actualIndex, let fromValue be
         // numericValue. b. Else, let fromValue be TypedArrayGetElement(obj, 𝔽(k)). d. Perform ?
         // TypedArraySetElement(resultArray, 𝔽(k), fromValue).
+        // The one converted value is written as a value; the bytes of every other element are
+        // copied.
         for k in 0..length {
             self.charge_steps(1)?;
-            let mark = self.kept.len();
-            let from = if k as f64 == actual {
-                numeric
+            if k as f64 == actual {
+                self.typed_array_element_set(result, k, numeric)?;
             } else {
-                self.typed_array_element_get(witness.object, k)?
-            };
-            self.keep(from);
-            let done = self.typed_array_element_set(result, k, from);
-            self.release(mark);
-            done?;
+                self.typed_copy_element(witness.object, k, result, k)?;
+            }
         }
         // 11. Return resultArray.
         Ok(Value::Object(result))
@@ -368,9 +420,9 @@ impl<H: Host> Agent<H> {
         array: TypedArray,
         length: usize,
         comparator: Value,
-    ) -> Completion<ChargedVec<Item>> {
+    ) -> Completion<ChargedVec<u64>> {
         self.charge_steps(u64::try_from(length).unwrap_or(u64::MAX))?;
-        let mut items = self.new_charged_vec::<Item>(length)?;
+        let mut items = self.new_charged_vec::<u64>(length)?;
         let size = array.element.size();
         for index in 0..length {
             let byte_index = index
@@ -379,15 +431,16 @@ impl<H: Host> Agent<H> {
             let Some(byte_index) = byte_index else {
                 return Err(self.fault());
             };
-            let item = self.typed_sort_read_item(array, byte_index)?;
+            let item = pack(self.typed_sort_read_item(array, byte_index)?);
             items.push(item).map_err(|_| self.fault())?;
         }
         if length >= 2 {
-            let mut buffer = self.new_charged_vec::<Item>(length)?;
+            let mut buffer = self.new_charged_vec::<u64>(length)?;
             for &item in &items {
                 buffer.push(item).map_err(|_| self.fault())?;
             }
-            merge_sort(self, &mut items, &mut buffer, comparator)?;
+            let content = content_of(array.element);
+            merge_sort(self, &mut items, &mut buffer, content, comparator)?;
         }
         Ok(items)
     }
@@ -410,7 +463,8 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// The value of `item`: a Number, or a BigInt that is made and charged.
+    /// The value of `item`: a Number, or a BigInt that is made and charged. Called for the
+    /// arguments of a comparator only.
     fn typed_sort_item_value(&mut self, item: Item) -> Completion<Value> {
         let made = match item {
             Item::Number(number) => return Ok(Value::Number(number)),
@@ -423,18 +477,108 @@ impl<H: Host> Agent<H> {
         Ok(Value::BigInt(self.new_bigint(made, false)?))
     }
 
+    /// The byte index in the buffer of element `index` of `array`:
+    /// (index x elementSize) + byteOffset.
+    fn typed_element_byte_index(&mut self, array: TypedArray, index: usize) -> Completion<usize> {
+        index
+            .checked_mul(array.element.size())
+            .and_then(|bytes| bytes.checked_add(array.byte_offset))
+            .ok_or_else(|| self.fault())
+    }
+
+    /// NumericToRawBytes ( type, value, true ) (`#sec-numerictorawbytes`) of `item`, by the
+    /// element codecs [`Agent::set_value_in_buffer`] takes: the bytes of the element in the first
+    /// `size()` places of `raw`, with no value made.
+    fn typed_sort_item_bytes(
+        &mut self,
+        element: ElementType,
+        item: Item,
+        raw: &mut [u8; 8],
+    ) -> Completion<()> {
+        let encoded = match item {
+            Item::Number(number) => encode_number(element, number, true, raw),
+            Item::Signed(integer) => match BigInt::from_i64(integer) {
+                Ok(made) => encode_bigint(element, &made, true, raw),
+                Err(_) => return Err(self.terminate(Termination::MemoryBudget)),
+            },
+            Item::Unsigned(integer) => match BigInt::from_u64(integer) {
+                Ok(made) => encode_bigint(element, &made, true, raw),
+                Err(_) => return Err(self.terminate(Termination::MemoryBudget)),
+            },
+        };
+        match encoded {
+            Some(()) => Ok(()),
+            None => Err(self.fault()),
+        }
+    }
+
     /// Steps 8 and 9 of `sort` and 8 and 9 of `toSorted`: TypedArraySetElement(`target`, 𝔽(j),
-    /// sortedList[j]) for each j, a step each. The value of a BigInt element is kept while it is
-    /// written.
-    fn typed_sort_write_items(&mut self, target: ObjectRef, sorted: &[Item]) -> Completion<()> {
+    /// sortedList[j]) for each j, a step each. The bytes of the item are written where the index
+    /// is valid as the array is then (a comparator may have detached or shrunk the buffer: the
+    /// clause writes nothing there, and neither does this). No value is made.
+    fn typed_sort_write_items(&mut self, target: ObjectRef, sorted: &[u64]) -> Completion<()> {
+        let Some(array) = self.typed_array_record(target) else {
+            return Err(self.fault());
+        };
+        let size = array.element.size();
         for (index, &item) in sorted.iter().enumerate() {
             self.charge_steps(1)?;
-            let mark = self.kept.len();
-            let value = self.typed_sort_item_value(item)?;
-            self.keep(value);
-            let done = self.typed_array_element_set(target, index, value);
-            self.release(mark);
-            done?;
+            // The index is below 2^53, so the conversion is exact.
+            if !self.is_valid_integer_index(target, index as f64)? {
+                continue;
+            }
+            let mut raw = [0_u8; 8];
+            self.typed_sort_item_bytes(
+                array.element,
+                unpack(content_of(array.element), item),
+                &mut raw,
+            )?;
+            let at = self.typed_element_byte_index(array, index)?;
+            let written = match raw.get(..size) {
+                Some(bytes) => self.write_bytes(array.buffer, at, bytes),
+                None => false,
+            };
+            if !written {
+                return Err(self.fault());
+            }
+        }
+        Ok(())
+    }
+
+    /// TypedArraySetElement(`target`, 𝔽(`to`), TypedArrayGetElement(`source`, 𝔽(`from`))) for two
+    /// arrays of one element type with no script run between the two, as the loops of
+    /// `toReversed` and `with` have it: the bytes of the element are copied, no value is made. A
+    /// `from` that is not valid reads as `undefined`, as the clause's Get does, and that is
+    /// written as a value.
+    fn typed_copy_element(
+        &mut self,
+        source: ObjectRef,
+        from: usize,
+        target: ObjectRef,
+        to: usize,
+    ) -> Completion<()> {
+        let (Some(from_array), Some(to_array)) = (
+            self.typed_array_record(source),
+            self.typed_array_record(target),
+        ) else {
+            return Err(self.fault());
+        };
+        // The index is below 2^53, so the conversion is exact.
+        if !self.is_valid_integer_index(source, from as f64)? {
+            return self.typed_array_element_set(target, to, Value::Undefined);
+        }
+        let size = from_array.element.size();
+        let from_at = self.typed_element_byte_index(from_array, from)?;
+        let to_at = self.typed_element_byte_index(to_array, to)?;
+        let mut raw = [0_u8; 8];
+        let piece = raw.get_mut(..size);
+        let bytes = self.read_bytes(from_array.buffer, from_at, size);
+        let (Some(piece), Some(bytes)) = (piece, bytes) else {
+            return Err(self.fault());
+        };
+        piece.copy_from_slice(bytes);
+        if to_array.element.size() != size || !self.write_bytes(to_array.buffer, to_at, piece) {
+            return Err(self.fault());
         }
         Ok(())
     }
