@@ -44,7 +44,7 @@ const STEPS: &[(&str, &str, u64)] = &[
     (
         "04-switch-functions.js",
         include_str!("list_steps/04-switch-functions.js"),
-        80,
+        86,
     ),
     (
         "05-labelled-loops.js",
@@ -54,7 +54,7 @@ const STEPS: &[(&str, &str, u64)] = &[
     (
         "06-hoisting.js",
         include_str!("list_steps/06-hoisting.js"),
-        113,
+        118,
     ),
     (
         "07-for-heads.js",

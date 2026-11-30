@@ -84,8 +84,8 @@ HOST-83 test swell::promises::host_83_each_promise_job_is_announced_to_the_host_
 HOST-84 test swell::promises::host_84_then_makes_a_job_callback_and_the_job_calls_it_with_its_host_defined
 HOST-85 pending slice 14
 HOST-86 pending slice 14
-HOST-87 pending slice 16
-HOST-88 pending slice 14
+HOST-87 test swell::finalization_registry::host_87_run_job_of_a_throwing_callback_answers_throw_and_the_other_cells_stay
+HOST-88 test swell::doc::compile_fail::host_88_cx_has_no_run_job
 HOST-89 test swell::builtins_weak_ref::host_89_a_target_dereferenced_in_a_job_survives_until_that_checkpoint_returns
 HOST-90 test swell::interrupt::host_90_interrupt_from_another_thread_ends_the_loop
 HOST-91 test swell::interrupt::host_91_interrupted_entry_clears_the_flag
@@ -127,11 +127,11 @@ HOST-126 test swell::date_clock::host_126_a_clock_answer_out_of_range_is_clamped
 HOST-127 test swell::date_text::host_127_with_the_provided_zone_methods_get_timezone_offset_is_zero_and_to_string_contains_gmt_0000
 HOST-128 test swell::date_zone::host_128_an_offset_of_one_hour_makes_get_hours_answer_one
 HOST-129 test swell::misuse::host_129_collect_runs_no_code_and_calls_no_hook
-HOST-130 pending slice 16
+HOST-130 test swell::finalization_registry::host_130_collect_calls_the_cleanup_hook_once_per_registry_in_that_collection
 HOST-131 test swell::builtins_weak_ref::host_131_a_dereferenced_target_survives_every_collect_until_a_checkpoint_returns
 HOST-132 test swell::collect::host_132_report_matches_heap_bytes
 HOST-133 test swell::determinism::host_133_same_calls_same_hooks_same_outcomes
-HOST-134 pending slice 16
+HOST-134 test swell::finalization_registry::host_134_the_hook_calls_of_a_garbage_script_are_the_same_in_two_runs
 HOST-135 test swell::math_platform::host_135_a_script_prints_the_same_bytes_on_every_platform
 HOST-136 test swell::doc::compile_fail::host_136_agent_is_not_send
 HOST-137 test swell::scripts::host_137_nesting_error_names_parser_nesting_and_10_levels_parse
@@ -148,10 +148,10 @@ HOST-147 test swell::math_random::host_147_two_processes_print_the_same_bytes
 HOST-148 test swell::promises::host_148_the_host_can_tell_which_checkpoint_spent_its_budget
 HOST-149 test swell::doc::compile_fail::host_149_hook_cx_cannot_perform_a_microtask_checkpoint
 HOST-150 test swell::doc::compile_fail::host_150_hook_cx_cannot_evaluate_a_module
-HOST-151 pending slice 14
+HOST-151 test swell::doc::compile_fail::host_151_hook_cx_has_no_run_job
 HOST-152 test swell::eval_stack::host_152_deepest_reentry_evals_at_full_nesting
 HOST-153 test swell::misuse::host_153_a_module_or_request_of_another_agent_is_foreign
-HOST-154 pending slice 14
+HOST-154 test swell::finalization_registry::run_job_of_a_job_of_another_agent_answers_foreign_handle
 HOST-155 test swell::builtins_global_this::host_155_global_this_is_the_setup_this_object
 HOST-156 test swell::lexical_declarations::host_156_evaluating_a_let_script_twice_throws_a_syntax_error
 HOST-157 test swell::faults::host_157_injected_fault_in_parse_module_or_link_faults_the_agent
@@ -230,4 +230,6 @@ HOST-230 test swell::array_buffer_limits::host_230_a_host_function_detaches_a_bu
 HOST-231 test swell::array_buffer_limits::host_231_resize_and_transfer_over_the_budget_throw_a_range_error
 HOST-320 test swell::host_objects::host_320_a_host_function_made_as_html_dda_is_callable_and_undefined_to_typeof
 HOST-281 test swell::builtins_disposable_stack::host_281_a_termination_in_a_stack_dispose_runs_no_further_method
+HOST-283 test swell::using_declarations::host_283_a_termination_in_a_using_scope_exit_runs_no_further_method
+HOST-282 test swell::builtins_async_disposable_stack::host_282_a_termination_in_dispose_async_leaves_its_promise_pending
 HOST-280 test swell::builtins_iterator_lazy::host_280_a_termination_in_a_helpers_next_runs_no_return

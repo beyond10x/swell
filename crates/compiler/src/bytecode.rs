@@ -651,6 +651,25 @@ pub enum Instruction {
     /// tag: for a completion of [`TAG_THROW`] nothing; otherwise a throw of `r` for an `rtag` of
     /// [`TAG_THROW`], and a `TypeError` when `r` is not an Object.
     AsyncIteratorClosed,
+    /// `[..] -> [.., r]`: the DisposeCapability of a scope that holds `using` declarations,
+    /// created when the scope is entered (`#sec-block-runtime-semantics-evaluation`, "Let
+    /// disposeCapability be NewDisposeCapability()"): an empty resource list `r`, an entry of
+    /// the operand stack for the whole scope, under what the scope's code pushes.
+    PushResources,
+    /// `[.., r, v] -> [.., r, v]`: AddDisposableResource (`#sec-adddisposableresource`) of the
+    /// value `v` to the list `r` under it, with the hint `sync-dispose` for `false` and
+    /// `async-dispose` for `true`: null and undefined add nothing for `sync-dispose`, any other
+    /// value without a dispose method is a `TypeError`. It follows the evaluation of the
+    /// initializer of a `using` binding and precedes the binding's initialization
+    /// (`#sec-let-and-const-declarations-runtime-semantics-evaluation`).
+    AddDisposable(bool),
+    /// `[r, v, tag] -> [r, v, tag]`: DisposeResources (`#sec-disposeresources`) of the list `r`
+    /// with the completion record `v`, `tag` (a throw for [`TAG_THROW`], any other tag is a
+    /// completion that is no throw): the methods run in reverse order, and a throw of a method
+    /// replaces `v` and `tag` with a throw, as a SuppressedError of it and the pending throw
+    /// when one is pending. A termination ends the run at once. It stands where the block of a
+    /// `finally` would, at the entry the scope's exits go to.
+    DisposeResources,
     /// `[v] -> `: throws `v`.
     Throw,
     /// Throws a `SyntaxError` of the current realm with the message `strings[k]`: evaluating a
@@ -1018,6 +1037,21 @@ pub enum Instruction {
     ImportCall {
         options: bool,
     },
+    /// `[v] -> []`: the copy of Annex B.3.2.2 and B.3.2.3 for script and eval code
+    /// (`#sec-web-compat-globaldeclarationinstantiation`,
+    /// `#sec-web-compat-evaldeclarationinstantiation`), placed where the block-level function
+    /// declaration `Code::annex_b[index]` is evaluated, with the value of its block binding
+    /// loaded before it. It pops `v`. When bit `index` of the running frame's `annex_b` bits
+    /// is on (the instantiation sets the bit of each declaration that got a `var` binding, and
+    /// of no other), it stores `v` into the variable environment as
+    /// `SetMutableBinding(F, v, false)` of the VariableEnvironment of the running execution
+    /// context; with the bit off it does nothing else. It never looks `F` up from the block: a
+    /// block, `catch` or `with` between the declaration and the variable environment does not
+    /// see the store. A function's own code never has it: the compiler resolves the `var`
+    /// binding statically and stores with `SetLocal` or `SetEnv`.
+    AnnexBStore {
+        index: u32,
+    },
 }
 
 impl Instruction {
@@ -1156,6 +1190,9 @@ impl Instruction {
             | Instruction::GetAsyncIterator
             | Instruction::AsyncIteratorNext
             | Instruction::AsyncIteratorClosed
+            | Instruction::PushResources
+            | Instruction::AddDisposable(_)
+            | Instruction::DisposeResources
             | Instruction::Throw
             | Instruction::ThrowSyntaxError(_)
             | Instruction::ThrowReferenceError(_)
@@ -1195,7 +1232,9 @@ impl Instruction {
             | Instruction::AsyncGeneratorReturn(_)
             | Instruction::AsyncGeneratorReject(_)
             | Instruction::AsyncDelegateYield(_) => None,
-            Instruction::ImportMeta | Instruction::ImportCall { .. } => None,
+            Instruction::ImportMeta
+            | Instruction::ImportCall { .. }
+            | Instruction::AnnexBStore { .. } => None,
             Instruction::Argument(_)
             | Instruction::RestArguments(_)
             | Instruction::PushVarEnv(_) => None,
@@ -1512,6 +1551,12 @@ pub struct Code {
     /// PerformEval makes for its lexical bindings (`#sec-performeval`, steps 17 to 19), when one
     /// of them lives there; `None` otherwise.
     pub eval_scope: Option<u32>,
+    /// Of script and eval code: the block-level function declarations of the top code that
+    /// B.3.2.2 and B.3.2.3 may give a `var` binding ([`AnnexBEntry`], one per declaration in
+    /// source order, those of nested functions excluded); the index of an entry is the operand
+    /// of the [`Instruction::AnnexBStore`] of its declaration and the number of its bit in the
+    /// frame's `annex_b` bits. Empty for a module.
+    pub annex_b: Vec<AnnexBEntry>,
     /// The site table: each tagged template of the code, its functions' included, numbered as
     /// the compile step reaches it ([`Instruction::TemplateObject`] names the number), with its
     /// template strings (`docs/design/engine.md`, decision 4, "Template objects", item 1).
@@ -1525,6 +1570,16 @@ pub struct Code {
     /// the code takes them over (the engine's script record owns them) or credits them when it
     /// drops the code.
     pub charged: usize,
+}
+
+/// A block-level function declaration of script or eval code that may get a `var` binding
+/// ([`Code::annex_b`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnnexBEntry {
+    /// The declaration's function, as a [`Code::functions`] index.
+    pub function: u32,
+    /// Its name F, as a [`Code::strings`] index.
+    pub name: u32,
 }
 
 /// The kind of a slot of a module environment ([`ModuleCode::slots`]), which says how
@@ -1728,6 +1783,7 @@ impl Code {
             buffer(&self.var_names),
             buffer(&self.function_declarations),
             buffer(&self.lexical),
+            buffer(&self.annex_b),
             self.template_sites
                 .iter()
                 .fold(buffer(&self.template_sites), |sum, site| {

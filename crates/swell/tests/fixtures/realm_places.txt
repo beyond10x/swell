@@ -35,6 +35,8 @@ global.Iterator
 global.DataView
 global.ArrayBuffer
 global.DisposableStack
+global.FinalizationRegistry
+global.AsyncDisposableStack
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
@@ -157,6 +159,9 @@ global.Reflect.setPrototypeOf
 global.BigInt.asIntN
 global.BigInt.asUintN
 global.Iterator.from
+global.Iterator.concat
+global.Iterator.zip
+global.Iterator.zipKeyed
 global.ArrayBuffer.isView
 global.ArrayBuffer[Symbol(Symbol.species)] get
 global.[[Prototype]].hasOwnProperty
@@ -395,6 +400,8 @@ global.Iterator.prototype.filter
 global.Iterator.prototype.flatMap
 global.Iterator.prototype.map
 global.Iterator.prototype.take
+global.Iterator.prototype.chunks
+global.Iterator.prototype.windows
 global.Iterator.prototype[Symbol(Symbol.iterator)]
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
@@ -416,5 +423,13 @@ global.DisposableStack.prototype.dispose
 global.DisposableStack.prototype.disposed get
 global.DisposableStack.prototype.move
 global.DisposableStack.prototype.use
+global.FinalizationRegistry.prototype.register
+global.FinalizationRegistry.prototype.unregister
+global.AsyncDisposableStack.prototype.adopt
+global.AsyncDisposableStack.prototype.defer
+global.AsyncDisposableStack.prototype.disposeAsync
+global.AsyncDisposableStack.prototype.disposed get
+global.AsyncDisposableStack.prototype.move
+global.AsyncDisposableStack.prototype.use
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]

@@ -266,6 +266,16 @@ pub(crate) enum Intrinsic {
     DisposableStack,
     /// `%DisposableStack.prototype%` (`#sec-properties-of-the-disposablestack-prototype-object`).
     DisposableStackPrototype,
+    /// `%FinalizationRegistry%` (26.2.1), `story:finalization-registry-and-cleanup-jobs`: the
+    /// global `FinalizationRegistry`.
+    FinalizationRegistry,
+    /// `%FinalizationRegistry.prototype%` (26.2.3).
+    FinalizationRegistryPrototype,
+    /// `%AsyncDisposableStack%` (27.4.1), `story:async-disposable-stack`: the global
+    /// `AsyncDisposableStack`.
+    AsyncDisposableStack,
+    /// `%AsyncDisposableStack.prototype%` (27.4.3).
+    AsyncDisposableStackPrototype,
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -358,6 +368,10 @@ pub(crate) struct Intrinsics {
     array_buffer_prototype: ObjectRef,
     disposable_stack: ObjectRef,
     disposable_stack_prototype: ObjectRef,
+    finalization_registry: ObjectRef,
+    finalization_registry_prototype: ObjectRef,
+    async_disposable_stack: ObjectRef,
+    async_disposable_stack_prototype: ObjectRef,
 }
 
 impl Intrinsics {
@@ -448,6 +462,10 @@ impl Intrinsics {
             Intrinsic::Unescape => self.uri.unescape,
             Intrinsic::DisposableStack => self.disposable_stack,
             Intrinsic::DisposableStackPrototype => self.disposable_stack_prototype,
+            Intrinsic::FinalizationRegistry => self.finalization_registry,
+            Intrinsic::FinalizationRegistryPrototype => self.finalization_registry_prototype,
+            Intrinsic::AsyncDisposableStack => self.async_disposable_stack,
+            Intrinsic::AsyncDisposableStackPrototype => self.async_disposable_stack_prototype,
         }
     }
 
@@ -547,6 +565,10 @@ impl Intrinsics {
             self.uri.unescape,
             self.disposable_stack,
             self.disposable_stack_prototype,
+            self.finalization_registry,
+            self.finalization_registry_prototype,
+            self.async_disposable_stack,
+            self.async_disposable_stack_prototype,
         ] {
             mark.object(object);
         }
@@ -764,6 +786,10 @@ impl<H: Host> Agent<H> {
             self.create_array_buffer_constructor(making)?;
         let (disposable_stack, disposable_stack_prototype) =
             self.create_disposable_stack_constructor(making)?;
+        let (finalization_registry, finalization_registry_prototype) =
+            self.create_finalization_registry_constructor(making)?;
+        let (async_disposable_stack, async_disposable_stack_prototype) =
+            self.create_async_disposable_stack_constructor(making)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
         // methods `create_array_constructor` has defined on %Array.prototype%, read before any
@@ -839,6 +865,10 @@ impl<H: Host> Agent<H> {
             array_buffer_prototype,
             disposable_stack,
             disposable_stack_prototype,
+            finalization_registry,
+            finalization_registry_prototype,
+            async_disposable_stack,
+            async_disposable_stack_prototype,
         };
         match self.heap.realms.get_mut(realm) {
             Ok(record) => {

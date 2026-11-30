@@ -27,7 +27,7 @@ use crate::builtins::object::argument;
 use crate::heap::collect::Mark;
 use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion};
-use crate::host::{ErrorKind, Host};
+use crate::host::{ErrorKind, Host, Termination};
 use crate::object::async_builtin::{AsyncBuiltinSteps, Reached};
 use crate::object::promise::ReactionType;
 use crate::object::property::Key;
@@ -141,8 +141,12 @@ impl<H: Host> Agent<H> {
     /// The state of the activation `activation` of `Array.fromAsync`, to change.
     fn array_from_async_mut(&mut self, activation: ObjectRef) -> Completion<&mut FromAsync> {
         let record = self.async_builtin_mut(activation)?;
-        match record.steps.as_mut() {
+        if matches!(*record.steps, AsyncBuiltinSteps::DisposeAsync(_)) {
+            return Err(self.fault());
+        }
+        match self.async_builtin_mut(activation)?.steps.as_mut() {
             AsyncBuiltinSteps::FromAsync(state) => Ok(state),
+            AsyncBuiltinSteps::DisposeAsync(_) => Err(Abrupt::Terminated(Termination::EngineFault)),
         }
     }
 

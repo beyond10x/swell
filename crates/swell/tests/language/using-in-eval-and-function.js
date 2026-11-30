@@ -1,4 +1,4 @@
-// sec-performeval: normal "S,S,S,S,S,S,S,S,S,S"
+// sec-performeval: normal "N,N,N,N,N,S,N,N,S,N"
 var AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 var GeneratorFunction = Object.getPrototypeOf(function* () {}).constructor;
 var out = [];

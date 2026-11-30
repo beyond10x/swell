@@ -1,6 +1,7 @@
 script locals 1
   var "r"
   declare 0 1
+  annexb 2 "h"
   0000 1:5 ResolveName "r"
   0001 1:9 NewArray
   0002 1:5 PutNameRef "r"
@@ -22,10 +23,12 @@ script locals 1
   0018 1:99 Closure 2
   0019 1:99 SetLocal 0
   0020 1:99 Pop
-  0021 1:130 GetName "r"
-  0022 1:130 StoreCompletion
-  0023 0:0 LoadCompletion
-  0024 0:0 Return
+  0021 1:99 GetLocal 0
+  0022 1:99 AnnexBStore 0
+  0023 1:130 GetName "r"
+  0024 1:130 StoreCompletion
+  0025 0:0 LoadCompletion
+  0026 0:0 Return
 
 function 0 declaration "f" length 0 locals 0
   0000 1:48 Number 1

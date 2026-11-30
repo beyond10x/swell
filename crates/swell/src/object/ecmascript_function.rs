@@ -515,6 +515,7 @@ impl<H: Host> Agent<H> {
             completion: Value::Undefined,
             constructed,
             charged,
+            annex_b: None,
         })
     }
 

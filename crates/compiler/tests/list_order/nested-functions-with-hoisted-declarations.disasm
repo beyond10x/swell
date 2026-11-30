@@ -25,16 +25,19 @@ function 0 declaration "outer" length 0 locals 1
   0007 1:1 Undefined
   0008 1:1 Return
 
-function 1 declaration "inner" length 0 locals 1
+function 1 declaration "inner" length 0 locals 2
   0000 1:59 Closure 2
-  0001 1:59 SetLocal 0
+  0001 1:59 SetLocal 1
   0002 1:59 Pop
-  0003 1:98 Undefined
-  0004 1:98 GetGlobal "deep"
-  0005 1:98 Call 0
-  0006 1:91 Return
-  0007 1:38 Undefined
-  0008 1:38 Return
+  0003 1:59 GetLocal 1
+  0004 1:59 SetLocal 0
+  0005 1:59 Pop
+  0006 1:98 Undefined
+  0007 1:98 GetLocal 0
+  0008 1:98 Call 0
+  0009 1:91 Return
+  0010 1:38 Undefined
+  0011 1:38 Return
 
 function 2 declaration "deep" length 0 locals 0
   0000 1:84 Number 1

@@ -21,6 +21,8 @@ mod bigint_arithmetic;
 mod bigint_comparison;
 #[cfg(any(not(test_modules), test_modules = "bigint_values"))]
 mod bigint_values;
+#[cfg(any(not(test_modules), test_modules = "block_function_tables"))]
+mod block_function_tables;
 #[cfg(any(not(test_modules), test_modules = "block_functions"))]
 mod block_functions;
 #[cfg(any(not(test_modules), test_modules = "budgets"))]
@@ -37,6 +39,8 @@ mod builtins_array_iteration;
 mod builtins_array_mutation;
 #[cfg(any(not(test_modules), test_modules = "builtins_array_search"))]
 mod builtins_array_search;
+#[cfg(any(not(test_modules), test_modules = "builtins_async_disposable_stack"))]
+mod builtins_async_disposable_stack;
 #[cfg(any(not(test_modules), test_modules = "builtins_bigint"))]
 mod builtins_bigint;
 #[cfg(any(not(test_modules), test_modules = "builtins_bigint_json_and_number"))]
@@ -63,6 +67,8 @@ mod builtins_iterator_ground;
 mod builtins_iterator_lazy;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterator_lazy_draft"))]
 mod builtins_iterator_lazy_draft;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_statics"))]
+mod builtins_iterator_statics;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterators"))]
 mod builtins_iterators;
 #[cfg(any(not(test_modules), test_modules = "builtins_json"))]
@@ -167,6 +173,8 @@ mod eval_stack;
 mod exponentiation;
 #[cfg(any(not(test_modules), test_modules = "faults"))]
 mod faults;
+#[cfg(any(not(test_modules), test_modules = "finalization_registry"))]
+mod finalization_registry;
 #[cfg(any(not(test_modules), test_modules = "for_await"))]
 mod for_await;
 #[cfg(any(not(test_modules), test_modules = "for_of"))]
@@ -286,6 +294,10 @@ mod termination;
 mod top_level_await;
 #[cfg(any(not(test_modules), test_modules = "tracing"))]
 mod tracing;
+#[cfg(any(not(test_modules), test_modules = "using_declarations"))]
+mod using_declarations;
+#[cfg(any(not(test_modules), test_modules = "using_scope_exits"))]
+mod using_scope_exits;
 #[cfg(any(not(test_modules), test_modules = "values"))]
 mod values;
 #[cfg(any(not(test_modules), test_modules = "yield_star"))]
