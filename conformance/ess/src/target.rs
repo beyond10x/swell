@@ -2206,12 +2206,12 @@ mod tests {
     #[test]
     fn a_construct_the_parser_refuses_until_a_later_slice_is_unsupported_not_parse_failed() {
         let mut scenario = agent_and_realm();
-        let answer = parse(&mut scenario, "<!-- an HTML-like comment, Annex B");
+        let answer = parse(&mut scenario, "if (a) function f() {}");
         assert!(
             answer.as_ref().is_err_and(|error| error.is_unsupported()
-                && error
-                    .to_string()
-                    .contains("HTML-like comment is not supported before slice 18")),
+                && error.to_string().contains(
+                    "function declaration as an if clause is not supported before slice 18"
+                )),
             "{answer:?}"
         );
     }

@@ -15,7 +15,7 @@ use swell_syntax::ledger::{Ledger, Stop};
 use swell_syntax::{
     EvalContext, Failure, MessageKind, ParseOptions, Script, SyntaxError, message_kind,
     parse_dynamic_async_function, parse_dynamic_function, parse_dynamic_generator_function,
-    parse_eval, parse_eval_with, parse_script,
+    parse_eval, parse_eval_with, parse_module, parse_script,
 };
 
 const LIMIT: u32 = 1_000;
@@ -1608,17 +1608,107 @@ fn dynamic_function_entry_parses_parameters_and_body_apart() {
         ("eval", "'use strict';"),
         ("", "'use strict'; with (o) {}"),
         ("a b", ""),
-        ("a <!-- x", ""),
         ("", "}"),
         ("", "break;"),
     ] {
         assert!(parsed(p, b).is_err(), "{p:?} {b:?} parsed");
     }
-    let errors = parsed("a <!-- x", "").err().unwrap();
-    assert_eq!(
-        messages(&errors),
-        vec!["HTML-like comment is not supported before slice 18".to_string()]
+    // `#sec-html-like-comments`: `<!--` in the parameter text is a comment to the end of its
+    // line, which the assembled text's line feed before `)` ends.
+    assert!(
+        parsed("a <!-- x", "").is_ok(),
+        "{:?}",
+        parsed("a <!-- x", "")
     );
+}
+
+/// `#sec-html-like-comments` (B.1.1): in a Script `<!--` starts a comment to the end of the line
+/// anywhere, and `-->` does where only white space and comments without a line terminator stand
+/// before it on its line, at the start of the input or after a line terminator or a multi-line
+/// comment that holds one. Each comment ends at its line terminator, which ASI sees.
+#[test]
+fn html_like_comments_are_trivia_of_the_script_goal() {
+    let one_statement = [
+        "x = 1; <!-- a comment",
+        "<!-- a comment\nx = 1;",
+        "x = 1;\n--> a comment",
+        "--> a comment on the first line\nx = 1;",
+        "   --> a comment after white space\nx = 1;",
+        "/* a */ /*b*/--> a comment after single-line comments\nx = 1;",
+        "\u{2029}--> a comment after a line terminator\nx = 1;",
+        "/*\n*/--> a comment after a multi-line comment with a line terminator\nx = 1;",
+        "x = 1; /*\n*/ /* c */ --> a comment",
+        "x = 1;\n  /* c */ --> a comment",
+        "x = 1;\n--> a comment\n",
+        "x = 1; <!-- a comment --> still the comment",
+        "x\n--> a comment\n= 1;",
+    ];
+    for text in one_statement {
+        let script = parse(text).unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert_eq!(script.body.len(), 1, "{text:?}");
+    }
+    // A comment ends at its line terminator: the next line is code.
+    for text in [
+        "x = 1; <!-- a comment\ny = 2;",
+        "x = 1;\n--> a comment\ny = 2;",
+        "--> a comment\nx = 1;\ny = 2;",
+        "x = 1; <!-- a comment\u{2028}y = 2;",
+    ] {
+        let script = parse(text).unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert_eq!(script.body.len(), 2, "{text:?}");
+    }
+    // Elsewhere `-->` is `--` and `>`.
+    for text in [
+        "x = 1; --> a comment",
+        "x = 1; /* c */ --> a comment",
+        "x = 1; <!- a comment",
+        "x = 1; < !-- a comment",
+    ] {
+        let errors = parse(text)
+            .err()
+            .unwrap_or_else(|| panic!("{text:?} parsed"));
+        assert!(
+            errors
+                .iter()
+                .all(|e| message_kind(&e.message) == MessageKind::Grammar),
+            "{text:?}: {errors:?}"
+        );
+    }
+    // The Module goal has neither comment.
+    for text in [
+        "x = 1; <!-- a comment",
+        "x = 1;\n--> a comment",
+        "--> a comment",
+    ] {
+        assert!(
+            parse_module(&units(text), ParseOptions { max_nesting: LIMIT }).is_err(),
+            "{text:?} parsed as a module"
+        );
+    }
+}
+
+/// CreateDynamicFunction (`#sec-createdynamicfunction`, steps 11 to 15) puts a line feed before
+/// the `)` after the parameters and before and after the body, so a `-->` that starts the body
+/// text or follows a line terminator in the parameter text is a comment, and one that follows
+/// other parameter text or `/*` is not.
+#[test]
+fn html_like_comments_in_the_parts_of_a_dynamic_function() {
+    let options = ParseOptions { max_nesting: LIMIT };
+    let parsed = |p: &str, b: &str| parse_dynamic_function(&units(p), &units(b), options);
+    for (p, b) in [
+        ("<!--", ""),
+        ("\n-->", ""),
+        ("a, b <!-- c", "return a"),
+        ("", "<!--"),
+        ("", "-->"),
+        ("", "\n-->"),
+        ("", "x = 1;\n--> c\nreturn x"),
+    ] {
+        assert!(parsed(p, b).is_ok(), "{p:?} {b:?}: {:?}", parsed(p, b));
+    }
+    for (p, b) in [("-->", ""), ("a, /* c */ -->", ""), ("a /* c */ -->", "")] {
+        assert!(parsed(p, b).is_err(), "{p:?} {b:?} parsed");
+    }
 }
 
 /// `#sec-function-calls-runtime-semantics-evaluation`, step 6: a call whose callee, with its

@@ -168,7 +168,7 @@ fn host_168_an_interrupt_set_by_the_compile_strings_hook_ends_eval_before_its_pa
         "try { Function(r); } catch (e) {}",
     ] {
         let (mut agent, realm) = agent(limits());
-        define(&mut agent, &realm, &[("r", "<!-- x")]);
+        define(&mut agent, &realm, &[("r", "if (a) function f() {}")]);
         let script = parsed(&mut agent, &realm, call);
         let handle = agent.interrupt_handle();
         agent.host_mut().state_mut::<LedgerHost>().interrupt = Some(handle);
@@ -187,7 +187,7 @@ fn host_168_an_interrupt_set_by_the_compile_strings_hook_ends_eval_before_its_pa
 /// `Terminated(StepBudget)` before the parse, so `refusals()` does not move.
 #[test]
 fn eval_charges_a_step_per_code_unit_before_its_parse() {
-    let big = format!("{}<!-- x", "0;".repeat(49_997));
+    let big = format!("{}if (a) function f() {{}}", "0;".repeat(49_989));
     assert_eq!(big.len(), 100_000);
     let mut limits = limits();
     limits.steps_per_entry = 10_000;
