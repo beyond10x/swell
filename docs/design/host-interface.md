@@ -1206,6 +1206,8 @@ entry and does not count on what the run left.
 
 **HOST-281** (swell:D6) A termination (step budget, memory budget, depth or interrupt) inside `DisposableStack.prototype.dispose`, or inside a dispose method that it calls, ends the call with that termination and runs no further dispose method and no other script; `state()` then reads what any other termination leaves. [slice 15]
 
+**HOST-283** (swell:D6) A termination (step budget, memory budget, depth or interrupt) that occurs while a `using` scope is exited, in the disposal itself or in a dispose method it calls, ends the run with that termination: no further dispose method of the scope runs and no handler of the program (a `catch`, a `finally`, an outer `using` scope) is entered; `state()` then reads what any other termination leaves. [slice 15]
+
 ## 11. Jobs and the microtask checkpoint
 
 **Promise jobs stay in the agent, in one FIFO microtask queue that also takes host microtasks,

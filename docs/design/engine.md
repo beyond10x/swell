@@ -2455,8 +2455,30 @@ list, so that the resource is never disposed. A moved stack keeps the stack it m
 reachable while it is reachable itself. A termination inside `dispose` runs no further dispose
 method (HOST-281).
 
-`story:async-disposable-stack` and `story:using-declarations-run` add their own parts to this
-paragraph.
+`using` declarations (`story:using-declarations-run`). A scope that holds `using`
+declarations (a block, a function body, a `for` head, a for-of body, each block of a `try`
+statement, a module body) is lowered as a try with a finally, in the compiler's `resources.rs`.
+`PushResources` opens the scope and pushes `Entry::Resources` on the operand stack, directly
+under the value being declared; `AddDisposable(false)` takes the value on top (it stays there,
+rooted, while GetDisposeMethod runs), makes the record through `create_disposable_resource`
+and adds it to the list under it; at every exit the finally enters `DisposeResources` with the
+completion record `[v, tag]` on top of the list, which runs `dispose_resources_sync` and leaves
+either the record unchanged or a throw of the new error (a SuppressedError when a throw was
+pending). A scope with a `using` declaration blocks tail calls inside it: the compiler raises a
+tail blocker at the open and lowers it at the close. The list's box is charged to the frame
+and credited by `truncate_stack` and `held_bytes`; the list itself charges by capacity and
+credits when it drops. A termination while the scope is exited runs no further method and
+enters no handler (HOST-283).
+
+The throw site across a disposal (decision 13): a throw that stands after the disposal keeps
+the site where it first arose (the body's `throw`, or the method's own `throw` when no throw
+was pending), and the SuppressedError the disposal makes when a method throws over a pending
+throw is a new throw, sited at the scope that raises it (the span of the function or block).
+`DisposeResources` takes the pending site aside while the methods run, since they may throw
+and catch values of their own, and puts it back when the core answers the value it was given.
+
+`story:async-disposable-stack` and `story:await-using-declarations-run` add their own parts to
+this paragraph.
 
 ## 4. Values and the heap without unsafe code
 
