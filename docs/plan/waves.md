@@ -737,3 +737,25 @@ The counts are the lines `test262-slice 20`, `21` and `x-stage3` of
 `conformance/test262/expected.txt`. No epic of these three exists yet, and no story of
 wave big-4 builds any part of them. The 112 cases of concurrent agents (`$262.agent`,
 open item B) are not part of this word.
+
+## Release `0.13.0` inside wave big-4
+
+The operator's typed word of 2026-11-30, 11:12 CET, to the question whether the next release
+is cut at the next join of wave big-4 or only when slices 13 to 19 are all closed: "A". A
+was: release `0.13.0` at the join that holds slices 13, 15, 16 and 18; slices 14 and 19
+follow in `0.14.0`.
+
+- The join of the release holds: every unit of slice 13 corrected and merged; the unit of
+  `story:the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm` and the unit
+  of `story:the-bindings-realm-ceiling-counts-records-and-holds-at-every-size-of-the-realm`
+  (without them the lane `slow` is red); `story:await-using-declarations-run`; the closes
+  of slices 13, 15, 16 and 18.
+- The release is cut as `docs/releasing.md` says: from `main`, after the pull request of
+  the wave branch at that join is merged, with a green `check` run and a green lane `slow`
+  on its commit. The tag is made on the operator's order by the session that decides for
+  the operator.
+- Not in `0.13.0`: slice 14 (`SharedArrayBuffer`, `Atomics`, the job commands of the ESS
+  target) and slice 19 (the five `staging-reread-*` stories). The unit of
+  `story:shared-array-buffer`, built ahead on slice 13's ground, is merged after the
+  release's join; `HOST-123` stays `pending slice 14` in `0.13.0`.
+- The wave branch goes on after the release with slices 14 and 19.

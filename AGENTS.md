@@ -1205,6 +1205,15 @@ session coordinates; this section is its procedure, taken from how surf is run
   `Math.random` to every realm without that run, and two tests that made a String between
   two readings of `heap_bytes()`, or read an answer as a String in a room of 39,310 bytes,
   met the arena of Strings growing by 53,248 bytes. The same command failed here.
+  The rule for such a test (2026-11-30): a test whose budget, heap reading or sweep depends
+  on what the realm holds takes its base from a probe that ran the same setup and parsed
+  every script the agent parses later (`support::host::realm_room` in
+  `crates/swell/tests/support/host.rs`, in the library `test_host::room_of`), or reads
+  `live_bytes()` where the arenas keep their capacity and then also checks that the runs
+  reuse their slots (`support::host::assert_the_runs_reuse_their_slots`); never a constant
+  fitted to one size of the realm. A probe never runs the work whose leak the test catches:
+  it takes only the free room that work grew (`heap_bytes()` less `live_bytes()`). `task
+  test-realm-sizes` proves the test at every size of the lane.
   The lane states its bound (the operator, 2026-11-26): 900 s for `task slow` on the forge
   and 600 s for each of its parts. Its last step `slow-time-sum` (`taskfiles/gate-time.yml`,
   whose defaults `SLOW_LANE_BUDGET` and `SLOW_PART_BUDGET` are the one place of both) prints
