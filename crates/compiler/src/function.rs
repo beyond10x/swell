@@ -109,6 +109,16 @@ pub(crate) fn compile_function(
     let mut c = Compiler::new(ast, resolution, constants, false, f.strict, m);
     c.this_binding = resolution.sites.get(&Site::This(id)).cloned();
     c.derived = resolution.derived_constructors.contains(&id);
+    // A generator has no test here: `generator_body` pushes a `Control::Finally` entry around the
+    // body, which blocks the tail position of every `return` in it (`tail.rs`). An async
+    // generator is also an async function. The compile table of `compile.rs` holds the rows
+    // `function*`, `async function*` and a generator method.
+    c.tail_allowed = info.async_slot.is_none()
+        && !c.derived
+        && !matches!(
+            f.kind,
+            FunctionKind::FieldInitializer | FunctionKind::StaticBlock
+        );
     let default_derived = resolution.default_derived_constructors.contains(&id);
     let region = match (info.async_slot, info.generator_slot) {
         (Some(slot), None) => Some((slot, async_start(&mut c, f, slot)?)),

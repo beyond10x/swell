@@ -528,6 +528,8 @@ impl<H: Host> Agent<H> {
             I::ArrayGrow(count) => self.array_grow(count),
             I::CallSpread => self.call_spread(),
             I::CallEvalSpread => self.call_eval_spread(strict),
+            I::TailCallSpread => self.tail_call_spread(),
+            I::TailCallEvalSpread => self.tail_call_eval_spread(strict),
             I::NewSpread => self.new_spread(),
             // ---- derived classes (`interp/class.rs`) ----
             I::GetSuperConstructor
@@ -574,6 +576,8 @@ impl<H: Host> Agent<H> {
             // ---- calls ----
             I::Call(count) => self.call_instruction(count),
             I::CallEval(count) => self.call_eval_instruction(count, strict),
+            I::TailCall(count) => self.tail_call_instruction(count),
+            I::TailCallEval(count) => self.tail_call_eval_instruction(count, strict),
             I::New(count) => self.new_instruction(count),
 
             // ---- control ----
@@ -1653,7 +1657,7 @@ impl<H: Host> Agent<H> {
     /// once (`docs/design/engine.md`, "Memory budget"): into a plain list the frame takes over
     /// at once, or, for a call from Rust, into a list charged before it is made
     /// ([`Agent::charged_arguments`]).
-    fn call_instruction(&mut self, count: u32) -> Completion<Flow> {
+    pub(super) fn call_instruction(&mut self, count: u32) -> Completion<Flow> {
         let count = usize::try_from(count).unwrap_or(usize::MAX);
         let function = self.peek_value(count)?;
         let Value::Object(object) = function else {
@@ -1739,7 +1743,7 @@ impl<H: Host> Agent<H> {
     /// replaces the `count + 2` entries of the call; any other function is called as `Call(n)`
     /// calls it. Not inlined, so that the run loop's frame holds none of its locals.
     #[inline(never)]
-    fn call_eval_instruction(&mut self, count: u32, strict: bool) -> Completion<Flow> {
+    pub(super) fn call_eval_instruction(&mut self, count: u32, strict: bool) -> Completion<Flow> {
         let entries = usize::try_from(count)
             .unwrap_or(usize::MAX)
             .saturating_add(2);

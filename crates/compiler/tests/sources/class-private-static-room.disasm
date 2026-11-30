@@ -73,7 +73,7 @@ function 5 method "t" length 0 locals 0 strict
   0000 2:111 GetEnvChecked 1 0
   0001 2:111 Dup
   0002 2:111 GetPrivate 0 0
-  0003 2:111 Call 0
+  0003 2:111 TailCall 0
   0004 2:104 Return
   0005 2:91 Undefined
   0006 2:91 Return
