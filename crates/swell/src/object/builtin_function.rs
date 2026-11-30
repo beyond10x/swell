@@ -137,6 +137,8 @@ pub(crate) enum BuiltinId {
     WeakMap(crate::builtins::weak_map::WeakMapBuiltin),
     /// `%WeakSet%` and the functions of `%WeakSet.prototype%` (`story:weak-map-and-weak-set`).
     WeakSet(crate::builtins::weak_set::WeakSetBuiltin),
+    /// `%WeakRef%` and `%WeakRef.prototype.deref%` (`story:weak-ref-and-kept-objects`).
+    WeakRef(crate::builtins::weak_ref::WeakRefBuiltin),
     /// onFulfilled and onRejected of ExecuteAsyncModule (`#sec-execute-async-module`, steps 3
     /// to 7: `ReactionType::Fulfill` and `ReactionType::Reject`), with the slots
     /// [`Slots::AsyncModule`] that hold the module (`module/async_eval.rs`,
@@ -880,6 +882,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_) => Self::run_builtin_part_d,
             BuiltinId::DynamicImport(_) | BuiltinId::BigInt(_) => Self::run_builtin_part_e,
         };
@@ -940,6 +943,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_)
             | BuiltinId::BigInt(_) => Err(self.fault()),
@@ -995,6 +999,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_)
             | BuiltinId::BigInt(_) => Err(self.fault()),
@@ -1060,6 +1065,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_)
             | BuiltinId::BigInt(_) => Err(self.fault()),
@@ -1096,6 +1102,7 @@ impl<H: Host> Agent<H> {
             BuiltinId::Reflect(id) => self.run_reflect_builtin(id, args),
             BuiltinId::WeakMap(id) => self.run_weak_map_builtin(id, this, args, new_target),
             BuiltinId::WeakSet(id) => self.run_weak_set_builtin(id, this, args, new_target),
+            BuiltinId::WeakRef(id) => self.run_weak_ref_builtin(id, this, args, new_target),
             BuiltinId::AsyncModule(kind) => self.async_module_function(kind, function, args),
             BuiltinId::FunctionPrototype
             | BuiltinId::ThrowTypeError
@@ -1178,6 +1185,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
             | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_) => Err(self.fault()),
         }
     }

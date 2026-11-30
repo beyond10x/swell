@@ -354,6 +354,7 @@ pub(crate) fn mark_phase<H: Host>(agent: &Agent<H>, mark: &mut Mark) -> Result<(
     crate::realm::trace_roots(agent, mark);
     crate::object::builtin_function::trace_roots(agent, mark);
     crate::interp::trace_roots(agent, mark);
+    crate::object::weak_ref::trace_roots(agent, mark);
 
     let heap = &agent.heap;
     let stale = |_: Access| Stale;
@@ -426,12 +427,20 @@ pub(crate) enum AfterMark {
     /// not marked, an object key read by the pass's test and a Symbol key by the Symbols
     /// arena's.
     WeakEntries,
+    /// `story:weak-ref-and-kept-objects`: a WeakRef makes its target empty when the target is
+    /// not marked, an object by the pass's test and a Symbol by the Symbols arena's; an
+    /// unmarked WeakRef is freed by the sweep with its record.
+    WeakRefTarget,
 }
 
 impl AfterMark {
     /// Every variant, for the test that each runs the pass.
     #[cfg(test)]
-    const ALL: [AfterMark; 2] = [AfterMark::Cursors, AfterMark::WeakEntries];
+    const ALL: [AfterMark; 3] = [
+        AfterMark::Cursors,
+        AfterMark::WeakEntries,
+        AfterMark::WeakRefTarget,
+    ];
 
     /// What the pass does for an object of `kind`, if anything.
     #[inline]
@@ -439,6 +448,7 @@ impl AfterMark {
         match kind {
             ObjectKind::Collection(_) => Some(AfterMark::Cursors),
             ObjectKind::WeakCollection(_) => Some(AfterMark::WeakEntries),
+            ObjectKind::WeakRef(_) => Some(AfterMark::WeakRefTarget),
             _ => None,
         }
     }
@@ -462,6 +472,12 @@ impl AfterMark {
                     return 0;
                 };
                 table.clear_unmarked(objects, symbols)
+            }
+            AfterMark::WeakRefTarget => {
+                let ObjectKind::WeakRef(data) = kind else {
+                    return 0;
+                };
+                data.clear_unmarked(objects, symbols)
             }
         }
     }
@@ -571,6 +587,7 @@ mod tests {
     use crate::object::regexp::RegExpObject;
     use crate::object::string::StringObject;
     use crate::object::weak_collection::{WeakCollection, WeakKey, WeakKind};
+    use crate::object::weak_ref::WeakRefData;
     use crate::object::{ObjectKind, ObjectRecord};
     use crate::realm::RealmRecord;
     use crate::script::ScriptRecord;
@@ -582,13 +599,14 @@ mod tests {
     use alloc::vec::Vec;
 
     /// The root sites, in the order the mark phase calls them.
-    const ROOT_SITES: [&str; 6] = [
+    const ROOT_SITES: [&str; 7] = [
         "heap/roots.rs trace_roots",
         "heap/mod.rs trace_registry",
         "host/agent.rs trace_roots",
         "realm/mod.rs trace_roots",
         "object/builtin_function.rs trace_roots",
         "interp/mod.rs trace_roots",
+        "object/weak_ref.rs trace_roots",
     ];
 
     /// The trace function of each kind of the layout but the common object record, which is
@@ -616,6 +634,7 @@ mod tests {
         "object/async_builtin.rs AsyncBuiltinActivation::trace",
         "object/proxy.rs ProxyObject::trace",
         "object/weak_collection.rs WeakCollection::trace",
+        "object/weak_ref.rs WeakRef::trace",
         "object/module_namespace.rs ModuleNamespace::trace",
         "realm/mod.rs RealmRecord::trace",
         "env/global.rs RealmGlobalEnv::trace",
@@ -746,6 +765,15 @@ mod tests {
                 .allocate(ObjectRecord::new(None, weak), 0)
                 .unwrap(),
         );
+        // A WeakRef whose target is the ordinary object, which the agent's kept list holds
+        // below.
+        let weak_ref =
+            ObjectKind::WeakRef(Box::new(WeakRefData::new(WeakKey::Object(named.handle))));
+        let weak_ref = heap
+            .objects
+            .allocate(ObjectRecord::new(None, weak_ref), 0)
+            .unwrap();
+        objects.push(weak_ref);
         let array = heap.objects.get_mut(objects[1]).unwrap();
         let element = Property::data(
             Value::String(StringRef { handle: sparse }),
@@ -761,6 +789,8 @@ mod tests {
             .unwrap();
         let script = heap.scripts.allocate(ScriptRecord::for_test(), 0).unwrap();
         let bigint = heap.bigints.allocate(BigIntRecord::for_test(), 0).unwrap();
+        // The kept list holds the WeakRef: the root site of the list is called once.
+        agent.kept_alive.insert_for_test(WeakKey::Object(weak_ref));
 
         let mut mark = Mark::take(&mut agent.heap);
         mark.push(Item::String(string));
@@ -1068,30 +1098,42 @@ mod tests {
         }
     }
 
-    /// The kinds of object the pass after marking serves for `after`, one record each.
-    fn served_kinds(agent: &Agent<NoHooks>, after: AfterMark) -> Vec<ObjectKind> {
+    /// Makes, in the agent it is given, the kind of a record the pass after marking serves.
+    type ServedKind = fn(&mut Agent<NoHooks>) -> ObjectKind;
+
+    /// The kinds of object the pass after marking serves for `after`, one maker each.
+    fn served_kinds(after: AfterMark) -> Vec<ServedKind> {
         match after {
-            AfterMark::Cursors => [CollectionKind::Map, CollectionKind::Set]
-                .into_iter()
-                .map(|kind| ObjectKind::Collection(Box::new(Collection::new(kind))))
-                .collect(),
-            AfterMark::WeakEntries => [WeakKind::Map, WeakKind::Set]
-                .into_iter()
-                .map(|kind| {
+            AfterMark::Cursors => vec![
+                |_| ObjectKind::Collection(Box::new(Collection::new(CollectionKind::Map))),
+                |_| ObjectKind::Collection(Box::new(Collection::new(CollectionKind::Set))),
+            ],
+            AfterMark::WeakEntries => vec![
+                |agent| {
                     ObjectKind::WeakCollection(Box::new(WeakCollection::new(
-                        kind,
+                        WeakKind::Map,
                         agent.heap.hasher,
                     )))
-                })
-                .collect(),
+                },
+                |agent| {
+                    ObjectKind::WeakCollection(Box::new(WeakCollection::new(
+                        WeakKind::Set,
+                        agent.heap.hasher,
+                    )))
+                },
+            ],
+            AfterMark::WeakRefTarget => vec![|agent| {
+                let target = agent.heap.new_object(ordinary(), 0).unwrap();
+                ObjectKind::WeakRef(Box::new(WeakRefData::new(WeakKey::Object(target.handle))))
+            }],
         }
     }
 
     /// The pass after marking runs for every kind it serves: in a heap whose only object of
-    /// such a kind is one Map, Set, WeakMap or WeakSet in turn, the mark phase sets its flag
-    /// and the pass serves that one record. A kind the pass serves that the flag missed would
-    /// be skipped in every heap without another (`AfterMark` is the one list both read). In a
-    /// heap with none, the pass does not run.
+    /// such a kind is one Map, Set, WeakMap, WeakSet or WeakRef in turn, the mark phase sets
+    /// its flag and the pass serves that one record. A kind the pass serves that the flag
+    /// missed would be skipped in every heap without another (`AfterMark` is the one list both
+    /// read). In a heap with none, the pass does not run.
     #[test]
     fn the_pass_after_marking_runs_for_each_kind_it_serves() {
         let mut agent = test_host::agent_with(test_host::limits());
@@ -1101,10 +1143,11 @@ mod tests {
             "a heap with no such object"
         );
         for after in AfterMark::ALL {
-            let kinds = served_kinds(&agent, after);
+            let kinds = served_kinds(after);
             assert!(!kinds.is_empty(), "{after:?} names no kind");
-            for kind in kinds {
+            for make in kinds {
                 let mut agent = test_host::agent_with(test_host::limits());
+                let kind = make(&mut agent);
                 assert_eq!(AfterMark::of(&kind), Some(after));
                 let object = agent
                     .heap
@@ -1220,6 +1263,49 @@ mod tests {
         drop(chain.first);
         assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
         assert_eq!(agent.heap.collect_allocations, 0, "the chain dropped");
+    }
+
+    /// As [`a_collection_allocates_nothing`], with WeakRefs (`story:weak-ref-and-kept-objects`):
+    /// the counting build's `collect_allocations` is 0 in the collections of a heap whose script
+    /// made WeakRefs with targets kept by a variable, by the kept list and by nothing (cleared by
+    /// the collection after the checkpoint), and a Symbol target. It counts what
+    /// [`the_ephemeron_pass_allocates_nothing`] counts; the pass of the WeakRefs makes no vector,
+    /// it reads one slot of each marked WeakRef.
+    #[test]
+    fn a_collection_allocates_nothing_with_weak_refs() {
+        let (mut agent, realm) = test_host::agent_with_realm();
+        evaluate(
+            &mut agent,
+            &realm,
+            "var kept = [], refs = []; \
+             for (var i = 0; i < 20; i++) { \
+               var o = { n: i }; refs.push(new WeakRef(o)); \
+               if (i % 2) kept.push(o); \
+             } \
+             refs.push(new WeakRef(Symbol('s'))); refs[3].deref(); 1",
+        );
+        for round in 0..2 {
+            assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+            assert_eq!(
+                agent.heap.collect_allocations, 0,
+                "collection {round}, targets kept: vectors made or grown"
+            );
+        }
+        assert!(matches!(
+            agent.perform_microtask_checkpoint(),
+            Ok(Outcome::Normal(_))
+        ));
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        assert_eq!(
+            agent.heap.collect_allocations, 0,
+            "the collection that cleared the targets"
+        );
+        evaluate(
+            &mut agent,
+            &realm,
+            "if (refs[0].deref() !== undefined || refs[1].deref() !== kept[0] \
+                 || refs[20].deref() !== undefined) throw new Error('not cleared as expected'); 1",
+        );
     }
 
     /// A WeakMap nothing reaches holds nothing: its record is freed, and so are the values of

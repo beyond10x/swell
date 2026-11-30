@@ -660,6 +660,9 @@ impl<H: Host> Agent<H> {
     /// with `%AsyncGeneratorFunction.prototype%` and `%AsyncGeneratorPrototype%` of `realm`.
     /// A named function expression that refers to its own name gets an environment of one
     /// immutable binding holding it.
+    /// A non-strict declaration or expression (not a generator or async function) gets an own
+    /// `caller` { [[Value]]: undefined, [[Writable]]: false, [[Enumerable]]: false,
+    /// [[Configurable]]: true } (`#sec-forbidden-extensions`).
     pub(crate) fn instantiate_function(
         &mut self,
         compiled: &Rc<Compiled>,
@@ -789,6 +792,20 @@ impl<H: Host> Agent<H> {
                 function,
                 prototype_key,
                 Property::data(Value::Object(made), true, false, false),
+            )?;
+        }
+        if constructor && !strict {
+            // Forbidden Extensions (`#sec-forbidden-extensions`): an ordinary non-strict function
+            // (a declaration, an expression, `Function(...)`) has an own "caller" that never
+            // holds a function, so never a strict one. The real caller is not built; the value
+            // is undefined. Strict functions, arrows, methods, accessors, generators, async
+            // functions and class constructors find the poisoned accessor of
+            // `%Function.prototype%` instead.
+            let caller_key = self.name_key("caller")?;
+            self.add_property(
+                function,
+                caller_key,
+                Property::data(Value::Undefined, false, false, true),
             )?;
         }
         Ok(function)

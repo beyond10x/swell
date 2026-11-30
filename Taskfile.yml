@@ -223,8 +223,13 @@ tasks:
 
       Right after gate-time-start the lane prints the machine it runs on, one line
       "slow-runner: ..." (slow-runner), so that two runs of the lane on the same code whose
-      seconds differ can be read against their machines. Then it starts the three builds at
-      opt-level 1 that slow-tests and test-realm-sizes run on (slow-collect-start: opt1 with
+      seconds differ can be read against their machines. Then it builds the release runner of
+      test262 (build-test262-runner), the build slow-test262 needs before its count, alone: on
+      the forge's 4 cores the builds below took a share of that build's cores when they ran
+      beside it, inside slow-test262's clock, and they have room to start later, since
+      slow-tests waits for none of them (story
+      slow-test262-keeps-room-under-its-bound-on-the-slower-runner); slow-test262 finds it
+      built. Then it starts the three builds at opt-level 1 that slow-tests and test-realm-sizes run on (slow-collect-start: opt1 with
       TEST_OPT1_ARGS, lib with the library's unit tests in the collect mode, collect with
       COLLECT_MAIN, each with SWELL_FULL_COUNTS=1 and COLLECT_RUSTFLAGS): they run one after the
       other in the background beside slow-test262, whose run keeps 4 workers busy while a
@@ -244,6 +249,7 @@ tasks:
         vars: {STEP: slow}
       - task: gate-time-start
       - task: slow-runner
+      - task: build-test262-runner
       - defer: {task: slow-collect-stop}
       - task: slow-collect-start
       - task: slow-test262
@@ -299,9 +305,10 @@ tasks:
         echo "$label: $cores, $cpu, $mem, sh is $sh"
 
   slow-collect-start:
-    desc: Internal, called by slow after gate-time-start. Start the three builds at opt-level 1 that slow-tests and test-realm-sizes run on, one after the other in the background, and return.
+    desc: Internal, called by slow after gate-time-start and the release runner's build. Start the three builds at opt-level 1 that slow-tests and test-realm-sizes run on, one after the other in the background, and return.
     summary: |
-      Internal, called by the lane slow right after gate-time-start. Starts three builds at
+      Internal, called by the lane slow after gate-time-start, slow-runner and
+      build-test262-runner. Starts three builds at
       opt-level 1 (the profile collect), one after the other, in the background, and returns
       (story slow-lane-holds-its-bound-on-the-slower-runner, step 2). Each is "cargo nextest run
       --no-run <arguments>" with SWELL_FULL_COUNTS=1, which the library's unit tests read when
@@ -1448,7 +1455,7 @@ tasks:
       - task: build-test262-runner
 
   build-test262-runner:
-    desc: Build the release runner of test262 as the task test262 runs it, before the clock; the planted scripts of gate-selftest run it.
+    desc: Build the release runner of test262 as the task test262 runs it; in the gate before gate-time-start, for the planted scripts of gate-selftest, and in the lane slow inside the clock of slow-test262, before the background builds.
     summary: |
       Build the release runner of test262, "cargo build --locked --release -p swell-test262",
       into .out/build-test262-runner.log, and print "build-test262-runner: <cargo's Finished
@@ -1460,7 +1467,12 @@ tasks:
       forge's runner that build has no compile cache and no target directory built before;
       here both hide it. It sets no RUSTFLAGS, as the task test262 sets none, so that the
       cargo run of those scripts finds the same build fresh; gate-time-sum fails a run whose
-      test steps wrote into a target directory.
+      test steps wrote into a target directory. The lane slow calls it too, after slow-runner
+      and before slow-collect-start, inside slow-test262's clock, so that the release build
+      does not share its cores with the lane's background builds (story
+      slow-test262-keeps-room-under-its-bound-on-the-slower-runner); slow-test262 then finds it
+      fresh.
+      tests/gate/slow-collect-builds-beside-the-lane-and-ends-with-it.sh holds that order.
     silent: true
     cmds:
       - mkdir -p .out

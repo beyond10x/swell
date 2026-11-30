@@ -59,6 +59,7 @@ pub(crate) mod proxy;
 pub(crate) mod regexp;
 pub(crate) mod string;
 pub(crate) mod weak_collection;
+pub(crate) mod weak_ref;
 
 use alloc::rc::Rc;
 use core::cell::Cell;
@@ -242,6 +243,9 @@ pub(crate) enum ObjectKind {
     /// [[WeakSetData]] in a box of its kind, `story:weak-map-and-weak-set`
     /// (`object/weak_collection.rs`).
     WeakCollection(alloc::boxed::Box<weak_collection::WeakCollection>),
+    /// A WeakRef instance (26.1.4), with [[WeakRefTarget]] in a box of its kind,
+    /// `story:weak-ref-and-kept-objects` (`object/weak_ref.rs`).
+    WeakRef(alloc::boxed::Box<weak_ref::WeakRefData>),
     /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
     /// `story:module-namespace-objects` (`object/module_namespace.rs`).
     ModuleNamespace(ModuleNamespace),
@@ -270,6 +274,7 @@ pub(crate) enum KindTag {
     AsyncBuiltinActivation,
     Proxy,
     WeakCollection,
+    WeakRef,
     ModuleNamespace,
 }
 
@@ -318,6 +323,7 @@ impl ObjectRecord {
             ObjectKind::AsyncBuiltinActivation(activation) => activation.trace(mark),
             ObjectKind::Proxy(proxy) => proxy.trace(mark),
             ObjectKind::WeakCollection(table) => table.trace(mark),
+            ObjectKind::WeakRef(data) => data.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
         }
     }
@@ -347,6 +353,7 @@ impl ObjectRecord {
             ObjectKind::AsyncBuiltinActivation(_) => KindTag::AsyncBuiltinActivation,
             ObjectKind::Proxy(_) => KindTag::Proxy,
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
+            ObjectKind::WeakRef(_) => KindTag::WeakRef,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
         }
     }

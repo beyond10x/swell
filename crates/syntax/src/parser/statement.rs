@@ -20,7 +20,7 @@
 //! (`parser/module.rs`): as a statement, in a Script or inside a module, it is a SyntaxError;
 //! `import.meta` and `import(` start an ExpressionStatement (`parser/expression.rs`, which held
 //! `import(` until `story:dynamic-import`). Refused are the Annex B forms
-//! `if (x) function f() {}`, `L: function f() {}` and `for (var a = 0 in o)` (18); the `var`
+//! `if (x) function f() {}` and `L: function f() {}` (18); the `var`
 //! binding and the duplicate declarations Annex B gives
 //! a function declaration in a block of non-strict code (B.3.2) wait for slice 18 too, so that
 //! such code parses and answers as strict code does until then. An object or array binding
@@ -41,8 +41,57 @@ use crate::ast::{
 use crate::early;
 use crate::error;
 use crate::scope;
-use crate::token::{Keyword, Punct, TokenKind};
+use crate::token::{Keyword, Punct, Token, TokenKind};
+use alloc::format;
 use alloc::vec::Vec;
+
+/// Where a statement stands in the list that reads it, where that decides whether a `using`
+/// declaration may stand there: a `using` declaration is no item of a `case` or `default`
+/// clause and none of the top level of a Script (ContainsUsing of the StatementList of a
+/// CaseClause, a DefaultClause and a ScriptBody, `#sec-switch-statement-static-semantics-early-errors`,
+/// `#sec-scripts-static-semantics-early-errors`). The list sets it right before it reads one
+/// statement and [`Parser::statement`] takes it, so a statement nested in that one sees none.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Direct {
+    #[default]
+    Plain,
+    /// An item of the top level of a Script, which eval code is too.
+    ScriptTop,
+    /// An item of a `case` or `default` clause.
+    Case,
+}
+
+/// The message that says an `await using` declaration has no `await` to stand under.
+const AWAIT_USING_OUTSIDE_ASYNC: &str =
+    "an await using declaration needs an async function or a module";
+
+/// A using declaration as an early error names it.
+fn describe(kind: DeclKind) -> &'static str {
+    match kind {
+        DeclKind::AwaitUsing => "an await using declaration",
+        _ => "a using declaration",
+    }
+}
+
+/// Whether `token`, the one after `using`, starts the BindingList of a UsingDeclaration on the
+/// line of `using` (`using [no LineTerminator here] BindingList`): a name, or a `{` that no
+/// expression can follow `using` with, so a binding pattern is told apart from an expression
+/// there. A `[` is no start: `using[x]` is an element access.
+fn starts_using_binding(token: &Token) -> bool {
+    !token.newline_before
+        && matches!(
+            token.kind,
+            TokenKind::Name(_) | TokenKind::Punct(Punct::LBrace)
+        )
+}
+
+/// Whether `token`, the one after `await`, is the word `using` on the line of `await`, written
+/// without an escape.
+fn is_using_after_await(token: &Token) -> bool {
+    !token.escaped
+        && !token.newline_before
+        && matches!(&token.kind, TokenKind::Name(n) if n == "using")
+}
 
 /// Where a statement stands, which decides what a `function` there is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,11 +148,15 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// Directive, which makes the rest of the body strict mode code.
     pub(super) fn body(&mut self, top: bool) -> R<(Vec<StmtId>, bool)> {
         self.enter()?;
+        let script = core::mem::take(&mut self.script_pending);
         let mut body = Vec::new();
         let mut prologue = true;
         let mut use_strict = false;
         while !self.at_eof() && (top || !self.is(Punct::RBrace)) {
             let directive = self.directive_candidate(prologue);
+            if script {
+                self.direct = Direct::ScriptTop;
+            }
             let stmt = self.statement(Place::Body)?;
             self.push_item(&mut body, stmt)?;
             prologue = self.directive_end(stmt, directive, &mut use_strict);
@@ -162,7 +215,8 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// A `Statement` or `Declaration` standing at `place`.
     pub(super) fn statement(&mut self, place: Place) -> R<StmtId> {
         self.enter()?;
-        let parse = self.statement_kind(place)?;
+        let direct = core::mem::take(&mut self.direct);
+        let parse = self.statement_kind(place, direct)?;
         let s = parse(self)?;
         self.leave();
         Ok(s)
@@ -171,7 +225,7 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// Which parser takes the statement at the current token; refuses the statements of later
     /// slices and reports the ones that cannot stand at `place`.
     #[inline(never)]
-    fn statement_kind(&mut self, place: Place) -> R<StmtParser<'a, 'm>> {
+    fn statement_kind(&mut self, place: Place, direct: Direct) -> R<StmtParser<'a, 'm>> {
         Ok(match &self.tok.kind {
             TokenKind::Punct(Punct::LBrace) => Parser::block_statement,
             TokenKind::Punct(Punct::Semicolon) => Parser::empty_statement,
@@ -260,6 +314,7 @@ impl<'a, 'm> Parser<'a, 'm> {
             TokenKind::Name(name) => {
                 let plain = !self.tok.escaped;
                 let (is_let, is_async) = (plain && name == "let", plain && name == "async");
+                let (is_using, is_await) = (plain && name == "using", plain && name == "await");
                 let next = self.peek()?;
                 if next.kind == TokenKind::Punct(Punct::Colon) {
                     return Ok(match place {
@@ -269,6 +324,14 @@ impl<'a, 'm> Parser<'a, 'm> {
                         Place::Body | Place::Block | Place::Labelled => Parser::labelled_statement,
                     });
                 }
+                // `using` before a name on its line starts a UsingDeclaration
+                // (`#sec-let-and-const-declarations`); no expression statement has a name after
+                // a name on one line. `await using` is read after the other cases, which need
+                // the token after `await`.
+                if is_using && starts_using_binding(next) {
+                    return self.using_declaration(DeclKind::Using, place, direct);
+                }
+                let await_using = is_await && is_using_after_await(next);
                 // `let` before a name or a binding pattern starts a LexicalDeclaration where a
                 // declaration may stand, across a line end too; elsewhere it is an identifier, and
                 // an ExpressionStatement may not start with `let [`.
@@ -298,6 +361,12 @@ impl<'a, 'm> Parser<'a, 'm> {
                             self.fail_here("async function declaration as the body of a statement")
                         }
                     };
+                }
+                // `await using` before a name on their line starts an AwaitUsingDeclaration,
+                // where `await` is a keyword; where it is not, no expression statement starts
+                // so either.
+                if await_using && self.await_using_follows()? {
+                    return self.using_declaration(DeclKind::AwaitUsing, place, direct);
                 }
                 Parser::expression_statement
             }
@@ -502,7 +571,9 @@ impl<'a, 'm> Parser<'a, 'm> {
         self.enter()?;
         let start = self.start();
         let id = self.reserve_declaration();
-        self.advance()?;
+        let kind = self.declaration_kind();
+        self.hold_using(kind, start);
+        self.declaration_keyword(kind)?;
         self.var_declarations(id, false)?;
         self.semicolon()?;
         let id = self.complete_stmt(id, start)?;
@@ -510,15 +581,82 @@ impl<'a, 'm> Parser<'a, 'm> {
         Ok(id)
     }
 
-    /// The kind of the declaration whose keyword is the current token: `var`, `const` or `let`.
+    /// The kind of the declaration whose keyword is the current token: `var`, `const`, `using`,
+    /// `await` (of `await using`) or `let`.
     #[inline(never)]
     fn declaration_kind(&self) -> DeclKind {
         if self.is_keyword(Keyword::Var) {
             DeclKind::Var
         } else if self.is_keyword(Keyword::Const) {
             DeclKind::Const
+        } else if self.is_name("using") {
+            DeclKind::Using
+        } else if self.is_name("await") {
+            DeclKind::AwaitUsing
         } else {
             DeclKind::Let
+        }
+    }
+
+    /// The keyword of the declaration of `kind` at the current token, which is one token or, for
+    /// an `await using` declaration, two; an `await using` one at the top level of a module sets
+    /// [[HasTLA]] ([`Parser::await_at_top_level`]).
+    #[inline(never)]
+    fn declaration_keyword(&mut self, kind: DeclKind) -> R<()> {
+        if kind == DeclKind::AwaitUsing {
+            self.await_at_top_level();
+            self.advance()?;
+        }
+        self.advance()
+    }
+
+    /// Holds the declaration of `kind` that starts at `span`, when it is a `using` or an
+    /// `await using` one (slice 15): the parse goes on, so the grammar and the early errors of
+    /// the declaration are reported first. The two calls of [`Parser::hold`] here are the ones
+    /// `story:using-declarations-run` and `story:await-using-declarations-run` delete, each
+    /// with its line of `HOLDS`.
+    #[inline(never)]
+    fn hold_using(&mut self, kind: DeclKind, span: Span) {
+        match kind {
+            DeclKind::Using => self.hold("using declaration", 15, span),
+            DeclKind::AwaitUsing => self.hold("await using declaration", 15, span),
+            _ => {}
+        }
+    }
+
+    /// Whether the name after the `using` that follows the current `await`, on their line, starts
+    /// a BindingList: the current token is `await` and the one after it `using`.
+    #[inline(never)]
+    fn await_using_follows(&mut self) -> R<bool> {
+        let third = self.peek_second()?;
+        Ok(starts_using_binding(third))
+    }
+
+    /// The parser of a `using` or `await using` declaration (`kind`) that starts the statement at
+    /// `place`: the declaration of the list that reads it, or the error of its place. An
+    /// `await using` declaration needs [Await]; neither stands as the body of a statement, nor
+    /// as an item of a `case` or `default` clause or of the top level of a Script.
+    #[inline(never)]
+    fn using_declaration(
+        &mut self,
+        kind: DeclKind,
+        place: Place,
+        direct: Direct,
+    ) -> R<StmtParser<'a, 'm>> {
+        if kind == DeclKind::AwaitUsing && !self.awaits {
+            return self.fail_here(AWAIT_USING_OUTSIDE_ASYNC);
+        }
+        match (place, direct) {
+            (Place::Body | Place::Block, Direct::Plain) => Ok(Parser::var_statement),
+            (Place::Body | Place::Block, Direct::ScriptTop) => self.fail_here(format!(
+                "{} is not allowed at the top level of a script",
+                describe(kind)
+            )),
+            (Place::Body | Place::Block, Direct::Case) => self.fail_here(format!(
+                "{} is not allowed directly in a case or default clause",
+                describe(kind)
+            )),
+            _ => self.fail_here(format!("{} is not allowed here", describe(kind))),
         }
     }
 
@@ -561,8 +699,39 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// The `BindingIdentifier` or `BindingPattern` of a declarator, appended to the declarators
     /// of `id`. Its frame stays on the stack while a pattern is read, so it holds only ids.
     fn declarator_name(&mut self, id: StmtId) -> R<()> {
+        self.no_using_pattern(id)?;
         let pattern = self.pattern_literal()?;
         self.push_declarator(id, pattern)
+    }
+
+    /// A using declaration binds names only (`BindingList[~Pattern]`): an error at a `{` or `[`
+    /// where the declarator `id` is going to read one.
+    #[inline(never)]
+    fn no_using_pattern(&mut self, id: StmtId) -> R<()> {
+        if !self.is(Punct::LBrace) && !self.is(Punct::LBracket) {
+            return Ok(());
+        }
+        let kind = self.declaration_of(id);
+        if kind.is_using() {
+            return self.fail_here(format!("{} cannot bind a pattern", describe(kind)));
+        }
+        Ok(())
+    }
+
+    /// The kind of the declaration `id`, or of the declaration in the head of the `for`
+    /// statement `id`; `var` for any other statement.
+    #[inline(never)]
+    fn declaration_of(&self, id: StmtId) -> DeclKind {
+        match self.ast.stmt(id).map(|n| &n.stmt) {
+            Some(
+                Stmt::Var(kind, _)
+                | Stmt::For {
+                    init: Some(ForInit::Var(kind, _)),
+                    ..
+                },
+            ) => *kind,
+            _ => DeclKind::Var,
+        }
     }
 
     /// The object or array literal a binding pattern at the current `{` or `[` covers, read;
@@ -581,16 +750,7 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// current token, appended to the declarators of `id`.
     #[inline(never)]
     fn push_declarator(&mut self, id: StmtId, pattern: Option<ExprId>) -> R<()> {
-        let kind = match self.ast.stmt(id).map(|n| &n.stmt) {
-            Some(
-                Stmt::Var(kind, _)
-                | Stmt::For {
-                    init: Some(ForInit::Var(kind, _)),
-                    ..
-                },
-            ) => *kind,
-            _ => DeclKind::Var,
-        };
+        let kind = self.declaration_of(id);
         let target = self.binding_target(pattern, pattern_kind(kind))?;
         let m = self.m;
         let pushed = match self.declarators(id) {
@@ -779,7 +939,9 @@ impl<'a, 'm> Parser<'a, 'm> {
         self.expect(Punct::LParen)?;
         if self.for_head_declares()? {
             let kind = self.declaration_kind();
-            self.advance()?;
+            let declaration = self.start();
+            self.hold_using(kind, declaration);
+            self.declaration_keyword(kind)?;
             self.set_for_init(id, ForInit::Var(kind, Vec::new()));
             self.var_declarations(id, true)?;
         } else if !self.is(Punct::Semicolon) {
@@ -832,7 +994,11 @@ impl<'a, 'm> Parser<'a, 'm> {
 
     /// Whether the head of a `for` starts with a declaration: `var`, `const`, or `let` before a
     /// name or a binding pattern (`#sec-for-statement`); a `let` before anything else is an
-    /// identifier.
+    /// identifier. `using` before a name on its line, and `await using` before one where
+    /// `await` is a keyword, start one too (`ForDeclaration[+Using]`,
+    /// `#sec-for-in-and-for-of-statements`), but `using of` is no declaration before anything
+    /// that makes `of` the token of a for-of (`[lookahead ≠ using of]`): the head of
+    /// `for (using of of [0])` is the expression `using`.
     #[inline(never)]
     fn for_head_declares(&mut self) -> R<bool> {
         if self.is_keyword(Keyword::Var) || self.is_keyword(Keyword::Const) {
@@ -842,7 +1008,40 @@ impl<'a, 'm> Parser<'a, 'm> {
             let next = self.peek()?;
             return Ok(starts_binding(&next.kind));
         }
+        if self.is_name("using") {
+            return self.using_head_declares();
+        }
+        if self.is_name("await") {
+            let after_await = is_using_after_await(self.peek()?);
+            if after_await && self.await_using_follows()? {
+                if !self.awaits {
+                    return self.fail_here(AWAIT_USING_OUTSIDE_ASYNC);
+                }
+                return Ok(true);
+            }
+        }
         Ok(false)
+    }
+
+    /// Whether the `using` at the current token, in a `for` head, starts a declaration. A name
+    /// after it on its line does, but `of`: `using of` declares `of` only when a `=`, `;` or `,`
+    /// follows, as `for (using of = null;;)` does, and is the expression `using` before a
+    /// for-of's `of` otherwise.
+    #[inline(never)]
+    fn using_head_declares(&mut self) -> R<bool> {
+        let next = self.peek()?;
+        if !starts_using_binding(next) {
+            return Ok(false);
+        }
+        let is_of = !next.escaped && matches!(&next.kind, TokenKind::Name(n) if n == "of");
+        if !is_of {
+            return Ok(true);
+        }
+        let third = self.peek_second()?;
+        Ok(matches!(
+            third.kind,
+            TokenKind::Punct(Punct::Eq | Punct::Semicolon | Punct::Comma)
+        ))
     }
 
     /// Sets a part of the loop `id` once it is parsed.
@@ -886,7 +1085,8 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// Turns the `for` statement `id`, whose head is followed by `in` or `of`, into a for-in or
     /// a for-of statement: one declarator without an initializer, or an expression that is no
     /// literal pattern. A for-of head has no initializer, in any code
-    /// (`#sec-for-in-and-for-of-statements`; Annex B's is a for-in's).
+    /// (`#sec-for-in-and-for-of-statements`); Annex B's is a for-in's, of a `var` of a name in
+    /// non-strict code ([`ForInTarget::VarInit`]).
     fn for_in_head(&mut self, id: StmtId, start: Span, iteration: IterationKind) -> R<()> {
         let init = match self.stmt_mut(id) {
             Some(Stmt::For { init, .. }) => init.take(),
@@ -899,20 +1099,30 @@ impl<'a, 'm> Parser<'a, 'm> {
                 };
                 // The emptied list goes; its capacity is credited.
                 self.m.release(declarators);
-                if d.init.is_some() {
+                // `ForDeclaration[~Using]` of a for-in: it has no `using` declaration.
+                if kind.is_using() && iteration == IterationKind::Enumerate {
+                    self.m.release(d);
+                    return self.fail_at(
+                        format!("for-in cannot declare with {}", kind.keywords()),
+                        start,
+                    );
+                }
+                if let Some(init) = d.init {
                     // Annex B allows an initializer only for a `var` of a name in non-strict
                     // code (`#sec-initializers-in-forin-statement-heads`).
                     let pattern = d.target.pattern().is_some();
-                    self.m.release(d);
                     if iteration != IterationKind::Enumerate {
+                        self.m.release(d);
                         return self.fail_at("initializer in a for-of head", start);
                     }
                     if self.strict || kind.is_lexical() || pattern {
+                        self.m.release(d);
                         return self.fail_at("initializer in a for-in head", start);
                     }
-                    return self.refuse_at("initializer in a for-in head", 18, start);
+                    ForInTarget::VarInit(d.target, init)
+                } else {
+                    ForInTarget::Var(kind, d.target)
                 }
-                ForInTarget::Var(kind, d.target)
             }
             Some(ForInit::Expression(e)) => {
                 if self.is_literal_pattern(e) {
@@ -1014,6 +1224,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         self.enter()?;
         self.case_head(id)?;
         while self.case_goes_on()? {
+            self.direct = Direct::Case;
             let s = self.statement(Place::Block)?;
             self.append(id, List::Case, s)?;
         }

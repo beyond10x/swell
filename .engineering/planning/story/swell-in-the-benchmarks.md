@@ -2,10 +2,13 @@
 format: aep.planning-md/3
 id: story:swell-in-the-benchmarks
 kind: story
-status: draft
+status: active
 title: swell measured beside the other engines
 summary: The released Linux binary in the bench image; swell's K2 to K5 rows measured or refused with a reason
-revision: 2
+revision: 4
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T23:34:21Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-29T23:34:21Z", actor: "human:operator", revision: 4, executor: "agent:coordinator"}
 ---
 Wave B of the binaries plan, 2026-11-25. Needs the build node (benchmarks do not run on the
 workstation). Depends on `story:releases-ship-the-shell-for-three-systems` (the first release

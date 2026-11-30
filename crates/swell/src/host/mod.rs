@@ -1360,7 +1360,9 @@ impl<H: Host> Cx<'_, H> {
     /// (HOST-193), each entry's scope inside the host function's, which keeps what it was handed
     /// before. A termination is the run's, sticky until the outermost entry ends; an entry that
     /// calls into code re-enters above the caller's frames, counted against `reentry_depth` as
-    /// every call from a host function is.
+    /// every call from a host function is. Only a checkpoint made from `with_cx`, with no host
+    /// function running, performs ClearKeptObjects at its end; one made from a host function
+    /// inside a running entry runs its jobs and leaves the list of kept objects.
     pub fn perform_microtask_checkpoint(&mut self) -> Completion<CheckpointReport> {
         let agent = &mut *self.agent;
         agent.running()?;
@@ -1369,6 +1371,16 @@ impl<H: Host> Cx<'_, H> {
         }
         agent.begin()?;
         agent.checkpoint()
+    }
+
+    /// Ask for a full collection (`$262.gc` of the test262 host, `docs/design/host-interface.md`,
+    /// section 18). The collection runs at the next safe point of the running entry, or at the
+    /// end of the outermost entry when no safe point comes first: a collection inside this
+    /// call would free what the host function's own caller still holds unrooted. It spends no
+    /// step, runs no code and calls no hook; several requests before that point make one
+    /// collection.
+    pub fn request_collection(&mut self) {
+        self.agent.collect_requested = true;
     }
 
     /// NewPromiseCapability(%Promise%) (`#sec-newpromisecapability`) of the current realm of

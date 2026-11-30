@@ -99,6 +99,7 @@ impl<H: Host> Agent<H> {
             ("Reflect", Intrinsic::Reflect),
             ("WeakMap", Intrinsic::WeakMap),
             ("WeakSet", Intrinsic::WeakSet),
+            ("WeakRef", Intrinsic::WeakRef),
             ("BigInt", Intrinsic::BigInt),
         ] {
             let value = self.intrinsic(realm, which)?;

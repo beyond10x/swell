@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T01:48:01Z",
+  "actor": "human:operator",
+  "artifact": "story:annexb-function-caller",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:fncaller-coordinator-read",
+    "review": "review-result:fncaller-coordinator-read",
+    "outcome": "no-op"
+  }
+}

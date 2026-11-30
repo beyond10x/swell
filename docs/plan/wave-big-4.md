@@ -1,0 +1,66 @@
+# Wave big-4: slices 13 to 19
+
+One wave of [the wave plan](waves.md), "After slice 4: bigger waves". Opened on 2026-11-29
+on the operator's typed order of that evening: "we have a lot compute atm - lets use many
+cheaper agents to move fast - lets get 100% coverage tonight". The coordinating session
+reads it so: every case of test262 that the runner runs passes, which is slices 13 to 19
+delivered (slices 20, 21 and the stage-3 proposals stay excluded from the run); and the
+stories of a slice start as soon as its plan has passed the plan critics, with no further
+round of acceptance (`approval-record:wave-big-4-slice-13` to `-slice-19`, one per slice).
+Skill version 0.26.0 of `aep:implementing`.
+
+The wave runs on the wave branch of wave big-3, `wave/big-3`, and travels in the same pull
+request: the organization's forge takes one integration branch per repository. On the base
+of the wave (`ce8b09cb`, the join of slice 12) the full run reads `test262 total 53801 8982
+7 44812 38722 6088 2`: 38,722 of the 44,812 run cases pass, and 6,087 of the 6,088 that
+fail are counted in slices 13 to 19.
+
+## The plans
+
+Each of the seven epics was decomposed on 2026-11-29 on the code of `ce8b09cb`, in its own
+worktree, all seven at the same time. The four plan critics read each slice once; the
+decomposer revised on their findings and the coordinating session read the revision in
+place of a second round (one `review-result:slice-<n>-round-1-panel` per slice holds the
+four reviews and that read). Ten rulings of the coordinating session hold for every slice
+and are carried by the stories: a range of new host requirement numbers per slice; design
+text, the changelog and the planning files are written by the coordinator from a unit's
+notes; a design decision is carried by the story that builds the part; compiler goldens
+that another unit adds are regenerated on the join; no call is in tail position while a
+disposal of `using` is pending; every story names its insertion point in a shared engine
+file; a story's guard is its part run and the join's full run guards the rest; the close
+of slice 12 took 10 cases out of slices 15 and 19; a story adds few tests of its own; a
+test of an earlier slice that a change turns red is named by the story that changes it.
+
+The case lists, guards and counting scripts of a slice are in `docs/plan/slice-<n>/`; the
+orders inside a slice are in [the wave plan](waves.md), one section per slice.
+
+## The units
+
+Each unit has a managed worktree `swell-impl-<unit>`, a branch `impl/<unit>`, and its work
+files in the directory `wave4/<unit>` of the coordinating session's scratch directory. The
+stage is kept current by the coordinator.
+
+| slice | unit | story | stage |
+|---|---|---|---|
+| 19 | exclcase | `story:exclude-case-rule-line` | `impl/exclcase`, cut at `db0886e9`; adversary pass 1 red: the reader took any path that starts with `test/`, and three mutants passed the unit's tests; correction 1 is `16123fe3` (a line names the whole path of one `.js` file under `test/` with no empty, `.` or `..` segment; four tests from the adversary's cases); merged into `wave/big-3` as `545fb213` on 2026-11-29, 23:44 CET; the three `exclude-case` lines are written by the close of slice 19; the gate and the full run are read on the next join |
+| 19 | strlimit | `story:string-length-limit-before-the-memory-budget` | `impl/strlimit`, cut at `db0886e9`; the test262 runner's String limit is 2^26 units at a memory budget of 512 MiB, the ratio of HOST-20; adversary pass 1: no case fails by the lower limit, a test of the behaviour was missing; correction 1 is `f896343d` (two tests with the fixture `string-limit`); merged into `wave/big-3` as `88830940` on 2026-11-29, 23:50 CET; the pass left two backlog drafts, `story:replace-all-refuses-a-result-over-the-string-limit-before-it-lists-the-matches` and `story:the-shell-default-limits-keep-a-string-error-before-the-memory-budget`; the gate and the full run are read on the next join |
+| 19 | fnparam | `story:function-declaration-named-like-a-destructured-parameter` | `impl/fnparam`, cut at `db0886e9`; head `0859ef8d`, 2 files and 20 added lines: the store of the function declarations in `compile_function` takes a lexical binding, `resolve.rs` is untouched; adversary pass 1 found nothing (43 scripts, 15 of them red on the base; two mutants fail the unit's own script); part run `passed 669 bound 669 B 668 F 1 R 0`; merged into `wave/big-3` as `22ccd3a7` on 2026-11-29, 23:58 CET; the gate and the full run are read on the next join |
+| 19 | optchain | `story:optional-chain-evaluation-defect` | `impl/optchain`, cut at `db0886e9`; head `2f068cc2`: one arm in `callee()` of the compiler for a call of a call inside an open optional chain; adversary pass 1: no defect, the guard of the arm had no test; correction 1 adds a golden source; merged `e96e0f94` |
+| 19 | millions | `story:a-script-of-millions-of-statements-fits-the-memory-budget` | `impl/millions`, cut at `db0886e9`; extension 1 reported green and took the wave branch at `715be40c` into its branch; head `f2f797a7`; with the adversary |
+| 17 | tailcalls | `story:tail-calls-replace-the-frame` | `impl/tailcalls`, cut at `88b4acdf`; adversary pass 1: no defect, two missing tests, one stale doc line, one dead guard; correction 1 is `27f093f8`; merged into `wave/big-3` as `88bf5f98` on 2026-11-30; the full run after it passes the 35 cases of slice 17 |
+| 16 | weakref | `story:weak-ref-and-kept-objects` | `impl/weakref`, cut at `88b4acdf`; head `0809754e`; adversary pass 1 done; in correction 1 |
+| 16 | registry | `story:finalization-registry-and-cleanup-jobs` | `impl/registry`, cut at `88b4acdf`; head `a2966b42`; with the adversary |
+| 15 | iterground | `story:iterator-constructor-helper-objects-and-from` | `impl/iterground`, cut at `45981326`; head `52984ad9`; with the adversary |
+| 15 | dispcore | `story:resources-symbols-suppressed-error-and-disposal-core` | `impl/dispcore`, cut at `45981326`; head `3d729192`; with the adversary |
+| 15 | usingsyn | `story:using-declarations-syntax-and-early-errors` | `impl/usingsyn`, cut at `45981326`; adversary pass 1: no defect, four mutants passed the tests, one dead field; correction 1 is `1a01c837`; merged into `wave/big-3` as `a4c06c0c` on 2026-11-30 |
+| 13 | arraybuf | `story:array-buffer` | `impl/arraybuf`, cut at `46146a3f`; head `e4a47b63`; with the adversary |
+| 13 | float16 | `story:float16-and-element-codecs` | `impl/float16`, cut at `46146a3f`; adversary pass 1: no defect, two notes, three mutants that only the pass's cases fail; correction 1 is `b4d2bfca`; merged into `wave/big-3` as `715be40c` on 2026-11-30 |
+| 18 | htmlcomm | `story:annexb-html-like-comments` | `impl/htmlcomm`, cut at `c4a79e4a`; adversary pass 1: one blocker (a test of the conformance target still expected the refusal), two mutants passed the tests; correction 1 is `a618e4d9`; merged into `wave/big-3` as `5b3b114f` on 2026-11-30 |
+| 18 | forin | `story:annexb-for-in-initializer-and-call-targets` | `impl/forin`, cut at `c4a79e4a`; head `c0268543`; adversary pass 1: no defect, one mutant passed the tests; in correction 1 |
+| 18 | strescape | `story:annexb-string-and-escape-functions` | `impl/strescape`, cut at `c4a79e4a`; head `37d6ba63`; with the adversary |
+| 18 | datemeth | `story:annexb-date-methods` | `impl/datemeth`, cut at `c4a79e4a`; adversary pass 1: five mutants passed the tests; correction 1 is `cbac2fd7`, correction 2 is `08c4fdda` (`setYear` keeps the order of the pinned draft: the local time before the conversion of the year); merged into `wave/big-3` as `edc4ae6c` on 2026-11-30 |
+| 18 | recompile | `story:annexb-regexp-compile` | `impl/recompile`, cut at `c4a79e4a`; head `cf164d0a`; with the adversary |
+| 18 | objproto | `story:annexb-object-proto-and-accessors` | `impl/objproto`, cut at `c4a79e4a`; head `c97074c3`; adversary pass 1 done; in correction 1 |
+| 18 | fncaller | `story:annexb-function-caller` | `impl/fncaller`, cut at `c4a79e4a`; head `572cd63f`; adversary pass 1: no defect in the engine, three weak tests; in correction 1 |
+| 18 | htmldda | `story:annexb-html-dda` | `impl/htmldda`, cut at `c4a79e4a`; head `19252c8b`; with the adversary |
+| 12 | realmjson | `story:bigint-json-number-and-joined-cases` | `impl/realmjson`, cut at `a8247f02`; a correction: `builtins_bigint_json_and_number::json_stringify_at_the_memory_budget` ends on the memory budget in the lane `slow` at realm size 200 with a collection at every safe point; in work |

@@ -1195,7 +1195,7 @@ session coordinates; this section is its procedure, taken from how surf is run
   (`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`): `task test262` with
   `TEST262_YARDSTICK=1` (which `slow-test262` sets) builds the release runner and runs the
   count through `taskfiles/slow-yardstick.sh`, which runs `swell-test262 yardstick` of the
-  same binary in a loop beside it (one run, then 4 s of sleep, one core at most). The
+  same binary in a loop beside it (one run, then 12 s of sleep, one core at most). The
   yardstick is a fixed computation of the runner's crate (`crates/test262/src/yardstick.rs`:
   integer mixing over a table of 1 MiB, 500 rounds, about half a CPU second on the build
   node) that calls nothing of `swell` or of any engine crate, so a slower engine moves the
@@ -1261,12 +1261,12 @@ session coordinates; this section is its procedure, taken from how surf is run
   12,838,560 bytes; the red was found after the merge. So: a unit that changes
   `crates/swell/src` merges the wave branch into its head and runs `slot --timeout 30m task
   test-stack-profiles` there before it reports, and the coordinator runs the same task on the
-  wave branch after each merge of such a unit. Since that day `run_builtin` picks one of four
-  parts (`run_builtin_part_a` to `run_builtin_part_d`, each `#[inline(never)]`) and makes one
+  wave branch after each merge of such a unit. Since that day `run_builtin` picks one of five
+  parts (`run_builtin_part_a` to `run_builtin_part_e`, each `#[inline(never)]`) and makes one
   call; a route through a builtin passes at most 736 bytes of dispatch in `stack-debug`. A new
   group of `BuiltinId` goes into the last part while that part holds fewer than nine groups
-  (it holds eight), and into a new part after that; a part's match names every variant and
-  has no `_` arm.
+  (part e, the last, holds two: `DynamicImport` and `BigInt`; part d holds nine), and into a
+  new part after that; a part's match names every variant and has no `_` arm.
 - **Quota is shared with surf's session.** Prefer fewer, longer units to many short ones, and
   keep every unit resumable (a brief file, a worktree, a report form): a sub-agent cut off by a
   rate limit is resumed with its context on the same model, never restarted.

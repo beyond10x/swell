@@ -530,6 +530,18 @@ pub enum Instruction {
     /// `[this, f, args] -> [v]`: `CallEval(n)` with the elements of `args`: a direct `eval` of
     /// its first element, or `undefined` when it has none.
     CallEvalSpread,
+    /// `[this, f, a1 .. an] -> [v]`: `Call(n)` of a call in tail position of strict function code
+    /// (`#sec-tail-position-calls`, `#sec-preparefortailcall`): when `f` is an ECMAScript
+    /// function and the running frame is a plain call frame, the frame of the call replaces the
+    /// running frame; otherwise it is `Call(n)` and the `Return` after it runs.
+    TailCall(u32),
+    /// `[this, f, a1 .. an] -> [v]`: `CallEval(n)` in tail position: the direct `eval` when `f` is
+    /// `%eval%` of the current realm (no tail call), otherwise `TailCall(n)`.
+    TailCallEval(u32),
+    /// `[this, f, args] -> [v]`: `CallSpread` in tail position, as `TailCall(n)`.
+    TailCallSpread,
+    /// `[this, f, args] -> [v]`: `CallEvalSpread` in tail position, as `TailCallEval(n)`.
+    TailCallEvalSpread,
     /// `[f, args] -> [v]`: `New(n)` with the elements of `args`.
     NewSpread,
     /// `[] -> [c]`: GetSuperConstructor (`#sec-getsuperconstructor`): the [[GetPrototypeOf]] of
@@ -644,6 +656,11 @@ pub enum Instruction {
     /// Throws a `SyntaxError` of the current realm with the message `strings[k]`: evaluating a
     /// part of the language that its slice does not have yet (design, "A part before its slice").
     ThrowSyntaxError(u32),
+    /// Throws a `ReferenceError` of the current realm with the message `strings[k]`: the
+    /// reference of a call used as an assignment, update or loop target, which the call already
+    /// evaluated, is put or read in non-strict code
+    /// (`#sec-runtime-errors-for-function-call-assignment-targets`).
+    ThrowReferenceError(u32),
     /// `[v] -> `: returns `v` from the frame.
     Return,
     /// A new declarative environment of `n` slots, whose outer is the LexicalEnvironment,
@@ -1124,6 +1141,8 @@ impl Instruction {
             | Instruction::BitOr
             | Instruction::Call(_)
             | Instruction::CallEval(_)
+            | Instruction::TailCall(_)
+            | Instruction::TailCallEval(_)
             | Instruction::New(_)
             | Instruction::ForInStart
             | Instruction::GetIterator
@@ -1133,6 +1152,7 @@ impl Instruction {
             | Instruction::AsyncIteratorClosed
             | Instruction::Throw
             | Instruction::ThrowSyntaxError(_)
+            | Instruction::ThrowReferenceError(_)
             | Instruction::Return
             | Instruction::PushEnv(_)
             | Instruction::PushNamedEnv(_)
@@ -1188,6 +1208,8 @@ impl Instruction {
             | Instruction::ArrayGrow(_)
             | Instruction::CallSpread
             | Instruction::CallEvalSpread
+            | Instruction::TailCallSpread
+            | Instruction::TailCallEvalSpread
             | Instruction::NewSpread
             | Instruction::PatternStep(_)
             | Instruction::PatternSkip

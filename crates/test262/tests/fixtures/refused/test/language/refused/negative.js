@@ -3,6 +3,7 @@
 description: >
   A negative parse case whose source the parser refuses fails, though the refusal is a
   SyntaxError: the engine declined the file, it did not find the error the case names.
+flags: [noStrict]
 negative:
   phase: parse
   type: SyntaxError
@@ -10,4 +11,4 @@ negative:
 
 $DONOTEVALUATE();
 
-var f = 1; <!-- an HTML-like comment
+var f = 1; if (f) function g() {}

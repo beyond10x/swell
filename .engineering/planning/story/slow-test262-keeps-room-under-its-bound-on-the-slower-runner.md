@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The part slow-test262 keeps a fifth of its bound free on the forge's slower runner
 summary: The forge read slow-test262 at 581.6 s of 600 on an AMD EPYC 7763; two runs of one code there differed by about 10 s. Slice 5 is 72.8 % of the run's time, most of it the property-escape cases. Backlog, from the forge's reading on the fourth pull request of wave big-2.
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:02:37Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T10:02:37Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -90,3 +90,16 @@ the code holds:
   (`6d7f4d03`) lets it decide only on the CPU model it was read on (`SLOW_YARDSTICK_MODEL`);
   on another model the check prints the ratio and passes, and the part's seconds decide.
 - The acceptance's reading on the forge follows the push of the wave branch.
+- Round 2, on 2026-11-30 (`impl/slowroom` at `09f55386`: the commits `7003d8f7`, `58f7a5af`
+  and `09f55386`), after a third adversary pass
+  (`review-result:adversary-slowroom-pass-3`). The forge's 4 cores read the part over its
+  bound with the engine unchanged: the release build of the runner and the yardstick's
+  runs shared the cores with the background builds of the lane. The lane now builds the
+  release runner first (`build-test262-runner`, inside the clock of `slow-test262`, before
+  `slow-collect-start`), and the yardstick sleeps 12 s after a run, not 4. The pass broke
+  nothing and named three gaps, all closed in `09f55386`: the planted script of
+  `slow-collect` counts exactly one runner build in a lane run; the `desc` of
+  `build-test262-runner` says where it runs in the gate and in the lane;
+  `slow-yardstick-check` refuses a reading of fewer than 8 runs on every CPU model.
+  `gate-selftest: 120 passed, 0 failed`. The bound 1,839.5 was read at 4 s of sleep and is
+  not read again at 12 s; the next run of the lane on the build node prints the ratio.

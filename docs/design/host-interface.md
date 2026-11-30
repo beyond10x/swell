@@ -191,7 +191,8 @@ nested entry that got a fresh budget would let a script loop for ever through on
 function. `string_length` is a String's length as 6.1.4 measures it: "up to a maximum length
 of 2^53 - 1 elements" (`ecma262:sec-ecmascript-language-types-string-type`); a value above
 2^53 - 1 acts as 2^53 - 1. A String from source text or from the host is bounded by the memory
-budget, not by `string_length`.
+budget, not by `string_length`. A call in tail position of strict code replaces its execution
+context, so it does not count against `frame_depth` again (HOST-226).
 
 A builtin charges steps in proportion to its work and before it (`engine.md` decision 3, "The
 step budget"); added on 2026-11-22: a comparison of two Strings and a String made a property key
@@ -718,6 +719,12 @@ the `Ok` or `Abrupt::Throw` value of an override (decision 15), is HOST-222.
 **HOST-44** (ecma262:sec-moduleevaluation) A host function called by module code during `evaluate_module` that calls `cx.evaluate_module` of any module answers `Err(HostError::EvaluationInProgress)`, and the outer evaluation continues. [slice 11]
 
 **HOST-225** (swell:D11) A host function called by module code during `evaluate_module` that calls `cx.perform_microtask_checkpoint` gets `Normal` with both counts 0 at once: no job runs, the outer evaluation continues, and the checkpoint the host makes after `evaluate_module` returned runs the queued jobs in their order. [slice 11]
+
+**HOST-226** (ecma262:sec-tail-position-calls) With `frame_depth` 8, the script `"use strict"; function f(n) { return n === 0 ? 0 : f(n - 1); } f(m)` answers `Normal(0)` for any `m`, and the script `"use strict"; function f(n) { return n === 0 ? 0 : 1 + f(n - 1); } f(m)` with an `m` above 8 answers `Throw` of a `RangeError` of its realm. [slice 17]
+
+**HOST-227** (ecma262:sec-tail-position-calls) With `steps_per_entry` set to n, the script `"use strict"; function f() { return f(); } try { f(); } catch (e) { x = 1; }` answers `Terminated(StepBudget)`, `last_entry_steps()` reads n and the global `x` stays `undefined`, for any n. [slice 17]
+
+**HOST-228** (ecma262:sec-tail-position-calls) `interrupt()` called from another thread while the script `"use strict"; function f() { return f(); } f();` runs, and `interrupt()` called by a host function `h` in tail position (`"use strict"; function f() { return h(); } f();`, `h` answering `Ok` or `Err(Abrupt::Throw(v))`), makes the script answer `Terminated(Interrupted)` with `is_set()` false after. [slice 17]
 
 **HOST-45** (swell:D6) A `Realm` of agent A given to `parse_script` of agent B answers `Err(HostError::ForeignHandle)`; so does a `Root` or `Script` of A given to any call of B. [slice 1]
 
@@ -1394,6 +1401,12 @@ by the flag answers `Parsed::Terminated(Interrupted)` from `parse_script` and `c
 `Terminated(Interrupted)` from `eval` and `Function`; everything it charged is credited, no
 `SyntaxError` object is made and `refusals()` does not move. For `eval` and `Function` the read
 at the start comes after HostEnsureCanCompileStrings has answered.
+
+Added on 2026-11-29 for slice 12: one BigInt operation is charged once, before it computes,
+and reads no interrupt while it computes. Its charge is what bounds it: the lower bound of
+the result's bit length against `bigint_bits`, then its limb operations as steps, then its
+result and scratch as bytes of the memory budget. An interrupt set while it computes ends the
+run at the next place the step budget is checked.
 
 Rejected: clearing the flag at the start of every entry; an interrupt that faults the agent.
 
