@@ -657,28 +657,19 @@ and a `var` declared in it at any depth, is a `SyntaxError` in strict and in non
 The evaluation of the declaration does nothing. A function declared at the top level of a function
 body, a script or eval code stays a `var`-scoped declaration, as in slice 1.
 
-Non-strict code until slice 18: as strict code. Annex B, B.3.2
+Non-strict code, with slice 18. Annex B, B.3.2
 (`sec-block-level-function-declarations-web-legacy-compatibility-semantics`), which a web browser
 host implements, gives a block function of non-strict code also a `var` binding of the enclosing
 function, script or eval code, assigned when the declaration is evaluated, and lets one block
-declare a function twice; it comes with slice 18, with B.3.3 (a function declaration as the
-clause of an `if`, `sec-functiondeclarations-in-ifstatement-statement-clauses`), which stays
-refused until then. It is a recorded omission: `conformance/test262/sections.txt` gets the section
-`sec-block-level-function-declarations-web-legacy-compatibility-semantics` with the paths
-`test/annexB/language/function-code/`, `test/annexB/language/global-code/` and
-`test/annexB/language/eval-code/`, and the line `omit
+declare a function twice. Item 4 below has the mechanism. Function code is built
+(`story:annexb-function-code-hoisting`); script code and eval code follow in the two other
+stories of the slice, and until they are merged the line `omit
 sec-block-level-function-declarations-web-legacy-compatibility-semantics
-var-binding-of-block-functions section-12-slice-18`, written with the block functions and removed
-by slice 18. Why not now (counted on the pinned checkout from the front matter, with no run):
-test262 holds the main body outside `test/annexB/`, where the 12 cases whose `esid` is a clause of
-B.3.2 or B.3.3 are `onlyStrict` (9) or `noStrict` with strict eval code (3), and expect the answer
-of a host without B.3.2; the 776 cases of those clauses are under `test/annexB/`, counted in slice
-18 (`dir test/annexB/ 18`), 480 of them B.3.3's; and B.3.2 changes FunctionDeclarationInstantiation,
-GlobalDeclarationInstantiation and EvalDeclarationInstantiation
-(`sec-web-compat-functiondeclarationinstantiation`, `sec-web-compat-globaldeclarationinstantiation`,
-`sec-web-compat-evaldeclarationinstantiation`), so it would raise no count of slice 6. Not
-measured: whether a case outside `test/annexB/` that runs non-strict reads a block function after
-its block; the run of the slice shows it.
+var-binding-of-block-functions section-12-slice-18` of `conformance/test262/sections.txt` stays.
+The close of the slice removes it and records one omission of its own: a block function named
+`arguments` in an arrow function (`sec-web-compat-functiondeclarationinstantiation`), where the
+draft's SetMutableBinding would make the binding when the declaration is evaluated and a compiler
+that resolves names ahead reads the enclosing function's `arguments`.
 
 The mechanism, in the terms of "Lexical bindings":
 
@@ -696,15 +687,48 @@ The mechanism, in the terms of "Lexical bindings":
    PerformEval (item 5 of "Lexical bindings"), whose lexical slots are the eval code's top-level
    lexical declarations only; a top-level function of eval code stays a `var` declaration of
    EvalDeclarationInstantiation.
-4. What slice 18 adds, so that nothing here is undone: the `var` binding, made by the three
-   instantiations as a `var` is, and at the position of the declaration in its statement list an
-   instruction that copies the block binding's value to it (the Normative Optional steps of the
-   three, "When the FunctionDeclaration funcDecl is evaluated, perform the following steps in
-   place of the FunctionDeclaration Evaluation algorithm"); the duplicate declarations of
-   non-strict code (the Normative Optional steps of BlockDeclarationInstantiation).
-   The block binding stays as it is, and the position of the declaration emits nothing before
-   slice 18. A test that a block function of non-strict code is not visible after its block
-   changes its answer then.
+4. The `var` binding of B.3.2 (slice 18), decided statically and made by the three
+   instantiations as a `var` is. The early-error walk (`syntax/src/early.rs`) finds each function
+   declaration that satisfies the static half of the test of B.3.2.1, B.3.2.2 and B.3.2.3: the
+   code is non-strict, the declaration is a plain FunctionDeclaration (no generator, no `async`
+   function) directly in a Block, a `case` or `default` clause or a block of a `try`, replacing it
+   by `var F;` would be no early error (no lexical declaration of F in a scope between its own
+   block and the top: an enclosing block or `case` block, the top level's `let`, `const` and class
+   names, a `for` head with `let` or `const`, a `catch` parameter that is a pattern), and F is no
+   parameter name. The result is `Scope::annex_b`, a list of `AnnexBFunction { name, function,
+   statement }` for the code of the script or eval code and for each function (its own code, not
+   a nested function's), one entry for each declaration, in source order, charged to the ledger
+   and held with the tree. The run-time half is the instantiation's: an existing `var`, parameter
+   or function of that name keeps its binding.
+   In function code the compiler resolves the `var` binding itself: the resolver declares F in
+   the scope of the function's `var` names (the function's, or the body's own when a parameter
+   has an initializer) unless it exists, and the site `Site::AnnexB`, sited in the block, is
+   looked up from that scope, so no `catch` parameter, `let` or block binding of the same name
+   between the two is written. A `with` record between the two is a hop and no lookup by name:
+   the store reaches the function's VariableEnvironment and no setter of the `with` object runs.
+   The position of the declaration emits the copy: `GetLocal` or `GetEnv` of the block's
+   binding, `SetLocal` or `SetEnv` of the `var`, `Pop` (the Normative Optional steps of
+   FunctionDeclarationInstantiation, "When the FunctionDeclaration f is evaluated"); the value
+   copied is the block binding's at that place. A candidate named `arguments` is none when the
+   arguments object is bound (the name is a parameter name, as test262 asserts), stores into a
+   `var` or a top-level function of that name, and is not stored in an arrow function.
+   In script and eval code the variable environment is the global object or the eval record,
+   which only the run time knows: `Code::annex_b` lists the candidates (`AnnexBEntry { function,
+   name }`; the index is the operand of the instruction and the number of its bit), and the
+   declaration's position emits the load of the block binding and `AnnexBStore { index }`, which
+   pops the value and, when bit `index` of the frame's bits is set, stores it into the frame's
+   VariableEnvironment as `SetMutableBinding(F, v, false)`; with the bit clear it only pops.
+   `Agent::enable_annex_b(index)` is the one place that sets a bit; the declaration instantiation
+   of script and eval code calls it for each candidate that got a `var` binding. The bits are
+   `Frame::annex_b`, an `Option<Box<AnnexBBits>>` of 8 bytes that is `None` until the first bit;
+   the box and its words are charged to the frame when made and when they grow, and credited by
+   `pop_frame`.
+   Duplicate declarations of non-strict code: a Block or a `case` block may declare F more than
+   once when every declaration of F in it is a plain function declaration (B.3.2.4); the last
+   one is the block's binding (the closures are made in source order at the entry of the scope,
+   and the same binding is initialized by each). A `var`, a `let`, a class, a generator or an
+   `async` function of the name, and strict code, keep the `SyntaxError`.
+   The block binding stays as it is: a later assignment to it is not copied.
 5. Budgets. Each function object is the closure instruction's allocation and step; a record is
    charged by item 6 of "Lexical bindings".
 
@@ -1703,7 +1727,7 @@ their first Await or their end, and each Await suspends the steps until a job of
 promise continues them; the execution context has the function's [[Realm]] and a null
 ScriptOrModule. `Array.fromAsync` is one ("This async function performs the following steps
 when called:", `sec-array.fromasync`); `AsyncDisposableStack.prototype.disposeAsync` of slice 15
-is the next. What a host sees: each Await of such a builtin is an `await` of item 3 of "`async`
+is the second. What a host sees: each Await of such a builtin is an `await` of item 3 of "`async`
 functions on suspended frames": two built-in functions made, `host_make_job_callback` called
 twice, and a job that calls `host_prepare_to_run_job` with the builtin's realm,
 `host_call_job_callback` once and `host_clean_up_after_job`, so a host cannot tell it from an
@@ -2392,6 +2416,21 @@ one step before each `step`, one per property read of GetIteratorFlattenable, ea
 a builtin call. A termination in a helper runs no `return` of an underlying iterator and completes
 the helper, as "A termination closes nothing" says.
 
+The helpers of `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `chunks` and `windows`
+(`story:iterator-concat-zip-chunks-and-windows`) keep their state in the helper's record
+(`StaticsState`), which the collector traces at every safe point. A list of it (the iterables of
+`concat`, the iterators, padding, keys and pending values of a zip, the buffer of `chunks` and
+`windows`) is a `ChargedVec` whose growth is charged to the memory budget before it is made, and
+an iterator that opens is put in the state before the next call into script. A zip charges one
+step for each underlying iterator in each round. `chunks` and `windows` take a size up to
+2^32 - 1, and their buffer grows to that size and no further; `windows` is
+`windows(windowSize [, undersized])` with `"only-full"` or `"allow-partial"`, as the pinned
+draft has it. The [[UnderlyingIterators]] of a `concat` helper is empty: a `return` on one that
+did not start closes nothing. IteratorCloseAll closes every iterator still open, in reverse
+order; a termination out of any call closes none. A round is pinned as the steps of n + 100
+rounds minus those of n, against the same difference of a loop in script that calls `next` by
+hand, so that a pin does not move with the cost of a call.
+
 **Explicit resource management.** Added on 2026-11-30 for slice 15. What a script sees, the
 standard's
 (`ecma262:sec-disposableresource-records`, `ecma262:sec-disposeresources`): the well-known
@@ -2477,8 +2516,22 @@ throw is a new throw, sited at the scope that raises it (the span of the functio
 `DisposeResources` takes the pending site aside while the methods run, since they may throw
 and catch values of their own, and puts it back when the core answers the value it was given.
 
-`story:async-disposable-stack` and `story:await-using-declarations-run` add their own parts to
-this paragraph.
+`AsyncDisposableStack` (`story:async-disposable-stack`). `disposeAsync` is the second built-in
+async function, the variant `AsyncBuiltinSteps::DisposeAsync`, which drives the core's resumable
+async disposal. Its state lies in a box of its own inside the box of the steps, and the
+activation is charged its bytes beside `steps_box_bytes()` (`AsyncBuiltinSteps::extra_bytes`).
+The state does not hold the stack object: after the disposal began nothing reads the stack
+again. The progress of a disposal lies in that box for the whole disposal, where the collector
+traces it; a round reaches it through the agent (`Agent::dispose_async_next_in`, with an
+accessor function `ProgressAccess`) and keeps only the error a method threw and the values of
+the SuppressedError it builds, so that the work of a disposal is linear in its list. The entry
+that lends a local progress (`dispose_async_next`) keeps every value of it for the call. A throw
+of the PromiseResolve of an Await of a method's result is a throw completion of that method and
+the next round runs. A termination out of a round leaves the progress in the box, which the
+collector frees with the activation; no further dispose method runs and the promise of the call
+stays pending (HOST-282).
+
+`story:await-using-declarations-run` adds its own part to this paragraph.
 
 ## 4. Values and the heap without unsafe code
 
@@ -2676,7 +2729,7 @@ never left uncharged: it is charged, or the code reads in place and makes none. 
 bounded by a limit and not charged: the list of activations, at most `reentry_depth` + 1
 entries (at 256, 257 × `size_of::<Activation>()` = 22,616 bytes); the spare capacity of the frame
 stack, at most `frame_depth` frames, each charged `frame_bytes()` (spare at most `frame_depth` ×
-`size_of::<Frame>()` = 2,080,000 bytes at `frame_depth` 10,000); and the growth of the kept stack by
+`size_of::<Frame>()` = 2,320,000 bytes at `frame_depth` 10,000); and the growth of the kept stack by
 `keep` outside a room, a fixed count of values per running builtin (at most 10 values, so at
 `reentry_depth` 256 at most 257 × 10 × `size_of::<Value>()` = 41,120 bytes). A copy of n code
 units charges n steps before it is made, unless its caller charged those units first; the URI

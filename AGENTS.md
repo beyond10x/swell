@@ -1284,7 +1284,8 @@ session coordinates; this section is its procedure, taken from how surf is run
   parts (`run_builtin_part_a` to `run_builtin_part_e`, each `#[inline(never)]`) and makes one
   call; a route through a builtin passes at most 736 bytes of dispatch in `stack-debug`. A new
   group of `BuiltinId` goes into the last part while that part holds fewer than nine groups
-  (part e, the last, holds two: `DynamicImport` and `BigInt`; part d holds nine), and into a
+  (part e, the last, holds eight, from `DynamicImport` to `AsyncDisposableStack`; part d holds
+  nine), and into a
   new part after that; a part's match names every variant and has no `_` arm.
 - **Quota is shared with surf's session.** Prefer fewer, longer units to many short ones, and
   keep every unit resumable (a brief file, a worktree, a report form): a sub-agent cut off by a

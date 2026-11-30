@@ -1208,6 +1208,8 @@ entry and does not count on what the run left.
 
 **HOST-283** (swell:D6) A termination (step budget, memory budget, depth or interrupt) that occurs while a `using` scope is exited, in the disposal itself or in a dispose method it calls, ends the run with that termination: no further dispose method of the scope runs and no handler of the program (a `catch`, a `finally`, an outer `using` scope) is entered; `state()` then reads what any other termination leaves. [slice 15]
 
+**HOST-282** (swell:D6) A termination (step budget, memory budget, depth or interrupt) while `AsyncDisposableStack.prototype.disposeAsync` runs, in its steps or in a dispose method it called, ends the run with that termination, runs no further dispose method and no other script, and leaves the promise the call returned pending; `state()` then reads what any other termination leaves. [slice 15]
+
 ## 11. Jobs and the microtask checkpoint
 
 **Promise jobs stay in the agent, in one FIFO microtask queue that also takes host microtasks,
@@ -1312,6 +1314,24 @@ a job of another agent and `Err(StaleHandle)` for a job whose realm was released
 a cleanup job calls neither `host_prepare_to_run_job` nor `host_clean_up_after_job`: those are
 the host's side of "queue a global task", and the host calls what it needs around `run_job`
 itself.
+
+Added on 2026-11-30 with slice 14, the generic and the timeout job. `run_job` of a token the
+engine handed to `host_enqueue_generic_job` or `host_enqueue_timeout_job` runs it as one
+outermost entry in the token's realm with one step budget, and spends one step of it before
+anything else: a budget of 0 leaves the promise pending. A generic job fulfils its promise with
+"ok" or "timed-out". A token whose realm was released answers `Err(StaleHandle)` and runs
+nothing; a token of another agent answers `Err(ForeignHandle)` and leaves both root tables as
+they were (HOST-154). `Cx` and `HookCx` have no `run_job` (HOST-88, HOST-151): the tokens are
+run on the `Agent` alone. A termination cuts a job where it stands, as it cuts any entry
+(HOST-208 has the same for a built-in async function). For a generic job: the answer is the
+termination; the token is spent; the agent stays `Alive`; the promise is settled or pending,
+never anything between; the reactions that reached `host_enqueue_promise_job` are the first of
+the promise's list, in its order and each once, and the rest of the list is not run; the token's
+root is released. A host that needs every reaction gives the job's entry a step budget above the
+count of reactions. One generic token for each promise is the caller's duty (`Atomics.waitAsync`
+makes a promise for each waiter): a second token of a promise the first one fulfilled ends, when
+the host runs it, in `Terminated(EngineFault)` and faults the agent. No caller makes a token
+before `story:atomics-wait-notify-and-wait-async`.
 
 **A host microtask's realm.** Added on 2026-11-23 for slice 10. A host microtask runs with a
 realm, as every entry does (decision 7): the realm it was queued with is the current realm of
