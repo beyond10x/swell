@@ -453,9 +453,9 @@ fn a_map_filled_in_a_loop_ends_at_the_memory_budget_and_collect_credits_it() {
     assert!(after <= before, "{after} after collect(), {before} before");
 }
 
-/// The memory budget, both ways: `new Set` of 10,000 Numbers raises `heap_bytes()` by at least
+/// The memory budget, both ways: `new Set` of 10,000 Numbers raises `live_bytes()` by at least
 /// that many times the bytes of an entry ([`entry_bytes`], a key and a value: 32), and once the
-/// Set is unreachable one `collect()` brings `heap_bytes()` back to the reading before it. The
+/// Set is unreachable one `collect()` brings `live_bytes()` back to the reading before it. The
 /// readings are printed. In the collect mode the lane `slow` adds 700 ([`counted`]; on the
 /// build node 10,000 ran past 60 s, 2,000 took 34 s, 1,000 22 s in the lane and 700 10 s) and
 /// the gate 100: an entry not charged leaves the reading short by 32 bytes per entry, and a
@@ -474,7 +474,15 @@ fn a_set_of_10000_keys_is_charged_and_credited() {
         eval_text(&mut agent, &realm, "var s = new Set(), i; s = undefined;"),
         Outcome::Normal("undefined".to_string())
     );
-    let before = collected(&mut agent);
+    // The readings are `live_bytes()` after a collection: the run of the Set may still grow an
+    // arena the realm leaves full (by 57,344 bytes at 9 host functions of `task
+    // test-realm-sizes`), whose room `heap_bytes()` keeps; the table and its entries are in the
+    // live reading.
+    let live = |agent: &mut Agent<TestHost>| {
+        collected(agent);
+        agent.live_bytes().unwrap()
+    };
+    let before = live(&mut agent);
     assert_eq!(
         eval_text(
             &mut agent,
@@ -483,14 +491,14 @@ fn a_set_of_10000_keys_is_charged_and_credited() {
         ),
         Outcome::Normal(count.to_string())
     );
-    let full = collected(&mut agent);
+    let full = live(&mut agent);
     assert_eq!(
         eval_text(&mut agent, &realm, "s = undefined;"),
         Outcome::Normal("undefined".to_string())
     );
-    let after = collected(&mut agent);
+    let after = live(&mut agent);
     println!(
-        "heap_bytes(): {before} before, {full} with the Set of {count} keys, {after} after; \
+        "live_bytes(): {before} before, {full} with the Set of {count} keys, {after} after; \
          {} bytes an entry at the least",
         entry_bytes()
     );

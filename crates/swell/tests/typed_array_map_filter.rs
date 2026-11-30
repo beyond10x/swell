@@ -621,9 +621,15 @@ fn the_heap_after_many_calls_is_where_it_was() {
 /// elements) under a memory budget of 30,000 bytes above the array ends in `Terminated(
 /// MemoryBudget)`, with the agent alive and the budget given back. With the charge removed the
 /// kept stack grows uncharged and the call answers.
+///
+/// The setup of the probe and of the agent also runs the control once, as garbage: the control
+/// after the termination then takes the slots that run freed, where a first run of it needed a
+/// growth of an arena the realm leaves full (at 7, 8 and 9 host functions of `task
+/// test-realm-sizes`) that the room the filter used up no longer held.
 #[test]
 fn filter_charges_the_room_of_the_values_it_takes_to_the_memory_budget() {
-    let array = "var ta = new Uint8Array(1 << 13); 1";
+    let array = "var ta = new Uint8Array(1 << 13); \
+                 Array.prototype.join.call(new Uint8Array([1, 2, 3]).filter(function (v) { return v > 1; })); 1";
     let (mut probe, probe_realm) = {
         let mut agent = agent_with(limits()).unwrap();
         let realm = new_realm(&mut agent);
@@ -663,10 +669,13 @@ fn filter_charges_the_room_of_the_values_it_takes_to_the_memory_budget() {
     );
 }
 
-/// The same with the elements fresh BigInts, which each charge a record of their own.
+/// The same with the elements fresh BigInts, which each charge a record of their own. The setup
+/// runs the control once, as garbage, as in the test above (red at 7 and 8 host functions
+/// without it).
 #[test]
 fn a_long_bigint_array_filtered_ends_in_the_memory_budget() {
-    let array = "var ta = new BigInt64Array(1 << 9); for (var i = 0; i < ta.length; i++) ta[i] = 1152921504606846976n; 1";
+    let array = "var ta = new BigInt64Array(1 << 9); for (var i = 0; i < ta.length; i++) ta[i] = 1152921504606846976n; \
+                 Array.prototype.join.call(new BigInt64Array([1n, 2n]).filter(function (v) { return v > 1n; })); 1";
     let mut generous = limits();
     generous.steps_per_entry = 1 << 20;
     let mut probe = agent_with(generous).unwrap();
