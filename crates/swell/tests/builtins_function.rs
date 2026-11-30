@@ -811,7 +811,8 @@ fn loop_readings(element: &str) -> (u64, u64, u64) {
 /// ended run keep more than a function without it. The capacity the arenas keep
 /// (`heap_bytes()`) is not compared: it moves with the record at which the budget ends each
 /// run, and differed by one doubling of an arena (57,344 bytes) at 9 host functions of
-/// `task test-realm-sizes`.
+/// `task test-realm-sizes`. Its claim is that nothing stays charged; the reuse of slots is held
+/// by the tests that run inside `support::host::assert_the_runs_reuse_their_slots`.
 #[test]
 fn functions_in_a_loop_end_in_the_memory_budget_and_give_back() {
     let sloppy = loop_readings("function () {}");

@@ -612,7 +612,8 @@ fn a_termination_after_many_resumptions_of_a_scope_generator_leaks_nothing() {
 /// everything: after a collection `live_bytes()` reads what it read before. `heap_bytes()` is
 /// not compared: the run of `inLoopScopesDeep();` grew an arena (by 229,376 bytes) at 400 host
 /// functions of `task test-realm-sizes`, and the arenas keep their capacity; a charge left
-/// behind is in the live reading.
+/// behind is in the live reading. Its claim is that nothing stays charged; the reuse of slots
+/// is held by the tests that run inside `support::host::assert_the_runs_reuse_their_slots`.
 #[test]
 fn a_termination_inside_scopes_credits_their_lists() {
     let mut small = limits();

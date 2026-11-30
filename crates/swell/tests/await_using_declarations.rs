@@ -651,7 +651,9 @@ fn live_before_and_after(agent: &mut Agent<TestHost>, realm: &Realm, call: &str)
 
 /// The heap returns after every way out of an `await using` scope: the end, `break`, `continue`,
 /// `return`, a throw caught outside, a throw of the method, a generator returned, thrown into or
-/// left suspended, a `for`-`of` head, a `null` resource and a sync `@@dispose` one.
+/// left suspended, a `for`-`of` head, a `null` resource and a sync `@@dispose` one: the live
+/// bytes return after each, and the runs of two of them in a new agent reuse their slots
+/// (`support::host::assert_the_runs_reuse_their_slots`).
 #[test]
 fn the_heap_returns_after_every_way_out_of_an_await_using_scope() {
     let (mut agent, realm) = world();
@@ -699,7 +701,36 @@ fn the_heap_returns_after_every_way_out_of_an_await_using_scope() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+    // The runs reuse the slots the runs before them freed: six runs of two of the ways, a
+    // collection after each, read the same `heap_bytes()` after the third and the sixth. A heap
+    // that frees a slot and never hands it out again grows an arena every few runs, which the
+    // live readings above leave out. A new agent runs them: the arenas the ways above grew have
+    // room for six runs of slots never used.
+    let (mut agent, realm) = world();
+    run(
+        &mut agent,
+        &realm,
+        "var o = { async [Symbol.asyncDispose]() {} }; \
+         async function viaForHead(n) { for (var i = 0; i < n; i++) { for (await using a = o, b = o; false; ) {} } } \
+         async function viaBreak(n) { for (var i = 0; i < n; i++) { for (;;) { await using a = o; break; } } } \
+         0;",
+    );
+    for name in ["viaForHead", "viaBreak"] {
+        let script = parse(&mut agent, &realm, &format!("{name}({REUSE_PASSES});"));
+        support::host::assert_the_runs_reuse_their_slots(&mut agent, name, |agent| {
+            drop(agent.evaluate_script(&script).unwrap());
+            normal(agent);
+        });
+    }
 }
+
+/// The passes of each run of the reuse check: 200; 40 in the collect mode, where the one pass of
+/// [`HEAP_PASSES`] makes too few records for six runs to pass the room of an arena.
+const REUSE_PASSES: u32 = if cfg!(feature = "collect-every-safe-point") {
+    40
+} else {
+    200
+};
 
 /// The helpers of the scenario tests below: `L` writes to the log, `ticks(n)` is a chain of `n`
 /// promise jobs that logs `t1` to `t<n>`, `run(f, n)` calls the async function `f` and logs how
