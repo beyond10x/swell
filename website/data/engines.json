@@ -13,6 +13,14 @@
     {
       "path": "bench/results/2026-11-27-1d9989f.json",
       "sha256": "f6e94667edd06672e8cc5cca4f9b3c7f02fe65e486a8fc507b10ab8a9794df9a"
+    },
+    {
+      "path": "bench/results/2026-11-30-baa31eea.json",
+      "sha256": "3537ddfc095b94e60b2cdd01cd24a0ddb97faedea9d0fe1fb6e5dab49121534e"
+    },
+    {
+      "path": "bench/results/2026-11-30-c4bd10de.json",
+      "sha256": "a02639a5cae6b5ee6c0f870b57b73e6e9a4930e64901312288b0051173a246f9"
     }
   ],
   "published": [
@@ -804,115 +812,1108 @@
         },
         "K2.are-we-fast-yet/Bounce": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/CD": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/DeltaBlue": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Havlak": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Json": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/List": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Mandelbrot": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/NBody": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Permute": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Queens": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Richards": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Sieve": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Storage": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/Towers": {
           "status": "not-measured",
-          "reason": "not in a run yet"
+          "reason": "failed: exit 2, signal -, timed out 0: swell: SyntaxError: class is not supported before slice 8 (61:1)"
         },
         "K2.are-we-fast-yet/geomean": {
           "status": "not-measured",
-          "reason": "not in this run; swell gets its configuration with story swell-in-the-benchmarks"
+          "reason": "not every benchmark measured; failed: Bounce CD DeltaBlue Havlak Json List Mandelbrot NBody Permute Queens Richards Sieve Storage Towers"
         },
         "K2.bench-v8/Crypto": {
-          "status": "not-measured",
-          "reason": "not in a run yet"
+          "status": "measured",
+          "value": 1748.050000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 1724.650000,
+          "max": 1750.750000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/Crypto: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K2.bench-v8/DeltaBlue": {
-          "status": "not-measured",
-          "reason": "not in a run yet"
+          "status": "measured",
+          "value": 63.450000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 63.350000,
+          "max": 63.850000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/DeltaBlue: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K2.bench-v8/EarleyBoyer": {
-          "status": "not-measured",
-          "reason": "not in a run yet"
+          "status": "measured",
+          "value": 1178.500000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 1170.000000,
+          "max": 1212.700000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/EarleyBoyer: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K2.bench-v8/NavierStokes": {
-          "status": "not-measured",
-          "reason": "not in a run yet"
+          "status": "measured",
+          "value": 961.950000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 960.700000,
+          "max": 963.950000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/NavierStokes: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K2.bench-v8/RayTrace": {
-          "status": "not-measured",
-          "reason": "not in a run yet"
+          "status": "measured",
+          "value": 311.700000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 305.800000,
+          "max": 312.800000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/RayTrace: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K2.bench-v8/RegExp": {
-          "status": "not-measured",
-          "reason": "not in a run yet"
+          "status": "measured",
+          "value": 1067.050000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 1063.100000,
+          "max": 1071.650000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/RegExp: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K2.bench-v8/Richards": {
-          "status": "not-measured",
-          "reason": "not in a run yet"
+          "status": "measured",
+          "value": 42.700000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 42.400000,
+          "max": 42.850000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/Richards: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K2.bench-v8/Splay": {
-          "status": "not-measured",
-          "reason": "not in a run yet"
+          "status": "measured",
+          "value": 18.550000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 18.200000,
+          "max": 19.200000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/Splay: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K2.bench-v8/geomean": {
-          "status": "not-measured",
-          "reason": "not in this run; swell gets its configuration with story swell-in-the-benchmarks"
+          "status": "measured",
+          "value": 275.435628,
+          "unit": "ms",
+          "aggregate": "geometric mean of the benchmark medians, 8 benchmarks, each the median of 5 runs: Richards, DeltaBlue, Crypto, RayTrace, EarleyBoyer, RegExp, Splay, NavierStokes",
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/geomean: geometric mean of the benchmark medians, 8 benchmarks, each the median of 5 runs: Richards, DeltaBlue, Crypto, RayTrace, EarleyBoyer, RegExp, Splay, NavierStokes; flags --steps max --memory 4294967296"
+          }
         },
         "K3.empty-script": {
-          "status": "not-measured",
-          "reason": "not in this run; swell gets its configuration with story swell-in-the-benchmarks"
+          "status": "measured",
+          "value": 1463.500000,
+          "unit": "µs",
+          "runs": 10,
+          "min": 1440,
+          "max": 1619,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "empty-script: median of 10 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K4.bench-v8/Splay": {
-          "status": "not-measured",
-          "reason": "not in this run; swell gets its configuration with story swell-in-the-benchmarks"
+          "status": "measured",
+          "value": 545691648.000000,
+          "unit": "bytes",
+          "runs": 10,
+          "min": 545533952,
+          "max": 545886208,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "bench-v8/Splay: median of 10 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K4.empty-script": {
-          "status": "not-measured",
-          "reason": "not in this run; swell gets its configuration with story swell-in-the-benchmarks"
+          "status": "measured",
+          "value": 4651008.000000,
+          "unit": "bytes",
+          "runs": 10,
+          "min": 4403200,
+          "max": 4788224,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "empty-script: median of 10 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
         },
         "K5.shell-as-distributed": {
+          "status": "measured",
+          "value": 3660104.000000,
+          "unit": "bytes",
+          "runs": 1,
+          "min": 3660104,
+          "max": 3660104,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-baa31eea.json",
+            "date": "2026-11-30",
+            "revision": "swell baa31ee, swell 0.12.0",
+            "method": "shell-as-distributed: median of 1 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        }
+      }
+    },
+    {
+      "id": "swell-head",
+      "engine": "swell-head",
+      "name": "swell (a commit)",
+      "label": "swell, built from a commit",
+      "mode": "interpreter",
+      "flags": [],
+      "flags_verified": true,
+      "default_set": false,
+      "catalog_url": "https://github.com/beyond10x/swell",
+      "values": {
+        "K1.annexB": {
+          "status": "measured",
+          "value": 190,
+          "of": 1086,
+          "percent": "17.4",
+          "unit": "cases",
+          "basis": "swell-runner-2a1ade30",
+          "secondary": {
+            "value": 190,
+            "of": 1060,
+            "percent": "17.9",
+            "label": "of the cases swell's runner runs"
+          },
+          "source": {
+            "label": "swell's runner, test262 2a1ade30",
+            "url": "https://github.com/beyond10x/swell/blob/main/conformance/test262/expected.txt#L1-L2",
+            "date": null,
+            "revision": "test262 2a1ade30, swell 0.12.0",
+            "method": "the sum of the annexB/ lines of expected.txt; excluded and not applicable cases count as failed; a case passes when every mode that applies to it passes"
+          }
+        },
+        "K1.built-ins": {
+          "status": "measured",
+          "value": 12612,
+          "of": 23885,
+          "percent": "52.8",
+          "unit": "cases",
+          "basis": "swell-runner-2a1ade30",
+          "secondary": {
+            "value": 12612,
+            "of": 18861,
+            "percent": "66.8",
+            "label": "of the cases swell's runner runs"
+          },
+          "source": {
+            "label": "swell's runner, test262 2a1ade30",
+            "url": "https://github.com/beyond10x/swell/blob/main/conformance/test262/expected.txt#L3-L66",
+            "date": null,
+            "revision": "test262 2a1ade30, swell 0.12.0",
+            "method": "the sum of the built-ins/ lines of expected.txt; excluded and not applicable cases count as failed; a case passes when every mode that applies to it passes"
+          }
+        },
+        "K1.harness": {
+          "status": "measured",
+          "value": 102,
+          "of": 117,
+          "percent": "87.1",
+          "unit": "cases",
+          "basis": "swell-runner-2a1ade30",
+          "secondary": {
+            "value": 102,
+            "of": 117,
+            "percent": "87.1",
+            "label": "of the cases swell's runner runs"
+          },
+          "source": {
+            "label": "swell's runner, test262 2a1ade30",
+            "url": "https://github.com/beyond10x/swell/blob/main/conformance/test262/expected.txt#L67",
+            "date": null,
+            "revision": "test262 2a1ade30, swell 0.12.0",
+            "method": "the sum of the harness/ lines of expected.txt; excluded and not applicable cases count as failed; a case passes when every mode that applies to it passes"
+          }
+        },
+        "K1.intl402": {
+          "status": "measured",
+          "value": 0,
+          "of": 3394,
+          "percent": "0.0",
+          "unit": "cases",
+          "basis": "swell-runner-2a1ade30",
+          "secondary": {
+            "value": 0,
+            "of": 0,
+            "percent": "0.0",
+            "label": "of the cases swell's runner runs"
+          },
+          "source": {
+            "label": "swell's runner, test262 2a1ade30",
+            "url": "https://github.com/beyond10x/swell/blob/main/conformance/test262/expected.txt#L68-L87",
+            "date": null,
+            "revision": "test262 2a1ade30, swell 0.12.0",
+            "method": "the sum of the intl402/ lines of expected.txt; excluded and not applicable cases count as failed; a case passes when every mode that applies to it passes"
+          }
+        },
+        "K1.language": {
+          "status": "measured",
+          "value": 12407,
+          "of": 23832,
+          "percent": "52.0",
+          "unit": "cases",
+          "basis": "swell-runner-2a1ade30",
+          "secondary": {
+            "value": 12407,
+            "of": 23300,
+            "percent": "53.2",
+            "label": "of the cases swell's runner runs"
+          },
+          "source": {
+            "label": "swell's runner, test262 2a1ade30",
+            "url": "https://github.com/beyond10x/swell/blob/main/conformance/test262/expected.txt#L88-L211",
+            "date": null,
+            "revision": "test262 2a1ade30, swell 0.12.0",
+            "method": "the sum of the language/ lines of expected.txt; excluded and not applicable cases count as failed; a case passes when every mode that applies to it passes"
+          }
+        },
+        "K1.staging": {
+          "status": "measured",
+          "value": 715,
+          "of": 1487,
+          "percent": "48.0",
+          "unit": "cases",
+          "basis": "swell-runner-2a1ade30",
+          "secondary": {
+            "value": 715,
+            "of": 1474,
+            "percent": "48.5",
+            "label": "of the cases swell's runner runs"
+          },
+          "source": {
+            "label": "swell's runner, test262 2a1ade30",
+            "url": "https://github.com/beyond10x/swell/blob/main/conformance/test262/expected.txt#L212-L221",
+            "date": null,
+            "revision": "test262 2a1ade30, swell 0.12.0",
+            "method": "the sum of the staging/ lines of expected.txt; excluded and not applicable cases count as failed; a case passes when every mode that applies to it passes"
+          }
+        },
+        "K1.total": {
+          "status": "measured",
+          "value": 26026,
+          "of": 53801,
+          "percent": "48.3",
+          "unit": "cases",
+          "basis": "swell-runner-2a1ade30",
+          "secondary": {
+            "value": 26026,
+            "of": 44812,
+            "percent": "58.0",
+            "label": "of the cases swell's runner runs"
+          },
+          "source": {
+            "label": "swell's runner, test262 2a1ade30",
+            "url": "https://github.com/beyond10x/swell/blob/main/conformance/test262/expected.txt#L222",
+            "date": null,
+            "revision": "test262 2a1ade30, swell 0.12.0",
+            "method": "the total line of expected.txt; excluded and not applicable cases count as failed; a case passes when every mode that applies to it passes"
+          }
+        },
+        "K6.memory_limit": {
+          "status": "documented",
+          "text": "yes: Limits::memory_bytes, bytes charged over the agent's life; ends in Terminated(MemoryBudget)",
+          "source": {
+            "label": "swell source",
+            "url": "https://github.com/beyond10x/swell/blob/main/crates/swell/src/host/limits.rs#L17",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the field of Limits"
+          }
+        },
+        "K6.step_budget": {
+          "status": "documented",
+          "text": "yes: Limits::steps_per_entry, steps of one outermost entry; ends in Terminated(StepBudget)",
+          "source": {
+            "label": "swell source",
+            "url": "https://github.com/beyond10x/swell/blob/main/crates/swell/src/host/limits.rs#L14",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the field of Limits"
+          }
+        },
+        "K6.interrupt_terminate": {
+          "status": "documented",
+          "text": "yes: InterruptHandle::interrupt; the run ends in Terminated(Interrupted)",
+          "source": {
+            "label": "swell source",
+            "url": "https://github.com/beyond10x/swell/blob/main/crates/swell/src/host/interrupt.rs#L19",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the host's interrupt handle"
+          }
+        },
+        "K6.stack_limit": {
+          "status": "documented",
+          "text": "yes: Limits::frame_depth and reentry_depth end in a RangeError; Limits::min_stack_bytes sizes the thread",
+          "source": {
+            "label": "swell source",
+            "url": "https://github.com/beyond10x/swell/blob/main/crates/swell/src/host/limits.rs#L19",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the fields of Limits"
+          }
+        },
+        "K7.memory_safe": {
+          "status": "measured",
+          "text": "yes: Rust, #![forbid(unsafe_code)] in 10 of 10 crate roots",
+          "source": {
+            "label": "forbid scan of site-data",
+            "url": "https://github.com/beyond10x/swell/tree/main/crates",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the crate roots forbid-unsafe-check reads"
+          }
+        },
+        "K7.forbid_unsafe": {
+          "status": "measured",
+          "value": 10,
+          "of": 10,
+          "unit": "crate roots",
+          "basis": "swell-only",
+          "source": {
+            "label": "forbid scan of site-data",
+            "url": "https://github.com/beyond10x/swell/tree/main/crates",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "crate roots holding the line #![forbid(unsafe_code)]"
+          }
+        },
+        "K7.third_party": {
+          "status": "measured",
+          "value": 0,
+          "of": 9,
+          "unit": "packages",
+          "basis": "swell-only",
+          "source": {
+            "label": "Cargo.lock",
+            "url": "https://github.com/beyond10x/swell/blob/main/Cargo.lock",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "packages of Cargo.lock with a source line"
+          }
+        },
+        "K8.deterministic": {
+          "status": "measured",
+          "text": "yes: the same calls give the same hooks, outcomes and step counts, held by swell::determinism::host_133_same_calls_same_hooks_same_outcomes",
+          "source": {
+            "label": "host requirement HOST-133",
+            "url": "https://github.com/beyond10x/swell/blob/main/conformance/host/requirements.txt#L133",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "a test replays a corpus and compares"
+          }
+        },
+        "F.language": {
+          "status": "documented",
+          "text": "Rust, edition 2024",
+          "source": {
+            "label": "Cargo.toml",
+            "url": "https://github.com/beyond10x/swell/blob/main/Cargo.toml#L6",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the workspace manifest"
+          }
+        },
+        "F.license": {
+          "status": "documented",
+          "text": "Apache-2.0",
+          "source": {
+            "label": "Cargo.toml",
+            "url": "https://github.com/beyond10x/swell/blob/main/Cargo.toml#L7",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the workspace manifest"
+          }
+        },
+        "F.execution_model": {
+          "status": "documented",
+          "text": "bytecode compiler and interpreter; no JIT, no machine code generation",
+          "source": {
+            "label": "design",
+            "url": "https://github.com/beyond10x/swell/blob/main/docs/design/engine.md",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the design and the rule of AGENTS.md"
+          }
+        },
+        "F.interpreter_only": {
+          "status": "documented",
+          "text": "always: there is no JIT",
+          "source": {
+            "label": "AGENTS.md",
+            "url": "https://github.com/beyond10x/swell/blob/main/AGENTS.md",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the repository's rule: no just-in-time compiler"
+          }
+        },
+        "F.latest_release": {
+          "status": "documented",
+          "text": "0.12.0",
+          "source": {
+            "label": "Cargo.toml",
+            "url": "https://github.com/beyond10x/swell/blob/main/Cargo.toml#L8",
+            "date": null,
+            "revision": "swell 0.12.0",
+            "method": "the workspace version"
+          }
+        },
+        "F.releases_12mo": {
           "status": "not-measured",
-          "reason": "not in this run; swell gets its configuration with story swell-in-the-benchmarks"
+          "reason": "site-data reads no release history"
+        },
+        "K2.are-we-fast-yet/Bounce": {
+          "status": "measured",
+          "value": 181.600000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 181.200000,
+          "max": 182.000000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Bounce: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/CD": {
+          "status": "measured",
+          "value": 546.600000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 543.400000,
+          "max": 551.600000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/CD: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/DeltaBlue": {
+          "status": "measured",
+          "value": 56.800000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 56.600000,
+          "max": 57.000000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/DeltaBlue: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Havlak": {
+          "status": "measured",
+          "value": 32434.500000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 32201.000000,
+          "max": 32499.500000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Havlak: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Json": {
+          "status": "measured",
+          "value": 124.800000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 119.800000,
+          "max": 127.200000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Json: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/List": {
+          "status": "measured",
+          "value": 112.200000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 112.000000,
+          "max": 113.600000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/List: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Mandelbrot": {
+          "status": "measured",
+          "value": 5268.000000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 5266.000000,
+          "max": 5278.000000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Mandelbrot: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/NBody": {
+          "status": "measured",
+          "value": 13716.500000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 13681.500000,
+          "max": 13788.000000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/NBody: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Permute": {
+          "status": "measured",
+          "value": 153.200000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 153.200000,
+          "max": 153.600000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Permute: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Queens": {
+          "status": "measured",
+          "value": 96.200000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 95.600000,
+          "max": 96.200000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Queens: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Richards": {
+          "status": "measured",
+          "value": 492.400000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 490.600000,
+          "max": 496.400000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Richards: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Sieve": {
+          "status": "measured",
+          "value": 100.400000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 100.000000,
+          "max": 100.600000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Sieve: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Storage": {
+          "status": "measured",
+          "value": 147.800000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 147.200000,
+          "max": 148.600000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Storage: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/Towers": {
+          "status": "measured",
+          "value": 152.000000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 151.800000,
+          "max": 152.600000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/Towers: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.are-we-fast-yet/geomean": {
+          "status": "measured",
+          "value": 403.462281,
+          "unit": "ms",
+          "aggregate": "geometric mean of the benchmark medians, 14 benchmarks, each the median of 5 runs: Bounce, CD, DeltaBlue, Havlak, Json, List, Mandelbrot, NBody, Permute, Queens, Richards, Sieve, Storage, Towers",
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "are-we-fast-yet/geomean: geometric mean of the benchmark medians, 14 benchmarks, each the median of 5 runs: Bounce, CD, DeltaBlue, Havlak, Json, List, Mandelbrot, NBody, Permute, Queens, Richards, Sieve, Storage, Towers; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/Crypto": {
+          "status": "measured",
+          "value": 1315.550000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 1287.750000,
+          "max": 1328.600000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/Crypto: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/DeltaBlue": {
+          "status": "measured",
+          "value": 68.500000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 68.200000,
+          "max": 68.850000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/DeltaBlue: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/EarleyBoyer": {
+          "status": "measured",
+          "value": 1304.700000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 1300.050000,
+          "max": 1306.100000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/EarleyBoyer: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/NavierStokes": {
+          "status": "measured",
+          "value": 679.600000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 678.700000,
+          "max": 680.000000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/NavierStokes: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/RayTrace": {
+          "status": "measured",
+          "value": 332.400000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 329.550000,
+          "max": 345.100000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/RayTrace: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/RegExp": {
+          "status": "measured",
+          "value": 1184.000000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 1179.000000,
+          "max": 1187.700000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/RegExp: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/Richards": {
+          "status": "measured",
+          "value": 45.500000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 45.300000,
+          "max": 45.650000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/Richards: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/Splay": {
+          "status": "measured",
+          "value": 18.300000,
+          "unit": "ms",
+          "runs": 5,
+          "min": 18.300000,
+          "max": 19.050000,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/Splay: median of 5 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K2.bench-v8/geomean": {
+          "status": "measured",
+          "value": 267.457417,
+          "unit": "ms",
+          "aggregate": "geometric mean of the benchmark medians, 8 benchmarks, each the median of 5 runs: Richards, DeltaBlue, Crypto, RayTrace, EarleyBoyer, RegExp, Splay, NavierStokes",
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/geomean: geometric mean of the benchmark medians, 8 benchmarks, each the median of 5 runs: Richards, DeltaBlue, Crypto, RayTrace, EarleyBoyer, RegExp, Splay, NavierStokes; flags --steps max --memory 4294967296"
+          }
+        },
+        "K3.empty-script": {
+          "status": "measured",
+          "value": 1483.000000,
+          "unit": "µs",
+          "runs": 10,
+          "min": 1454,
+          "max": 1507,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "empty-script: median of 10 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K4.bench-v8/Splay": {
+          "status": "measured",
+          "value": 561219584.000000,
+          "unit": "bytes",
+          "runs": 10,
+          "min": 561045504,
+          "max": 561385472,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "bench-v8/Splay: median of 10 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K4.empty-script": {
+          "status": "measured",
+          "value": 5593088.000000,
+          "unit": "bytes",
+          "runs": 10,
+          "min": 5435392,
+          "max": 5758976,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "empty-script: median of 10 runs, min and max beside it; flags --steps max --memory 4294967296"
+          }
+        },
+        "K5.shell-as-distributed": {
+          "status": "measured",
+          "value": 4701032.000000,
+          "unit": "bytes",
+          "runs": 1,
+          "min": 4701032,
+          "max": 4701032,
+          "basis": "swell-bench-build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m)",
+          "loaded": false,
+          "ranks": true,
+          "source": {
+            "label": "our run, build node, 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, through the shared build pool (slot --timeout 30m), 32 CPUs",
+            "url": "https://github.com/beyond10x/swell/blob/main/bench/results/2026-11-30-c4bd10de.json",
+            "date": "2026-11-30",
+            "revision": "swell c4bd10d, swell-head commit edc4ae6c",
+            "method": "shell-as-distributed: median of 1 runs, min and max beside it; flags --steps max --memory 4294967296; not a release: cargo build --release --locked -p swell-cli --target x86_64-unknown-linux-gnu (the release workflow's command) at commit edc4ae6cdf75d96b4d3d7b833d65677491d68057, overflow-checks on"
+          }
         }
       }
     },

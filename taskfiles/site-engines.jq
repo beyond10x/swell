@@ -38,7 +38,10 @@ $catalog_lines as $catalog
 
 # Configurations: swell first, then every configuration of the catalog in its order.
 | ([{id: "swell", engine: "swell", name: "swell", label: "swell", mode: "interpreter", flags: [],
-     flags_verified: true, default_set: false, catalog_url: "https://github.com/beyond10x/swell"}]
+     flags_verified: true, default_set: false, catalog_url: "https://github.com/beyond10x/swell"},
+    {id: "swell-head", engine: "swell-head", name: "swell (a commit)", label: "swell, built from a commit",
+     mode: "interpreter", flags: [], flags_verified: true, default_set: false,
+     catalog_url: "https://github.com/beyond10x/swell"}]
    + [$catalog[] as $e | $e.configurations[]
       | {id, engine: $e.id, name: $e.name, label, mode, flags, flags_verified,
          default_set: $e.default_set, catalog_url: $e.repo_url.sources[0]}]) as $configs
@@ -122,7 +125,8 @@ $catalog_lines as $catalog
                 revision: "swell \($file.commit | tostring | short), \($row.engine) \($row.version)",
                 method: "\($row.measurement): "
                         + (if $derived then aggregate_text($row) else "median of \($row.runs) runs, min and max beside it" end)
-                        + (if ($row.flags | length) > 0 then "; flags \($row.flags | join(" "))" else "" end)}}
+                        + (if ($row.flags | length) > 0 then "; flags \($row.flags | join(" "))" else "" end)
+                        + (if $row.build.release == false and ($row.profile | type) == "string" then "; \($row.profile)" else "" end)}}
     else notm($row.reason // $row.status) end;
 
   [$res[] as $file | $file.rows[] | select(.kpi == "K2" or .kpi == "K3" or .kpi == "K4" or .kpi == "K5")
@@ -186,7 +190,7 @@ $catalog_lines as $catalog
 | [$configs[] as $c
    | ($catalog | map(select(.id == $c.engine)) | .[0]) as $e
    | ([$pub[] | select(.config == $c.id)]) as $zoo
-   | (if $c.id == "swell" then $swell_cells
+   | (if $c.id == "swell" or $c.id == "swell-head" then $swell_cells
       else
         (if ($zoo | length) == 0 then
            {"K1.total": notm("not in javascript-zoo-data and not run by us yet")}
