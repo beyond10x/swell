@@ -248,6 +248,7 @@ global.Symbol.prototype.description get
 global.Symbol.prototype.toString
 global.Symbol.prototype.valueOf
 global.Symbol.prototype[Symbol(Symbol.toPrimitive)]
+global.RegExp.prototype.compile
 global.RegExp.prototype.exec
 global.RegExp.prototype.dotAll get
 global.RegExp.prototype.flags get

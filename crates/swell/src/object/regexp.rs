@@ -9,17 +9,20 @@
 //! bytes the record owns ([`regexp_owned_bytes`]), which the sweep that frees the record credits.
 //! Two objects never share a program.
 //!
-//! Not kept: [[LegacyFeaturesEnabled]] and the [[Realm]] of RegExpAlloc (`#sec-regexpalloc`),
-//! which only `RegExp.prototype.compile` (slice 18) and the legacy static properties
-//! (`legacy-regexp`, excluded by `conformance/test262/features.txt`) read.
+//! Kept since `story:annexb-regexp-compile`: the [[Realm]] and [[LegacyFeaturesEnabled]] of
+//! RegExpAlloc, set once when the object is made and never changed. `RegExp.prototype.compile`
+//! (`#sec-regexp.prototype.compile`) reads both; the legacy static properties (`legacy-regexp`,
+//! excluded by `conformance/test262/features.txt`) are not built and would read the same slots.
+//! `compile` replaces the three slots of the program in place ([`RegExpObject::replace`]).
 //!
 //! The kind takes every internal method by its ordinary arm (`object/mod.rs`). Its kind site of
-//! the collector traces the two Strings; the program holds no handle.
+//! the collector traces the two Strings and the realm; the program holds no handle.
 
 use alloc::boxed::Box;
 use swell_regexp::Program;
 
-use crate::heap::collect::Mark;
+use crate::heap::arena::Handle;
+use crate::heap::collect::{Item, Mark};
 use crate::value::{StringRef, Value};
 
 /// The slots of a RegExp object.
@@ -31,6 +34,12 @@ pub(crate) struct RegExpObject {
     /// [[RegExpMatcher]] and [[RegExpRecord]]: the program, with its flags, its count of
     /// capturing groups and their names.
     pub(crate) program: Box<Program>,
+    /// [[Realm]] of RegExpAlloc: the current realm when the object was made. `None` only in the
+    /// object of the collector's tests.
+    pub(crate) realm: Option<Handle>,
+    /// [[LegacyFeaturesEnabled]]: true when RegExpAlloc's `newTarget` was the `%RegExp%` of
+    /// [[Realm]].
+    pub(crate) legacy_features: bool,
 }
 
 /// The bytes a RegExp record owns: what the compile step charged for `program`, and its box.
@@ -50,6 +59,21 @@ impl RegExpObject {
         mark.count("object/regexp.rs RegExpObject::trace");
         mark.value(Value::String(self.source));
         mark.value(Value::String(self.flags));
+        if let Some(realm) = self.realm {
+            mark.push(Item::Realm(realm));
+        }
+    }
+
+    /// Store [[OriginalSource]], [[OriginalFlags]] and the program at once, as
+    /// RegExpInitialize does (`#sec-regexpinitialize`, steps 11 to 15), and answer the bytes
+    /// the replaced program was charged, which the caller credits. The new program's bytes
+    /// were charged by the compile step; the box is the same size.
+    pub(crate) fn replace(&mut self, source: StringRef, flags: StringRef, program: Program) -> u64 {
+        let old = u64::try_from(self.program.heap_bytes()).unwrap_or(u64::MAX);
+        self.source = source;
+        self.flags = flags;
+        *self.program = program;
+        old
     }
 
     /// A RegExp object of the empty pattern whose two Strings are `string`, for the tests of
@@ -63,6 +87,8 @@ impl RegExpObject {
             source: string,
             flags: string,
             program: Box::new(program),
+            realm: None,
+            legacy_features: true,
         }
     }
 }

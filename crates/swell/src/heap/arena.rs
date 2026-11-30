@@ -391,6 +391,24 @@ impl<T> Arena<T> {
             .ok_or(Access::Stale)
     }
 
+    /// Set what the record `handle` names owns beside its slot to `bytes`, and answer what it
+    /// owned before. The caller has charged the growth or credits the shrink; the sweep that
+    /// frees the record credits `bytes` (`story:annexb-regexp-compile`: a RegExp object whose
+    /// program `compile` replaces).
+    pub(crate) fn set_owned(&mut self, handle: Handle, bytes: u64) -> Result<u64, Access> {
+        self.slot(handle)?;
+        let slot = usize::try_from(handle.index)
+            .ok()
+            .and_then(|i| self.slots.get_mut(i))
+            .ok_or(Access::Stale)?;
+        let before = core::mem::replace(&mut slot.bytes, bytes);
+        #[cfg(test)]
+        {
+            self.owned = self.owned.saturating_sub(before).saturating_add(bytes);
+        }
+        Ok(before)
+    }
+
     /// Free the record `handle` names: drop it and move its slot's generation. Answers the bytes
     /// it owned, or `None` when the handle names no record.
     #[cfg(test)]

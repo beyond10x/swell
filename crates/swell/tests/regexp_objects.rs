@@ -702,3 +702,198 @@ fn last_index_conversion_re_enters_on_the_promised_stack() {
         }
     }
 }
+
+/// What `swell-regexp` reports for the program of `pattern` with `flags`: the bytes a RegExp
+/// object owns for it beside its box.
+fn program_bytes(pattern: &str, flags: &str) -> u64 {
+    let units: Vec<u16> = pattern.encode_utf16().collect();
+    let flag_units: Vec<u16> = flags.encode_utf16().collect();
+    let flags = swell_regexp::Flags::parse(&flag_units).unwrap();
+    let mut unlimited = swell_regexp::Unlimited;
+    let tree = swell_regexp::parse_pattern(&units, flags, 1_000, &mut unlimited).unwrap();
+    let program = swell_regexp::compile_pattern(&tree, &mut unlimited).unwrap();
+    u64::try_from(program.heap_bytes()).unwrap()
+}
+
+/// `RegExp.prototype.compile ( pattern, flags )` (`#sec-regexp.prototype.compile`) replaces the
+/// program of the object in place (`docs/design/engine.md`, "What `RegExp.prototype.compile`
+/// needs"): the bytes the record owns follow the program, so `heap_bytes()` after a collection
+/// grows by the difference of the two programs when a short pattern is compiled to a long one,
+/// is back at its reading when the short one is compiled again, and falls to the reading
+/// before the object was made when the object is freed. The scripts are parsed first and the
+/// strings are made once, so no reading sees a record of the script's own; every step runs once
+/// before the first reading, so the arenas have the room the steps need (an arena that grows
+/// during a step keeps its room after the collection, and where it grows depends on the size of
+/// the realm: red at 64 and 128 host functions of `task test-realm-sizes` before).
+#[test]
+fn compile_replaces_the_program_and_moves_the_bytes_by_the_difference() {
+    let long = "([a-z]|\\d)".repeat(200);
+    let (mut agent, realm) = agent_and_realm(limits());
+    let setup = parse(
+        &mut agent,
+        &realm,
+        &format!(
+            "var sp = \"a\"; var lp = \"{}\"; var f = \"g\"; var r = null; 0",
+            long.replace('\\', "\\\\")
+        ),
+    );
+    let make = parse(&mut agent, &realm, "r = new RegExp(sp, f); 0");
+    let to_long = parse(&mut agent, &realm, "r.compile(lp, f) === r ? 0 : 1");
+    let to_short = parse(&mut agent, &realm, "r.compile(sp, f) === r ? 0 : 1");
+    let drop_it = parse(&mut agent, &realm, "r = null; 0");
+    let check = parse(
+        &mut agent,
+        &realm,
+        "r.source === lp && r.flags === f && r.lastIndex === 0 && r.test(\"a1\".repeat(100))",
+    );
+    let run = |agent: &mut Agent<TestHost>, script: &swell::Script| {
+        let outcome = agent.evaluate_script(script).unwrap();
+        let text = support::script::describe(agent, &realm, outcome);
+        agent.collect().unwrap();
+        text
+    };
+    let zero = Outcome::Normal("0".to_string());
+    assert_eq!(run(&mut agent, &setup), zero);
+    assert_eq!(run(&mut agent, &make), zero);
+    assert_eq!(run(&mut agent, &to_long), zero);
+    assert_eq!(run(&mut agent, &check), yes());
+    assert_eq!(run(&mut agent, &to_short), zero);
+    assert_eq!(run(&mut agent, &drop_it), zero);
+    let empty = agent.heap_bytes().unwrap();
+    assert_eq!(run(&mut agent, &make), zero);
+    let short = agent.heap_bytes().unwrap();
+    assert_eq!(run(&mut agent, &to_long), zero);
+    let long_bytes = agent.heap_bytes().unwrap();
+    assert_eq!(run(&mut agent, &check), yes());
+    let difference = program_bytes(&long, "g") - program_bytes("a", "g");
+    assert!(difference > 1_000, "{difference}");
+    assert_eq!(long_bytes - short, difference);
+    assert_eq!(run(&mut agent, &to_short), zero);
+    assert_eq!(agent.heap_bytes().unwrap(), short);
+    assert_eq!(run(&mut agent, &drop_it), zero);
+    assert_eq!(agent.heap_bytes().unwrap(), empty);
+}
+
+/// A `compile` whose program the memory budget refuses ends the entry as every refusal of the
+/// budget does, before anything of the object is replaced: `source`, `flags` and `exec` answer
+/// as before, `lastIndex` is as it was, and a collection leaves `heap_bytes()` at the reading
+/// before the call. The pattern is a String of 160,000 code units that fits the budget; its
+/// program does not (8 MiB).
+#[test]
+fn a_compile_the_budget_refuses_leaves_the_object_as_it_was() {
+    let mut limits = limits();
+    limits.memory_bytes = 8 << 20;
+    limits.steps_per_entry = 1 << 30;
+    let (mut agent, realm) = agent_and_realm(limits);
+    let setup = parse(
+        &mut agent,
+        &realm,
+        "var big = \"(a|b|c|d)\".repeat(16000); var r = new RegExp(\"a(b)\", \"g\");\n\
+         r.lastIndex = 1; var caught = false; 0",
+    );
+    let refused = parse(
+        &mut agent,
+        &realm,
+        "try { r.compile(big); } catch (e) { caught = true; }",
+    );
+    let outcome = agent.evaluate_script(&setup).unwrap();
+    drop(outcome);
+    agent.collect().unwrap();
+    let before = agent.heap_bytes().unwrap();
+    let outcome = agent.evaluate_script(&refused).unwrap();
+    assert!(
+        matches!(outcome, HostOutcome::Terminated(Termination::MemoryBudget)),
+        "{outcome:?}"
+    );
+    drop(outcome);
+    agent.collect().unwrap();
+    assert_eq!(agent.heap_bytes().unwrap(), before);
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "var m = r.exec(\"xxab\"); !caught && r.source === \"a(b)\" && r.flags === \"g\" && \
+             r.lastIndex === 4 && m[0] === \"ab\" && m[1] === \"b\" && m.index === 2"
+        ),
+        yes()
+    );
+}
+
+/// Steps 3 and 4 of `RegExp.prototype.compile` with [[Realm]] and [[LegacyFeaturesEnabled]] of
+/// RegExpAlloc (the legacy RegExp features, which `conformance/test262/features.txt`
+/// excludes, so no test262 case runs them): an instance of a subclass (`class R extends
+/// RegExp {}`) and an object made with a `newTarget` that is not `%RegExp%` have the slot
+/// false, and `compile` throws a `TypeError` on them; a RegExp object made in another realm
+/// throws when this realm's `compile` is called on it and this realm's object throws when the
+/// other realm's `compile` is; a plain instance, a literal and `RegExp(...)` called as a
+/// function do not throw and `compile` answers the object.
+#[test]
+fn compile_throws_a_type_error_on_a_subclass_instance_and_on_an_instance_of_another_realm() {
+    let (mut agent, realm) = agent_and_realm(limits());
+    let other = support::host::realm(&mut agent);
+    let other_global = global(&mut agent, &other);
+    let this_global = global(&mut agent, &realm);
+    agent
+        .with_cx(&realm, |cx| {
+            let this = object(cx, &this_global);
+            let that = object(cx, &other_global);
+            let name = key(cx, "other");
+            cx.set(this, name, Value::Object(that), true)
+                .unwrap()
+                .unwrap();
+        })
+        .unwrap();
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            r#"var compile = RegExp.prototype.compile;
+               function throws(f) {
+                 try { f(); return false; } catch (e) { return e instanceof TypeError; }
+               }
+               class R extends RegExp {}
+               true"#
+        ),
+        yes()
+    );
+    for expression in [
+        r#"throws(function () { compile.call(new R("a")); })"#,
+        r#"throws(function () { compile.call(Reflect.construct(RegExp, ["a"], Object)); })"#,
+        r#"throws(function () { compile.call(new other.RegExp("a")); })"#,
+        r#"(function () {
+             try { other.RegExp.prototype.compile.call(new RegExp("a")); return false; }
+             catch (e) { return e instanceof other.TypeError && !(e instanceof TypeError); }
+           })()"#,
+        r#"throws(function () { compile.call({}); })"#,
+        r#"throws(function () { compile.call(1); })"#,
+        r#"throws(function () { new RegExp("a").compile(/b/, "g"); })"#,
+        r#"!throws(function () { new RegExp("a").compile(/b/g); })"#,
+    ] {
+        assert_eq!(
+            eval_text(&mut agent, &realm, expression),
+            yes(),
+            "{expression}"
+        );
+    }
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            r#"var plain = new RegExp("a", "g");
+               var literal = /b/;
+               var called = RegExp("c");
+               var made = Reflect.construct(RegExp, ["d"], RegExp);
+               var own = new other.RegExp("e");
+               var theirs = other.RegExp.prototype.compile;
+               plain.lastIndex = 5;
+               plain.compile("x+", "i") === plain && plain.source === "x+" &&
+                 plain.flags === "i" && plain.lastIndex === 0 &&
+                 literal.compile(plain) === literal && literal.source === "x+" &&
+                 literal.flags === "i" && called.compile() === called &&
+                 called.source === "(?:)" && made.compile("y") === made &&
+                 theirs.call(own, "z", "m") === own && own.source === "z" &&
+                 own.flags === "m" && own instanceof other.RegExp"#
+        ),
+        yes()
+    );
+}
