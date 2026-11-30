@@ -5,7 +5,8 @@
 # that configuration and no job of another, and give each of those pool commands the engine
 # of the configuration as env BENCH_ENGINES=<engine> before `sh bench/run.sh`, which is how the
 # image of that engine alone reaches the node (bench/image/build.sh). A name that is no
-# configuration stops it before any pool command. No engine, no pool job, no network.
+# configuration stops it before any pool command. BENCH_JOB_TOKENS sets the slots each job holds
+# (default 2). No engine, no pool job, no network.
 # Run from the repository root: sh tests/gate/bench-all-runs-only-the-configurations-named.sh
 # Works only under .out/gate-tests/<name>/; prints "<name>: ok" or "<name>: FAIL <why>".
 
@@ -48,9 +49,12 @@ grep -q 'nonesuch' "$dir/refused.out" || fail "all did not name nonesuch ($dir/r
   fail "two-a and two-b do not each have three jobs: $(cat "$dir/bin/calls")"
 
 rm -rf "$dir/tree/.out" "$dir/tree/bench/results" "$dir/bin/calls"
-(cd "$dir/tree" && BENCH_CONFIGS="one-a" BENCH_ALLOW_UNWATCHED=1 PATH="$plant/bin:$PATH" sh bench/run.sh all) \
+(cd "$dir/tree" && BENCH_JOB_TOKENS=7 BENCH_CONFIGS="one-a" BENCH_ALLOW_UNWATCHED=1 PATH="$plant/bin:$PATH" sh bench/run.sh all) \
   > "$dir/one.out" 2>&1 || fail "all with BENCH_CONFIGS=one-a failed ($dir/one.out)"
 [ "$(grep -c 'env BENCH_ENGINES=one sh bench/run.sh' "$dir/bin/calls")" -eq 4 ] ||
   fail "the commands of one-a do not carry env BENCH_ENGINES=one: $(cat "$dir/bin/calls")"
+[ "$(grep -c -e "--tokens 7 env BENCH_ENGINES=one sh bench/run.sh job" "$dir/bin/calls")" -eq 3 ] &&
+  [ "$(grep -c -e "--tokens 2 env BENCH_ENGINES=two sh bench/run.sh job" "$dir/bin/calls")" -eq 0 ] ||
+  fail "the three jobs of one-a do not hold 7 tokens (BENCH_JOB_TOKENS): $(cat "$dir/bin/calls")"
 
 echo "$name: ok"

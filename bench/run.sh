@@ -11,7 +11,8 @@
 #                                           JSON of `slot state` of the build node; refuses to
 #                                           start without it unless BENCH_ALLOW_UNWATCHED=1.
 #                                           BENCH_CONFIGS, blank-separated, runs only those
-#                                           configurations, on an image of their engines only
+#                                           configurations, on an image of their engines only;
+#                                           BENCH_JOB_TOKENS (default 2): the slots a job holds
 #   sh bench/run.sh prepare                 in a pool job: the image and the tool
 #   sh bench/run.sh job CONFIG SUITE WORKER ORIGIN [RUNS] [ITERATIONS_FILE]
 #                                           in a pool job: SUITE is bench-v8, are-we-fast-yet or
@@ -699,7 +700,7 @@ all() {
           since=0
           [ -z "${BENCH_NODE_STATE:-}" ] || wait_idle "$config" "$suite"
           # shellcheck disable=SC2086
-          if ! slot --timeout 30m --tokens 2 $with_engines sh bench/run.sh job "$config" "$suite" "$w" "$here" < /dev/null > "$log" 2>&1; then
+          if ! slot --timeout 30m --tokens "${BENCH_JOB_TOKENS:-2}" $with_engines sh bench/run.sh job "$config" "$suite" "$w" "$here" < /dev/null > "$log" 2>&1; then
             if grep -q '^slot: .*did not run' "$log"; then
               grep 'slot:' "$log" | tail -n 3 > "$out/stop"
               echo "bench: the pool refused job $config $suite; stopping: $(cat "$out/stop")" >&2
