@@ -155,6 +155,9 @@ pub(crate) enum BuiltinId {
     /// `%BigInt%` and the functions of `%BigInt.prototype%`
     /// (`story:bigint-constructor-and-prototype`).
     BigInt(crate::builtins::bigint::BigIntBuiltin),
+    /// `%DisposableStack%` and the functions of `%DisposableStack.prototype%`
+    /// (`story:disposable-stack`).
+    DisposableStack(crate::builtins::disposable_stack::DisposableStackBuiltin),
 }
 
 /// A part of [`Agent::run_builtin`], which picks it for a [`BuiltinId`] of its groups.
@@ -839,8 +842,8 @@ impl<H: Host> Agent<H> {
     /// (measured on x86_64 with rustc 1.99.1). The groups are in the parts in the order of
     /// [`BuiltinId`]; a new group goes into the last part while it holds fewer than nine, else
     /// into a new part with an arm of its own here: nine arms keep a part and this frame within
-    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e two
-    /// (`DynamicImport` and `BigInt`).
+    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e three
+    /// (`DynamicImport`, `BigInt` and `DisposableStack`).
     fn run_builtin(
         &mut self,
         id: BuiltinId,
@@ -888,7 +891,9 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakSet(_)
             | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_) => Self::run_builtin_part_d,
-            BuiltinId::DynamicImport(_) | BuiltinId::BigInt(_) => Self::run_builtin_part_e,
+            BuiltinId::DynamicImport(_) | BuiltinId::BigInt(_) | BuiltinId::DisposableStack(_) => {
+                Self::run_builtin_part_e
+            }
         };
         part(self, id, function, this, args, new_target)
     }
@@ -951,7 +956,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_)
-            | BuiltinId::BigInt(_) => Err(self.fault()),
+            | BuiltinId::BigInt(_)
+            | BuiltinId::DisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1008,7 +1014,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_)
-            | BuiltinId::BigInt(_) => Err(self.fault()),
+            | BuiltinId::BigInt(_)
+            | BuiltinId::DisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1075,7 +1082,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::WeakRef(_)
             | BuiltinId::AsyncModule(_)
             | BuiltinId::DynamicImport(_)
-            | BuiltinId::BigInt(_) => Err(self.fault()),
+            | BuiltinId::BigInt(_)
+            | BuiltinId::DisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1139,7 +1147,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncFunction
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::DynamicImport(_)
-            | BuiltinId::BigInt(_) => Err(self.fault()),
+            | BuiltinId::BigInt(_)
+            | BuiltinId::DisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1157,6 +1166,9 @@ impl<H: Host> Agent<H> {
         match id {
             BuiltinId::DynamicImport(step) => self.dynamic_import_function(step, function, args),
             BuiltinId::BigInt(id) => self.run_bigint_builtin(id, this, args, new_target),
+            BuiltinId::DisposableStack(id) => {
+                self.run_disposable_stack_builtin(id, this, args, new_target)
+            }
             BuiltinId::FunctionPrototype
             | BuiltinId::ThrowTypeError
             | BuiltinId::ErrorConstructor(_)

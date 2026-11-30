@@ -49,6 +49,7 @@ pub(crate) mod async_iteration;
 pub(crate) mod bigint;
 pub(crate) mod boolean;
 pub(crate) mod date;
+pub(crate) mod disposable_stack;
 pub(crate) mod error;
 pub(crate) mod function;
 pub(crate) mod generator;

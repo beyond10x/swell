@@ -245,6 +245,11 @@ pub(crate) enum Intrinsic {
     BigInt,
     /// `%BigInt.prototype%` (21.2.3).
     BigIntPrototype,
+    /// `%DisposableStack%` (`#sec-disposablestack`), `story:disposable-stack`: the global
+    /// `DisposableStack`.
+    DisposableStack,
+    /// `%DisposableStack.prototype%` (`#sec-properties-of-the-disposablestack-prototype-object`).
+    DisposableStackPrototype,
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -328,6 +333,8 @@ pub(crate) struct Intrinsics {
     weak_ref_prototype: ObjectRef,
     bigint: ObjectRef,
     bigint_prototype: ObjectRef,
+    disposable_stack: ObjectRef,
+    disposable_stack_prototype: ObjectRef,
 }
 
 impl Intrinsics {
@@ -407,6 +414,8 @@ impl Intrinsics {
             Intrinsic::WeakRefPrototype => self.weak_ref_prototype,
             Intrinsic::BigInt => self.bigint,
             Intrinsic::BigIntPrototype => self.bigint_prototype,
+            Intrinsic::DisposableStack => self.disposable_stack,
+            Intrinsic::DisposableStackPrototype => self.disposable_stack_prototype,
         }
     }
 
@@ -495,6 +504,8 @@ impl Intrinsics {
             self.weak_ref_prototype,
             self.bigint,
             self.bigint_prototype,
+            self.disposable_stack,
+            self.disposable_stack_prototype,
         ] {
             mark.object(object);
         }
@@ -705,6 +716,8 @@ impl<H: Host> Agent<H> {
         let (weak_set, weak_set_prototype) = self.create_weak_set_constructor(making)?;
         let (weak_ref, weak_ref_prototype) = self.create_weak_ref_constructor(making)?;
         let (bigint, bigint_prototype) = self.create_bigint_constructor(making)?;
+        let (disposable_stack, disposable_stack_prototype) =
+            self.create_disposable_stack_constructor(making)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
         // methods `create_array_constructor` has defined on %Array.prototype%, read before any
@@ -771,6 +784,8 @@ impl<H: Host> Agent<H> {
             weak_ref_prototype,
             bigint,
             bigint_prototype,
+            disposable_stack,
+            disposable_stack_prototype,
         };
         match self.heap.realms.get_mut(realm) {
             Ok(record) => {
