@@ -1535,9 +1535,29 @@ fn json_stringify_at_the_memory_budget() {
             "try {{ JSON.stringify(v); 'no throw'; }} catch (e) {{ e.message === '{BIGINT_MESSAGE}'; }}"
         );
         let setup = format!("var v = {value}, bulk = [], fill = null, drop = 0; 1");
+        let pop_source = "drop = drop ? drop * 2 : 1; for (var k = 0; k < drop && fill !== null; k++) fill = fill.n; drop";
+        let fill_sources = [
+            "for (;;) bulk.push(String(bulk.length).padStart(1024, 'y'))",
+            "for (;;) fill = { n: fill }",
+        ];
+        // The setup and the five scripts, in this order, in one agent: the base's agent and the
+        // agent under the budget both make them. What the parses grow, the records they make
+        // and the room an arena or a table takes when a parse fills it, is the base's, and the
+        // budget's room is what the fills and the entry take beyond it. Read before the parses,
+        // the base is a reading at which a parse of the entry grows an arena by its room, which
+        // a realm that fills the arena to its capacity makes a step of tens of KiB (the size
+        // 200 with a collection at every safe point), where the 32 KiB are no room for it.
+        let prepare = |agent: &mut Agent<TestHost>, realm: &Realm| {
+            assert_eq!(eval_text(agent, realm, &setup), normal("1"));
+            let script = support::script::parse(agent, realm, &entry);
+            let pop = support::script::parse(agent, realm, pop_source);
+            let check = support::script::parse(agent, realm, "v === v");
+            let fills = fill_sources.map(|source| support::script::parse(agent, realm, source));
+            (script, pop, check, fills)
+        };
         let base = {
             let (mut agent, realm) = agent_and_realm(limits());
-            assert_eq!(eval_text(&mut agent, &realm, &setup), normal("1"));
+            let _scripts = prepare(&mut agent, &realm);
             assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
             agent.heap_bytes().unwrap()
         };
@@ -1545,19 +1565,7 @@ fn json_stringify_at_the_memory_budget() {
             memory_bytes: base + if COLLECT { 32 } else { 128 } * 1024,
             ..limits()
         });
-        assert_eq!(eval_text(&mut agent, &realm, &setup), normal("1"));
-        let script = support::script::parse(&mut agent, &realm, &entry);
-        let pop = support::script::parse(
-            &mut agent,
-            &realm,
-            "drop = drop ? drop * 2 : 1; for (var k = 0; k < drop && fill !== null; k++) fill = fill.n; drop",
-        );
-        let check = support::script::parse(&mut agent, &realm, "v === v");
-        let fills = [
-            "for (;;) bulk.push(String(bulk.length).padStart(1024, 'y'))",
-            "for (;;) fill = { n: fill }",
-        ]
-        .map(|source| support::script::parse(&mut agent, &realm, source));
+        let (script, pop, check, fills) = prepare(&mut agent, &realm);
         for fill in &fills {
             let outcome = agent.evaluate_script(fill).unwrap();
             assert!(
