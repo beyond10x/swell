@@ -663,11 +663,11 @@ host implements, gives a block function of non-strict code also a `var` binding 
 function, script or eval code, assigned when the declaration is evaluated, and lets one block
 declare a function twice. Item 4 below has the mechanism. Function code, script code and eval
 code are built (`story:annexb-function-code-hoisting`, `story:annexb-global-code-hoisting`,
-`story:annexb-eval-code-hoisting`). The line `omit
+`story:annexb-eval-code-hoisting`). The close of the slice removed the line `omit
 sec-block-level-function-declarations-web-legacy-compatibility-semantics
-var-binding-of-block-functions section-12-slice-18` of `conformance/test262/sections.txt` stays
-until the close of the slice, which removes it and records one omission of its own: a block
-function named `arguments` in an arrow function
+var-binding-of-block-functions section-12-slice-18` of `conformance/test262/sections.txt` and
+recorded one omission under the same section, `arguments-named-block-function-in-arrow-function`:
+a block function named `arguments` in an arrow function
 (`sec-web-compat-functiondeclarationinstantiation`), where the draft's SetMutableBinding would
 make the binding when the declaration is evaluated and a compiler that resolves names ahead reads
 the enclosing function's `arguments`.

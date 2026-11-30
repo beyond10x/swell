@@ -125,6 +125,20 @@ Every number below comes from the gate, `task check`, on the released commit.
   1,704; the sums do not move. The conformance statement gains no omission line for the
   slice. Two host requirements of the slice, HOST-11 and HOST-122, are delivered and none is
   pending.
+- The close of slice 18, `annex-b` (`story:slice-18-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 18 1201 1571 0 0 1201 1201 0 0`, and `18` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 63 cases (112
+  runs) of `test/staging/sm/` that failed at the start of the slice and pass now come into
+  slice 18 from slice 19, each by a file line of the block
+  (`docs/plan/slice-18/close-into-18.tsv`); by the part of the slice they use: `__proto__`
+  26, an Annex B method 17, a block function, `if` or label 14, `IsHTMLDDA` 6. The table of
+  section 12 moves by them: slice 18 1,201 cases and 1,571 runs, slice 19 860 and 1,592; the
+  sums do not move. The conformance statement loses the omission
+  `var-binding-of-block-functions` and gains one,
+  `arguments-named-block-function-in-arrow-function`: in an arrow function a block function
+  named `arguments` is not stored when its declaration is evaluated. A real `caller` is not
+  built: `f.caller` of a non-strict function is `undefined`, and the 12 cases of
+  `test/staging/sm/` that need a value stay in slice 19.
 - `Reflect`, the first story of the ninth slice (`#sec-reflect-object`): the global `Reflect`,
   an ordinary object of `%Object.prototype%` with its 13 functions in the order of their
   clauses (`apply`, `construct`, `defineProperty`, `deleteProperty`, `get`,
