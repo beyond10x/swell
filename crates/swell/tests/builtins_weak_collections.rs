@@ -298,6 +298,15 @@ fn weak_maps_filled_in_a_loop_end_at_the_memory_budget() {
             )
         };
         let warmed = |agent: &mut Agent<TestHost>, realm: &Realm| {
+            // In the collect mode the first script makes no objects (each costs collections), so
+            // the host leaves the arena of objects the free slots the room can fill: where the
+            // arena stands at its capacity depends on the size of the realm, and a run that meets
+            // its growth first ends at the budget before it has used half the room. A turn of the
+            // loop takes at least 400 bytes, so the room holds at most room / 400 objects.
+            if collect_mode() {
+                let slots = usize::try_from(room / 400).unwrap();
+                support::host::leave_free_object_slots(agent, realm, slots);
+            }
             assert_eq!(
                 eval_text(agent, realm, &warm),
                 Outcome::Normal("undefined".to_string())

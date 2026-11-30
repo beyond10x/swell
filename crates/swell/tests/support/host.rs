@@ -516,6 +516,55 @@ pub fn pad_realm<H: Host>(agent: &mut Agent<H>, realm: &Realm, k: usize) {
     );
 }
 
+/// Leaves the arena of objects of `agent` with at least `count` free slots after its next
+/// collection: the host makes `count` objects in one call, with no safe point between them, so
+/// that the arena grows to hold them, and lets them go. The arena keeps the capacity it grew to
+/// and stays charged for it, so a test that fits a memory budget to a reading taken after this
+/// call has in the budget's room the objects its script makes, and no step of the arena's
+/// growth (212 bytes a slot, in doublings of tens of KiB) comes inside the room at one size of
+/// the realm and not at the next. The host's objects are charged while they are made, so the
+/// agent's budget must have room for `count` of them above its reading before the call: a test
+/// takes `count` from its room and from the least bytes its script charges for one object it
+/// keeps (a room of `n` bytes holds at most `n / 400` objects of 400 bytes or more).
+pub fn leave_free_object_slots<H: Host>(agent: &mut Agent<H>, realm: &Realm, count: usize) {
+    agent
+        .with_cx(realm, |cx| {
+            for _ in 0..count {
+                cx.new_host_object(HostObjectSpec {
+                    prototype: Prototype::Null,
+                    brand: Brand(1),
+                    data: None,
+                    error_kind: None,
+                    overrides: None,
+                })
+                .unwrap()
+                .unwrap();
+            }
+        })
+        .unwrap();
+}
+
+/// Leaves the arena of Strings of `agent` with at least `count` free slots after its next
+/// collection: the host makes `count` Strings in one call, with no safe point between them, so
+/// that the arena grows to hold them, and lets them go. The arena keeps the capacity it grew to
+/// and stays charged for it, so a test that fits a memory budget to a reading taken after this
+/// call (the base's agent makes the same call) has in the budget's room the Strings its scripts
+/// make and the Strings that `describe` makes of an answer, and no step of the arena's growth
+/// (tens of KiB) comes inside the room at one size of the realm and not at the next: where a
+/// realm leaves one free slot after a collection, the first filler takes it and every String
+/// after it, the answer of a script included, needs the step. The host's Strings are charged
+/// while they are made, so the agent's budget must have room for `count` of them above its
+/// reading before the call.
+pub fn leave_free_string_slots<H: Host>(agent: &mut Agent<H>, realm: &Realm, count: usize) {
+    agent
+        .with_cx(realm, |cx| {
+            for i in 0..count {
+                cx.new_string(&i.to_string()).unwrap();
+            }
+        })
+        .unwrap();
+}
+
 /// What `Agent::create_realm` answers, with a `Normal` realm padded by [`realm_functions`]
 /// host functions ([`pad_realm`]). Every realm of a test is made through it or through
 /// [`realm`], so that the task `test-realm-sizes` runs every test at several sizes of the
