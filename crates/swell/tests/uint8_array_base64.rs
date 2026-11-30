@@ -1100,13 +1100,27 @@ fn mem_limits(memory_bytes: u64) -> swell::Limits {
 }
 
 /// The outcome of `call` after `setup`, with a ballast buffer that leaves `extra` bytes of the
-/// memory budget (give or take 2 KiB).
+/// memory budget (give or take 2 KiB). Before the reading the agent runs a ballast of no bytes,
+/// `call` and a caught `RangeError` of `new ArrayBuffer`, and lets their values go (the globals
+/// `ballast`, `t` and `r` stay, `undefined`): their records grow an
+/// arena once where the realm leaves it full (by 57,344 bytes at 4 host functions of `task
+/// test-realm-sizes`, more than the 16 KiB of the bands of a small target), and after the
+/// collection the ballast and `call` take the slots they freed, so the room left is `extra` at
+/// every size of the realm.
 fn with_room(setup: &str, extra: u64, call: &str) -> (Outcome, AgentState) {
     const M: u64 = 8 * 1024 * 1024;
     let mut agent = agent_with(mem_limits(M)).unwrap();
     let realm = new_realm(&mut agent);
     assert_eq!(
         eval_text(&mut agent, &realm, setup),
+        Outcome::Normal("0".to_string())
+    );
+    let warm = format!(
+        "var ballast = new ArrayBuffer(0); {call}; var t, r; t = r = ballast = undefined; \
+         try {{ new ArrayBuffer(1e300); }} catch (e) {{}} 0"
+    );
+    assert_eq!(
+        eval_text(&mut agent, &realm, &warm),
         Outcome::Normal("0".to_string())
     );
     agent.collect().unwrap();

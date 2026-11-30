@@ -284,57 +284,67 @@ fn many_resources_are_charged_to_the_step_and_memory_budgets() {
 /// With room for the budgets, `CONTROL` resources are all disposed, the last registered first,
 /// and the list's room is given back when the stack is disposed and when an undisposed stack is
 /// collected.
+///
+/// The readings are `live_bytes()` after a collection: the records of a step may take the last
+/// free slot of an arena the realm leaves full and grow it once (by 57,344 bytes at 4 host
+/// functions of `task test-realm-sizes`), and the arenas keep their capacity; a list's charge
+/// left behind is in the live reading. The whole runs six times in one agent, and `heap_bytes()`
+/// after a collection is the same after the third run and the sixth
+/// (`support::host::assert_the_runs_reuse_their_slots`).
 #[test]
 fn a_stack_disposes_in_reverse_order_and_gives_its_room_back() {
     let (mut agent, realm) = world(limits());
+    support::host::assert_the_runs_reuse_their_slots(&mut agent, "the stacks", |agent| {
+        dispose_and_give_back(agent, &realm);
+    });
+}
+
+/// One run of [`a_stack_disposes_in_reverse_order_and_gives_its_room_back`]: its globals made
+/// afresh, the stack filled and disposed, then a stack left undisposed and collected.
+fn dispose_and_give_back(agent: &mut Agent<TestHost>, realm: &Realm) {
+    let live = |agent: &mut Agent<TestHost>| {
+        collect(agent);
+        agent.live_bytes().unwrap()
+    };
     run(
-        &mut agent,
-        &realm,
+        agent,
+        realm,
         &format!(
             "var seen = 0, bad = 0, expect = {last}, s = new DisposableStack(), t, n = 0, \
              check = function (i) {{ if (i !== expect) bad++; expect--; seen++; }}; 0",
             last = CONTROL - 1
         ),
     );
-    collect(&mut agent);
-    let base = bytes(&agent);
+    let base = live(agent);
     run(
-        &mut agent,
-        &realm,
+        agent,
+        realm,
         &format!("for (; n < {CONTROL}; n++) s.adopt(n, check); 0"),
     );
-    says(
-        &mut agent,
-        &realm,
-        "[seen, s.disposed].join()",
-        "\"0,false\"",
-    );
-    collect(&mut agent);
-    let filled = bytes(&agent);
+    says(agent, realm, "[seen, s.disposed].join()", "\"0,false\"");
+    let filled = live(agent);
     assert!(filled > base, "the list is charged: {filled} after {base}");
-    says(&mut agent, &realm, "s.dispose()", "undefined");
+    says(agent, realm, "s.dispose()", "undefined");
     says(
-        &mut agent,
-        &realm,
+        agent,
+        realm,
         "[seen, bad, s.disposed].join()",
         &format!("\"{CONTROL},0,true\""),
     );
-    collect(&mut agent);
-    assert_eq!(bytes(&agent), base, "disposing gives the room back");
+    assert_eq!(live(agent), base, "disposing gives the room back");
 
     // An undisposed stack that nothing reaches is freed with its list, and no method runs.
     run(
-        &mut agent,
-        &realm,
+        agent,
+        realm,
         &format!(
             "t = new DisposableStack(); \
              for (n = 0; n < {CONTROL}; n++) t.adopt(n, check); t = undefined; 0"
         ),
     );
-    collect(&mut agent);
-    collect(&mut agent);
-    assert_eq!(bytes(&agent), base, "collecting gives the room back");
-    says(&mut agent, &realm, &format!("seen === {CONTROL}"), "true");
+    collect(agent);
+    assert_eq!(live(agent), base, "collecting gives the room back");
+    says(agent, realm, &format!("seen === {CONTROL}"), "true");
 }
 
 /// A stack keeps every value its list holds: resources only the stack reaches survive
