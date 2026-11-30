@@ -55,6 +55,7 @@ pub(crate) struct ArrayBuffer {
 impl ArrayBuffer {
     /// Mark what the record keeps alive: the detach key.
     pub(crate) fn trace(&self, mark: &mut Mark) {
+        mark.count("object/array_buffer.rs ArrayBuffer::trace");
         mark.value(self.detach_key);
     }
 

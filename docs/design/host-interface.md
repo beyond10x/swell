@@ -1204,6 +1204,8 @@ entry and does not count on what the run left.
 
 **HOST-208** (swell:D10) A built-in async function cut by a termination leaves its promise pending for good: the script `var p = Array.fromAsync({ length: 2, 0: 0, get 1() { for (;;) {} } }); p` answers `Normal` with the promise p; the next checkpoint answers `Terminated(StepBudget)`; `promise_state` of p reads `Pending` after it and after a later checkpoint, which answers `Normal` with both counts 0. And the script `var q = Array.fromAsync({ length: 1, 0: new Promise(function (r) { globalThis.res = r; }) }); q`, then the script `for (;;) {}`, which ends in `Terminated(StepBudget)`, then the script `res(3)` and a checkpoint fulfil q with an array whose element 0 is 3. [slice 10]
 
+**HOST-281** (swell:D6) A termination (step budget, memory budget, depth or interrupt) inside `DisposableStack.prototype.dispose`, or inside a dispose method that it calls, ends the call with that termination and runs no further dispose method and no other script; `state()` then reads what any other termination leaves. [slice 15]
+
 ## 11. Jobs and the microtask checkpoint
 
 **Promise jobs stay in the agent, in one FIFO microtask queue that also takes host microtasks,

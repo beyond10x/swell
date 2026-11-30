@@ -888,3 +888,597 @@ fn a_spread_tail_recursion_credits_its_argument_list() {
         SPREAD_CALLS / 5
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The forms of 15.10 one by one, and the omissions of the close of slice 17.
+// ---------------------------------------------------------------------------------------------
+
+/// The `frame_depth` of the position tests: a recursion past it that ends normally is
+/// eliminated. 4 in the collect mode, where every safe point collects the whole heap.
+const FORM_FRAMES: u32 = if cfg!(feature = "collect-every-safe-point") {
+    4
+} else {
+    8
+};
+
+/// The recursion depth of the position tests, past [`FORM_FRAMES`] and past what a form that is
+/// not eliminated needs to overflow it: 300; 6 in the collect mode.
+const FORM_DEPTH: u32 = if cfg!(feature = "collect-every-safe-point") {
+    6
+} else {
+    300
+};
+
+/// `"use strict"`, `prelude`, `function f(n) { if (n === 0) return 0; <body> }`, `f(FORM_DEPTH)`.
+fn form_program(prelude: &str, body: &str) -> String {
+    format!(
+        "\"use strict\"; {prelude} function f(n) {{ if (n === 0) return 0; {body} }} \
+         f({FORM_DEPTH});"
+    )
+}
+
+/// The names of the programs whose outcome under [`FORM_FRAMES`] is not `want`, each with what
+/// it gave.
+fn forms_not_giving(programs: &[(&str, String)], want: &Outcome) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (name, source) in programs {
+        let got = run(limits_with_depth(FORM_FRAMES), source);
+        if &got != want {
+            bad.push(format!("{name}: {got:?}"));
+        }
+    }
+    bad
+}
+
+/// The limit of the probe that asks which limit ends a recursion through a builtin.
+const PROBE_LIMIT: i64 = if cfg!(feature = "collect-every-safe-point") {
+    8
+} else {
+    40
+};
+
+const FORM_PRELUDE: &str = "var o = { f: function (n) { return f(n); }, p: { f: function (n) { return f(n); } }, \
+     tag: function (s, v) { return f(v); } }; \
+     function tag(s, v) { return f(v); } var a = [0]; ";
+
+/// The programs of `rows` that fall to `lane` of `lanes` (every `lanes`th row from `lane`), and
+/// the names of those that do not end in `Normal("0")`. A table is split in lanes, each a test
+/// of its own, so that every test stays short in the collect mode and no row is left out.
+fn forms_eliminated(rows: &[(&str, &str)], lane: usize, lanes: usize) -> Vec<String> {
+    let programs: Vec<(&str, String)> = rows
+        .iter()
+        .skip(lane)
+        .step_by(lanes)
+        .map(|(name, body)| (*name, form_program(FORM_PRELUDE, body)))
+        .collect();
+    assert!(!programs.is_empty());
+    forms_not_giving(&programs, &normal("0"))
+}
+
+/// 15.10.2: the statement forms that the draft makes a tail position.
+const STATEMENT_ROWS: &[(&str, &str)] = &[
+    ("plain", "return f(n - 1);"),
+    ("parenthesized", "return (f(n - 1));"),
+    ("parenthesized comma", "return (0, (f(n - 1)));"),
+    ("callee comma", "return (0, f)(n - 1);"),
+    ("callee assignment", "return (f = f)(n - 1);"),
+    ("if arm", "if (n > 0) return f(n - 1); else return 1;"),
+    ("else arm", "if (n < 0) return 1; else return f(n - 1);"),
+    ("if without else", "if (n > 0) return f(n - 1);"),
+    ("do while", "do { return f(n - 1); } while (false);"),
+    ("do while no block", "do return f(n - 1); while (false);"),
+    ("while", "while (true) return f(n - 1);"),
+    ("for empty head", "for (;;) return f(n - 1);"),
+    ("for var", "for (var i = 0; i < 1; i++) return f(n - 1);"),
+    ("for let", "for (let i = 0; ; ) return f(n - 1);"),
+    ("for const", "for (const i = 0; ; ) return f(n - 1);"),
+    ("for in var", "for (var k in { a: 1 }) return f(n - 1);"),
+    ("for in let", "for (let k in { a: 1 }) return f(n - 1);"),
+    ("for in const", "for (const k in { a: 1 }) return f(n - 1);"),
+    ("for in lhs", "var k; for (k in { a: 1 }) return f(n - 1);"),
+    (
+        "for in member lhs",
+        "var q = {}; for (q.k in { a: 1 }) return f(n - 1);",
+    ),
+    ("label", "l: return f(n - 1);"),
+    ("label block", "l: { return f(n - 1); }"),
+    ("two labels", "a: b: return f(n - 1);"),
+    ("switch case", "switch (1) { case 1: return f(n - 1); }"),
+    (
+        "switch case after default",
+        "switch (n) { default: break; case n: return f(n - 1); }",
+    ),
+    (
+        "switch default",
+        "switch (n) { case -1: break; default: return f(n - 1); case -2: }",
+    ),
+    (
+        "switch default in the middle",
+        "switch (-5) { case -1: break; default: return f(n - 1); case -2: }",
+    ),
+    ("block", "{ return f(n - 1); }"),
+    ("nested blocks", "{ { { return f(n - 1); } } }"),
+    ("catch", "try { throw 1; } catch (e) { return f(n - 1); }"),
+    (
+        "catch pattern",
+        "try { throw { x: 1 }; } catch ({ x }) { return f(n - 1); }",
+    ),
+    (
+        "catch no binding",
+        "try { throw 1; } catch { return f(n - 1); }",
+    ),
+    ("finally", "try { } finally { return f(n - 1); }"),
+    (
+        "catch finally: the finally",
+        "try { throw 1; } catch (e) { } finally { return f(n - 1); }",
+    ),
+    (
+        "after try catch finally",
+        "try { } catch (e) { } finally { } return f(n - 1);",
+    ),
+    (
+        "expression after a loop",
+        "for (var i of []) { } return f(n - 1);",
+    ),
+    (
+        "label then for in",
+        "l: for (var k in { a: 1 }) return f(n - 1);",
+    ),
+];
+
+#[test]
+fn every_statement_position_of_the_draft_is_eliminated_lane_0() {
+    assert_eq!(forms_eliminated(STATEMENT_ROWS, 0, 3), Vec::<String>::new());
+}
+
+#[test]
+fn every_statement_position_of_the_draft_is_eliminated_lane_1() {
+    assert_eq!(forms_eliminated(STATEMENT_ROWS, 1, 3), Vec::<String>::new());
+}
+
+#[test]
+fn every_statement_position_of_the_draft_is_eliminated_lane_2() {
+    assert_eq!(forms_eliminated(STATEMENT_ROWS, 2, 3), Vec::<String>::new());
+}
+
+/// 15.10.2: the expression forms that are a call in tail position.
+const EXPRESSION_ROWS: &[(&str, &str)] = &[
+    ("member", "return o.f(n - 1);"),
+    ("computed member", "return o['f'](n - 1);"),
+    ("chain call", "return f?.(n - 1);"),
+    ("chain member call", "return o?.f(n - 1);"),
+    ("chain computed", "return o?.['f'](n - 1);"),
+    ("chain deep", "return o?.p.f(n - 1);"),
+    ("chain after member", "return o.p?.f(n - 1);"),
+    ("chain parenthesized callee", "return (o?.f)(n - 1);"),
+    ("chain short-circuit arms", "return o?.f?.(n - 1);"),
+    ("spread", "return f(...[n - 1]);"),
+    ("spread after plain", "return f(n - 1, ...a);"),
+    ("spread member", "return o.f(...[n - 1]);"),
+    ("spread chain", "return f?.(...[n - 1]);"),
+    ("tag", "return tag`${n - 1}`;"),
+    ("tag member", "return o.tag`${n - 1}`;"),
+    ("conditional then", "return n > 0 ? f(n - 1) : 1;"),
+    ("conditional else", "return n < 0 ? 1 : f(n - 1);"),
+    ("and right", "return n && f(n - 1);"),
+    ("or right", "return !n || f(n - 1);"),
+    ("nullish right", "return null ?? f(n - 1);"),
+    ("comma last", "return (1, 2, f(n - 1));"),
+    ("nested", "return n > 0 ? (0, null ?? (1 && f(n - 1))) : 1;"),
+    (
+        "new.target test",
+        "return new.target === undefined ? f(n - 1) : 0;",
+    ),
+];
+
+#[test]
+fn every_expression_position_of_the_draft_is_eliminated_lane_0() {
+    assert_eq!(
+        forms_eliminated(EXPRESSION_ROWS, 0, 3),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn every_expression_position_of_the_draft_is_eliminated_lane_1() {
+    assert_eq!(
+        forms_eliminated(EXPRESSION_ROWS, 1, 3),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn every_expression_position_of_the_draft_is_eliminated_lane_2() {
+    assert_eq!(
+        forms_eliminated(EXPRESSION_ROWS, 2, 3),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn every_function_kind_with_a_body_is_eliminated_lane_0() {
+    assert_eq!(function_kinds_eliminated(0, 2), Vec::<String>::new());
+}
+
+#[test]
+fn every_function_kind_with_a_body_is_eliminated_lane_1() {
+    assert_eq!(function_kinds_eliminated(1, 2), Vec::<String>::new());
+}
+
+/// 15.10.1: the function kinds whose body can hold a call in tail position, `lane` of `lanes`
+/// as [`forms_eliminated`] splits a table. The names of those that do not end in `Normal("0")`.
+fn function_kinds_eliminated(lane: usize, lanes: usize) -> Vec<String> {
+    let n = FORM_DEPTH;
+    let programs: Vec<(&str, String)> = vec![
+        (
+            "arrow concise",
+            format!("\"use strict\"; var f = n => n === 0 ? 0 : f(n - 1); f({n});"),
+        ),
+        (
+            "arrow block",
+            format!(
+                "\"use strict\"; var f = n => {{ if (n === 0) return 0; return f(n - 1); }}; f({n});"
+            ),
+        ),
+        (
+            "arrow concise chain",
+            format!("\"use strict\"; var f = n => n === 0 ? 0 : (0, f)(n - 1); f({n});"),
+        ),
+        (
+            "function expression",
+            format!(
+                "\"use strict\"; var g = function h(n) {{ return n === 0 ? 0 : h(n - 1); }}; g({n});"
+            ),
+        ),
+        (
+            "object method",
+            format!(
+                "\"use strict\"; var o = {{ m(n) {{ return n === 0 ? 0 : this.m(n - 1); }} }}; o.m({n});"
+            ),
+        ),
+        (
+            "class instance method",
+            format!(
+                "\"use strict\"; class A {{ m(n) {{ return n === 0 ? 0 : this.m(n - 1); }} }} new A().m({n});"
+            ),
+        ),
+        (
+            "class static method",
+            format!(
+                "\"use strict\"; class A {{ static m(n) {{ return n === 0 ? 0 : this.m(n - 1); }} }} A.m({n});"
+            ),
+        ),
+        (
+            "class private method",
+            format!(
+                "\"use strict\"; class A {{ #m(n) {{ return n === 0 ? 0 : this.#m(n - 1); }} go(n) {{ return this.#m(n); }} }} new A().go({n});"
+            ),
+        ),
+        (
+            "default parameter closure",
+            format!(
+                "\"use strict\"; function f(n, g = () => n) {{ return n === 0 ? 0 : f(n - 1); }} f({n});"
+            ),
+        ),
+        (
+            "rest parameter",
+            format!(
+                "\"use strict\"; function f(...r) {{ return r[0] === 0 ? 0 : f(r[0] - 1); }} f({n});"
+            ),
+        ),
+        (
+            "destructured parameter",
+            format!(
+                "\"use strict\"; function f({{ n }}) {{ return n === 0 ? 0 : f({{ n: n - 1 }}); }} f({{ n: {n} }});"
+            ),
+        ),
+        (
+            "arguments object",
+            format!(
+                "\"use strict\"; function f(n) {{ return arguments[0] === 0 ? 0 : f(arguments[0] - 1); }} f({n});"
+            ),
+        ),
+        (
+            "mutual arrows",
+            format!(
+                "\"use strict\"; var a = n => n === 0 ? 0 : b(n - 1); var b = n => a(n); a({n});"
+            ),
+        ),
+        (
+            "super method",
+            format!(
+                "\"use strict\"; class A {{ m(n) {{ return n === 0 ? 0 : this.m(n - 1); }} }} \
+                 class B extends A {{ m(n) {{ return super.m(n); }} }} new B().m({n});"
+            ),
+        ),
+        (
+            "super method in an object literal",
+            format!(
+                "\"use strict\"; var p = {{ m(n) {{ return n === 0 ? 0 : this.m(n - 1); }} }}; \
+                 var o = {{ __proto__: p, m(n) {{ return super.m(n); }} }}; o.m({n});"
+            ),
+        ),
+        (
+            "a closure over the caller's let",
+            format!(
+                "\"use strict\"; function f(n) {{ let x = n; var c = () => x; if (n === 0) return c(); return f(n - 1); }} f({n});"
+            ),
+        ),
+        (
+            "a recursion that a function called with `new` starts",
+            format!(
+                "\"use strict\"; function g(n) {{ return n === 0 ? 0 : g(n - 1); }} function F() {{ this.v = g({n}); }} new F().v;"
+            ),
+        ),
+    ];
+    let lane_programs: Vec<(&str, String)> =
+        programs.into_iter().skip(lane).step_by(lanes).collect();
+    assert!(!lane_programs.is_empty());
+    forms_not_giving(&lane_programs, &normal("0"))
+}
+
+/// With `frame_depth` 2 only the script frame and one more fit: a call in tail position of a
+/// getter, a setter, a callback or a conversion hook runs in the frame of that function.
+#[test]
+fn a_tail_call_in_a_function_the_host_calls_replaces_its_frame() {
+    let program = "\"use strict\"; function id(x) { return x; } \
+        var o = { get g() { return id(5); }, set s(v) { return id(v); }, \
+                  toString() { return id('ts'); }, valueOf() { return id(7); } }; \
+        var tp = { [Symbol.toPrimitive](h) { return id(h); } }; \
+        function thr() { throw new TypeError('x'); } \
+        var thrown; try { [1].map(function cb() { return thr(); }); } catch (e) { thrown = e instanceof TypeError; } \
+        o.s = 1; \
+        [ [1, 2].map(function cb(x) { return id(x * 2); }).join(), \
+          [3, 1, 2].sort(function cmp(p, q) { return id(p - q); }).join(), \
+          o.g, `${o}`, o + 1, JSON.stringify({ toJSON() { return id(1); } }), \
+          new Proxy({}, { get(t, k) { return id(k); } }).zzz, \
+          thrown, `${tp}`, tp + '' ].join('|');";
+    for depth in [2_u32, 3] {
+        assert_eq!(
+            run(limits_with_depth(depth), program),
+            normal("\"2,4|1,2,3|5|ts|8|1|zzz|true|string|default\""),
+            "frame_depth {depth}"
+        );
+    }
+}
+
+/// A `new` expression and a `for`-`of` head are no tail position (15.10.2 returns false for
+/// `new MemberExpression Arguments` and for the three `for`-`of` heads): the recursion ends in
+/// the `RangeError` of `frame_depth`.
+#[test]
+fn a_new_expression_and_a_for_of_head_are_no_tail_call() {
+    let rows: &[(&str, &str)] = &[
+        ("new in tail position", "return new f(n - 1);"),
+        ("for of var", "for (var x of [1]) return f(n - 1);"),
+        ("for of let", "for (let x of [1]) return f(n - 1);"),
+        ("for of const", "for (const x of [1]) return f(n - 1);"),
+        ("for of lhs", "var x; for (x of [1]) return f(n - 1);"),
+    ];
+    let programs: Vec<(&str, String)> = rows
+        .iter()
+        .map(|(name, body)| (*name, form_program("", body)))
+        .collect();
+    assert_eq!(
+        forms_not_giving(&programs, &range_error()),
+        Vec::<String>::new()
+    );
+}
+
+/// Omission `tail-call-through-builtin-callee`: a recursion whose tail call goes through
+/// `Function.prototype.call`, `apply`, `Reflect.apply`, a bound function or a Proxy is not
+/// eliminated and ends in a `RangeError`. A direct `eval` is not an omission (no tail call by
+/// 13.3.6.1) and an indirect one runs its code in a frame of its own.
+#[test]
+fn the_builtin_callee_forms_are_not_eliminated_and_end_in_a_range_error() {
+    let prelude = "var bound = f.bind(null); var p0 = new Proxy(f, {}); \
+         var p1 = new Proxy(f, { apply(t, th, args) { return t(args[0]); } }); ";
+    let rows: &[(&str, &str)] = &[
+        ("call", "return f.call(null, n - 1);"),
+        ("apply", "return f.apply(null, [n - 1]);"),
+        ("Reflect.apply", "return Reflect.apply(f, null, [n - 1]);"),
+        ("bound", "return bound(n - 1);"),
+        ("proxy without trap", "return p0(n - 1);"),
+        ("proxy with apply trap", "return p1(n - 1);"),
+        ("indirect eval", "return (0, eval)('f(' + (n - 1) + ')');"),
+    ];
+    let programs: Vec<(&str, String)> = rows
+        .iter()
+        .map(|(name, body)| {
+            (
+                *name,
+                format!(
+                    "\"use strict\"; function f(n) {{ if (n === 0) return 0; {body} }} {prelude} f({FORM_DEPTH});"
+                ),
+            )
+        })
+        .collect();
+    assert_eq!(
+        forms_not_giving(&programs, &range_error()),
+        Vec::<String>::new()
+    );
+}
+
+/// Omission `tail-call-in-construct-frame`: the frame that [[Construct]] made is the omission,
+/// not the code kind. With `frame_depth` 2 (the script and one frame) a plain function called
+/// with `new` cannot tail call, one called without `new` can, and the plain tail recursion
+/// that a constructed function starts is eliminated.
+#[test]
+fn the_construct_omission_is_the_frame_not_the_code() {
+    let helper = "\"use strict\"; function h() { return 1; } ";
+    // Not eliminated: a call in tail position of a frame made by [[Construct]].
+    for (name, source) in [
+        (
+            "plain function",
+            format!("{helper} function C() {{ return h(); }} new C();"),
+        ),
+        (
+            "base class",
+            format!("{helper} class C {{ constructor() {{ return h(); }} }} new C();"),
+        ),
+        (
+            "derived class",
+            format!(
+                "{helper} class A {{ }} class C extends A {{ constructor() {{ super(); return h(); }} }} new C();"
+            ),
+        ),
+        (
+            "Reflect.construct of a plain function",
+            format!("{helper} function C() {{ return h(); }} Reflect.construct(C, []);"),
+        ),
+    ] {
+        assert_eq!(run(limits_with_depth(2), &source), range_error(), "{name}");
+    }
+    // Eliminated: the same function called without `new`.
+    let without_new = format!("{helper} function C() {{ return h(); }} C();");
+    assert_eq!(
+        run(limits_with_depth(2), &without_new),
+        normal("1"),
+        "the same function without new"
+    );
+    // Eliminated: what a constructed frame starts (the script, the constructed frame and one).
+    let started = format!(
+        "\"use strict\"; function g(n) {{ return n === 0 ? 1 : g(n - 1); }} \
+         function C() {{ return g({FORM_DEPTH}); }} new C() instanceof C;"
+    );
+    assert_eq!(
+        run(limits_with_depth(3), &started),
+        normal("true"),
+        "a recursion that a constructed frame starts"
+    );
+}
+
+/// Which limit ends a recursion through a builtin callee: `reentry_depth` when it is the
+/// smaller, `frame_depth` when that is. The depth reached before the `RangeError` says which
+/// fired.
+#[test]
+fn a_recursion_through_a_builtin_ends_in_the_smaller_limit() {
+    let prelude = "var bound = f.bind(null); var p0 = new Proxy(f, {}); ";
+    let rows: &[(&str, &str)] = &[
+        ("call", "return f.call(null, n + 1);"),
+        ("bound", "return bound(n + 1);"),
+        ("proxy", "return p0(n + 1);"),
+        ("Reflect.apply", "return Reflect.apply(f, null, [n + 1]);"),
+    ];
+    for (name, body) in rows {
+        let source = format!(
+            "\"use strict\"; var d = 0; function f(n) {{ d = n; {body} }} {prelude} \
+             try {{ f(0); }} catch (e) {{ e instanceof RangeError ? d : -1; }}"
+        );
+        let mut by_reentry = limits();
+        by_reentry.frame_depth = 10_000;
+        by_reentry.reentry_depth = PROBE_LIMIT as u32;
+        let mut by_frames = limits();
+        by_frames.frame_depth = PROBE_LIMIT as u32;
+        by_frames.reentry_depth = 256;
+        let a = run(by_reentry, &source);
+        let b = run(by_frames, &source);
+        let depth = |o: &Outcome| match o {
+            Outcome::Normal(t) => t.parse::<i64>().unwrap_or(-1),
+            _ => -1,
+        };
+        let (da, db) = (depth(&a), depth(&b));
+        let reached = PROBE_LIMIT / 4..=PROBE_LIMIT + 4;
+        assert!(
+            reached.contains(&da) && reached.contains(&db),
+            "{name}: reentry_depth {PROBE_LIMIT} stopped at {a:?}, frame_depth {PROBE_LIMIT} stopped at {b:?}"
+        );
+    }
+}
+
+/// A host function that calls its first argument with the other arguments: a re-entry.
+fn call_first(cx: &mut Cx<'_, TestHost>, call: HostCall<'_>) -> Completion<Value> {
+    let function = call.args.first().copied().unwrap_or(Value::Undefined);
+    let rest = call.args.get(1..).unwrap_or(&[]);
+    cx.call(function, Value::Undefined, rest).unwrap()
+}
+
+/// Omission `tail-call-through-builtin-callee`, the host function: the call in tail position of
+/// a host function is an ordinary call, and the function it calls takes a frame above the
+/// caller's. With `frame_depth` 3 (the script, `g` and the callee `id`) the hop answers, with 2
+/// it is a `RangeError`, where a tail call of a script function in `g` answers with 2. A
+/// recursion through the host function ends in the smaller of `frame_depth` and
+/// `reentry_depth`.
+#[test]
+fn a_host_function_as_the_callee_of_a_tail_call_keeps_the_frame() {
+    let run_with = |limits: swell::Limits, source: &str| {
+        let mut agent = agent_with(limits).unwrap();
+        let realm = support::host::realm(&mut agent);
+        define_function(&mut agent, &realm, "h", 1, call_first, false);
+        eval_text(&mut agent, &realm, source)
+    };
+    let hop = "\"use strict\"; function id(x) { return x; } function g() { return h(id, 5); } g();";
+    assert_eq!(
+        run_with(limits_with_depth(3), hop),
+        normal("5"),
+        "frame_depth 3"
+    );
+    assert_eq!(
+        run_with(limits_with_depth(2), hop),
+        range_error(),
+        "frame_depth 2"
+    );
+    let script_callee = "\"use strict\"; function id(x) { return x; } \
+                         function g() { return id(5); } g();";
+    assert_eq!(
+        run_with(limits_with_depth(2), script_callee),
+        normal("5"),
+        "a script callee at frame_depth 2"
+    );
+
+    let recursion = format!(
+        "\"use strict\"; function f(n) {{ return n === 0 ? 0 : h(f, n - 1); }} f({FORM_DEPTH});"
+    );
+    assert_eq!(
+        run_with(limits_with_depth(FORM_FRAMES), &recursion),
+        range_error(),
+        "frame_depth {FORM_FRAMES}"
+    );
+    let mut by_reentry = limits_with_depth(10_000);
+    by_reentry.reentry_depth = FORM_FRAMES;
+    assert_eq!(
+        run_with(by_reentry, &recursion),
+        range_error(),
+        "reentry_depth {FORM_FRAMES}"
+    );
+}
+
+/// The plain forms with 10,000 calls (12 in the collect mode, past `frame_depth` 8), with a
+/// step budget and a memory budget of their own.
+#[test]
+fn ten_thousand_calls_end_normally_under_budgets() {
+    let calls: u32 = if cfg!(feature = "collect-every-safe-point") {
+        12
+    } else {
+        10_000
+    };
+    let mut budgets = limits();
+    budgets.frame_depth = 8;
+    budgets.steps_per_entry = 100_000_000;
+    budgets.memory_bytes = 32 * 1024 * 1024;
+    for (name, source) in [
+        (
+            "return f()",
+            format!(
+                "\"use strict\"; function f(n) {{ if (n === 0) return 0; return f(n - 1); }} f({calls});"
+            ),
+        ),
+        (
+            "arrow",
+            format!("\"use strict\"; var f = n => n === 0 ? 0 : f(n - 1); f({calls});"),
+        ),
+        (
+            "for in",
+            format!(
+                "\"use strict\"; function f(n) {{ if (n === 0) return 0; for (var k in {{ a: 1 }}) return f(n - 1); }} f({calls});"
+            ),
+        ),
+        (
+            "finally",
+            format!(
+                "\"use strict\"; function f(n) {{ if (n === 0) return 0; try {{ }} finally {{ return f(n - 1); }} }} f({calls});"
+            ),
+        ),
+    ] {
+        assert_eq!(run(budgets, &source), normal("0"), "{name}");
+    }
+}

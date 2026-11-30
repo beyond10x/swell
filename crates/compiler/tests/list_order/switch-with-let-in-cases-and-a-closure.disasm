@@ -1,0 +1,40 @@
+script locals 1
+  var "fs"
+  0000 1:5 ResolveGlobal "fs"
+  0001 1:10 NewArray
+  0002 1:5 PutGlobalRef "fs"
+  0003 1:5 Pop
+  0004 2:1 Undefined
+  0005 2:1 StoreCompletion
+  0006 2:9 Number 1
+  0007 2:1 PushLexicalEnv 0 "b"
+  0008 2:19 Number 0
+  0009 2:14 CaseJump 0014
+  0010 2:38 Number 1
+  0011 2:33 CaseJump 0017
+  0012 2:1 Pop
+  0013 2:1 Jump 0026
+  0014 2:30 Number 1
+  0015 2:26 SetLocal 0
+  0016 2:26 Pop
+  0017 2:49 Number 2
+  0018 2:45 SetEnv 0 0
+  0019 2:45 Pop
+  0020 2:52 GetGlobal "fs"
+  0021 2:52 Dup
+  0022 2:52 GetNamed "push"
+  0023 2:60 ArrowClosure 0
+  0024 2:52 Call 1
+  0025 2:52 StoreCompletion
+  0026 2:1 PopEnv
+  0027 3:1 GetGlobal "fs"
+  0028 3:1 GetNamed "length"
+  0029 3:1 StoreCompletion
+  0030 0:0 LoadCompletion
+  0031 0:0 Return
+
+function 0 arrow "" length 0 locals 0
+  0000 2:66 GetEnvChecked 0 0
+  0001 2:66 Return
+  0002 2:60 Undefined
+  0003 2:60 Return

@@ -163,8 +163,10 @@ pub(crate) enum BuiltinId {
     TypedArray(crate::builtins::typed_array::TypedArrayBuiltin),
     /// `%DataView%` and the functions of `%DataView.prototype%` (stub of `story:array-buffer`,
     /// filled by `story:data-view-ground`).
-    #[expect(dead_code, reason = "filled by story:data-view-ground")]
     DataView(crate::builtins::data_view::DataViewBuiltin),
+    /// `%DisposableStack%` and the functions of `%DisposableStack.prototype%`
+    /// (`story:disposable-stack`).
+    DisposableStack(crate::builtins::disposable_stack::DisposableStackBuiltin),
 }
 
 /// A part of [`Agent::run_builtin`], which picks it for a [`BuiltinId`] of its groups.
@@ -876,8 +878,8 @@ impl<H: Host> Agent<H> {
     /// (measured on x86_64 with rustc 1.99.1). The groups are in the parts in the order of
     /// [`BuiltinId`]; a new group goes into the last part while it holds fewer than nine, else
     /// into a new part with an arm of its own here: nine arms keep a part and this frame within
-    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e five
-    /// (`DynamicImport`, `BigInt`, `ArrayBuffer`, `TypedArray` and `DataView`).
+    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e six
+    /// (`DynamicImport`, `BigInt`, `ArrayBuffer`, `TypedArray`, `DataView` and `DisposableStack`).
     fn run_builtin(
         &mut self,
         id: BuiltinId,
@@ -929,7 +931,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Self::run_builtin_part_e,
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_) => Self::run_builtin_part_e,
         };
         part(self, id, function, this, args, new_target)
     }
@@ -995,7 +998,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Err(self.fault()),
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1055,7 +1059,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Err(self.fault()),
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1125,7 +1130,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Err(self.fault()),
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1192,7 +1198,8 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Err(self.fault()),
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1213,6 +1220,9 @@ impl<H: Host> Agent<H> {
             BuiltinId::ArrayBuffer(id) => self.run_array_buffer_builtin(id, this, args, new_target),
             BuiltinId::TypedArray(id) => self.run_typed_array_builtin(id, this, args, new_target),
             BuiltinId::DataView(id) => self.run_data_view_builtin(id, this, args, new_target),
+            BuiltinId::DisposableStack(id) => {
+                self.run_disposable_stack_builtin(id, this, args, new_target)
+            }
             BuiltinId::FunctionPrototype
             | BuiltinId::ThrowTypeError
             | BuiltinId::ErrorConstructor(_)

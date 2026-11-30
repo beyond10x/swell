@@ -1,16 +1,16 @@
-test262 annexB/built-ins 241 26 0 215 42 173 0
-test262 annexB/language 845 0 0 845 194 651 0
+test262 annexB/built-ins 241 26 0 215 214 1 0
+test262 annexB/language 845 0 0 845 451 394 0
 test262 built-ins/AbstractModuleSource 8 8 0 0 0 0 0
 test262 built-ins/AggregateError 25 0 0 25 25 0 0
-test262 built-ins/Array 3083 0 0 3083 2995 88 0
-test262 built-ins/ArrayBuffer 221 29 0 192 0 192 0
+test262 built-ins/Array 3083 0 0 3083 2997 86 0
+test262 built-ins/ArrayBuffer 221 29 0 192 145 47 0
 test262 built-ins/ArrayIteratorPrototype 27 0 0 27 17 10 0
 test262 built-ins/AsyncDisposableStack 104 0 0 104 0 104 0
 test262 built-ins/AsyncFromSyncIteratorPrototype 38 0 0 38 38 0 0
 test262 built-ins/AsyncFunction 18 0 0 18 18 0 0
 test262 built-ins/AsyncGeneratorFunction 23 0 0 23 23 0 0
 test262 built-ins/AsyncGeneratorPrototype 48 0 0 48 48 0 0
-test262 built-ins/AsyncIteratorPrototype 13 0 0 13 4 9 0
+test262 built-ins/AsyncIteratorPrototype 13 0 0 13 13 0 0
 test262 built-ins/Atomics 389 121 7 261 0 261 0
 test262 built-ins/BigInt 77 0 0 77 77 0 0
 test262 built-ins/Boolean 51 0 0 51 51 0 0
@@ -23,7 +23,7 @@ test262 built-ins/Function 509 0 0 509 508 1 0
 test262 built-ins/GeneratorFunction 23 0 0 23 23 0 0
 test262 built-ins/GeneratorPrototype 61 0 0 61 61 0 0
 test262 built-ins/Infinity 6 0 0 6 6 0 0
-test262 built-ins/Iterator 684 18 0 666 17 649 0
+test262 built-ins/Iterator 684 18 0 666 112 554 0
 test262 built-ins/JSON 166 0 0 166 166 0 0
 test262 built-ins/Map 204 0 0 204 203 1 0
 test262 built-ins/MapIteratorPrototype 11 0 0 11 11 0 0
@@ -31,7 +31,7 @@ test262 built-ins/Math 327 0 0 327 327 0 0
 test262 built-ins/NaN 6 0 0 6 6 0 0
 test262 built-ins/NativeErrors 94 0 0 94 94 0 0
 test262 built-ins/Number 340 0 0 340 340 0 0
-test262 built-ins/Object 3411 0 0 3411 3387 24 0
+test262 built-ins/Object 3411 0 0 3411 3392 19 0
 test262 built-ins/Promise 732 89 0 643 643 0 0
 test262 built-ins/Proxy 311 0 0 311 311 0 0
 test262 built-ins/Reflect 153 0 0 153 153 0 0
@@ -43,8 +43,8 @@ test262 built-ins/ShadowRealm 64 64 0 0 0 0 0
 test262 built-ins/SharedArrayBuffer 104 0 0 104 0 104 0
 test262 built-ins/String 1223 0 0 1223 1222 1 0
 test262 built-ins/StringIteratorPrototype 7 0 0 7 7 0 0
-test262 built-ins/SuppressedError 22 0 0 22 0 22 0
-test262 built-ins/Symbol 98 0 0 98 94 4 0
+test262 built-ins/SuppressedError 22 0 0 22 22 0 0
+test262 built-ins/Symbol 98 0 0 98 98 0 0
 test262 built-ins/Temporal 4616 4616 0 0 0 0 0
 test262 built-ins/ThrowTypeError 14 0 0 14 14 0 0
 test262 built-ins/TypedArray 1453 8 0 1445 0 1445 0
@@ -64,7 +64,7 @@ test262 built-ins/isNaN 15 0 0 15 15 0 0
 test262 built-ins/parseFloat 54 0 0 54 54 0 0
 test262 built-ins/parseInt 55 0 0 55 55 0 0
 test262 built-ins/undefined 8 0 0 8 8 0 0
-test262 harness 117 0 0 117 112 5 0
+test262 harness 117 0 0 117 114 3 0
 test262 intl402 22 22 0 0 0 0 0
 test262 intl402/Array 2 2 0 0 0 0 0
 test262 intl402/BigInt 11 11 0 0 0 0 0
@@ -109,7 +109,7 @@ test262 language/expressions/bitwise-not 16 0 0 16 16 0 0
 test262 language/expressions/bitwise-or 30 0 0 30 30 0 0
 test262 language/expressions/bitwise-xor 30 0 0 30 30 0 0
 test262 language/expressions/call 92 0 0 92 92 0 0
-test262 language/expressions/class 4109 10 0 4099 4085 14 0
+test262 language/expressions/class 4109 10 0 4099 4086 13 0
 test262 language/expressions/coalesce 24 0 0 24 24 0 0
 test262 language/expressions/comma 6 0 0 6 6 0 0
 test262 language/expressions/compound-assignment 455 0 0 455 455 0 0
@@ -183,7 +183,7 @@ test262 language/statements/async-generator 301 0 0 301 301 0 0
 test262 language/statements/await-using 98 0 0 98 29 69 0
 test262 language/statements/block 21 0 0 21 21 0 0
 test262 language/statements/break 20 0 0 20 20 0 0
-test262 language/statements/class 4419 16 0 4403 4382 21 0
+test262 language/statements/class 4419 16 0 4403 4385 18 0
 test262 language/statements/const 136 0 0 136 136 0 0
 test262 language/statements/continue 24 0 0 24 24 0 0
 test262 language/statements/debugger 2 0 0 2 2 0 0
@@ -214,12 +214,12 @@ test262 staging/Temporal 2 2 0 0 0 0 0
 test262 staging/Uint8Array 1 0 0 1 0 1 0
 test262 staging/built-ins 8 0 0 8 5 3 0
 test262 staging/decorators 7 7 0 0 0 0 0
-test262 staging/explicit-resource-management 53 0 0 53 6 47 0
+test262 staging/explicit-resource-management 53 0 0 53 7 46 0
 test262 staging/set-methods 3 0 0 3 3 0 0
-test262 staging/sm 1406 2 0 1404 1039 364 1
+test262 staging/sm 1406 2 0 1404 1099 304 1
 test262 staging/source-phase-imports 2 2 0 0 0 0 0
 test262 staging/top-level-await 1 0 0 1 1 0 0
-test262 total 53801 8982 7 44812 38973 5838 1
+test262 total 53801 8982 7 44812 39751 5060 1
 test262-slice 01 31 62 0 0 31 31 0 0
 test262-slice 02 4259 7543 0 0 4259 4259 0 0
 test262-slice 03 7011 13829 0 0 7011 7010 1 0
@@ -232,21 +232,21 @@ test262-slice 09 1858 3678 0 0 1858 1858 0 0
 test262-slice 10 3759 7258 0 0 3759 3759 0 0
 test262-slice 11 1294 1846 0 0 1294 1294 0 0
 test262-slice 12 391 779 0 0 391 391 0 0
-test262-slice 13 3066 6088 0 0 3066 5 3061 0
+test262-slice 13 3066 6088 0 0 3066 159 2907 0
 test262-slice 14 598 1192 112 7 479 0 479 0
-test262-slice 15 1093 2168 0 0 1093 86 1007 0
+test262-slice 15 1093 2168 0 0 1093 220 873 0
 test262-slice 16 82 164 0 0 82 31 51 0
 test262-slice 17 35 35 0 0 35 35 0 0
-test262-slice 18 1138 1459 0 0 1138 314 824 0
-test262-slice 19 1063 1977 0 0 1063 647 415 1
+test262-slice 18 1138 1459 0 0 1138 743 395 0
+test262-slice 19 1063 1977 0 0 1063 708 354 1
 test262-slice 20 4617 9234 4617 0 0 0 0 0
 test262-slice 21 1662 3324 1662 0 0 0 0 0
 test262-slice x-stage3 2591 5008 2591 0 0 0 0 0
 test262-errors 0
-test262-section sec-object-objects incomplete 3411 3387 0
+test262-section sec-object-objects incomplete 3411 3392 0
 test262-section sec-function-objects incomplete 509 508 0
 test262-section sec-boolean-objects complete 51 51 0
-test262-section sec-symbol-objects incomplete 98 94 0
+test262-section sec-symbol-objects complete 98 98 0
 test262-section sec-error-objects incomplete 93 58 0
 test262-section sec-number-objects complete 340 340 0
 test262-section sec-bigint-objects incomplete 77 77 1
@@ -254,14 +254,14 @@ test262-section sec-math-object complete 327 327 0
 test262-section sec-date-objects incomplete 610 602 0
 test262-section sec-string-objects incomplete 1223 1222 2
 test262-section sec-regexp-regular-expression-objects incomplete 1879 1879 2
-test262-section sec-array-objects incomplete 3083 2995 1
+test262-section sec-array-objects incomplete 3083 2997 1
 test262-section sec-typedarray-objects incomplete 1453 0 0
 test262-section sec-uint8array incomplete 70 0 0
 test262-section sec-map-objects incomplete 204 203 0
 test262-section sec-set-objects incomplete 383 382 0
 test262-section sec-weakmap-objects complete 141 141 0
 test262-section sec-weakset-objects complete 85 85 0
-test262-section sec-arraybuffer-objects incomplete 221 0 0
+test262-section sec-arraybuffer-objects incomplete 221 145 0
 test262-section sec-sharedarraybuffer-objects incomplete 104 0 0
 test262-section sec-dataview-objects incomplete 560 0 0
 test262-section sec-atomics-object incomplete 389 0 1
@@ -282,6 +282,7 @@ test262-section sec-parse-script incomplete 42 42 1
 test262-section sec-performeval incomplete 347 347 1
 test262-section sec-createdynamicfunction incomplete 509 508 1
 test262-section sec-ecmascript-function-objects-call-thisargument-argumentslist incomplete 92 92 1
+test262-section sec-tail-position-calls incomplete 35 35 2
 test262-section sec-applystringornumericbinaryoperator incomplete 48 48 2
 test262-section sec-arguments-exotic-objects complete 263 263 0
-test262-section sec-block-level-function-declarations-web-legacy-compatibility-semantics incomplete 781 147 1
+test262-section sec-block-level-function-declarations-web-legacy-compatibility-semantics incomplete 781 387 1

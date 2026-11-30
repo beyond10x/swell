@@ -1150,10 +1150,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// Runs the statements `body` and every task they expand to, in order: a task per statement
     /// goes on the task stack, whose growth is charged first, with no list of its own.
     pub(crate) fn run(&mut self, body: &[StmtId]) -> Result<(), CompileError> {
-        let base = self.tasks.len();
-        self.m.grow_by(&mut self.tasks, body.len())?;
-        self.tasks.extend(body.iter().rev().map(|s| Task::Stmt(*s)));
-        self.run_from(base)
+        for statement in body {
+            let base = self.tasks.len();
+            self.m.grow_by(&mut self.tasks, 1)?;
+            self.tasks.push(Task::Stmt(*statement));
+            self.run_from(base)?;
+        }
+        Ok(())
     }
 
     /// Runs the tasks `tasks`, in order, and every task they expand to, as [`Compiler::run`]
