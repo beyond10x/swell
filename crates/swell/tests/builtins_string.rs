@@ -1079,3 +1079,138 @@ fn recorded() -> Vec<(String, String, u64)> {
         .map(|&(name, answer, steps)| (name.to_string(), answer.to_string(), steps))
         .collect()
 }
+
+/// A script that answers whether calling `source` throws a `RangeError` (and nothing else).
+fn range_error_probe(source: &str) -> String {
+    format!("range(function () {{ {source} }})")
+}
+
+/// Annex B's HTML methods and `escape` (`#sec-createhtml`, `#sec-escape-string`) make a String
+/// whose length they know before they copy a unit: under `string_length` 1,000 a result of
+/// 1,000 code units is made and one of 1,001 or more is the `RangeError` of the limit, thrown
+/// before the copy, so no charge is left held after it and the engine is not faulted
+/// (`HOST-21`). `"a".repeat(limit - 1).bold()` is one such result, an attribute of quotes
+/// (each `&quot;`) another, `escape` of `limit / 2` characters above 255 a third (six code
+/// units each).
+#[test]
+fn an_html_method_of_a_long_string_throws_the_limit_error_and_not_a_fault() {
+    let mut limits = support::host::limits();
+    limits.string_length = 1_000;
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    // The names and the helper are made before the probe is parsed and before the first
+    // reading of the heap, so that the probe makes no record the second reading lacks.
+    let setup = "var full = \"a\".repeat(993).bold().length; \
+                 var big = \"a\".repeat(999); var wide = \"\\u0100\".repeat(500); \
+                 var quotes = \"\\\"\".repeat(400); \
+                 var fits = escape(\"\\u0100\".repeat(166)).length; \
+                 function range(f) { try { f(); } catch (e) { return e instanceof RangeError; } \
+                 return false; }";
+    assert_eq!(
+        support::script::eval_text(&mut agent, &realm, setup),
+        support::script::Outcome::Normal("undefined".to_string())
+    );
+    assert_eq!(
+        support::script::eval_text(&mut agent, &realm, "full === 1000 && fits === 996;"),
+        support::script::Outcome::Normal("true".to_string())
+    );
+    let probes = [
+        range_error_probe("big.bold();"),
+        range_error_probe("big.anchor(\"x\");"),
+        range_error_probe("\"\".fontcolor(quotes);"),
+        range_error_probe("escape(wide);"),
+    ]
+    .join(" && ");
+    let probe = support::script::parse(&mut agent, &realm, &format!("{probes};"));
+    assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+    let before = agent.heap_bytes().unwrap();
+    let outcome = agent.evaluate_script(&probe).unwrap();
+    let answer = support::script::describe(&mut agent, &realm, outcome);
+    assert_eq!(
+        answer,
+        support::script::Outcome::Normal("true".to_string()),
+        "a result past string_length is a RangeError"
+    );
+    assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+    assert_eq!(agent.heap_bytes().unwrap(), before);
+    // The length is asked before a unit is written: the entry pays for the units it reads (500
+    // of `wide`, 400 of `quotes`) and not for the up to 1,000 it would write before the limit
+    // stopped it.
+    for source in ["escape(wide);", "\"\".fontcolor(quotes);"] {
+        let outcome = support::script::eval(&mut agent, &realm, source);
+        let steps = agent.last_entry_steps().unwrap();
+        assert!(
+            support::stack::is_range_error_of(&mut agent, &realm, outcome),
+            "{source}"
+        );
+        assert!(steps < 800, "{source}: {steps} steps");
+    }
+}
+
+/// A String of `units` code units 'a' as the global `s`, and the agent's realm.
+fn agent_with_a_string(
+    steps_per_entry: u64,
+    units: usize,
+) -> (swell::Agent<TestHost>, swell::Realm) {
+    let mut limits = support::host::limits();
+    limits.steps_per_entry = steps_per_entry;
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    let global_root = global(&mut agent, &realm);
+    agent
+        .with_cx(&realm, |cx| {
+            let global = object(cx, &global_root);
+            let value = Value::String(cx.new_string_utf16(&vec![u16::from(b'a'); units]).unwrap());
+            let name = key(cx, "s");
+            cx.set(global, name, value, true).unwrap().unwrap();
+        })
+        .unwrap();
+    (agent, realm)
+}
+
+/// The code units of the String the step tests read.
+const STEP_UNITS: usize = 3_000;
+
+/// A loop over a String charges a step per code unit, before it reads one
+/// (`docs/design/engine.md`, "The step budget"): `escape` and `unescape` read the String and
+/// write the result, so charge about twice its length; the HTML methods and `substr` copy it
+/// once, `fontcolor` of that String as its attribute also reads and writes the attribute. For
+/// each group of calls a budget of 1,000 steps under the cost ends the entry in
+/// `Terminated(StepBudget)` and one of 1,000 over it lets the call answer, so removing a charge
+/// turns a pair red.
+#[test]
+fn escape_unescape_the_html_methods_and_substr_charge_a_step_per_code_unit() {
+    let n = u64::try_from(STEP_UNITS).unwrap();
+    let groups: [(u64, &[&str]); 3] = [
+        (
+            n,
+            &[
+                "s.bold();",
+                "s.anchor(\"x\");",
+                "s.substr(0);",
+                "s.substr(1, 5000);",
+            ],
+        ),
+        (2 * n, &["escape(s);", "unescape(s);"]),
+        (3 * n, &["s.fontcolor(s);"]),
+    ];
+    for (cost, sources) in groups {
+        let (mut under, under_realm) = agent_with_a_string(cost - 1_000, STEP_UNITS);
+        let (mut over, over_realm) = agent_with_a_string(cost + 1_000, STEP_UNITS);
+        for source in sources {
+            let outcome = support::script::eval(&mut under, &under_realm, source);
+            assert!(
+                matches!(
+                    outcome,
+                    swell::Outcome::Terminated(swell::Termination::StepBudget)
+                ),
+                "{source}: {outcome:?}"
+            );
+            let outcome = support::script::eval(&mut over, &over_realm, source);
+            assert!(
+                matches!(outcome, swell::Outcome::Normal(_)),
+                "{source}: {outcome:?}"
+            );
+        }
+    }
+}

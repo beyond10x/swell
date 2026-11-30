@@ -241,6 +241,11 @@ pub(crate) enum Intrinsic {
     BigInt,
     /// `%BigInt.prototype%` (21.2.3).
     BigIntPrototype,
+    /// `%escape%` (B.2.1.1, `#sec-escape-string`),
+    /// `story:annexb-string-and-escape-functions`: the global `escape`.
+    Escape,
+    /// `%unescape%` (B.2.1.2, `#sec-unescape-string`): the global `unescape`.
+    Unescape,
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -396,6 +401,8 @@ impl Intrinsics {
             Intrinsic::WeakSetPrototype => self.weak_set_prototype,
             Intrinsic::BigInt => self.bigint,
             Intrinsic::BigIntPrototype => self.bigint_prototype,
+            Intrinsic::Escape => self.uri.escape,
+            Intrinsic::Unescape => self.uri.unescape,
         }
     }
 
@@ -481,6 +488,8 @@ impl Intrinsics {
             self.weak_set_prototype,
             self.bigint,
             self.bigint_prototype,
+            self.uri.escape,
+            self.uri.unescape,
         ] {
             mark.object(object);
         }
