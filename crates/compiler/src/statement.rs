@@ -287,8 +287,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
             // function declaration, which FunctionDeclarationInstantiation,
             // GlobalDeclarationInstantiation, EvalDeclarationInstantiation or, in a block, the
             // entry of the block ([`Compiler::block_functions`]) instantiates
-            // (`#sec-function-definitions-runtime-semantics-evaluation`).
-            Stmt::Empty | Stmt::Debugger | Stmt::FunctionDeclaration(_) => {}
+            // (`#sec-function-definitions-runtime-semantics-evaluation`); the one that
+            // B.3.2 gives a `var` binding also copies its block binding there
+            // ([`Compiler::annex_b_copy`]).
+            Stmt::Empty | Stmt::Debugger => {}
+            Stmt::FunctionDeclaration(f) => self.annex_b_copy(*f, span, &mut t)?,
             // `#sec-class-definitions-runtime-semantics-evaluation`: BindingClassDeclarationEvaluation,
             // ClassDefinitionEvaluation (`class.rs`), then InitializeBoundName of the name in the
             // block's, the function's or eval code's scope, or the global environment's
@@ -685,6 +688,45 @@ impl<'a, 'm> Compiler<'a, 'm> {
             };
             t.push(Task::Emit(Instruction::Closure(f.0), span))?;
             t.push(Task::Emit(store, span))?;
+            t.push(Task::Emit(Instruction::Pop, span))?;
+        }
+        Ok(())
+    }
+
+    /// The copy of B.3.2.1 (function code), B.3.2.2 and B.3.2.3 (script and eval code) at the
+    /// place of the function declaration `f` of a block: the value of its block binding stored
+    /// into the `var` binding of the same name, when the resolver found one for it
+    /// ([`Site::AnnexB`]; the declaration has none when it is no candidate, or for an
+    /// `arguments` that no `var` or function of the body binds), as
+    /// `SetMutableBinding(F, v, false)` of the variable environment. In function code the `var` binding is a place the compiler knows:
+    /// a local slot or a slot of an environment, stored through the site of the declaration, so
+    /// that a `catch` parameter, a `let` or another block binding of the same name between the
+    /// two is never written. In script and eval code the variable environment is the global
+    /// object or the eval record, which only the run time knows: [`Instruction::AnnexBStore`]
+    /// stores into it when the bit of the declaration is set for the frame. The declaration of
+    /// a function at the top level, and any other, compiles to nothing.
+    fn annex_b_copy(
+        &mut self,
+        f: FunctionId,
+        span: Span,
+        t: &mut Tasks<'_, '_>,
+    ) -> Result<(), CompileError> {
+        let index = self.resolution.annex_b_indices.get(&f).copied();
+        let var = self.resolution.sites.get(&Site::AnnexB(f)).cloned();
+        let store = match (index, var) {
+            (Some(index), _) => Instruction::AnnexBStore { index },
+            (None, Some(Binding::Local(n))) => Instruction::SetLocal(n),
+            (None, Some(Binding::Env { hops, slot })) => Instruction::SetEnv { hops, slot },
+            _ => return Ok(()),
+        };
+        let load = match self.binding(Site::Declaration(f))? {
+            Binding::Local(n) => Instruction::GetLocal(n),
+            Binding::Env { hops, slot } => Instruction::GetEnv { hops, slot },
+            _ => return Err(malformed("a block function's binding")),
+        };
+        t.push(Task::Emit(load, span))?;
+        t.push(Task::Emit(store, span))?;
+        if index.is_none() {
             t.push(Task::Emit(Instruction::Pop, span))?;
         }
         Ok(())

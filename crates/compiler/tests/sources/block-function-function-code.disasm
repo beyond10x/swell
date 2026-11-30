@@ -1,0 +1,24 @@
+script locals 0
+  declare 0
+  0000 0:0 LoadCompletion
+  0001 0:0 Return
+
+function 0 declaration "g" length 0 locals 2
+  0000 3:10 Closure 1
+  0001 3:10 SetLocal 1
+  0002 3:10 Pop
+  0003 3:5 Undefined
+  0004 3:5 GetLocal 1
+  0005 3:5 Call 0
+  0006 3:5 Pop
+  0007 3:10 GetLocal 1
+  0008 3:10 SetLocal 0
+  0009 3:10 Pop
+  0010 4:10 GetLocal 0
+  0011 4:3 Return
+  0012 2:1 Undefined
+  0013 2:1 Return
+
+function 1 declaration "f" length 0 locals 0
+  0000 3:10 Undefined
+  0001 3:10 Return

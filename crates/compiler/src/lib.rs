@@ -60,9 +60,9 @@ use swell_syntax::ledger::{Ledger, Meter, Stop, Unlimited, map_entry_bytes};
 use swell_syntax::{Module, Script};
 
 use crate::bytecode::{
-    Code, FunctionTemplate, Handler, HandlerKind, ImportBinding, IndirectExport, Instruction,
-    LexicalName, LocalExport, ModuleCode, ModuleFunction, ModuleImportName, ModuleRequest,
-    SlotName, TAG_FIRST_JUMP, TAG_RETURN,
+    AnnexBEntry, Code, FunctionTemplate, Handler, HandlerKind, ImportBinding, IndirectExport,
+    Instruction, LexicalName, LocalExport, ModuleCode, ModuleFunction, ModuleImportName,
+    ModuleRequest, SlotName, TAG_FIRST_JUMP, TAG_RETURN,
 };
 use crate::resolve::{Binding, LexicalPlace, Resolution, Site};
 
@@ -322,6 +322,17 @@ fn compile_charged(
             )?;
         }
     }
+    // The block-level function declarations of the top code that B.3.2.2 and B.3.2.3 may give a
+    // `var` binding: the bit of an entry is its index here, the operand of its `AnnexBStore`.
+    let mut annex_b = m.with_capacity(script.scope.annex_b.len())?;
+    for candidate in &script.scope.annex_b {
+        m.visit()?;
+        let name = constants.string_str(&candidate.name, m)?;
+        annex_b.push(AnnexBEntry {
+            function: candidate.function.0,
+            name,
+        });
+    }
     let mut scopes = body.scopes;
     let eval_scope = if resolution.eval_env.is_empty() {
         None
@@ -347,6 +358,7 @@ fn compile_charged(
         function_declarations,
         lexical,
         eval_scope,
+        annex_b,
         template_sites: constants.template_sites,
         module: None,
         charged: 0,
@@ -409,6 +421,7 @@ fn compile_module_charged(module: &Module, m: &Meter<'_>) -> Result<Code, Compil
         function_declarations: Vec::new(),
         lexical: Vec::new(),
         eval_scope: None,
+        annex_b: Vec::new(),
         template_sites: constants.template_sites,
         module: Some(module_code),
         charged: 0,

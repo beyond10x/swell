@@ -31,6 +31,7 @@
 //! environments, function and realm of each frame). A suspended frame (`interp/suspend.rs`) is
 //! off the frame stack and no root: the kind site of the object that holds it traces it.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 mod array_patterns;
@@ -61,7 +62,7 @@ mod templates;
 mod using;
 mod yield_star;
 
-use frame::{Entry, Frame, entry_bytes};
+use frame::{AnnexBBits, Entry, Frame, entry_bytes};
 
 use crate::heap::arena::Handle;
 use crate::heap::collect::Mark;
@@ -248,6 +249,107 @@ impl<H: Host> Agent<H> {
             }
             None => Err(self.fault()),
         }
+    }
+
+    /// Turns on bit `index` of the running frame's Annex B bits: the block-level function
+    /// declaration `Code::annex_b[index]` of its script or eval code got a `var` binding
+    /// (B.3.2.2 step 12 and B.3.2.3 step 14, `#sec-web-compat-globaldeclarationinstantiation`,
+    /// `#sec-web-compat-evaldeclarationinstantiation`), so its `AnnexBStore { index }` stores
+    /// to the VariableEnvironment. Called by the declaration instantiation of the code, once
+    /// for each such declaration, before the body runs. The bits grow by words, the growth
+    /// charged to the frame; over the budget the run ends in `Terminated(MemoryBudget)`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "called by the declaration instantiation of script and eval code, in the stories that follow"
+        )
+    )]
+    pub(crate) fn enable_annex_b(&mut self, index: usize) -> Completion<()> {
+        let word = index / 64;
+        let frame = self.top_frame()?;
+        let (made, have) = match &mut frame.annex_b {
+            Some(bits) => (false, bits.words.len()),
+            None => (true, 0),
+        };
+        if made || word >= have {
+            let added = word.saturating_add(1).saturating_sub(have);
+            // The words, and the vector's own header when the box is made now.
+            let header = if made { size_of::<AnnexBBits>() } else { 0 };
+            let bytes = u64::try_from(
+                added
+                    .saturating_mul(size_of::<u64>())
+                    .saturating_add(header),
+            )
+            .unwrap_or(u64::MAX);
+            self.charge_bytes(bytes)?;
+            let frame = self.top_frame()?;
+            let mut fresh: Vec<u64> = Vec::new();
+            let bits = match &mut frame.annex_b {
+                Some(bits) => &mut bits.words,
+                None => &mut fresh,
+            };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "charged by the statement before, eight bytes per added word; a refusal ends the run"
+            )]
+            let reserved = bits.try_reserve_exact(added).is_ok();
+            if reserved {
+                bits.resize(have.saturating_add(added), 0);
+                frame.charged = frame.charged.saturating_add(bytes);
+                if made {
+                    frame.annex_b = Some(Box::new(AnnexBBits { words: fresh }));
+                }
+            } else {
+                self.heap.accounting.credit(bytes);
+                return Err(self.terminate(Termination::MemoryBudget));
+            }
+        }
+        let frame = self.top_frame()?;
+        match frame
+            .annex_b
+            .as_mut()
+            .and_then(|bits| bits.words.get_mut(word))
+        {
+            Some(bits) => {
+                *bits |= 1u64 << (index % 64);
+                Ok(())
+            }
+            None => Err(self.fault()),
+        }
+    }
+
+    /// `AnnexBStore { index }`: pops the value `v` of a block-level function declaration's
+    /// binding; when bit `index` of the running frame is set, SetMutableBinding(F, v, false) of
+    /// the VariableEnvironment of the running execution context, where F is the name of
+    /// `Code::annex_b[index]`: the global environment for a script (`var_env` is `None`), the
+    /// record of the frame's `var_env` for eval code. Never a lookup by name from the block.
+    #[inline(never)]
+    pub(crate) fn annex_b_store(&mut self, index: u32) -> Completion<()> {
+        // The value stays on the stack, rooted, while the store runs: a setter of the global
+        // object may collect.
+        let value = self.peek_value(0)?;
+        let position = usize::try_from(index).unwrap_or(usize::MAX);
+        let frame = self.top_frame()?;
+        let on = frame
+            .annex_b
+            .as_ref()
+            .and_then(|bits| bits.words.get(position / 64))
+            .is_some_and(|bits| (bits >> (position % 64)) & 1 == 1);
+        if on {
+            let entry = frame.compiled.code.annex_b.get(position).copied();
+            let (var_env, realm) = (frame.var_env, frame.realm);
+            let Some(entry) = entry else {
+                return Err(self.fault());
+            };
+            let key = self.constant_key(entry.name)?;
+            let reference = match var_env {
+                None => crate::env::NameReference::Global,
+                Some(env) => crate::env::NameReference::Declarative(env),
+            };
+            self.put_name_value(reference, realm, key, value, false)?;
+        }
+        self.pop_value().map(drop)
     }
 
     /// Drop the frames above `base`, as a termination or an uncaught throw leaves them.

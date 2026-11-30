@@ -688,6 +688,8 @@ impl<H: Host> Agent<H> {
             // ---- `import.meta` (`module/import_meta.rs`) ----
             I::ImportMeta => self.import_meta_instruction(),
             I::ImportCall { options } => self.import_call_instruction(options),
+            // ---- block-level function declarations of script and eval code (`interp/mod.rs`) ----
+            I::AnnexBStore { index } => self.annex_b_store(index).map(|()| Flow::Next),
         }
     }
 
@@ -2160,8 +2162,9 @@ mod tests {
     /// The rise of `used()` from before the call of the ECMAScript callee to its first
     /// statement on the base, before the story: 2,032 bytes; 2,048 since
     /// `story:new-target-meta-property` added the frame's NewTarget (`size_of::<Frame>()` from
-    /// 208 to 224 bytes).
-    const CALLEE_RISE: u64 = 2_048;
+    /// 208 to 224 bytes); 2,056 since `story:annexb-function-code-hoisting` added the frame's
+    /// `annex_b` pointer (`size_of::<Frame>()` from 224 to 232 bytes).
+    const CALLEE_RISE: u64 = 2_056;
 
     /// The steps of the four scripts of
     /// [`call_and_new_hold_one_charged_copy_of_their_arguments_across_a_call`] on the base.

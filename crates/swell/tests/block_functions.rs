@@ -7,9 +7,12 @@
 //! also with the feature `collect-every-safe-point`.
 //!
 //! Annex B, B.3.2 (`#sec-block-level-function-declarations-web-legacy-compatibility-semantics`),
-//! is slice 18: until then non-strict code answers as strict code does, and the non-strict half
-//! of [`a_block_function_is_not_visible_after_the_block`] changes its answer with that slice
-//! (item 4 of the design's section).
+//! gives the function of a Block in non-strict code a `var` binding of the enclosing code as well
+//! (item 4 of the design's section), in three parts: function code, which the tests of
+//! [`a_non_strict_block_function_is_assigned_to_the_var_when_its_declaration_is_evaluated`] and
+//! those after it run; script code, whose answers here are the strict ones until its part is
+//! built; and eval code, likewise. Where a test names code of a part not yet built, its
+//! non-strict answer is the strict one.
 #![cfg(test)]
 
 use crate::support;
@@ -81,26 +84,35 @@ fn a_block_function_is_callable_before_its_declaration_in_the_block() {
 /// not visible after it: reading it throws a `ReferenceError`, `typeof` answers `"undefined"`,
 /// an outer binding of the same name keeps its value, and the script's global object has no
 /// property of that name; in a script, in a function body and after a `switch`. In non-strict
-/// code this changes with slice 18, when B.3.2 gives the function a `var` binding as well
-/// (`docs/design/engine.md`, decision 3, "Function declarations in a block", item 4).
+/// code B.3.2 gives the function a `var` binding as well (`docs/design/engine.md`, decision 3,
+/// "Function declarations in a block", item 4): in a function body, where it is built, the
+/// strict half and a name the body also declares with `let` keep the answers above, and the
+/// non-strict half of the rest is the function (the script and eval code of the same
+/// sources change with their own parts).
 #[test]
 fn a_block_function_is_not_visible_after_the_block() {
     both("{ function f() {} } f;", &thrown("ReferenceError"));
     both("{ function f() {} } f();", &thrown("ReferenceError"));
     both(
-        "function g() { { function f() {} } return f; } g();",
-        &thrown("ReferenceError"),
-    );
-    both(
         "switch (0) { case 0: function f() {} } f;",
         &thrown("ReferenceError"),
     );
+    let (sloppy, strict) = run_both("function g() { { function f() {} } return f; } g();");
+    assert_eq!(sloppy, normal("object"));
+    assert_eq!(strict, thrown("ReferenceError"));
+    let (sloppy, strict) = run_both("function g() { { function f() {} } return typeof f; } g()");
+    assert_eq!(sloppy, normal("\"function\""));
+    assert_eq!(strict, normal("\"undefined\""));
+    both(
+        "function g() { let f = \"let\"; { function f() {} } return f; } g()",
+        &normal("\"let\""),
+    );
+    both(
+        "function g() { { function f() {} } let f = \"let\"; return f; } g()",
+        &normal("\"let\""),
+    );
     for (source, expected) in [
         ("{ function f() {} } typeof f", "\"undefined\""),
-        (
-            "function g() { { function f() {} } return typeof f; } g()",
-            "\"undefined\"",
-        ),
         (
             "function f() { return \"outer\"; } { function f() { return \"inner\"; } } f()",
             "\"outer\"",
@@ -515,5 +527,185 @@ fn the_function_of_an_if_clause_and_of_a_label_runs_as_a_function_of_its_level()
         ),
     ] {
         assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}
+
+/// B.3.2.1 (`#sec-web-compat-functiondeclarationinstantiation`), function code: a function
+/// declaration of a Block in non-strict code that a `var` of its name would allow gets a `var`
+/// binding of the function, `undefined` until the declaration is evaluated; when the
+/// declaration is evaluated the value of the Block's binding is copied to it. The copy is the
+/// binding's value at that place (an assignment to the Block's binding before it is copied, one
+/// after it is not), reaches the `var` through a closure that holds it and past a `catch`
+/// parameter of the same name, and is made for a function in a `switch` and in a nested Block.
+#[test]
+fn a_non_strict_block_function_is_assigned_to_the_var_when_its_declaration_is_evaluated() {
+    for (source, expected) in [
+        (
+            "function g() { var peek = function() { return typeof f; }; var r = [peek()]; \
+             { r.push(peek()); function f() {} r.push(peek()); } r.push(peek()); \
+             return r.join(); } g()",
+            "\"undefined,undefined,function,function\"",
+        ),
+        (
+            "function g() { var inner; { function f() {} inner = f; } return inner === f; } g()",
+            "true",
+        ),
+        (
+            "function g() { { function f() {} f = 1; } return typeof f; } g()",
+            "\"function\"",
+        ),
+        (
+            "function g() { { f = 1; function f() {} } return typeof f; } g()",
+            "\"number\"",
+        ),
+        (
+            "function g() { var get = function() { return f; }; { function f() { return 4; } } \
+             return get()(); } g()",
+            "4",
+        ),
+        (
+            "function g() { { let x = 1; { function f() { return x; } } } return f(); } g()",
+            "1",
+        ),
+        (
+            "function g() { var seen; try { throw 1; } catch (f) { { function f() {} } seen = f; } \
+             return seen + \",\" + typeof f; } g()",
+            "\"1,function\"",
+        ),
+        (
+            "function g() { switch (0) { case 0: function f() { return 5; } } return f(); } g()",
+            "5",
+        ),
+        (
+            "function g() { if (true) function f() { return 6; } return f(); } g()",
+            "6",
+        ),
+        (
+            "function g() { var f = 7; { function f() {} } return typeof f; } g()",
+            "\"function\"",
+        ),
+        (
+            "function g(a = 1) { { function f() { return a; } } return f(); } g()",
+            "1",
+        ),
+        (
+            "var g = () => { { function f() { return 8; } } return f(); }; g()",
+            "8",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}
+
+/// The static half of B.3.2.1's test: a function of a Block gets no `var` binding when a `var`
+/// of its name would be an early error or the name is a parameter or `arguments`, so the name
+/// outside the Block is the parameter, the `let` of an enclosing Block, the arguments object or
+/// nothing (a `catch` parameter that is a pattern, a `for` head with `let`).
+#[test]
+fn a_block_function_does_not_hoist_over_a_parameter_a_let_an_arguments_or_a_pattern_catch() {
+    for (source, expected) in [
+        ("function g(f) { { function f() {} } return f; } g(5)", "5"),
+        (
+            "function g([f]) { { function f() {} } return f; } g([6])",
+            "6",
+        ),
+        (
+            "function g() { let f = 7; { function f() {} } return f; } g()",
+            "7",
+        ),
+        (
+            "function g() { { let f = 8; { function f() {} } } return typeof f; } g()",
+            "\"undefined\"",
+        ),
+        (
+            "function g() { { function arguments() {} } return typeof arguments; } g()",
+            "\"object\"",
+        ),
+        (
+            "function g() { try { throw {}; } catch ({ f }) { { function f() {} } } \
+             return typeof f; } g()",
+            "\"undefined\"",
+        ),
+        (
+            "function g() { for (let f = 0; f < 1; f++) { function f() {} } return typeof f; } g()",
+            "\"undefined\"",
+        ),
+        (
+            "function g() { for (const f of [1]) { { function f() {} } } return typeof f; } g()",
+            "\"undefined\"",
+        ),
+        (
+            "function g() { { function f() {} function* h() {} } return typeof f + typeof h; } g()",
+            "\"functionundefined\"",
+        ),
+        (
+            "function g() { { async function f() {} } return typeof f; } g()",
+            "\"undefined\"",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}
+
+/// B.3.2.4 (`#sec-block-level-function-declarations-web-legacy-compatibility-semantics`): in
+/// non-strict code a Block or a `case` block may declare a function of one name more than once
+/// when every declaration of the name there is a plain function declaration, and the last one
+/// is the Block's binding; in strict code, and with a `var`, a `let`, a class, a generator or an
+/// `async` function of the name, it stays a `SyntaxError`.
+#[test]
+fn a_block_may_declare_a_function_twice_in_non_strict_code_and_the_last_wins() {
+    let errors = |source: &str| matches!(run(limits(), source), Outcome::Errors(_));
+    for (source, expected) in [
+        (
+            "var r; { function f() { return 1; } function f() { return 2; } r = f(); } r",
+            "2",
+        ),
+        (
+            "function g() { { function f() { return 1; } function f() { return 2; } \
+             return f(); } } g()",
+            "2",
+        ),
+        (
+            "function g() { { function f() { return 1; } function f() { return 2; } } \
+             return f(); } g()",
+            "2",
+        ),
+        (
+            "var r; switch (0) { case 0: function f() { return 1; } r = f(); break; \
+             case 1: function f() { return 2; } } r",
+            "2",
+        ),
+        (
+            "function g() { switch (1) { case 0: function f() { return 1; } default: \
+             function f() { return 2; } } return f(); } g()",
+            "2",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+    for source in [
+        "{ function f() {} function f() {} }",
+        "switch (0) { case 0: function f() {} default: function f() {} }",
+        "function g() { { function f() {} function f() {} } }",
+    ] {
+        let (sloppy, strict) = run_both(source);
+        assert!(
+            matches!(sloppy, Outcome::Normal(_)) && matches!(strict, Outcome::Errors(_)),
+            "{source}: {sloppy:?}, {strict:?}"
+        );
+    }
+    for source in [
+        "{ function f() {} var f; }",
+        "{ var f; function f() {} }",
+        "{ function f() {} let f; }",
+        "{ function f() {} class f {} }",
+        "{ function f() {} function* f() {} }",
+        "{ function* f() {} function f() {} }",
+        "{ function f() {} async function f() {} }",
+        "switch (0) { case 0: function f() {} default: let f; }",
+        "function g() { { function f() {} var f; } }",
+    ] {
+        assert!(errors(source), "{source}");
+        assert!(errors(&format!("\"use strict\";\n{source}")), "{source}");
     }
 }
