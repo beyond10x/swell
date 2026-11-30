@@ -134,6 +134,9 @@ fn holds_indices_in_its_list(kind: &ObjectKind) -> bool {
         ObjectKind::Proxy(_) => false,
         // Exotic [[GetOwnProperty]] and [[Set]]: an export may be named by an index.
         ObjectKind::ModuleNamespace(_) => false,
+        // 10.4.5: the elements are in the buffer and the exotic internal methods answer every
+        // canonical numeric key.
+        ObjectKind::TypedArray(_) => false,
         // Its dense elements are not in its list.
         ObjectKind::Array(storage) => storage.elements.is_empty(),
         // Ordinary, unless it has an override table, whose overrides may run host code

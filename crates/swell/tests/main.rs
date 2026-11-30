@@ -302,6 +302,12 @@ mod termination;
 mod top_level_await;
 #[cfg(any(not(test_modules), test_modules = "tracing"))]
 mod tracing;
+#[cfg(any(not(test_modules), test_modules = "typed_array_budgets"))]
+mod typed_array_budgets;
+#[cfg(any(not(test_modules), test_modules = "typed_array_limits"))]
+mod typed_array_limits;
+#[cfg(any(not(test_modules), test_modules = "typed_array_values"))]
+mod typed_array_values;
 #[cfg(any(not(test_modules), test_modules = "using_declarations"))]
 mod using_declarations;
 #[cfg(any(not(test_modules), test_modules = "using_scope_exits"))]

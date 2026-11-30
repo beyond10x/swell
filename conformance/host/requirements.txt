@@ -233,3 +233,4 @@ HOST-281 test swell::builtins_disposable_stack::host_281_a_termination_in_a_stac
 HOST-283 test swell::using_declarations::host_283_a_termination_in_a_using_scope_exit_runs_no_further_method
 HOST-282 test swell::builtins_async_disposable_stack::host_282_a_termination_in_dispose_async_leaves_its_promise_pending
 HOST-280 test swell::builtins_iterator_lazy::host_280_a_termination_in_a_helpers_next_runs_no_return
+HOST-232 test swell::typed_array_limits::host_232_a_typed_array_over_the_budget_throws_a_range_error
