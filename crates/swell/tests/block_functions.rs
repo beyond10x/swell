@@ -439,3 +439,81 @@ fn a_labelled_function_declaration_is_hoisted_to_the_top_of_its_level() {
         ]),
     );
 }
+
+/// Completion values (`#sec-function-definitions-runtime-semantics-evaluation`,
+/// `#sec-labelled-statements-runtime-semantics-labelledevaluation`): a function declaration, in an
+/// `if` clause or labelled, has an empty completion, so a labelled one leaves the value of the
+/// statement before it, and an `if` turns the empty completion of its clause into `undefined`.
+#[test]
+fn the_completion_value_of_an_if_clause_function_and_of_a_labelled_one() {
+    for (source, expected) in [
+        ("eval(\"1; if (true) function f() {}\")", "undefined"),
+        ("eval(\"1; if (false) function f() {}\")", "undefined"),
+        (
+            "eval(\"1; if (false) ; else function f() {}\")",
+            "undefined",
+        ),
+        ("eval(\"1; L: function f() {}\")", "1"),
+        ("eval(\"1; L: M: function f() {}\")", "1"),
+        ("eval(\"1; { function f() {} }\")", "1"),
+        ("eval(\"1; L: { function f() {} }\")", "1"),
+        ("eval(\"L: function f() {}\")", "undefined"),
+        ("eval(\"2; do 3; while (false); L: function f() {}\")", "3"),
+        ("1; if (true) function f() {}", "undefined"),
+        ("1; L: function f() {}", "1"),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}
+
+/// The function of an `if` clause and of a label runs as any function of its level: a new
+/// function object for each entry of its block, its own `toString`, a body that closes over the
+/// block, and the same through `eval` and `Function`. The `var` binding of B.3.3 is a later story
+/// (`typeof f` after the clause is `"undefined"` until then). A duplicate label and a labelled
+/// function as the body of a loop are `SyntaxError`s through `eval` too.
+#[test]
+fn the_function_of_an_if_clause_and_of_a_label_runs_as_a_function_of_its_level() {
+    for (source, expected) in [
+        (
+            "var r; if (true) function f() { return 1 } else function f() { return 2 } r = 7; r",
+            "7",
+        ),
+        (
+            "var r = 0; { let x = 5; if (true) function f() { return x } r = typeof f; } r",
+            "\"undefined\"",
+        ),
+        (
+            "L: function f() { return 1; } f.toString()",
+            "\"function f() { return 1; }\"",
+        ),
+        ("L: M: function f() { return 1; } f()", "1"),
+        (
+            "var r = []; { L: function f() { r.push(1); } f(); f(); } r.length",
+            "2",
+        ),
+        (
+            "var r = 0; for (var i = 0; i < 3; i++) { L: function f() { r++; } f(); } r",
+            "3",
+        ),
+        (
+            "var a = []; for (var i = 0; i < 2; i++) { L: function f() {} a.push(f); } a[0] === a[1]",
+            "false",
+        ),
+        (
+            "Function(\"L: function f() { return 4 } return f()\")()",
+            "4",
+        ),
+        ("eval(\"L: function f() { return 5 } f()\")", "5"),
+        ("eval(\"if (true) function f() { return 6 }; 8\")", "8"),
+        (
+            "var r; try { eval(\"L: function f() {} L: { L: function g() {} }\"); r = 'no' } catch (e) { r = e.name } r",
+            "\"SyntaxError\"",
+        ),
+        (
+            "var r; try { eval(\"while (0) L: function f() {}\"); r = 'no' } catch (e) { r = e.name } r",
+            "\"SyntaxError\"",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}

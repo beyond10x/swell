@@ -5,8 +5,9 @@
 //! the outcome: `test262 <dir> <exist> <excluded> <not-applicable> <run> <passed> <failed>
 //! <budget>`. `tests/fixtures/budget/` holds one case that never ends, run with a smaller step
 //! budget than the runner's. `tests/fixtures/parse-errors/` holds a case whose source nests too
-//! deep and one early error the ES5 grammar has (no source is refused any more, so no fixture
-//! holds a refusal). `tests/fixtures/dynamic-refusal/` holds three cases of `eval` and
+//! deep and one early error the ES5 grammar has. `tests/fixtures/held/` holds two cases with a
+//! construct the parser still holds (`await using`), which make refused runs.
+//! `tests/fixtures/dynamic-refusal/` holds three cases of `eval` and
 //! `Function` that pass, one of them catching the `SyntaxError` of a grammar error.
 //! `tests/fixtures/eval-script/` holds the cases of `$262.evalScript`: three that pass, and one
 //! that catches the `SyntaxError` of the nesting limit inside it and fails.
@@ -428,6 +429,35 @@ fn no_run_is_counted_refused_when_no_source_is_refused() -> TestResult {
     let printed = counted_parse_errors()?;
     assert_eq!(printed.errors("test262-refused"), ["test262-refused 0"]);
     assert_eq!(counted()?.errors("test262-refused"), ["test262-refused 0"]);
+    Ok(())
+}
+
+/// A construct the parser still holds (an `await using` declaration, slice 15) makes a refused
+/// run (`Ran::refused`), counted in `test262-refused`: the case that holds it in its own source
+/// fails with the cause `parse: refused: ...`, and the case that catches the `SyntaxError` of it
+/// inside an indirect `eval` fails with `counted refusal: 1 refusal(s)`. When the story of the
+/// `await using` declarations lifts the hold, this tree needs another held construct, or the
+/// refused run has no case again.
+#[test]
+fn a_held_construct_is_a_refused_run_counted_in_test262_refused() -> TestResult {
+    let (printed, lines) = counted_runs("held", "held", &[])?;
+    assert_line(&printed, "test262 language/held 2 0 0 2 0 2 0");
+    assert_eq!(printed.errors("test262-refused"), ["test262-refused 2"]);
+    for (case, detail) in [
+        (
+            "positive.js",
+            "parse: refused: SyntaxError: await using declaration is not supported before slice 15",
+        ),
+        ("caught-in-eval.js", "counted refusal: 1 refusal(s)"),
+    ] {
+        let path = format!("test/language/held/{case}");
+        let runs = runs_of(&lines, &path);
+        assert_eq!(runs.len(), 1, "{path}: {lines:?}");
+        for line in runs {
+            assert_eq!(field(line, 5), "Failed", "{line:?}");
+            assert!(field(line, 6).starts_with(detail), "{line:?}");
+        }
+    }
     Ok(())
 }
 
