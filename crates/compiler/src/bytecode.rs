@@ -670,6 +670,26 @@ pub enum Instruction {
     /// when one is pending. A termination ends the run at once. It stands where the block of a
     /// `finally` would, at the entry the scope's exits go to.
     DisposeResources,
+    /// `[r, v, tag] -> [r, v, tag]`: the start of DisposeResources (`#sec-disposeresources`) for
+    /// a scope that holds an `await using` declaration: the list `r` and the completion record
+    /// `v`, `tag` (a throw for [`TAG_THROW`], any other tag a completion that is no throw) become
+    /// the progress of the async disposal, which the entry `r` of the scope holds until the
+    /// disposal ends. No method runs yet.
+    DisposeAsyncBegin,
+    /// `[r, v, tag] -> [r, v, tag, x]`, or to the target `done` with `[r, v, tag]`: the next round
+    /// of the async disposal of the list `r`. It runs methods in reverse order until one must be
+    /// awaited and pushes the value `x` to await (the result of the method, or undefined for
+    /// the await of a scope with a resource that has no method), which the [`Instruction::Await`]
+    /// after it awaits; or the list is over, the progress dropped, and the completion DisposeResources
+    /// returns stands as `v`, `tag` (a throw of a method replaced the pending one), at `done`. A
+    /// termination of a method ends the run at once.
+    DisposeAsyncNext(u32),
+    /// `[r, v, tag, r2, tag2] -> [r, v, tag]`: the settlement of the await `x` of the round before:
+    /// `r2` is what it fulfilled with, or, for [`TAG_THROW`] as `tag2`, the reason it rejected
+    /// with. A rejection of the result of a method is a throw of that method, chained into the
+    /// pending throw as a SuppressedError over it. The throw of PromiseResolve in the await arrives
+    /// here the same way, through a handler whose region is the [`Instruction::Await`] alone.
+    DisposeAsyncResume,
     /// `[v] -> `: throws `v`.
     Throw,
     /// Throws a `SyntaxError` of the current realm with the message `strings[k]`: evaluating a
@@ -1067,6 +1087,7 @@ impl Instruction {
             | Instruction::IteratorStep(t)
             | Instruction::AsyncIteratorStep(t)
             | Instruction::AsyncIteratorClose(t)
+            | Instruction::DisposeAsyncNext(t)
             | Instruction::JumpIfTag { target: t, .. }
             | Instruction::DelegateStep(t)
             | Instruction::JumpIfDelegateDone(t)
@@ -1193,6 +1214,8 @@ impl Instruction {
             | Instruction::PushResources
             | Instruction::AddDisposable(_)
             | Instruction::DisposeResources
+            | Instruction::DisposeAsyncBegin
+            | Instruction::DisposeAsyncResume
             | Instruction::Throw
             | Instruction::ThrowSyntaxError(_)
             | Instruction::ThrowReferenceError(_)
@@ -1285,6 +1308,7 @@ impl Instruction {
             Instruction::IteratorStep(_) => Instruction::IteratorStep(t),
             Instruction::AsyncIteratorStep(_) => Instruction::AsyncIteratorStep(t),
             Instruction::AsyncIteratorClose(_) => Instruction::AsyncIteratorClose(t),
+            Instruction::DisposeAsyncNext(_) => Instruction::DisposeAsyncNext(t),
             Instruction::JumpIfTag { tag, .. } => Instruction::JumpIfTag { tag, target: t },
             Instruction::JumpIfNotUndefined(_) => Instruction::JumpIfNotUndefined(t),
             Instruction::JumpIfNullish(_) => Instruction::JumpIfNullish(t),
