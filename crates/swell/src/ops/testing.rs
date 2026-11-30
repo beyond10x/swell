@@ -232,11 +232,11 @@ impl<H: Host> Agent<H> {
     }
 
     /// Whether `object` has an [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`,
-    /// B.3.6): the flag of a host object's record, or of the record in the behaviour of a host
-    /// function. Read by `typeof`, ToBoolean and IsLooselyEqual, nowhere else.
+    /// B.3.6): the flag of the record in the behaviour of a host function, the only object that
+    /// has the slot (`Cx::new_html_dda_function`; a host object made by `new_host_object` never
+    /// has it). Read by `typeof`, ToBoolean and IsLooselyEqual, nowhere else.
     pub(crate) fn is_html_dda(&mut self, object: ObjectRef) -> Completion<bool> {
         Ok(match &self.engine_object(object)?.kind {
-            ObjectKind::Host(host) => host.is_html_dda,
             ObjectKind::BuiltinFunction(BuiltinFunction {
                 behaviour:
                     Behaviour::Host {

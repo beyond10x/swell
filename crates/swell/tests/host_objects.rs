@@ -2051,6 +2051,15 @@ fn host_115_a_host_function_with_is_html_dda_is_undefined_to_typeof_false_to_not
             "!!plain",
             "plain != null",
             "(plain ?? 1) === plain",
+            "(undefined ?? 4) === 4",
+            "(null ?? 4) === 4",
+            "(0 ?? 4) === 0",
+            "undefined?.x === undefined",
+            "null?.x === undefined",
+            "dda?.x === undefined",
+            "(function () { var v = dda; v ??= 5; return v === dda; })()",
+            "(function () { var v = null; v ??= 5; return v === 5; })()",
+            "(function () { var v = undefined; v ??= 5; return v === 5; })()",
         ],
     );
 }
@@ -2903,4 +2912,96 @@ fn every_kind_of_object_is_unaffected() {
         Shown::Normal("\"|true|object,true,false,function,true,false\"".to_string())
     );
     assert_eq!(agent.state(), AgentState::Alive);
+}
+
+/// The steps of a host function that answers its `this`.
+fn answers_this(_cx: &mut Cx<'_, TestHost>, call: HostCall<'_>) -> Completion<Value> {
+    Ok(call.this)
+}
+
+/// `?.` and `??` test `undefined` and `null` strictly (`JumpIfNullish`), so a function with the
+/// slot is not short-circuited: `dda?.()` calls it, `o.dda?.()` calls it with `o` as its `this`,
+/// and `(a?.b)?.()` calls it whether the function is `a` or `b`; `undefined` and `null` still
+/// short-circuit each form.
+#[test]
+fn an_optional_call_of_a_function_with_the_slot_calls_it() {
+    let mut agent = support::host::agent().unwrap();
+    let realm = support::host::realm(&mut agent);
+    define_html_dda(&mut agent, &realm, "dda", 0, None);
+    let global_root = support::host::global(&mut agent, &realm);
+    agent
+        .with_cx(&realm, |cx| {
+            let realm_ref = cx.realm_ref(&realm).unwrap();
+            let function = cx
+                .new_html_dda_function(realm_ref, "ddaThis", 0, answers_this, None)
+                .unwrap()
+                .unwrap();
+            let global = support::host::object(cx, &global_root);
+            bind(cx, global, "ddaThis", Value::Object(function));
+        })
+        .unwrap();
+    all_true(
+        &mut agent,
+        &realm,
+        &[
+            "dda?.() === null",
+            "dda?.(1) === null",
+            "var o = { f: dda }; o.f?.() === null",
+            "var p = { g: ddaThis }; p.g?.() === p",
+            "var p = { g: ddaThis }; p?.g?.() === p",
+            "var q = { f: dda }; (q?.f)?.() === null",
+            "dda.b = function () { return 1; }; (dda?.b)?.() === 1",
+            "dda?.['name'] === 'dda'",
+            "(delete dda?.zz) === true",
+            "var u; u?.() === undefined",
+            "var n = null; n?.() === undefined",
+            "var r = {}; r.f?.() === undefined",
+            "var s = { f: null }; s.f?.() === undefined && (s?.f)?.() === undefined",
+        ],
+    );
+}
+
+/// The steps of the loops of `??` and `?.` on the base before `JumpIfNullish` and the strict
+/// test were added: `o ?? 0` 24 per turn, `o?.a?.b` 31, `o?.a?.b ?? 0` 35, each with a fixed
+/// part of 32, 36 and 36 steps. A turn costs no more now, so a test that makes `??` or `?.`
+/// dearer fails. The turns are 3,000, and 100 with a collection at every safe point.
+#[test]
+fn the_loops_of_nullish_and_optional_chains_cost_no_more_steps_than_on_the_base() {
+    let turns: u64 = if cfg!(feature = "collect-every-safe-point") {
+        100
+    } else {
+        3_000
+    };
+    let loops = [
+        (
+            "o ?? 0",
+            "var o = 1, n = 0; for (var i = 0; i < TURNS; i++) n += o ?? 0; n",
+            24 * turns + 32,
+        ),
+        (
+            "o?.a?.b",
+            "var o = {a: {b: 1}}, n = 0; for (var i = 0; i < TURNS; i++) n += o?.a?.b; n",
+            31 * turns + 36,
+        ),
+        (
+            "o?.a?.b ?? 0",
+            "var o = {a: {b: 1}}, n = 0; for (var i = 0; i < TURNS; i++) n += o?.a?.b ?? 0; n",
+            35 * turns + 36,
+        ),
+    ];
+    for (name, script, base) in loops {
+        let script = script.replace("TURNS", &turns.to_string());
+        let mut limits = support::host::limits();
+        limits.steps_per_entry = 1 << 26;
+        let mut agent = support::host::agent_with(limits).unwrap();
+        let realm = support::host::realm(&mut agent);
+        let outcome = support::script::eval(&mut agent, &realm, &script);
+        assert!(matches!(outcome, Outcome::Normal(_)), "{name}");
+        let steps = agent.last_entry_steps().unwrap();
+        println!("nullish loop {name}: {steps} steps, the base {base}");
+        assert!(
+            steps <= base,
+            "{name}: {steps} steps over the base's {base}"
+        );
+    }
 }

@@ -9,10 +9,11 @@
 //! one (`object/host_overrides.rs`), and the facts its answers fixed are kept in a box of the
 //! object, which its kind site traces.
 //!
-//! A [`HostObject`] has the flag `is_html_dda`, the [[IsHTMLDDA]] slot (`#sec-IsHTMLDDA-internal-slot`,
-//! B.3.6): the record of a host function carries it too, and `Cx::new_html_dda_function` sets
-//! it. [`HostObjectSpec`] has no field for it, so a host object made by `new_host_object` never
-//! has the slot.
+//! A [`HostObject`] has the flag `is_html_dda`, the [[IsHTMLDDA]] slot
+//! (`#sec-IsHTMLDDA-internal-slot`, B.3.6). Only the record in the behaviour of a host function
+//! has it set, by `Cx::new_html_dda_function`; [`HostObjectSpec`] has no field for it, so a host
+//! object made by `new_host_object` never has the slot and `Agent::is_html_dda` does not read
+//! the record of an `ObjectKind::Host`.
 //!
 //! Kind site of the collector: [`HostObject::trace`]. Written by
 //! `story:heap-values-and-host-surface`.

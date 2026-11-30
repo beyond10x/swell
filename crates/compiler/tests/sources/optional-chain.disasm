@@ -1,49 +1,28 @@
 script locals 0
   0000 2:1 GetGlobal "a"
-  0001 2:1 Dup
-  0002 2:1 Undefined
-  0003 2:1 StrictEq
-  0004 2:1 JumpIfTrue 0012
-  0005 2:1 Dup
-  0006 2:1 Null
-  0007 2:1 StrictEq
-  0008 2:1 JumpIfTrue 0012
-  0009 2:1 GetNamed "b"
-  0010 2:1 GetNamed "c"
-  0011 2:1 Jump 0014
-  0012 2:1 Pop
-  0013 2:1 Undefined
-  0014 2:1 StoreCompletion
-  0015 3:1 GetGlobal "o"
-  0016 3:1 Dup
-  0017 3:1 GetNamed "m"
-  0018 3:1 Dup
-  0019 3:1 Undefined
-  0020 3:1 StrictEq
-  0021 3:1 JumpIfTrue 0028
-  0022 3:1 Dup
-  0023 3:1 Null
-  0024 3:1 StrictEq
-  0025 3:1 JumpIfTrue 0028
-  0026 3:1 Call 0
-  0027 3:1 Jump 0031
-  0028 3:1 Nip 1
-  0029 3:1 Pop
-  0030 3:1 Undefined
-  0031 3:1 StoreCompletion
-  0032 4:8 GetGlobal "a"
-  0033 4:8 Dup
-  0034 4:8 Undefined
-  0035 4:8 StrictEq
-  0036 4:8 JumpIfTrue 0043
-  0037 4:8 Dup
-  0038 4:8 Null
-  0039 4:8 StrictEq
-  0040 4:8 JumpIfTrue 0043
-  0041 4:1 DeleteNamed "b"
-  0042 4:8 Jump 0045
-  0043 4:8 Pop
-  0044 4:8 True
-  0045 4:1 StoreCompletion
-  0046 0:0 LoadCompletion
-  0047 0:0 Return
+  0001 2:1 JumpIfNullish 0005
+  0002 2:1 GetNamed "b"
+  0003 2:1 GetNamed "c"
+  0004 2:1 Jump 0007
+  0005 2:1 Pop
+  0006 2:1 Undefined
+  0007 2:1 StoreCompletion
+  0008 3:1 GetGlobal "o"
+  0009 3:1 Dup
+  0010 3:1 GetNamed "m"
+  0011 3:1 JumpIfNullish 0014
+  0012 3:1 Call 0
+  0013 3:1 Jump 0017
+  0014 3:1 Nip 1
+  0015 3:1 Pop
+  0016 3:1 Undefined
+  0017 3:1 StoreCompletion
+  0018 4:8 GetGlobal "a"
+  0019 4:8 JumpIfNullish 0022
+  0020 4:1 DeleteNamed "b"
+  0021 4:8 Jump 0024
+  0022 4:8 Pop
+  0023 4:8 True
+  0024 4:1 StoreCompletion
+  0025 0:0 LoadCompletion
+  0026 0:0 Return

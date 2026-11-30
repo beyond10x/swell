@@ -699,6 +699,12 @@ pub enum Instruction {
     /// `[v] -> [v]` and a jump to `t`, after this one, when `v` is not `undefined`; otherwise
     /// `[v] -> []`: the test before the `Initializer` of a parameter.
     JumpIfNotUndefined(u32),
+    /// `[v] -> [v]` and a jump to `t`, after this one, when `v` is `undefined` or `null`, tested
+    /// strictly (`v === undefined || v === null`, not `v == null`: an Object with [[IsHTMLDDA]] is
+    /// neither, `#sec-IsHTMLDDA-internal-slot`); otherwise `[v] -> [v]` and the run goes on: the
+    /// test of `??`, `??=` and of each `?.` (`#sec-binary-logical-operators-runtime-semantics-evaluation`,
+    /// `#sec-optional-chaining-evaluation`).
+    JumpIfNullish(u32),
     /// `[] -> [a]`: a rest parameter, CreateArrayFromList (`#sec-createarrayfromlist`) of the
     /// arguments the call kept from local slot `n` on, a step per element and the Array charged
     /// to the memory budget.
@@ -1218,7 +1224,7 @@ impl Instruction {
             | Instruction::KeepThis(_)
             | Instruction::KeepThisEnv { .. }
             | Instruction::UninitializeEnv { .. } => None,
-            Instruction::JumpIfNotUndefined(t) => Some(t),
+            Instruction::JumpIfNotUndefined(t) | Instruction::JumpIfNullish(t) => Some(t),
         }
     }
 
@@ -1236,6 +1242,7 @@ impl Instruction {
             Instruction::AsyncIteratorClose(_) => Instruction::AsyncIteratorClose(t),
             Instruction::JumpIfTag { tag, .. } => Instruction::JumpIfTag { tag, target: t },
             Instruction::JumpIfNotUndefined(_) => Instruction::JumpIfNotUndefined(t),
+            Instruction::JumpIfNullish(_) => Instruction::JumpIfNullish(t),
             Instruction::DelegateStep(_) => Instruction::DelegateStep(t),
             Instruction::JumpIfDelegateDone(_) => Instruction::JumpIfDelegateDone(t),
             Instruction::AsyncDelegateStep(_) => Instruction::AsyncDelegateStep(t),

@@ -1,16 +1,9 @@
 script locals 0
   0000 2:1 GetGlobal "a"
-  0001 2:1 Dup
-  0002 2:1 Undefined
-  0003 2:1 StrictEq
-  0004 2:1 JumpIfTrue 0010
-  0005 2:1 Dup
-  0006 2:1 Null
-  0007 2:1 StrictEq
-  0008 2:1 JumpIfTrue 0010
-  0009 2:1 Jump 0012
-  0010 2:1 Pop
-  0011 2:6 GetGlobal "b"
-  0012 2:1 StoreCompletion
-  0013 0:0 LoadCompletion
-  0014 0:0 Return
+  0001 2:1 JumpIfNullish 0003
+  0002 2:1 Jump 0005
+  0003 2:1 Pop
+  0004 2:6 GetGlobal "b"
+  0005 2:1 StoreCompletion
+  0006 0:0 LoadCompletion
+  0007 0:0 Return

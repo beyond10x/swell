@@ -638,6 +638,7 @@ impl<H: Host> Agent<H> {
             I::JumpIfNotUndefined(target) => {
                 self.jump_if_not_undefined(target).map(|()| Flow::Next)
             }
+            I::JumpIfNullish(target) => self.jump_if_nullish(target).map(|()| Flow::Next),
             I::RestArguments(slot) => self.rest_arguments(slot).map(|()| Flow::Next),
             I::PushVarEnv(table) => self.push_var_env(table).map(|()| Flow::Next),
             // ---- object patterns (`interp/patterns.rs`) ----
