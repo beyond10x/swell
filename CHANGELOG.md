@@ -835,6 +835,22 @@ Every number below comes from the gate, `task check`, on the released commit.
 - `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `Iterator.prototype.chunks` and
   `Iterator.prototype.windows` (`story:iterator-concat-zip-chunks-and-windows`), built to the
   pinned draft: `windows(windowSize [, undersized])` takes `"only-full"` or `"allow-partial"`.
+- The seven consuming methods of `%Iterator.prototype%` (`#sec-iteratorprototype.every`,
+  `.find`, `.foreach`, `.includes`, `.reduce`, `.some`, `.toarray`; `includes` is the feature
+  `iterator-includes`), in `builtins/iterator/consumers.rs`: each reads the iterator to its end
+  or to the first decisive value and makes no helper. A this that is no Object, and a callback
+  that is not callable, throw a `TypeError`, the second after IteratorClose of the this value;
+  `some`, `every` and `find` close the iterator on the first decisive value and on a throw of
+  the callback, `forEach`, `reduce` and `toArray` on a throw of the callback only (`toArray`
+  takes none); `reduce` of an empty iterator with no initial value throws a `TypeError`;
+  `includes` validates `skippedElements` (undefined is 0; a value that is not `+Infinity`,
+  `-Infinity` or an integral Number is a `TypeError`; a negative one and a finite one above
+  2^53 - 1 a `RangeError`, each after the close) and skips that many values before it compares
+  by SameValueZero. Every round charges one step beside the steps of the calls of `next` and of
+  the callback; `toArray` defines each element with CreateDataPropertyOrThrow, so an endless
+  iterator ends in `Terminated(MemoryBudget)`; a termination out of a callback or of `next`
+  calls no `return`. Seven places are added to the walk of the realm
+  (`story:iterator-consumers`).
 - Block functions of non-strict function code get the `var` binding of Annex B, B.3.2.1
   (`story:annexb-function-code-hoisting`), assigned when the declaration is evaluated, and a
   block of non-strict code may declare a function twice (B.3.2.4). Script code
