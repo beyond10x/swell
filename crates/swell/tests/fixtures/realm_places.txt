@@ -502,4 +502,5 @@ global.Int8Array.prototype.[[Prototype]].slice
 global.Int8Array.prototype.[[Prototype]].subarray
 global.Int8Array.prototype.[[Prototype]].filter
 global.Int8Array.prototype.[[Prototype]].map
+global.Int8Array.prototype.[[Prototype]].set
 global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get

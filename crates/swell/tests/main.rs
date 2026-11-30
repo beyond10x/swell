@@ -318,6 +318,8 @@ mod typed_array_memory_budgets;
 mod typed_array_scripts;
 #[cfg(any(not(test_modules), test_modules = "typed_array_search"))]
 mod typed_array_search;
+#[cfg(any(not(test_modules), test_modules = "typed_array_set"))]
+mod typed_array_set;
 #[cfg(any(not(test_modules), test_modules = "typed_array_slice_subarray"))]
 mod typed_array_slice_subarray;
 #[cfg(any(not(test_modules), test_modules = "typed_array_values"))]
