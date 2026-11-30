@@ -395,6 +395,11 @@ global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
 global.Iterator.prototype.constructor get
 global.Iterator.prototype.constructor set
+global.Iterator.prototype.drop
+global.Iterator.prototype.filter
+global.Iterator.prototype.flatMap
+global.Iterator.prototype.map
+global.Iterator.prototype.take
 global.Iterator.prototype.chunks
 global.Iterator.prototype.windows
 global.Iterator.prototype[Symbol(Symbol.iterator)]
