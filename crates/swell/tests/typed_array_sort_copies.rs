@@ -8,7 +8,10 @@
 //! The counts of the cases that run many arrays or many calls are per mode (`pick`): the default
 //! mode keeps every element type and the lengths around the powers of two where the merge changes
 //! its shape; the mode `collect-every-safe-point` runs the smallest lengths with a collection at
-//! each safe point; the full count runs under `SWELL_FULL_COUNTS=1` (the lane `slow`).
+//! each safe point; the full count runs under `SWELL_FULL_COUNTS=1` (the lane `slow`), in
+//! the default mode only: with a collection at every safe point the count of that mode runs, since
+//! a larger one does not fit the 2.5 CPU seconds of a full count (a first reading of the full
+//! counts in that mode killed seven tests at 150 s).
 //!
 //! Joined with the cases of the first round, which stay: the pinned steps of the four methods
 //! (`each_method_charges_...`) are the instance of the formula case for `sort` and `toSorted`
@@ -17,15 +20,16 @@
 //! `the_copies_of_...`) are the cases of `a_step_budget_ends_each_method_...` for a long array of
 //! bytes, which adds arrays of BigInts and the use of the agent after the end.
 //!
-//! CPU of each test alone, measured on the pool node: in the gate the file adds some 2.5 CPU s and
+//! CPU of each test alone, measured on the pool node: in the gate the file adds some 3.5 CPU s and
 //! no test takes 1 s; with a collection at every safe point (about 10 ms each, 35 ms for each call
-//! of a comparator) no test takes 1.5 s, and the tests over 1 s are `every_way_out_of_a_sort_...`,
-//! `sorts_and_copies_at_offsets_...`, `an_allocating_comparator_of_each_kind_...`,
-//! `with_orders_its_steps_...` and `default_order_of_every_type_...`. Under `SWELL_FULL_COUNTS=1`
-//! no test takes 60 s: the longest are the comparator sort of 2^16 BigInts (some 18 s), then the
-//! ways out of a sort (7 s) and the default order (5 s). The cases of the lane `slow` that run the
-//! sizes of the gate of the first round (2^20 elements under 64 MiB, 2^18 under 16 MiB) were read
-//! once outside the counts (`a_large_bigint_array_under_the_memory_budget`).
+//! of a comparator) no test takes 2 s, and the tests over 1 s are `every_way_out_of_a_sort_...`
+//! (1.6 s), `sorts_and_copies_at_offsets_...`, `with_orders_its_steps_...` and
+//! `default_order_of_every_type_...`. Under `SWELL_FULL_COUNTS=1` (default mode) the two tests over
+//! 1 s are `every_way_out_of_a_sort_...` and `a_refused_second_list_...` (1.1 and 1.0 s); with a
+//! collection at every safe point the count of the mode runs, and no cell is over 2.5 s. The
+//! sizes outside the counts, read once, are in the doc comments of
+//! `a_large_bigint_array_under_the_memory_budget` (2^20 elements under 64 MiB, 2^18 under 16
+//! MiB) and of the comparator sort of 2^16 BigInts (17.8 CPU s).
 #![cfg(test)]
 
 use std::cell::Cell;
@@ -57,13 +61,14 @@ fn full_counts() -> bool {
     std::env::var("SWELL_FULL_COUNTS").is_ok_and(|value| value == "1")
 }
 
-/// The count of the mode: the full one under `SWELL_FULL_COUNTS=1`, else the one of the mode with
-/// a collection at every safe point, else the one of the gate.
+/// The count of the mode: with a collection at every safe point the one of that mode (a collection
+/// costs some 10 ms, so under `SWELL_FULL_COUNTS=1` too, where the full count does not fit 2.5 CPU
+/// seconds), else the full one under `SWELL_FULL_COUNTS=1`, else the one of the gate.
 fn pick<T>(default: T, collect: T, full: T) -> T {
-    if full_counts() {
-        full
-    } else if collecting() {
+    if collecting() {
         collect
+    } else if full_counts() {
+        full
     } else {
         default
     }
@@ -72,13 +77,13 @@ fn pick<T>(default: T, collect: T, full: T) -> T {
 /// The calls of the cases that repeat a call; the leak a call can make is checked against this
 /// count (`every_way_out_of_a_sort_credits_its_lists`).
 fn rounds() -> usize {
-    pick(20, 2, 500)
+    pick(20, 2, 80)
 }
 
 /// The refusals of `a_refused_second_list_gives_the_first_back`, each of which reads 32,768
 /// elements.
 fn refusals() -> usize {
-    pick(4, 2, 500)
+    pick(4, 2, 150)
 }
 
 fn roomy() -> Limits {
@@ -345,7 +350,7 @@ struct Plan {
 /// The lengths around the powers of two, where the merge changes its shape.
 const AROUND_POWERS: &[usize] = &[0, 1, 2, 3, 4, 5, 8, 9, 16, 17, 33];
 const LONG_AROUND_POWERS: &[usize] = &[
-    0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 199, 200,
+    0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65,
 ];
 
 fn gen_arrays(seed: u64, ty: Ty, plan: Plan) -> Vec<Vec<Vec<u8>>> {
@@ -599,8 +604,7 @@ fn a_sort_with_a_comparator_keeps_every_value_it_holds_across_each_collection() 
 /// 3 elements for each of 6 types (`Uint8ClampedArray`, `Int16Array`, `Float16Array`,
 /// `Float32Array` and the two BigInt types; no comparator runs in a default sort, so a
 /// collection at each safe point meets only the calls of the script that reads the results, and
-/// costs some 10 ms each);
-/// full count: 23 lengths up to 200 and 20 arrays up to 200.
+/// costs some 10 ms each); full count: 18 lengths up to 65 and 2 arrays up to 100.
 #[test]
 fn default_order_of_every_type_equals_the_model() {
     let plan = pick(
@@ -616,14 +620,13 @@ fn default_order_of_every_type_equals_the_model() {
         },
         Plan {
             fixed: LONG_AROUND_POWERS,
-            random: 20,
-            longest: 200,
+            random: 2,
+            longest: 100,
         },
     );
     let mut lab = Lab::new();
     let in_mode = |name: &str| {
         !collecting()
-            || full_counts()
             || [
                 "Uint8ClampedArray",
                 "Int16Array",
@@ -680,7 +683,7 @@ fn a_comparator_of_part_of_the_value_is_stable() {
         },
         Plan {
             fixed: LONG_AROUND_POWERS,
-            random: 8,
+            random: 4,
             longest: 200,
         },
     );
@@ -768,7 +771,7 @@ fn every_kind_of_comparator_answer_gives_the_numeric_order() {
     let ty = by_name("Int16Array");
     let arrays = gen_arrays(0x5eed_0003, ty, plan);
     let mut lab = Lab::new();
-    let in_mode = |index: usize| !collecting() || full_counts() || [0, 1, 3, 7].contains(&index);
+    let in_mode = |index: usize| !collecting() || [0, 1, 3, 7].contains(&index);
     for (index, answer) in answers.into_iter().enumerate() {
         if !in_mode(index) {
             continue;
@@ -825,7 +828,7 @@ fn a_comparator_answer_that_throws_leaves_the_array_alone() {
 /// A comparator that is not consistent (random answers, always 1, always -1, alternating): the
 /// result is a permutation of the input, no fault, no loop without end. Collect mode: one array
 /// of 3 elements, of `Uint8Array` and `BigInt64Array` (a collection at each safe point costs some
-/// 10 ms); full count: as `default_order_of_every_type_equals_the_model`.
+/// 10 ms); full count: 6 lengths up to 130 and 2 arrays up to 130.
 #[test]
 fn an_inconsistent_comparator_gives_a_permutation() {
     let plan = pick(
@@ -840,9 +843,9 @@ fn an_inconsistent_comparator_gives_a_permutation() {
             longest: 0,
         },
         Plan {
-            fixed: &[0, 1, 2, 3, 199, 200],
-            random: 6,
-            longest: 200,
+            fixed: &[0, 1, 2, 3, 129, 130],
+            random: 2,
+            longest: 130,
         },
     );
     let mut lab = Lab::new();
@@ -939,8 +942,8 @@ fn a_comparator_that_shrinks_or_detaches_the_array_is_followed_as_the_clause_say
 }
 
 /// The comparator grows the buffer, sorts the array again, or throws; a comparator of BigInts
-/// writes into the array. Same rules as the test before this one, in a test of its own for the CPU bound of a
-/// collection at every safe point.
+/// writes into the array. Same rules as the test before this one, in a test of its own for the CPU
+/// bound of a collection at every safe point.
 #[test]
 fn a_comparator_that_grows_nests_or_throws_is_followed_as_the_clause_says() {
     let text = js_text(&format!(
@@ -1060,8 +1063,8 @@ fn with_after_a_conversion_that_resizes() {
 
 /// Arrays at a byte offset, length-tracking on a resizable buffer at its least and largest
 /// length, and lengths around a power of two, over four element types (a BigInt type among them).
-/// The tracking array grows by `grow` elements: 9 in the gate, 130 under `SWELL_FULL_COUNTS=1`,
-/// where the lengths run up to 129. Collect mode: lengths 0 and 2,
+/// The tracking array grows by `grow` elements: 9 in the gate, 70 under `SWELL_FULL_COUNTS=1`,
+/// where the lengths run up to 65. Collect mode: lengths 0 and 2,
 /// `BigInt64Array`, growth 1: a default sort holds no safe point, the script around it holds some
 /// for each element, and a collection at each costs some 10 ms.
 #[test]
@@ -1069,9 +1072,9 @@ fn sorts_and_copies_at_offsets_and_lengths_around_powers_of_two() {
     let lengths = pick(
         "[0, 1, 2, 3, 5, 8, 9, 17, 33]",
         "[0, 2]",
-        "[0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129]",
+        "[0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65]",
     );
-    let grow = pick(9, 1, 130);
+    let grow = pick(9, 1, 70);
     let ctors = pick(
         "[Uint8Array, Int16Array, Float64Array, BigInt64Array]",
         "[BigInt64Array]",
@@ -1157,7 +1160,7 @@ fn an_allocating_comparator_of_each_kind_keeps_what_the_sort_holds() {
             "[5n, 18446744073709551615n, 9223372036854775808n, 0n, 1n, 7n, 2n, 8n, 7n]",
         ),
     );
-    let length = if collecting() && !full_counts() { 2 } else { 9 };
+    let length = pick(9, 2, 9);
     let makers = pick(2, 1, 2);
     let script = format!(
         "{HELPERS}
@@ -1264,7 +1267,7 @@ fn ending_ways() -> Vec<(&'static str, &'static str, bool)> {
 }
 
 /// Every way out of a sort gives the charge of its two lists back: `rounds()` calls of each (20
-/// in the gate, 2 with a collection at every safe point, 500 under `SWELL_FULL_COUNTS=1`), and
+/// in the gate, 2 with a collection at every safe point, 80 under `SWELL_FULL_COUNTS=1`), and
 /// the heap after two collections reads as before them. The arrays hold 1,024 and 512 elements
 /// (256 and 128 in collect mode, with a step budget of 1,200 and three of the eight ways: the
 /// throw at the 3rd call, the interrupt and the step budget inside the merge of the default order;
@@ -1376,7 +1379,7 @@ fn every_way_out_of_a_sort_credits_its_lists() {
 /// same realm and then read again from an agent at that budget (the arenas are sized from the
 /// budget, so the reading moves with it; the loop ends when the budget is the fixed point, in at
 /// most four agents). `refusals()` refusals (4 in the gate, 2 with a collection at every safe
-/// point, 500 under `SWELL_FULL_COUNTS=1`) credit the first list back (a list of an element is 8
+/// point, 150 under `SWELL_FULL_COUNTS=1`) credit the first list back (a list of an element is 8
 /// bytes, so a list kept would add 256 KiB to the heap for each refusal). The array has 32,768
 /// elements: a smaller one leaves the budget under the peak of the creation of the realm.
 #[test]
@@ -1671,7 +1674,7 @@ fn receivers_that_are_not_valid() {
 /// A `BigInt64Array` of `n` elements, some of them not zero, in `t`.
 fn bigint_array_script(n: usize) -> String {
     // A write to the array is a safe point: with a collection at each, about 24 of them.
-    let step = if collecting() && !full_counts() {
+    let step = if collecting() {
         (8 * n / 24) | 1
     } else if n < 4096 {
         5
@@ -1726,19 +1729,19 @@ fn a_large_bigint_array_under_the_memory_budget() {
 /// `BigInt64Array` under a memory budget of 4 MiB: each call makes two BigInts, which are garbage
 /// until a collection at the next call, and the lists of the sort count as live heap, so the
 /// collection trigger (the larger of the live bytes and 1 MiB) moves with them. The result ends
-/// sorted. At 2^16 elements (the full count, `SWELL_FULL_COUNTS=1`: some 500,000 calls, a few
-/// seconds of CPU) the first reading, with lists of 16 bytes for each element (the sort held an
-/// `enum` of 16 bytes for each element in each list), was `Terminated(MemoryBudget)` for both
-/// methods, where a script loop of as many calls of the comparator over the same elements
-/// answered: the cause was the lists, not the collector, so the lists hold 64 bits for each
-/// element and both methods answer at 4 MiB now. The gate runs 2^9 elements (some 2,300 calls
-/// for each method, 0.9 CPU s at 2^11): a call of the comparator costs some 18 microseconds, so
-/// the 2^16 size does not fit the 1.5 s of a test, and only the full count reads the size of the
-/// lists. Collect mode: 2^3 elements, with a collection at every safe point (some 10 ms each, and a
-/// call of the comparator is one).
+/// sorted. Reading outside the gate, run once at 2^16 elements (some 500,000 calls of the
+/// comparator, 17.8 CPU s for the two methods): the first reading, with lists of
+/// 16 bytes for each element (the sort held an `enum` of 16 bytes for each element in each list),
+/// was `Terminated(MemoryBudget)` for both methods, where a script loop of as many calls of the
+/// comparator over the same elements answered: the cause was the lists, not the collector, so the
+/// lists hold 64 bits for each element, and both methods answer at 4 MiB now. A call of the
+/// comparator costs some 18 microseconds, so the counts are smaller: 2^9 elements in the gate, 2^12
+/// under `SWELL_FULL_COUNTS=1`, 2^3 with a collection at every safe point (some 10 ms each, and a
+/// call of the comparator is one). The size of the lists is read by
+/// `a_comparator_sort_ends_under_a_budget_that_lists_of_sixteen_bytes_would_break`.
 #[test]
 fn a_comparator_sort_of_a_large_bigint_array_ends_sorted_under_the_memory_budget() {
-    let n: usize = pick(1 << 9, 1 << 3, 1 << 16);
+    let n: usize = pick(1 << 9, 1 << 3, 1 << 12);
     let comparator = "function (a, b) { return a < b ? -1 : a > b ? 1 : 0; }";
     for call in ["t.sort", "t.toSorted"] {
         let limits = Limits {
@@ -1771,6 +1774,60 @@ fn a_comparator_sort_of_a_large_bigint_array_ends_sorted_under_the_memory_budget
     }
 }
 
+/// The size of the two lists of a sort, read by the memory budget: a `BigInt64Array` of 2^14
+/// elements, a budget of 880 KiB over the heap settled after the array is made (the fixed point of
+/// that, since the arenas are sized from the budget), and a sort with a
+/// comparator that allocates two BigInts for each call, cut by a throw after 30,000 calls (some
+/// 0.45 CPU s; three collections' worth of garbage). The collection trigger is the larger of the
+/// live bytes and 1 MiB, and the lists count as live bytes, so lists twice the size (the 16 bytes
+/// for each element of the first round, planted as two more lists) end in
+/// `Terminated(MemoryBudget)` at budgets up to 1,664 KiB, where this code answers from 1,472 KiB
+/// (heap settled at 689 KiB: the window is 783 to 975 KiB over it, and the budget is its middle).
+/// At 2^13 elements the window is one step of 128 KiB (1,408 KiB), at 2^12 there is none: both
+/// answer from the least budget the realm is made under (1,280 KiB). With a collection at
+/// every safe point no garbage grows, so the case runs 20 calls and reads nothing of the lists.
+#[test]
+fn a_comparator_sort_ends_under_a_budget_that_lists_of_sixteen_bytes_would_break() {
+    let n: usize = 1 << 14;
+    let calls: u64 = pick(30_000, 20, 30_000);
+    let build = |memory_bytes: u64| {
+        let limits = Limits {
+            memory_bytes,
+            steps_per_entry: 1 << 34,
+            ..limits()
+        };
+        let mut agent = agent_with(limits).unwrap();
+        let realm = new_realm(&mut agent);
+        assert_eq!(
+            eval_text(&mut agent, &realm, &bigint_array_script(n)),
+            text("x")
+        );
+        (agent, realm)
+    };
+    // The arenas are sized from the budget, so the settled reading moves with it: the budget is
+    // the fixed point of "880 KiB over the reading of an agent at that budget".
+    let mut budget: u64 = 1600 << 10;
+    let mut attempts = 0;
+    let (mut agent, realm) = loop {
+        attempts += 1;
+        assert!(attempts <= 4, "no fixed point at {budget}");
+        let (mut agent, realm) = build(budget);
+        let reading = settle(&mut agent).0;
+        if budget == reading + (880 << 10) {
+            break (agent, realm);
+        }
+        budget = reading + (880 << 10);
+    };
+    let script = format!(
+        "var k = 0; try {{ t.sort(function (a, b) {{ if (++k > {calls}) throw 1; return a < b ? -1 : a > b ? 1 : 0; }}); }} catch (e) {{ if (e !== 1) throw e; }} k + ''"
+    );
+    assert_eq!(
+        eval_text(&mut agent, &realm, &script),
+        text(&(calls + 1).to_string())
+    );
+    assert_eq!(agent.state(), AgentState::Alive);
+}
+
 /// `min_stack_bytes` through the comparator of `sort` and `toSorted`, a re-entry from Rust: `f`
 /// re-enters itself until the re-entry limit on seven eighths of `min_stack_bytes()`
 /// (`AGENTS.md`, the rule of the stack tests of a builtin that calls back into script).
@@ -1788,7 +1845,7 @@ fn on_the_promised_stack(test: TestPath, body: fn()) {
 fn sort_to_sorted_and_with_reach_the_reentry_limit_on_the_promised_stack() {
     fn body() {
         reach_through("new Uint8Array([2, 1]).sort(f)", BUILTINS_REENTRY);
-        if !collecting() || full_counts() {
+        if !collecting() {
             reach_through("new BigUint64Array([2n, 1n]).toSorted(f)", BUILTINS_REENTRY);
             reach_through(
                 "new Uint8Array(1).with({ valueOf: f }, 1)",
