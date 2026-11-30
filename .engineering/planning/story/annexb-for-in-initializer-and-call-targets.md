@@ -44,7 +44,7 @@ scope:
   path: crates/syntax/tests/sources/refused/for-in-var-initializer.js
 - confidence: inferred
   path: crates/syntax/tests/sources/valid
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:10Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:11Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
@@ -118,3 +118,38 @@ The if-clause and labelled function declarations, the HTML-like comments (the st
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `forin` (`impl/forin`, two commits `c0268543` and
+`14eaa726` on the base `c4a79e4a`), read by one adversary pass and by the coordinator.
+
+- `crates/syntax/src/ast.rs`: `ForInTarget::VarInit(BindingTarget, ExprId)`, after
+  `ForInTarget::Var`, with an arm in `HeapBytes` and one in `Stmt::children` (the
+  initializer is a child of the statement, so the early walk and the scope walk visit
+  it; the story named only the variant and its `HeapBytes` arm).
+- `crates/syntax/src/parser/statement.rs`: `for_in_head` makes the variant for a `var`
+  of a name in non-strict code; a `let`, a `const`, a pattern, a for-of head and strict
+  code keep their grammar errors. `Parser::refuse_at` is gone.
+- `crates/syntax/src/early.rs`: the story's `Walker::target` is `Checker::target`; it
+  takes `web_compat`: true for the head of a for-in, for-of or for-await, an update
+  operand and an assignment that is not logical; false for the elements of an
+  assignment pattern, where the parser refuses a call first.
+- `for await (f() of x)` in non-strict code parses too: the clause has one rule for all
+  heads. The story named only for-in and for-of.
+- `crates/compiler/src/`: `Target::Call` evaluates the call, drops its value and emits
+  `Instruction::ThrowReferenceError(k)` (after `ThrowSyntaxError` in `bytecode.rs`),
+  message "invalid assignment target: the result of a function call"; in a loop head
+  the throw is at the assignment of each value. `for_in_initializer` puts the
+  initializer to the `var` binding once, before the head's expression. None of the 292
+  older disassembly goldens changed; two are new.
+- The code after the `ThrowReferenceError` of a call target (the right side, the read,
+  the put) is emitted and never reached. A later check of stack depth per instruction
+  must treat it as unreachable.
+- Four early-error fixtures that pinned a call as a target in non-strict code keep
+  their subject under a `"use strict";` directive; the refused source
+  `for-in-var-initializer.js` is removed.
+- Tests: `crates/syntax/tests/annexb_targets.rs` (13 tests) and
+  `crates/swell/tests/annexb_targets.rs` (the unit's two and 10 from the pass), eight
+  more early-error fixtures and two `valid/` fixtures.
+- The part run of the story: `passed 19 bound 19 B 11 F 8 R 0`.

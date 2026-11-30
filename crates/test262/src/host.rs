@@ -1,8 +1,14 @@
 //! The runner's host (design, decision 11; test262 `INTERPRETING.md`, "Host-Defined
 //! Functions"): the [`Host`] of every agent the runner makes, and the two host-defined globals
-//! a case may call, `print` and `$262` with `createRealm`, `evalScript` and `global`. The other
-//! members of `$262` come with their slices: `detachArrayBuffer` (13), `gc` (16), `IsHTMLDDA`
-//! (18), `AbstractModuleSource` (11); `agent` is excluded (decision 1).
+//! a case may call, `print` and `$262` with `createRealm`, `evalScript`, `gc` and `global`. The
+//! other members of `$262` come with their slices: `detachArrayBuffer` (13), `IsHTMLDDA` (18),
+//! `AbstractModuleSource` (11); `agent` is excluded (decision 1).
+//!
+//! `$262.gc()` asks for a full collection (`Cx::request_collection`) and answers `undefined`:
+//! the collection runs at the next safe point of the running entry, or at the end of the entry.
+//! A target that a `WeakRef` made or `deref()` read is kept until the microtask checkpoint
+//! after the case's script returns (`#sec-clear-kept-objects`), so a case cannot see such a
+//! target cleared before its script ends.
 //!
 //! `$262.evalScript(sourceText)` follows the steps `INTERPRETING.md` gives: ParseScript
 //! (`#sec-parse-script`) of the string in the current realm; if that answers a list of errors,
@@ -406,9 +412,14 @@ fn install(
             Ok(function) => function,
             Err(abrupt) => return Ok(Err(abrupt)),
         };
+    let gc = match cx.new_host_function(realm_ref, "gc", 0, gc_steps, false, None)? {
+        Ok(function) => function,
+        Err(abrupt) => return Ok(Err(abrupt)),
+    };
     for (object, name, value) in [
         (dollar, "createRealm", Value::Object(create_realm)),
         (dollar, "evalScript", Value::Object(eval_script)),
+        (dollar, "gc", Value::Object(gc)),
         (dollar, "global", Value::Object(global)),
         (global, "print", Value::Object(print)),
         (global, "$262", Value::Object(dollar)),
@@ -491,6 +502,13 @@ fn create_realm_steps(cx: &mut Cx<'_, RunnerHost>, _call: HostCall<'_>) -> Compl
     let value = fault_on_host_error(cx.get(&dollar))?;
     cx.host_mut().kept.push(dollar);
     Ok(value)
+}
+
+/// `$262.gc()` (`INTERPRETING.md`, "Host-Defined Functions"): a request for a full collection,
+/// served at the next safe point or at the end of the entry; answers `undefined`.
+fn gc_steps(cx: &mut Cx<'_, RunnerHost>, _call: HostCall<'_>) -> Completion<Value> {
+    cx.request_collection();
+    Ok(Value::Undefined)
 }
 
 /// `$262.evalScript(sourceText)` (`INTERPRETING.md`, "Host-Defined Functions"): ToString

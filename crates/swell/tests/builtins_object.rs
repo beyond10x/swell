@@ -13,10 +13,13 @@
 use crate::support;
 
 use support::host::{
-    TestHost, agent, data, get, get_object, global, is_error_of, key, object, realm, string, text,
-    thrown,
+    TestHost, agent, agent_with, data, get, get_object, global, is_error_of, key, limits, object,
+    realm, string, text, thrown,
 };
-use swell::{Completion, Cx, ErrorKind, HostCall, ObjectRef, PropertyDescriptor, Value};
+use swell::{
+    Abrupt, Agent, Completion, Cx, ErrorKind, HostCall, ObjectRef, PropertyDescriptor, Realm, Root,
+    Termination, Value,
+};
 
 /// `object[name](args)`, the method read from `object`.
 fn invoke(
@@ -871,4 +874,575 @@ fn has_own_and_property_is_enumerable() {
         })
         .unwrap();
     assert_eq!(calls, ["toString", "toString", "toString"]);
+}
+
+/// The steps one entry may spend in the chain test below, and the links one entry makes of the
+/// chain: each link is an `Object.create` call, a few steps, so an entry stays far under the
+/// limit while the chain, made over several entries, is longer than one entry may walk.
+const CHAIN_LIMIT: u64 = 500;
+const LINKS_PER_ENTRY: u64 = 100;
+
+/// `links` more objects on top of `head` (`Object.create(head)` each; the end of a new chain is
+/// null), in one entry; the root of the last one made.
+fn extend_chain(
+    agent: &mut Agent<TestHost>,
+    realm: &Realm,
+    global_root: &Root,
+    head: Option<&Root>,
+    links: u64,
+) -> Root {
+    agent
+        .with_cx(realm, |cx| {
+            let global = object(cx, global_root);
+            let constructor = get_object(cx, global, "Object");
+            let mut prototype = match head {
+                Some(head) => Value::Object(object(cx, head)),
+                None => Value::Null,
+            };
+            for _ in 0..links {
+                prototype = invoke(cx, constructor, "create", &[prototype]).unwrap();
+            }
+            cx.root(prototype).unwrap()
+        })
+        .unwrap()
+}
+
+/// `Object.prototype[method]` called with `chain`'s object as the this value and the key
+/// "absent".
+fn lookup_absent(
+    agent: &mut Agent<TestHost>,
+    realm: &Realm,
+    global_root: &Root,
+    chain: &Root,
+    method: &str,
+) -> Completion<Value> {
+    agent
+        .with_cx(realm, |cx| {
+            let global = object(cx, global_root);
+            let object_constructor = get_object(cx, global, "Object");
+            let prototype = get_object(cx, object_constructor, "prototype");
+            let this = Value::Object(object(cx, chain));
+            let absent = string(cx, "absent");
+            call_with(cx, prototype, method, this, &[absent])
+        })
+        .unwrap()
+}
+
+/// `#sec-object.prototype.__lookupgetter__` and `__lookupSetter__` walk the prototype chain with
+/// [[GetPrototypeOf]] and charge a step per object they pass, as every walk of a chain does
+/// (decision 2): a lookup of an absent key through 100 objects answers undefined, one through
+/// more objects than an entry has steps ends in `Terminated(StepBudget)`, not in a fault or a
+/// hang, and the next entry runs afresh.
+#[test]
+fn a_lookup_of_a_long_prototype_chain_charges_a_step_per_hop() {
+    let mut limits = limits();
+    limits.steps_per_entry = CHAIN_LIMIT;
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    let global_root = global(&mut agent, &realm);
+    let short = extend_chain(&mut agent, &realm, &global_root, None, LINKS_PER_ENTRY);
+    let mut long = agent.duplicate(&short).unwrap();
+    let mut links = LINKS_PER_ENTRY;
+    while links < CHAIN_LIMIT + LINKS_PER_ENTRY {
+        long = extend_chain(
+            &mut agent,
+            &realm,
+            &global_root,
+            Some(&long),
+            LINKS_PER_ENTRY,
+        );
+        links += LINKS_PER_ENTRY;
+    }
+    for method in ["__lookupGetter__", "__lookupSetter__"] {
+        assert_eq!(
+            lookup_absent(&mut agent, &realm, &global_root, &short, method),
+            Ok(Value::Undefined),
+            "{method}: a chain of {LINKS_PER_ENTRY} objects"
+        );
+        assert_eq!(
+            lookup_absent(&mut agent, &realm, &global_root, &long, method),
+            Err(Abrupt::Terminated(Termination::StepBudget)),
+            "{method}: a chain of {links} objects, past the {CHAIN_LIMIT} steps of an entry"
+        );
+        assert_eq!(
+            lookup_absent(&mut agent, &realm, &global_root, &short, method),
+            Ok(Value::Undefined),
+            "{method}: the next entry runs afresh"
+        );
+    }
+}
+
+// ---- `legacy.rs` against its clauses ----
+
+/// The prelude of the scripts below: `p` records a String, `t` runs a function and answers the
+/// name of what it threw or "ok:" and its answer.
+const PRELUDE: &str = r#"
+var r = [];
+function p(x) { r.push(String(x)); }
+function t(f) { try { return "ok:" + String(f()); } catch (e) { return e.name; } }
+var OP = Object.prototype;
+var D = Object.getOwnPropertyDescriptor(OP, "__proto__");
+function gf() { return 7; }
+function sf(v) {}
+"#;
+
+/// `body` after the prelude, in both modes, must answer the String `expected`.
+fn expect_script(body: &str, expected: &str) {
+    let source = format!("{PRELUDE}{body}\nr.join();");
+    let (sloppy, strict) = support::script::run_both(&source);
+    let want = support::script::Outcome::Normal(format!("\"{expected}\""));
+    assert_eq!(sloppy, want, "sloppy");
+    assert_eq!(strict, want, "strict");
+}
+
+/// `#sec-get-object.prototype.__proto__`: ToObject of the this value, then [[GetPrototypeOf]].
+#[test]
+fn get_proto_against_its_clause() {
+    expect_script(
+        r#"
+p(t(function () { return D.get.call(undefined); }));
+p(t(function () { return D.get.call(null); }));
+p(t(function () { return D.get.call(); }));
+p(D.get.call(1) === Number.prototype);
+p(D.get.call(Symbol()) === Symbol.prototype);
+p(D.get.call(1n) === BigInt.prototype);
+p(D.get.call("s") === String.prototype);
+p(D.get.call(true) === Boolean.prototype);
+var n = 0, pr = {};
+var px = new Proxy({}, { getPrototypeOf: function () { n++; return pr; } });
+p(D.get.call(px) === pr); p(n);
+p(px.__proto__ === pr); p(n);
+var c = Object.create(null);
+p(c.__proto__); p("__proto__" in c); p(D.get.call(c));
+p(D.get.call(function () {}) === Function.prototype);
+"#,
+        "TypeError,TypeError,TypeError,true,true,true,true,true,true,1,true,2,undefined,false,null,true",
+    );
+}
+
+/// `#sec-set-object.prototype.__proto__`: RequireObjectCoercible first, then the type of proto,
+/// then the type of the this value, then [[SetPrototypeOf]] with a TypeError on false.
+#[test]
+fn set_proto_against_its_clause() {
+    expect_script(
+        r#"
+p(t(function () { return D.set.call(undefined, 1); }));
+p(t(function () { return D.set.call(null, {}); }));
+p(t(function () { return D.set.call(undefined, Symbol()); }));
+var calls = 0;
+var tp = new Proxy({}, {
+  setPrototypeOf: function () { calls++; return true; },
+  getPrototypeOf: function () { calls++; return null; }
+});
+p(D.set.call(tp, 1)); p(D.set.call(tp, undefined)); p(D.set.call(tp, "x"));
+p(D.set.call(tp, Symbol())); p(D.set.call(tp, 1n)); p(D.set.call(tp));
+p(calls);
+p(D.set.call(1, {})); p(D.set.call("a", null)); p(D.set.call(true, 3));
+var a = {}, b = Object.create(a);
+p(t(function () { return D.set.call(a, b); }));
+p(t(function () { return D.set.call(a, a); }));
+var ne = Object.preventExtensions({});
+p(t(function () { return D.set.call(ne, {}); }));
+p(t(function () { return D.set.call(ne, Object.prototype); }));
+var pf = new Proxy({}, { setPrototypeOf: function () { return false; } });
+p(t(function () { return D.set.call(pf, {}); }));
+p(t(function () { return D.set.call(OP, {}); }));
+p(t(function () { return D.set.call(OP, null); }));
+p(Object.getPrototypeOf(OP));
+var q = {}, w = {};
+q.__proto__ = w; p(Object.getPrototypeOf(q) === w);
+q.__proto__ = 5; p(Object.getPrototypeOf(q) === w);
+q.__proto__ = null; p(Object.getPrototypeOf(q));
+var rcv = {}, tgt = {};
+p(Reflect.set(tgt, "__proto__", w, rcv));
+p(Object.getPrototypeOf(rcv) === w);
+p(Object.getPrototypeOf(tgt) === OP);
+p(Reflect.set({}, "__proto__", {}, 1));
+p(t(function () { return Reflect.set({}, "__proto__", {}, undefined); }));
+p(t(function () { return Reflect.set({}, "__proto__", {}, null); }));
+"#,
+        "TypeError,TypeError,TypeError,undefined,undefined,undefined,undefined,undefined,undefined,0,\
+         undefined,undefined,undefined,TypeError,TypeError,TypeError,ok:undefined,TypeError,TypeError,\
+         ok:undefined,null,true,true,null,true,true,true,true,TypeError,TypeError",
+    );
+}
+
+/// The attributes, names, lengths and constructor-ness of the five properties.
+#[test]
+fn the_five_properties_have_the_attributes_of_their_clauses() {
+    expect_script(
+        r#"
+p(D.enumerable); p(D.configurable); p(typeof D.get); p(typeof D.set);
+p(D.get.name); p(D.set.name); p(D.get.length); p(D.set.length);
+p(D.get.hasOwnProperty("prototype")); p(D.set.hasOwnProperty("prototype"));
+p(t(function () { return new D.get(); })); p(t(function () { return new D.set(); }));
+p(t(function () { return Reflect.construct(function () {}, [], D.get); }));
+var nd = Object.getOwnPropertyDescriptor(D.get, "name");
+p(nd.writable + "," + nd.enumerable + "," + nd.configurable);
+var ld = Object.getOwnPropertyDescriptor(D.set, "length");
+p(ld.writable + "," + ld.enumerable + "," + ld.configurable);
+p(Object.getPrototypeOf(D.get) === Function.prototype);
+p(OP.hasOwnProperty("__proto__"));
+p(Object.keys(OP).length);
+var seen = 0; for (var k in {}) seen++; p(seen);
+p(Object.getOwnPropertyNames(OP).sort().join("+"));
+["__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"].forEach(function (k) {
+  var d = Object.getOwnPropertyDescriptor(OP, k);
+  p(k + ":" + d.writable + d.enumerable + d.configurable + ":" + OP[k].name + OP[k].length + ":" +
+    OP[k].hasOwnProperty("prototype") + ":" + t(function () { return new OP[k](); }));
+});
+"#,
+        "false,true,function,function,get __proto__,set __proto__,0,1,false,false,TypeError,TypeError,\
+         TypeError,false,false,true,false,false,true,true,true,0,0,\
+         __defineGetter__+__defineSetter__+__lookupGetter__+__lookupSetter__+__proto__+constructor+\
+         hasOwnProperty+isPrototypeOf+propertyIsEnumerable+toLocaleString+toString+valueOf,\
+         __defineGetter__:truefalsetrue:__defineGetter__2:false:TypeError,\
+         __defineSetter__:truefalsetrue:__defineSetter__2:false:TypeError,\
+         __lookupGetter__:truefalsetrue:__lookupGetter__1:false:TypeError,\
+         __lookupSetter__:truefalsetrue:__lookupSetter__1:false:TypeError",
+    );
+}
+
+/// `#sec-object.prototype.__definegetter__` and `__definesetter__`: the order of the steps and
+/// the descriptor they define.
+#[test]
+fn define_accessor_against_its_clause() {
+    expect_script(
+        r#"
+var log = [];
+var key = { toString: function () { log.push("key"); return "k"; } };
+p(t(function () { return OP.__defineGetter__.call(undefined, key, function () {}); }));
+p(t(function () { return OP.__defineSetter__.call(null, key, 1); }));
+p(t(function () { return ({}).__defineGetter__(key, 1); }));
+p(t(function () { return ({}).__defineSetter__(key, undefined); }));
+p(t(function () { return ({}).__defineGetter__(key, {}); }));
+p(t(function () { return ({}).__defineSetter__(key); }));
+p(log.length);
+p(t(function () { return ({}).__defineGetter__({ toString: function () { throw new RangeError("x"); } }, function () {}); }));
+var o = {};
+p(o.__defineGetter__(key, gf));
+p(log.join());
+var d = Object.getOwnPropertyDescriptor(o, "k");
+p(d.get === gf); p(d.set); p(d.enumerable); p(d.configurable);
+p(Object.keys(o).join());
+var o2 = { a: 1 }; o2.__defineGetter__("a", gf);
+d = Object.getOwnPropertyDescriptor(o2, "a");
+p(d.get === gf); p("value" in d); p("set" in d); p(d.set);
+var o3 = {}; o3.__defineSetter__("a", sf); o3.__defineGetter__("a", gf);
+d = Object.getOwnPropertyDescriptor(o3, "a"); p(d.get === gf && d.set === sf);
+var o3b = {}; o3b.__defineGetter__("a", gf); o3b.__defineSetter__("a", sf);
+d = Object.getOwnPropertyDescriptor(o3b, "a"); p(d.get === gf && d.set === sf); p(d.enumerable && d.configurable);
+var o4 = Object.defineProperty({}, "a", { value: 1 });
+p(t(function () { return o4.__defineGetter__("a", gf); }));
+var o5 = Object.defineProperty({}, "a", { get: gf });
+p(t(function () { return o5.__defineSetter__("a", sf); }));
+p(t(function () { return Object.preventExtensions({}).__defineGetter__("a", gf); }));
+var seen = [];
+var px = new Proxy({}, { defineProperty: function (tg, k, desc) {
+  seen.push(Object.keys(desc).sort().join("+") + ":" + desc.enumerable + desc.configurable + (desc.get === gf) + (desc.set === sf));
+  return true; } });
+px.__defineGetter__("z", gf); px.__defineSetter__("z", sf);
+p(seen.join("|"));
+p(t(function () { return new Proxy({}, { defineProperty: function () { return false; } }).__defineGetter__("z", gf); }));
+var arr = []; arr.__defineGetter__("1", gf); p(arr.length); p(arr[1]);
+p(t(function () { return [].__defineGetter__("length", gf); }));
+p(t(function () { return [].__defineSetter__("length", sf); }));
+var sym = Symbol(); var os = {}; os.__defineGetter__(sym, gf); p(os[sym]); p(Object.getOwnPropertySymbols(os).length);
+p((1).__defineGetter__("a", gf)); p(Number.prototype.hasOwnProperty("a"));
+p(t(function () { return "x".__defineGetter__("length", gf); }));
+p(t(function () { return "x".__defineGetter__("0", gf); }));
+p(t(function () { return "x".__defineGetter__("5", gf); }));
+p(t(function () { return OP.__defineGetter__.call(undefined, key, 1); }));
+p(log.length);
+var cp = new Proxy(function () {}, {}); var o6 = {}; o6.__defineGetter__("a", cp);
+p(Object.getOwnPropertyDescriptor(o6, "a").get === cp);
+var o7 = {}; o7.__defineGetter__(1, gf); p(o7[1]);
+"#,
+        "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,0,RangeError,undefined,key,\
+         true,undefined,true,true,k,true,false,true,undefined,true,true,true,TypeError,TypeError,TypeError,\
+         configurable+enumerable+get:truetruetruefalse|configurable+enumerable+set:truetruefalsetrue,\
+         TypeError,2,7,TypeError,TypeError,7,1,undefined,false,TypeError,TypeError,ok:undefined,TypeError,1,\
+         true,7",
+    );
+}
+
+/// `#sec-object.prototype.__lookupgetter__` and `__lookupsetter__`.
+#[test]
+fn lookup_accessor_against_its_clause() {
+    expect_script(
+        r#"
+var log = [];
+var key = { toString: function () { log.push("key"); return "a"; } };
+var base = { get a() { return 1; }, set b(v) {} };
+var child = Object.create(base);
+var bd = Object.getOwnPropertyDescriptor(base, "a");
+p(base.__lookupGetter__("a") === bd.get);
+p(base.__lookupSetter__("a"));
+p(child.__lookupGetter__("a") === bd.get);
+p(base.__lookupSetter__("b") === Object.getOwnPropertyDescriptor(base, "b").set);
+p(base.__lookupGetter__("b"));
+Object.defineProperty(child, "a", { value: 1 });
+p(child.__lookupGetter__("a"));
+p(child.__lookupSetter__("a"));
+var mid = Object.create(Object.create({ get c() { return 1; } }));
+Object.defineProperty(mid, "c", { set: function (v) {} });
+p(mid.__lookupGetter__("c"));
+p(typeof mid.__lookupSetter__("c"));
+p(t(function () { return OP.__lookupGetter__.call(undefined, key); }));
+p(t(function () { return OP.__lookupSetter__.call(null, key); }));
+p(log.length);
+p(base.__lookupGetter__(key) === bd.get);
+p(log.join());
+p(t(function () { return base.__lookupGetter__({ toString: function () { throw new RangeError("x"); } }); }));
+p((1).__lookupGetter__("a"));
+Object.defineProperty(Number.prototype, "zz", { get: gf, configurable: true });
+p((1).__lookupGetter__("zz") === gf);
+delete Number.prototype.zz;
+p(OP.__lookupGetter__.call(Object.create(null), "a"));
+p(OP.__lookupGetter__.call({}, "__proto__") === D.get);
+p(OP.__lookupSetter__.call({}, "__proto__") === D.set);
+p(OP.__lookupGetter__.call({}));
+var sy = Symbol(); var so = { get [sy]() { return 1; } };
+p(typeof so.__lookupGetter__(sy));
+p(typeof ({ get 0() { return 1; } }).__lookupGetter__(0));
+p([].__lookupGetter__("length"));
+var order = [];
+var inner = new Proxy({}, {
+  getOwnPropertyDescriptor: function (tg, k) { order.push("gopd-inner:" + k); return undefined; },
+  getPrototypeOf: function () { order.push("gpo-inner"); return null; }
+});
+var outer = new Proxy({}, {
+  getOwnPropertyDescriptor: function (tg, k) { order.push("gopd-outer:" + k); return undefined; },
+  getPrototypeOf: function () { order.push("gpo-outer"); return inner; }
+});
+p(OP.__lookupGetter__.call(outer, "k"));
+p(order.join());
+var ap = new Proxy({}, { getOwnPropertyDescriptor: function () { return { get: gf, configurable: true }; } });
+p(OP.__lookupGetter__.call(ap, "k") === gf);
+p(OP.__lookupSetter__.call(ap, "k"));
+var th = new Proxy({}, { getOwnPropertyDescriptor: function () { throw new RangeError("t"); } });
+p(t(function () { return OP.__lookupGetter__.call(th, "k"); }));
+var th2 = new Proxy({}, { getPrototypeOf: function () { throw new SyntaxError("t"); } });
+p(t(function () { return OP.__lookupGetter__.call(th2, "k"); }));
+var rv = Proxy.revocable({}, {}); rv.revoke();
+p(t(function () { return OP.__lookupGetter__.call(rv.proxy, "k"); }));
+p(t(function () { return OP.__lookupGetter__.call(Object.create(rv.proxy), "k"); }));
+p(t(function () { return OP.__lookupSetter__.call(Object.create(rv.proxy), "k"); }));
+"#,
+        "true,undefined,true,true,undefined,undefined,undefined,undefined,function,TypeError,TypeError,0,\
+         true,key,RangeError,undefined,true,undefined,true,true,undefined,function,function,undefined,\
+         undefined,gopd-outer:k,gpo-outer,gopd-inner:k,gpo-inner,true,undefined,RangeError,SyntaxError,\
+         TypeError,TypeError,TypeError",
+    );
+}
+
+/// A walk through fresh Proxies that nothing else holds, each trap making garbage: with a
+/// collection at every safe point (feature `collect-every-safe-point`) every level is still alive
+/// when the walk reads its prototype after its [[GetOwnProperty]] trap ran.
+#[test]
+fn a_lookup_through_fresh_proxies_survives_collections() {
+    expect_script(
+        r#"
+function junk() { var j = []; for (var i = 0; i < 6; i++) j.push({ i: i, s: "x" + i, a: [i] }); return j.length; }
+function make(n) {
+  return new Proxy({}, {
+    getOwnPropertyDescriptor: function (tg, k) { junk(); return undefined; },
+    getPrototypeOf: function () { junk(); return n > 0 ? make(n - 1) : { get k() { return 1; } }; }
+  });
+}
+p(typeof OP.__lookupGetter__.call(make(50), "k"));
+p(typeof OP.__lookupSetter__.call(make(50), "k"));
+function make2(n) {
+  return new Proxy({}, {
+    getOwnPropertyDescriptor: function (tg, k) { junk(); return undefined; },
+    getPrototypeOf: function () { junk(); return n > 0 ? make2(n - 1) : null; }
+  });
+}
+p(OP.__lookupGetter__.call(make2(50), "k"));
+p(typeof (1).__lookupGetter__({ toString: function () { junk(); return "__proto__"; } }));
+Object.defineProperty(Number.prototype, "zz", { get: gf, configurable: true });
+p((1).__lookupGetter__({ toString: function () { junk(); return "zz"; } }) === gf);
+p((1).__defineGetter__({ toString: function () { junk(); return "q"; } }, function () { junk(); }));
+var pd = new Proxy({}, { defineProperty: function (tg, k, d) { junk(); return Reflect.defineProperty(tg, k, d); } });
+pd.__defineSetter__({ toString: function () { junk(); return "w"; } }, function () { junk(); });
+p(typeof Object.getOwnPropertyDescriptor(pd, "w").set);
+"#,
+        "function,undefined,undefined,function,true,undefined,function",
+    );
+}
+
+/// An endless chain ends in the step budget, never in a hang.
+#[test]
+fn an_endless_proxy_chain_ends_in_the_step_budget() {
+    for source in [
+        r#"var self = new Proxy({}, { getPrototypeOf: function () { return self; } });
+           Object.prototype.__lookupGetter__.call(self, "k");"#,
+        r#"function mk() { return new Proxy({}, { getPrototypeOf: mk }); }
+           Object.prototype.__lookupSetter__.call(mk(), "k");"#,
+        r#"var self = new Proxy({}, { getOwnPropertyDescriptor: function () { return undefined; },
+                                      getPrototypeOf: function () { return self; } });
+           Object.prototype.__lookupSetter__.call(self, "k");"#,
+    ] {
+        let mut limits = limits();
+        limits.steps_per_entry = 3_000;
+        limits.memory_bytes = 8 * 1024 * 1024;
+        assert_eq!(
+            support::script::run(limits, source),
+            support::script::Outcome::Terminated(Termination::StepBudget),
+            "{source}"
+        );
+    }
+}
+
+/// An endless chain whose traps keep what they make ends in the memory budget.
+#[test]
+fn an_endless_proxy_chain_that_grows_ends_in_the_memory_budget() {
+    let source = r#"var hold = [];
+           function mk() { hold.push("x".repeat(200000)); return new Proxy({}, { getPrototypeOf: mk }); }
+           Object.prototype.__lookupGetter__.call(mk(), "k");"#;
+    let mut limits = limits();
+    limits.steps_per_entry = 1_000_000_000;
+    limits.memory_bytes = 8 * 1024 * 1024;
+    assert_eq!(
+        support::script::run(limits, source),
+        support::script::Outcome::Terminated(Termination::MemoryBudget)
+    );
+}
+
+/// Object literals, JSON and `Object.assign` with the accessor in the realm, and a realm whose
+/// `Object.prototype.__proto__` was deleted or replaced.
+#[test]
+fn literals_json_and_assign_with_the_accessor() {
+    expect_script(
+        r#"
+var pp = {};
+var lit = { __proto__: pp }; p(Object.getPrototypeOf(lit) === pp); p(lit.hasOwnProperty("__proto__"));
+var lit2 = { "__proto__": pp }; p(Object.getPrototypeOf(lit2) === pp);
+var lit3 = { ["__proto__"]: pp }; p(Object.getPrototypeOf(lit3) === OP); p(lit3.hasOwnProperty("__proto__"));
+(function () { var __proto__ = pp; var lit4 = { __proto__ }; p(Object.getPrototypeOf(lit4) === OP); p(lit4.hasOwnProperty("__proto__")); })();
+var j = JSON.parse('{"__proto__": 1}');
+p(Object.getPrototypeOf(j) === OP); p(j.hasOwnProperty("__proto__")); p(j.__proto__);
+var as = Object.assign({}, JSON.parse('{"__proto__": {"x": 1}}'));
+p(as.x); p(as.hasOwnProperty("__proto__"));
+var sp = { ...JSON.parse('{"__proto__": {"x": 1}}') };
+p(sp.x); p(sp.hasOwnProperty("__proto__"));
+delete OP.__proto__;
+var lit5 = { __proto__: pp }; p(Object.getPrototypeOf(lit5) === pp);
+var z = {}; z.__proto__ = pp; p(Object.getPrototypeOf(z) === OP); p(z.hasOwnProperty("__proto__"));
+Object.defineProperty(OP, "__proto__", { get: function () { return 5; }, configurable: true });
+var lit6 = { __proto__: pp }; p(Object.getPrototypeOf(lit6) === pp);
+var lit7 = { __proto__: 5 }; p(Object.getPrototypeOf(lit7) === OP);
+"#,
+        "true,false,true,true,true,true,true,true,true,1,1,false,undefined,true,true,true,true,true,true",
+    );
+}
+
+/// The getter of another realm wraps a primitive in the Number.prototype of its own realm.
+#[test]
+fn the_getter_of_another_realm_uses_its_own_realm() {
+    let mut agent = agent().unwrap();
+    let first = realm(&mut agent);
+    let second = realm(&mut agent);
+    let take =
+        |agent: &mut Agent<TestHost>, realm: &Realm, source: &str| match support::script::eval(
+            agent, realm, source,
+        ) {
+            swell::Outcome::Normal(root) => root,
+            other => panic!("{other:?}"),
+        };
+    let getter = take(
+        &mut agent,
+        &second,
+        r#"Object.getOwnPropertyDescriptor(Object.prototype, "__proto__").get"#,
+    );
+    let other_number_prototype = take(&mut agent, &second, "Number.prototype");
+    let own_number_prototype = take(&mut agent, &first, "Number.prototype");
+    let (answer, other, own) = agent
+        .with_cx(&first, |cx| {
+            let function = cx.get(&getter).unwrap();
+            let answer = cx.call(function, Value::Number(1.0), &[]).unwrap().unwrap();
+            (
+                answer,
+                cx.get(&other_number_prototype).unwrap(),
+                cx.get(&own_number_prototype).unwrap(),
+            )
+        })
+        .unwrap();
+    assert_eq!(answer, other, "the getter of the second realm");
+    assert_ne!(answer, own);
+}
+
+/// The smallest walk through a fresh Proxy that only the walk holds: the `getPrototypeOf` trap of
+/// the first level answers a new Proxy whose `getOwnPropertyDescriptor` trap makes garbage; the
+/// walk then asks that Proxy for its prototype.
+#[test]
+fn a_fresh_proxy_level_survives_its_own_get_own_property_trap() {
+    expect_script(
+        r#"
+function junk() { var j = []; for (var i = 0; i < 6; i++) j.push({ i: i, s: "x" + i, a: [i] }); return j.length; }
+var A = new Proxy({}, { getPrototypeOf: function () {
+  return new Proxy({}, { getOwnPropertyDescriptor: function () { junk(); return undefined; } });
+} });
+p(OP.__lookupGetter__.call(A, "k"));
+"#,
+        "undefined",
+    );
+}
+
+/// The same with an ordinary fresh object between: the walk holds only the object, and the
+/// object holds the Proxy whose trap makes garbage.
+#[test]
+fn a_proxy_held_only_by_a_fresh_object_survives_its_trap() {
+    expect_script(
+        r#"
+function junk() { var j = []; for (var i = 0; i < 6; i++) j.push({ i: i, s: "x" + i, a: [i] }); return j.length; }
+var A = new Proxy({}, { getPrototypeOf: function () {
+  return Object.create(new Proxy({}, { getOwnPropertyDescriptor: function () { junk(); return undefined; } }));
+} });
+p(OP.__lookupGetter__.call(A, "k"));
+"#,
+        "undefined",
+    );
+}
+
+/// A primitive this value: the wrapper ToObject makes is held by the walk only, while the key's
+/// `toString` makes garbage.
+#[test]
+fn a_wrapper_survives_the_key_conversion_of_a_lookup() {
+    expect_script(
+        r#"
+function junk() { var j = []; for (var i = 0; i < 6; i++) j.push({ i: i, s: "x" + i, a: [i] }); return j.length; }
+p(typeof (1).__lookupGetter__({ toString: function () { junk(); return "__proto__"; } }));
+"#,
+        "function",
+    );
+}
+
+/// A primitive this value of `__defineGetter__`: the wrapper is held by the call only, while the
+/// key's `toString` makes garbage; the call then defines on the wrapper.
+#[test]
+fn a_wrapper_survives_the_key_conversion_of_a_define() {
+    expect_script(
+        r#"
+function junk() { var j = []; for (var i = 0; i < 6; i++) j.push({ i: i, s: "x" + i, a: [i] }); return j.length; }
+p((1).__defineGetter__({ toString: function () { junk(); return "q"; } }, function () { junk(); }));
+p("x".__defineSetter__({ toString: function () { junk(); return "9"; } }, function () { junk(); }));
+"#,
+        "undefined,undefined",
+    );
+}
+
+/// A Proxy receiver of `__defineSetter__` whose trap makes garbage, with a key whose `toString`
+/// makes garbage first.
+#[test]
+fn a_define_through_a_proxy_survives_collections() {
+    expect_script(
+        r#"
+function junk() { var j = []; for (var i = 0; i < 6; i++) j.push({ i: i, s: "x" + i, a: [i] }); return j.length; }
+var pd = new Proxy({}, { defineProperty: function (tg, k, d) { junk(); return Reflect.defineProperty(tg, k, d); } });
+pd.__defineSetter__({ toString: function () { junk(); return "w"; } }, function () { junk(); });
+p(typeof Object.getOwnPropertyDescriptor(pd, "w").set);
+"#,
+        "function",
+    );
 }

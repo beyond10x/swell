@@ -237,6 +237,10 @@ pub(crate) enum Intrinsic {
     WeakSet,
     /// `%WeakSet.prototype%` (24.4.3).
     WeakSetPrototype,
+    /// `%WeakRef%` (26.1.1), `story:weak-ref-and-kept-objects`: the global `WeakRef`.
+    WeakRef,
+    /// `%WeakRef.prototype%` (26.1.3).
+    WeakRefPrototype,
     /// `%BigInt%` (21.2.1), `story:bigint-constructor-and-prototype`: the global `BigInt`.
     BigInt,
     /// `%BigInt.prototype%` (21.2.3).
@@ -317,6 +321,8 @@ pub(crate) struct Intrinsics {
     weak_map_prototype: ObjectRef,
     weak_set: ObjectRef,
     weak_set_prototype: ObjectRef,
+    weak_ref: ObjectRef,
+    weak_ref_prototype: ObjectRef,
     bigint: ObjectRef,
     bigint_prototype: ObjectRef,
 }
@@ -394,6 +400,8 @@ impl Intrinsics {
             Intrinsic::WeakMapPrototype => self.weak_map_prototype,
             Intrinsic::WeakSet => self.weak_set,
             Intrinsic::WeakSetPrototype => self.weak_set_prototype,
+            Intrinsic::WeakRef => self.weak_ref,
+            Intrinsic::WeakRefPrototype => self.weak_ref_prototype,
             Intrinsic::BigInt => self.bigint,
             Intrinsic::BigIntPrototype => self.bigint_prototype,
         }
@@ -479,6 +487,8 @@ impl Intrinsics {
             self.weak_map_prototype,
             self.weak_set,
             self.weak_set_prototype,
+            self.weak_ref,
+            self.weak_ref_prototype,
             self.bigint,
             self.bigint_prototype,
         ] {
@@ -684,6 +694,7 @@ impl<H: Host> Agent<H> {
         let reflect = self.create_reflect_object(making)?;
         let (weak_map, weak_map_prototype) = self.create_weak_map_constructor(making)?;
         let (weak_set, weak_set_prototype) = self.create_weak_set_constructor(making)?;
+        let (weak_ref, weak_ref_prototype) = self.create_weak_ref_constructor(making)?;
         let (bigint, bigint_prototype) = self.create_bigint_constructor(making)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
@@ -746,6 +757,8 @@ impl<H: Host> Agent<H> {
             weak_map_prototype,
             weak_set,
             weak_set_prototype,
+            weak_ref,
+            weak_ref_prototype,
             bigint,
             bigint_prototype,
         };

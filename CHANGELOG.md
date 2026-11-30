@@ -1368,7 +1368,7 @@ Every number below comes from the gate, `task check`, on the released commit.
   (`TailCall`, `TailCallEval`, `TailCallSpread`, `TailCallEvalSpread`), the compiler's rule in
   `crates/compiler/src/tail.rs` and `replace_frame` in the interpreter. `frame_depth`, the step
   budget, the interrupt, `reentry_depth` and `memory_bytes` hold for them; three requirements,
-  HOST-226 to HOST-228, no public name changes.
+  `HOST-226`, `HOST-227` and `HOST-228` (new, slice 17), no public name changes.
 
 ## [0.12.0] - 2026-11-25
 

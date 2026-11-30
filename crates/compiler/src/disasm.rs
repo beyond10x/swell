@@ -495,6 +495,7 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::AsyncIteratorStep(t) => format!("AsyncIteratorStep {t:04}"),
         I::AsyncIteratorClose(t) => format!("AsyncIteratorClose {t:04}"),
         I::ThrowSyntaxError(k) => format!("ThrowSyntaxError {}", s(k)),
+        I::ThrowReferenceError(k) => format!("ThrowReferenceError {}", s(k)),
         I::NewRegExp { body, flags } => format!("NewRegExp {} {}", s(body), s(flags)),
         I::PushEnv(n) => format!("PushEnv {n}"),
         I::PushNamedEnv(t) => format!("PushNamedEnv {t} {}", names(t)),
