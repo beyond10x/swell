@@ -314,6 +314,8 @@ mod typed_array_limits;
 mod typed_array_memory_budgets;
 #[cfg(any(not(test_modules), test_modules = "typed_array_scripts"))]
 mod typed_array_scripts;
+#[cfg(any(not(test_modules), test_modules = "typed_array_search"))]
+mod typed_array_search;
 #[cfg(any(not(test_modules), test_modules = "typed_array_values"))]
 mod typed_array_values;
 #[cfg(any(not(test_modules), test_modules = "using_declarations"))]

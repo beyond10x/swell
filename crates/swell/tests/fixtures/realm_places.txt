@@ -492,4 +492,10 @@ global.Int8Array.prototype.[[Prototype]].some
 global.Int8Array.prototype.[[Prototype]].forEach
 global.Int8Array.prototype.[[Prototype]].reduce
 global.Int8Array.prototype.[[Prototype]].reduceRight
+global.Int8Array.prototype.[[Prototype]].at
+global.Int8Array.prototype.[[Prototype]].includes
+global.Int8Array.prototype.[[Prototype]].indexOf
+global.Int8Array.prototype.[[Prototype]].lastIndexOf
+global.Int8Array.prototype.[[Prototype]].join
+global.Int8Array.prototype.[[Prototype]].toLocaleString
 global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get
