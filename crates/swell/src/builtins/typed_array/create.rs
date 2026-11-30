@@ -176,7 +176,10 @@ impl<H: Host> Agent<H> {
     /// TypedArraySetElement ( ta, index, value ) for an index of a loop
     /// (`#sec-typedarraysetelement`): `value` is converted first, which may run script, and
     /// written only when the index is valid then. Charges nothing.
-    #[expect(dead_code, reason = "called by the method stories of slice 13")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "called by the method stories of slice 13")
+    )]
     pub(crate) fn typed_array_element_set(
         &mut self,
         ta: ObjectRef,
@@ -247,6 +250,29 @@ impl<H: Host> Agent<H> {
             _ => None,
         };
         // 7. Store the individual bytes of rawBytes into block, starting at block[byteIndex].
+        let written = match (encoded, raw.get(..element_type.size())) {
+            (Some(()), Some(bytes)) => self.write_bytes(buffer, byte_index, bytes),
+            _ => false,
+        };
+        if !written {
+            return Err(self.fault());
+        }
+        Ok(())
+    }
+
+    /// SetValueInBuffer for a BigInt content type from a value that has no record
+    /// ([`crate::builtins::bigint::BigIntValue::Owned`]): the same encoding and write as
+    /// [`Agent::set_value_in_buffer`], without a BigInt made on the heap.
+    pub(crate) fn set_bigint_value_in_buffer(
+        &mut self,
+        buffer: ObjectRef,
+        byte_index: usize,
+        element_type: ElementType,
+        value: &BigInt,
+        little_endian: bool,
+    ) -> Completion<()> {
+        let mut raw = [0_u8; 8];
+        let encoded = encode_bigint(element_type, value, little_endian, &mut raw);
         let written = match (encoded, raw.get(..element_type.size())) {
             (Some(()), Some(bytes)) => self.write_bytes(buffer, byte_index, bytes),
             _ => false,
@@ -428,33 +454,13 @@ mod tests {
         assert_eq!(made, Ok(exemplar));
     }
 
-    /// `RelativeStart`, `RelativeEnd` (`#sec-%typedarray%.prototype.slice`, steps 5 and 7):
-    /// negative, past-the-end, infinite and `undefined` arguments; and
     /// `#sec-typedarray-create-same-type`: an array of the exemplar's element type and the asked
-    /// length.
+    /// length. The clauses of `RelativeStart` and `RelativeEnd` are in
+    /// `create_clauses::relative_index_follows_its_clause`, which holds every row this test had.
     #[test]
-    fn relative_index_and_create_same_type_follow_the_clauses() {
+    fn create_same_type_makes_an_array_of_the_element_type_and_the_length() {
         let (mut agent, realm) = agent_with_realm();
         enter(&mut agent, &realm);
-        for (value, length, default, expected) in [
-            (Value::Number(-3.0), 10, 0, 7),
-            (Value::Number(-30.0), 10, 0, 0),
-            (Value::Number(30.0), 10, 0, 10),
-            (Value::Number(2.7), 10, 0, 2),
-            (Value::Number(-0.5), 10, 3, 0),
-            (Value::Number(f64::NEG_INFINITY), 10, 5, 0),
-            (Value::Number(f64::INFINITY), 10, 5, 10),
-            (Value::Number(f64::NAN), 10, 5, 0),
-            (Value::Undefined, 10, 10, 10),
-            (Value::Undefined, 10, 0, 0),
-            (Value::Undefined, 4, 9, 4),
-        ] {
-            assert_eq!(
-                agent.relative_index(value, length, default),
-                Ok(expected),
-                "{value:?} of {length}, default {default}"
-            );
-        }
         for (element, length) in [
             (ElementType::Float32, 5),
             (ElementType::BigInt64, 2),
