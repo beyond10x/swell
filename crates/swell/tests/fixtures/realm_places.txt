@@ -25,6 +25,7 @@ global.Promise
 global.Map
 global.Set
 global.AggregateError
+global.SuppressedError
 global.Date
 global.WeakMap
 global.WeakSet
@@ -353,3 +354,4 @@ global.BigInt.prototype.toLocaleString
 global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
+%AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]

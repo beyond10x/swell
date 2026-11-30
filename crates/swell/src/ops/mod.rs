@@ -9,6 +9,7 @@
 
 pub(crate) mod bigint;
 pub(crate) mod conversion;
+pub(crate) mod disposal;
 pub(crate) mod iteration;
 pub(crate) mod objects;
 pub(crate) mod operators;

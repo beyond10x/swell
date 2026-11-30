@@ -77,6 +77,8 @@ mod builtins_object_from_entries;
 mod builtins_object_integrity;
 #[cfg(any(not(test_modules), test_modules = "builtins_reflect"))]
 mod builtins_reflect;
+#[cfg(any(not(test_modules), test_modules = "builtins_resources_core"))]
+mod builtins_resources_core;
 #[cfg(any(not(test_modules), test_modules = "builtins_scripts"))]
 mod builtins_scripts;
 #[cfg(any(not(test_modules), test_modules = "builtins_set_methods"))]
