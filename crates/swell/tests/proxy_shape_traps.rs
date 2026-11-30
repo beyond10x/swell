@@ -2401,7 +2401,9 @@ fn for_in_ends_at_a_revoked_proxy_and_at_a_cycle_of_trap_answers_and_gives_back_
 /// ten objects, the same with a key of the third deleted in the loop, an Array with a named
 /// key, `arguments`, a String object with a named key, a String, a function with a named key
 /// (75 steps, one of them for the own `caller` of a non-strict function: the key is
-/// visited and not enumerable).
+/// visited and not enumerable). The two rows that walk `String.prototype` (154 and 122 before)
+/// spend one step more for each of the 16 own names `story:annexb-string-and-escape-functions`
+/// put on it: the 13 HTML methods, `substr`, `trimLeft` and `trimRight`.
 #[test]
 fn for_in_over_ordinary_shapes_spends_the_steps_it_spent() {
     for (source, steps, answer) in [
@@ -2423,10 +2425,10 @@ fn for_in_over_ordinary_shapes_spends_the_steps_it_spent() {
         ),
         (
             "var s = new String(\"abc\"); s.x = 1; var n = 0; for (var k in s) n++; n;",
-            154,
+            170,
             "4",
         ),
-        ("var n = 0; for (var k in \"abc\") n++; n;", 122, "3"),
+        ("var n = 0; for (var k in \"abc\") n++; n;", 138, "3"),
         (
             "function f() {} f.x = 1; var n = 0; for (var k in f) n++; n;",
             75,
