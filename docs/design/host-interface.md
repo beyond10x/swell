@@ -1866,15 +1866,27 @@ the sweep that frees the function credits them. A host function costs at most
 `HOST_FUNCTION_LIVE_BYTES` = 576 bytes of `live_bytes()` plus its data, a property definition
 `PROPERTY_LIVE_BYTES` = 448; a realm of 300 host functions and 40 host objects with 600
 definitions raises `live_bytes()` by at most `BINDINGS_REALM_LIVE_BYTES` = 330,240 (a host
-object: decision 15), both readings after two collections with every binding rooted. The rise
-of `heap_bytes()` has no constant: an arena doubles when it is full, so that rise is the bytes
-of the new records plus the free room the last doublings left, and the realm `create_realm`
-made sets the size of a doubling (the same bindings read 398,621 on the realm alone and
-534,941 with it padded by 200 host functions). A host reads `heap_bytes()` less `live_bytes()`
-from its agent after `create_realm` for the room already free. Each is a public constant of
-`host/limits.rs`; a test compares the values written here with the constants. Each value is
-the rise the test `tests/host_objects.rs` measures plus an eighth, rounded up to a multiple of
-64, as the constants' doc comments say. A release that raises a ceiling names it under the
+object: decision 15), both readings after two collections with every binding rooted. The
+bindings of that ceiling are the test's: 287 members spread over 13 interface prototype objects
+(at most 24 definitions on one), 273 properties over 27 other host objects and 14 definitions
+on the global; an object that takes more follows `PROPERTY_LIVE_BYTES` and the rule below (the
+287 members on one object and the 273 properties on one other raise the rise to 337,540 and
+343,812). A
+property list and its index map grow by doubling, so an object that takes definitions past 64,
+128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or 50,176 bytes, each step twice the
+one before. The ceiling covers the steps up to 256 and the global's list up to 512 entries: it
+holds while the global holds fewer than 499 own properties at the first reading; at 499 to 512
+the rise read 337,408, over it by 7,168, and is at most the value plus 50,176. The rise of
+`heap_bytes()` has no constant: an arena doubles when it is full, so that rise is the bytes of
+the new records plus the free room the last doublings left, and the realm `create_realm` made
+sets the size of a doubling (read on 2026-11-30 at a realm of 440 places: 398,621 on the realm
+alone, 534,941 with it padded by 200 host functions; records of that day, not claims about a
+later engine). No bound of the rise of `heap_bytes()` can be computed from two readings; a host
+that sets `memory_bytes` for its bindings reads `heap_bytes()` after it built them once, in an
+agent without that budget. Each is a public constant of `host/limits.rs`; a test compares the
+values written here with the constants. Each value is the rise the test
+`tests/host_objects.rs` measures plus an eighth, rounded up to a multiple of 64, as the
+constants' doc comments say. A release that raises a ceiling names it under the
 changelog's Host interface heading. Steps: making a host function or a host object spends no step and leaves
 the counter of the running entry unchanged; defining a property that does not compact spends
 none; `set_prototype_of` spends one per object on the new prototype's chain; a call of a host
@@ -1896,7 +1908,7 @@ a call of a script function with an empty body, and what the host charges with
 
 **HOST-186** (swell:D14) After a realm's setup, `new_host_function` with a name of at most 32 code units and data of a `T` raises `live_bytes()` by at most `HOST_FUNCTION_LIVE_BYTES` plus `size_of::<T>()`, and by the same amount for each further function of the same name length and type; `new_host_object` with data of a `T` by at most `HOST_OBJECT_LIVE_BYTES` plus `size_of::<T>()`; 300 definitions of new properties on one host object by at most 300 × `PROPERTY_LIVE_BYTES`; once the host drops them and `collect` ran twice, `live_bytes()` reads its value from before them. [slice 6]
 
-**HOST-187** (swell:D14) A realm with 300 host functions and 40 host objects whose properties are defined in `with_cx` raises `live_bytes()`, from its reading after `create_realm` and two collections and before the first `with_cx`, to its reading after the last definition and two collections with every host function, every host object and the global rooted, by at most `BINDINGS_REALM_LIVE_BYTES` (the rise of `heap_bytes()` has no bound: the arenas double and the realm sets the size of a doubling); with the baseline `last_entry_steps()` read after a `with_cx` whose last call began an entry (a `define_property_or_throw`, which reads 0 after it), a `with_cx` of only `new_host_function` or only `new_host_object` calls leaves `last_entry_steps()` unchanged; `set_prototype_of` with a new prototype whose chain has k objects reads k; three of its host functions, bound after the `heap_bytes()` reading as the global data properties `f0`, `f150` and `f299`, make the scripts `f0()`, `f150()` and `f299()` spend the same `last_entry_steps()`, which is 2 less than that of the script `g()` of a script function `g` with an empty body; once the realm's roots are dropped and `collect` ran twice, `live_bytes()` reads its value from before `create_realm` (the three bindings are properties of the realm's global and go with it), and building the same realm again, with the same bindings and the same scripts as the first build, leaves `heap_bytes()` after its scripts at most where the first build's scripts left it. [slice 6]
+**HOST-187** (swell:D14) A realm with 300 host functions and 40 host objects whose properties are defined in `with_cx` (287 members spread over 13 interface prototype objects, at most 24 definitions on one, 273 properties spread over 27 other host objects, and 14 definitions on the global, whose own properties at the first reading are fewer than 499) raises `live_bytes()`, from its reading after `create_realm` and two collections and before the first `with_cx`, to its reading after the last definition and two collections with every host function, every host object and the global rooted, by at most `BINDINGS_REALM_LIVE_BYTES`; one more collection reads that second value again, and every host function can be called and every host object read through the root the host holds after the readings; the ceiling is of that spread and of that window: a property list and its index map grow by doubling, so a list that passes 64, 128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or 50,176 bytes, which the ceiling covers up to 256 and, for the global's list, up to 512 entries, so that the global at 499 to 512 own properties at the first reading, or the 287 members on one prototype object and the 273 properties on one other, raise `live_bytes()` over the ceiling and by at most the ceiling plus the step of the list, and an object that takes more definitions follows `PROPERTY_LIVE_BYTES` and that rule (the rise of `heap_bytes()` has no bound: the arenas double and the realm sets the size of a doubling); with the baseline `last_entry_steps()` read after a `with_cx` whose last call began an entry (a `define_property_or_throw`, which reads 0 after it), a `with_cx` of only `new_host_function` or only `new_host_object` calls leaves `last_entry_steps()` unchanged; `set_prototype_of` with a new prototype whose chain has k objects reads k; three of its host functions, bound after the `heap_bytes()` reading as the global data properties `f0`, `f150` and `f299`, make the scripts `f0()`, `f150()` and `f299()` spend the same `last_entry_steps()`, which is 2 less than that of the script `g()` of a script function `g` with an empty body; once the realm's roots are dropped and `collect` ran twice, `live_bytes()` reads its value from before `create_realm` (the three bindings are properties of the realm's global and go with it), and building the same realm again, with the same bindings and the same scripts as the first build, leaves `heap_bytes()` after its scripts at most where the first build's scripts left it. [slice 6]
 
 ## 15. Host objects: brand, host data, `trace`, overrides
 
