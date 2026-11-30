@@ -154,11 +154,11 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// GetIteratorDirect ( obj ) (`#sec-getiteratordirect`), with [[Iterator]] and [[NextMethod]]
-    /// of the record kept until the call returns.
+    /// GetIteratorDirect ( obj ) (`#sec-getiteratordirect`), with [[NextMethod]] of the record
+    /// kept until the call returns. [[Iterator]] is the this value, which the activation of the
+    /// call holds, so it is not kept again.
     fn consumer_direct(&mut self, object: ObjectRef) -> Completion<IteratorRecord> {
         let record = self.get_iterator_direct(object)?;
-        self.keep(Value::Object(record.iterator));
         self.keep(record.next_method);
         Ok(record)
     }
@@ -237,7 +237,9 @@ impl<H: Host> Agent<H> {
             };
             // 7.c. Let result be Completion(Call(predicate, undefined, « value, counter »)).
             // 7.d. IfAbruptCloseIterator(result, iterated). The value is kept until the round
-            // has answered.
+            // has answered: `find` answers it after the close, and only the kept stack holds it
+            // while `return` runs (the kept-stack case of the tests fails without the keep in
+            // the collect mode).
             let mark = self.keep(value);
             let result = self.call_value(
                 predicate,

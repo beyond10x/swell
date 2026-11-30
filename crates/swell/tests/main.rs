@@ -53,6 +53,8 @@ mod builtins_global;
 mod builtins_global_this;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterator_consumers"))]
 mod builtins_iterator_consumers;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_consumers_draft"))]
+mod builtins_iterator_consumers_draft;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterator_ground"))]
 mod builtins_iterator_ground;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterators"))]
