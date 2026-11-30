@@ -408,9 +408,12 @@ mod tests {
     use crate::builtins::array::from_async::FromAsync;
     use crate::builtins::async_disposable_stack::DisposeAsyncState;
     use crate::host::hooks::test_host::{agent_with_realm, enter};
+    use crate::object::builtin_function::KEPT_VALUES;
     use crate::realm::intrinsics::Intrinsic;
     use crate::value::Value;
+    use crate::{Outcome, Parsed, Source};
     use alloc::boxed::Box;
+    use alloc::format;
 
     /// The bytes of the box of an activation's state on this target, which the integration
     /// test `builtins_array_from_async::a_pending_from_async_is_charged_until_its_activation_is_freed`
@@ -455,5 +458,63 @@ mod tests {
             Some(DisposeAsyncState::box_bytes()),
             "{readings:?}"
         );
+    }
+
+    /// The most values per resource that a whole `disposeAsync` of resources whose methods answer
+    /// a promise may keep (`Agent::keep`), the call that adds them to the stack and the jobs of
+    /// the awaits included: a constant, so that the work of a disposal is linear in its list. A
+    /// round that kept the whole list again would keep `3n` values in each of `n` rounds.
+    /// Measured: 19 values per resource at 100 and at 1,600 (1,909 and 30,409), the bound is 24.
+    const KEEPS_PER_RESOURCE: usize = 24;
+
+    /// The values `Agent::keep` was called with from the start of the script that `defer`s `n`
+    /// resources and calls `disposeAsync` to the end of the checkpoint that settles the call.
+    fn keeps_of_a_disposal_of(n: usize) -> usize {
+        let (mut agent, realm) = agent_with_realm();
+        let text = format!(
+            "var f = function () {{ }}, s = new AsyncDisposableStack(), p;\n\
+             for (var i = 0; i < {n}; i++) s.defer(f);\n\
+             p = s.disposeAsync();"
+        );
+        let script = match agent
+            .parse_script(&realm, Source::Utf8(&text), None)
+            .unwrap()
+        {
+            Parsed::Parsed(script) => script,
+            _ => panic!("the script did not parse"),
+        };
+        KEPT_VALUES.with(|count| count.set(0));
+        assert!(matches!(
+            agent.evaluate_script(&script).unwrap(),
+            Outcome::Normal(_)
+        ));
+        let report = match agent.perform_microtask_checkpoint().unwrap() {
+            Outcome::Normal(report) => report,
+            other => panic!("the checkpoint answered {other:?}"),
+        };
+        assert!(report.promise_jobs >= u64::try_from(n).unwrap());
+        KEPT_VALUES.with(|count| count.get())
+    }
+
+    /// A disposal of `n` awaited resources keeps at most `KEEPS_PER_RESOURCE * n` values at
+    /// `n` = 100 and at `n` = 1,600 (30 and 60 with a collection at every safe point): the rounds keep
+    /// what they read and what they make, not the list again each time.
+    #[test]
+    fn a_disposal_keeps_a_number_of_values_linear_in_its_list() {
+        // A collection at every safe point traces the whole heap at each step, so that the cost
+        // of a size is quadratic in that mode (36 CPU seconds at 1,600, 5.5 at 100 and 200): 30 and 60.
+        let sizes = if cfg!(feature = "collect-every-safe-point") {
+            [30, 60]
+        } else {
+            [100, 1_600]
+        };
+        for n in sizes {
+            let kept = keeps_of_a_disposal_of(n);
+            assert!(
+                kept <= KEEPS_PER_RESOURCE * n,
+                "{kept} values kept for {n} resources, at most {} allowed",
+                KEEPS_PER_RESOURCE * n
+            );
+        }
     }
 }

@@ -462,9 +462,18 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// The values [`Agent::keep`] was called with in this thread, for the library tests that
+    /// hold the work of an operation to a count linear in its input.
+    pub(crate) static KEPT_VALUES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 impl<H: Host> Agent<H> {
     /// Keep `value` alive until [`Agent::release`] of the mark this answers.
     pub(crate) fn keep(&mut self, value: Value) -> usize {
+        #[cfg(test)]
+        KEPT_VALUES.with(|count| count.set(count.get() + 1));
         let mark = self.kept.len();
         self.kept.push(value);
         mark

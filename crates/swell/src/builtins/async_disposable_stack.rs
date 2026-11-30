@@ -22,12 +22,14 @@
 //! DisposeResources returns (`Return ? DisposeResources(...)`): undefined, or a rejection with
 //! the error or the SuppressedError chain.
 //!
-//! What keeps the values alive: while the activation waits at an Await, the progress lies in its
-//! box, which `AsyncBuiltinActivation::trace` traces ([`DisposeAsyncState::trace`]). While a
-//! round of the core runs, the progress is out of the box in the frame of the steps; the core
-//! keeps every value of the list and of the pending completion for the length of that call
-//! (`dispose_async_next`), and runs no code in `dispose_async_resume`, which keeps what it makes.
-//! A termination out of a round drops the progress: the activation stays running, no dispose
+//! What keeps the values alive: the progress lies in the box of the activation for the whole
+//! disposal, while it waits at an Await and while a round of the core runs, and
+//! `AsyncBuiltinActivation::trace` traces it there ([`DisposeAsyncState::trace`]). A round reaches
+//! it through the agent each time it needs it (`dispose_async_next_in`) and keeps only the error
+//! a method threw, so that the work of a disposal is linear in its list. `dispose_async_resume`
+//! runs no code, so the progress is out of the box for it with no safe point in between, and it
+//! keeps what it makes. A termination out of a round leaves the progress in the box, which the
+//! collector frees with the activation, credited then: the activation stays running, no dispose
 //! method is called again and the promise of the call stays pending for good ("A built-in async
 //! function", item 3, HOST-282).
 
@@ -67,7 +69,7 @@ pub(crate) enum AsyncDisposableStackBuiltin {
 
 /// The state of a call of `disposeAsync`, in a box of its own inside the box of its activation:
 /// the progress of the async DisposeResources, `None` before the steps took the list out of the
-/// stack and while a round of the core runs.
+/// stack, and for the length of one `dispose_async_resume`.
 pub(crate) struct DisposeAsyncState {
     progress: Option<DisposalProgress>,
 }
@@ -255,13 +257,11 @@ impl<H: Host> Agent<H> {
     /// each Await it asks for, until one Await suspends the activation or the disposal is over.
     fn dispose_async_run(&mut self, activation: ObjectRef) -> Completion<Reached> {
         loop {
-            let mut progress = self.dispose_async_take(activation)?;
-            match self.dispose_async_next(&mut progress)? {
+            match self.dispose_async_next_in(activation, dispose_async_progress::<H>)? {
                 // The end of DisposeResources: `Return ? outputCompletion`, which resolves the
                 // promise of the call or, for a throw completion, rejects it.
                 DisposalStep::Done(completion) => return completion.map(Reached::Return),
                 DisposalStep::Await(value) => {
-                    self.dispose_async_put(activation, progress)?;
                     match self.async_builtin_await(activation, value) {
                         Ok(()) => return Ok(Reached::Await),
                         // `Completion(Await(...))` of the clause: a throw of the PromiseResolve of
@@ -305,12 +305,25 @@ impl<H: Host> Agent<H> {
         }
     }
 
-    /// Take the progress out of the box of the activation, for a round of the core.
+    /// Take the progress out of the box of the activation, for a call that runs no code.
     fn dispose_async_take(&mut self, activation: ObjectRef) -> Completion<DisposalProgress> {
         let taken = match self.async_builtin_mut(activation)?.steps.as_mut() {
             AsyncBuiltinSteps::DisposeAsync(state) => state.progress.take(),
             AsyncBuiltinSteps::FromAsync(_) => None,
         };
         taken.ok_or_else(|| self.fault())
+    }
+}
+
+/// The progress in the box of `activation`, for the rounds of the core
+/// ([`Agent::dispose_async_next_in`]): they reach it through the agent each time they need it, so
+/// that it stays in the box, where the collector traces it, while a dispose method runs.
+fn dispose_async_progress<H: Host>(
+    agent: &mut Agent<H>,
+    activation: ObjectRef,
+) -> Option<&mut DisposalProgress> {
+    match agent.async_builtin_mut(activation).ok()?.steps.as_mut() {
+        AsyncBuiltinSteps::DisposeAsync(state) => state.progress.as_mut(),
+        AsyncBuiltinSteps::FromAsync(_) => None,
     }
 }
