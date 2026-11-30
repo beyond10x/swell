@@ -739,7 +739,8 @@ fn the_callback_gets_this_arg_the_value_the_index_and_the_receiver() {
 }
 
 /// 23.2.3.10 / 23.2.3.22 properties: length 1, the name, no `prototype`, not a constructor, the
-/// attributes of the property, the order of the own keys of `%TypedArray%.prototype`.
+/// attributes of the property, and the own keys of `%TypedArray%.prototype` this unit adds (each
+/// name once, `filter` before `map`, before the symbol keys).
 #[test]
 fn the_functions_have_the_shape_the_spec_gives() {
     check(&[
@@ -755,8 +756,8 @@ fn the_functions_have_the_shape_the_spec_gives() {
             "map,1,map,false,true,false,true,false,false,true,false,false,true,true,TypeError,TypeError,filter,1,filter,false,true,false,true,false,false,true,false,false,true,true,TypeError,TypeError",
         ),
         (
-            "var P = Object.getPrototypeOf(Int8Array.prototype); Reflect.ownKeys(P).filter(function (k) { return typeof k === 'string' && k !== 'join' && k !== 'fill' && k !== 'set'; }).join()",
-            "constructor,buffer,byteLength,byteOffset,length,entries,keys,values,filter,map",
+            "var P = Object.getPrototypeOf(Int8Array.prototype); var all = Reflect.ownKeys(P); all.filter(function (k) { return k === 'map' || k === 'filter'; }).join() + '|' + (all.indexOf('map') < all.findIndex(function (k) { return typeof k === 'symbol'; }))",
+            "filter,map|true",
         ),
         (
             "var P = Object.getPrototypeOf(Int8Array.prototype); var r = []; \

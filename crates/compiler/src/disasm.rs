@@ -503,6 +503,7 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::IteratorStep(t) => format!("IteratorStep {t:04}"),
         I::AsyncIteratorStep(t) => format!("AsyncIteratorStep {t:04}"),
         I::AsyncIteratorClose(t) => format!("AsyncIteratorClose {t:04}"),
+        I::DisposeAsyncNext(t) => format!("DisposeAsyncNext {t:04}"),
         I::AddDisposable(asynchronous) => {
             format!(
                 "AddDisposable {}",

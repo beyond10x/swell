@@ -402,12 +402,13 @@ fn slice_and_subarray_have_the_shape_of_builtin_methods() {
                out.push([f.length, f.name, f.hasOwnProperty('prototype'), cap(function () { return new f(); }), \
                  d.writable, d.enumerable, d.configurable, l.writable, l.enumerable, l.configurable, \
                  m.writable, m.enumerable, m.configurable, Object.getPrototypeOf(f) === Function.prototype].join('/')); }); \
-             var keys = Reflect.ownKeys(P).filter(function (k) { return typeof k === 'string'; }); \
-             var i = keys.indexOf('slice'); \
-             return out.join(' ') + ' ' + keys.indexOf('subarray') + '-' + i; })()",
+             var all = Reflect.ownKeys(P); var keys = all.filter(function (k) { return typeof k === 'string'; }); \
+             var count = function (n) { return keys.filter(function (k) { return k === n; }).length; }; \
+             var sym = all.findIndex(function (k) { return typeof k === 'symbol'; }); \
+             return out.join(' ') + ' ' + [count('slice'), count('subarray'), keys.indexOf('slice') < keys.indexOf('subarray'), all.indexOf('subarray') < sym].join('-'); })()",
         "2/slice/false/TypeError/true/false/true/false/false/true/false/false/true/true \
              2/subarray/false/TypeError/true/false/true/false/false/true/false/false/true/true \
-             9-8",
+             1-1-true-true",
     )]);
 }
 

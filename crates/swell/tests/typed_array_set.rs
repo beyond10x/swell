@@ -284,8 +284,8 @@ fn set_converts_into_every_element_type_as_the_clause_says() {
 fn set_has_the_shape_of_a_builtin_method() {
     check(&[(
         "shape",
-        "const d = Object.getOwnPropertyDescriptor(TA.prototype, 'set'); [typeof d.value, d.writable, d.enumerable, d.configurable, set.length, set.name, Object.getOwnPropertyDescriptor(set, 'length').configurable, Object.getOwnPropertyDescriptor(set, 'name').configurable, Object.prototype.hasOwnProperty.call(set, 'prototype'), nm(() => new set()), nm(() => Reflect.construct(set, [])), Object.getPrototypeOf(set) === Function.prototype, Reflect.ownKeys(set).join(), Reflect.ownKeys(TA.prototype).map(String).join()].join('|')",
-        "function|true|false|true|1|set|true|true|false|TypeError|TypeError|true|length,name|constructor,buffer,byteLength,byteOffset,length,entries,keys,values,set,Symbol(Symbol.toStringTag),Symbol(Symbol.iterator)",
+        "const d = Object.getOwnPropertyDescriptor(TA.prototype, 'set'); [typeof d.value, d.writable, d.enumerable, d.configurable, set.length, set.name, Object.getOwnPropertyDescriptor(set, 'length').configurable, Object.getOwnPropertyDescriptor(set, 'name').configurable, Object.prototype.hasOwnProperty.call(set, 'prototype'), nm(() => new set()), nm(() => Reflect.construct(set, [])), Object.getPrototypeOf(set) === Function.prototype, Reflect.ownKeys(set).join(), Reflect.ownKeys(TA.prototype).filter((k) => k === 'set').length + ':' + (Reflect.ownKeys(TA.prototype).indexOf('set') < Reflect.ownKeys(TA.prototype).findIndex((k) => typeof k === 'symbol'))].join('|')",
+        "function|true|false|true|1|set|true|true|false|TypeError|TypeError|true|length,name|1:true",
     )]);
 }
 

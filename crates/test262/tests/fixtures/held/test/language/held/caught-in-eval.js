@@ -1,8 +1,8 @@
 // Written for the tests of swell-test262.
 /*---
 description: >
-  A held construct inside an indirect eval is thrown as a SyntaxError, which the case catches,
-  but the engine counted it as a refusal, so the run fails and is a refused run.
+  The source an indirect eval held back until the `await using` declaration was lifted parses
+  and runs, so the case catches nothing and the run passes; it is no refused run.
 flags: [noStrict]
 ---*/
 
