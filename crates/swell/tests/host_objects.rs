@@ -18,7 +18,7 @@ use swell::{
     WellKnownSymbol,
 };
 use swell::{
-    BINDINGS_REALM_HEAP_BYTES, HOST_FUNCTION_LIVE_BYTES, HOST_OBJECT_LIVE_BYTES,
+    BINDINGS_REALM_LIVE_BYTES, HOST_FUNCTION_LIVE_BYTES, HOST_OBJECT_LIVE_BYTES,
     PROPERTY_LIVE_BYTES,
 };
 
@@ -1260,8 +1260,13 @@ struct Bindings {
     _objects: Vec<Root>,
     /// `heap_bytes()` after `create_realm`, before the first `with_cx`.
     heap_before: u64,
-    /// `heap_bytes()` once the last definition was made.
+    /// `heap_bytes()` once the last definition was made, before the collections that follow.
     heap_after: u64,
+    /// `live_bytes()` after `create_realm` and two collections, before the first `with_cx`.
+    live_before: u64,
+    /// `live_bytes()` once the last definition was made and two collections ran, every host
+    /// function, every host object and the global rooted.
+    live_after: u64,
 }
 
 /// Build a realm of 300 host functions and 40 host objects with 600 definitions, the size of a
@@ -1287,6 +1292,9 @@ fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
         panic!("create_realm did not answer Normal");
     };
     let heap_before = agent.heap_bytes().unwrap();
+    collect(agent);
+    collect(agent);
+    let live_before = agent.live_bytes().unwrap();
     let global_root = support::host::global(agent, &realm);
     let steps = |agent: &Agent<TestHost>| agent.last_entry_steps().unwrap();
 
@@ -1435,6 +1443,9 @@ fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
         "definitions that do not compact, by keys of at most 32 code units"
     );
     let heap_after = agent.heap_bytes().unwrap();
+    collect(agent);
+    collect(agent);
+    let live_after = agent.live_bytes().unwrap();
 
     Bindings {
         realm,
@@ -1443,6 +1454,8 @@ fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
         _objects: objects,
         heap_before,
         heap_after,
+        live_before,
+        live_after,
     }
 }
 
@@ -1496,8 +1509,13 @@ fn run_scripts(agent: &mut Agent<TestHost>, bindings: &Bindings) -> ScriptSteps 
 
 /// HOST-187: a realm of 300 host functions and 40 host objects with 600 definitions, built in
 /// this test's own body (`build_bindings`, which asserts the steps of the `with_cx` calls),
-/// raises `heap_bytes()` from its reading after `create_realm` by at most
-/// `BINDINGS_REALM_HEAP_BYTES`. Bound after that reading as the globals `f0`, `f150` and `f299`,
+/// raises `live_bytes()` from its reading after `create_realm` by at most
+/// `BINDINGS_REALM_LIVE_BYTES`, both readings after two collections with every binding rooted.
+/// The rise of `heap_bytes()` is printed and has no bound: the arenas double when full, so it
+/// holds the records' bytes plus the free room the last doublings left, which the size of the
+/// realm `create_realm` made sets (with the realm padded by 200 host functions it read 534,941,
+/// over the 506,112 that the old ceiling of it, fitted to one size, allowed). Bound after the
+/// first reading as the globals `f0`, `f150` and `f299`,
 /// three of its host functions make the scripts `f0()`, `f150()` and `f299()` spend the same
 /// steps, 2 fewer than the script `g()` of `function g() {}`. Once its roots are dropped and
 /// `collect` ran twice, `live_bytes()` reads its value from before `create_realm`, and the same
@@ -1519,17 +1537,27 @@ fn host_187_a_realm_of_300_host_functions_and_40_host_objects() {
     let live_before = agent.live_bytes().unwrap();
 
     let first = build_bindings(&mut agent);
-    let realm_rise = first.heap_after - first.heap_before;
+    let heap_rise = first.heap_after - first.heap_before;
+    let realm_rise = first
+        .live_after
+        .checked_sub(first.live_before)
+        .unwrap_or_else(|| {
+            panic!(
+                "live_bytes() fell from {} to {}",
+                first.live_before, first.live_after
+            )
+        });
     println!(
         "host-ceilings measured: HOST_FUNCTION_LIVE_BYTES {} HOST_OBJECT_LIVE_BYTES {} \
-         PROPERTY_LIVE_BYTES {} BINDINGS_REALM_HEAP_BYTES {realm_rise}",
+         PROPERTY_LIVE_BYTES {} BINDINGS_REALM_LIVE_BYTES {realm_rise} (heap_bytes() rose by \
+         {heap_rise}, no bound)",
         items.function,
         items.object,
         items.definitions.div_ceil(DEFINITIONS)
     );
     assert!(
-        realm_rise <= BINDINGS_REALM_HEAP_BYTES,
-        "the realm raised heap_bytes() by {realm_rise}, over {BINDINGS_REALM_HEAP_BYTES}"
+        realm_rise <= BINDINGS_REALM_LIVE_BYTES,
+        "the realm raised live_bytes() by {realm_rise}, over {BINDINGS_REALM_LIVE_BYTES}"
     );
 
     let steps = run_scripts(&mut agent, &first);
@@ -1604,7 +1632,7 @@ fn the_design_quotes_the_ceilings_of_the_engine() {
         ("HOST_FUNCTION_LIVE_BYTES", HOST_FUNCTION_LIVE_BYTES),
         ("HOST_OBJECT_LIVE_BYTES", HOST_OBJECT_LIVE_BYTES),
         ("PROPERTY_LIVE_BYTES", PROPERTY_LIVE_BYTES),
-        ("BINDINGS_REALM_HEAP_BYTES", BINDINGS_REALM_HEAP_BYTES),
+        ("BINDINGS_REALM_LIVE_BYTES", BINDINGS_REALM_LIVE_BYTES),
     ] {
         let quoted = quoted_values(&text, name);
         assert!(

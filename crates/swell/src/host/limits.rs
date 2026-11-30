@@ -92,10 +92,20 @@ pub const HOST_OBJECT_LIVE_BYTES: u64 = 256;
 pub const PROPERTY_LIVE_BYTES: u64 = 448;
 
 /// The most a realm of 300 host functions and 40 host objects with 600 definitions raises
-/// `heap_bytes()` by from its reading after `create_realm`, the growth of the arenas included
-/// (decision 14; HOST-187): the size of a browser's generated bindings. Measured and rounded as
-/// [`HOST_FUNCTION_LIVE_BYTES`].
-pub const BINDINGS_REALM_HEAP_BYTES: u64 = 506_112;
+/// `live_bytes()` by from its reading after `create_realm`, both readings after two collections
+/// with every binding rooted (decision 14; HOST-187): the size of a browser's generated
+/// bindings, the records' bytes at every size of the realm `create_realm` made. Measured and
+/// rounded as [`HOST_FUNCTION_LIVE_BYTES`]: the largest rise was 293,504 bytes, 6,272 over the
+/// 287,232 of a realm with no padding, which one more property on the global object makes
+/// double that object's property list and its index map once more during the build.
+///
+/// It does not bound the rise of `heap_bytes()`, which has no constant: an arena doubles when it
+/// is full, so that rise is these bytes plus the free room the arenas hold after their last
+/// doublings, at most the capacity they had before the bindings came, and the size of the realm
+/// sets it (534,941 with the realm padded by 200 host functions, 618,909 by 400). A host that
+/// sizes a reservation reads `heap_bytes()` less `live_bytes()` from its own agent after
+/// `create_realm`: that is the room already free, not a bound on the rise.
+pub const BINDINGS_REALM_LIVE_BYTES: u64 = 330_240;
 
 /// The two seeds of an agent (decision 3), and the only randomness the engine has.
 /// `Agent::new` is the only function of the interface that takes them (HOST-146).
