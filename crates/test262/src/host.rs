@@ -1,8 +1,8 @@
 //! The runner's host (design, decision 11; test262 `INTERPRETING.md`, "Host-Defined
 //! Functions"): the [`Host`] of every agent the runner makes, and the two host-defined globals
-//! a case may call, `print` and `$262` with `createRealm`, `evalScript` and `global`. The other
-//! members of `$262` come with their slices: `detachArrayBuffer` (13), `gc` (16), `IsHTMLDDA`
-//! (18), `AbstractModuleSource` (11); `agent` is excluded (decision 1).
+//! a case may call, `print` and `$262` with `createRealm`, `evalScript`, `global` and
+//! `detachArrayBuffer`. The other members of `$262` come with their slices: `gc` (16),
+//! `IsHTMLDDA` (18), `AbstractModuleSource` (11); `agent` is excluded (decision 1).
 //!
 //! `$262.evalScript(sourceText)` follows the steps `INTERPRETING.md` gives: ParseScript
 //! (`#sec-parse-script`) of the string in the current realm; if that answers a list of errors,
@@ -406,10 +406,22 @@ fn install(
             Ok(function) => function,
             Err(abrupt) => return Ok(Err(abrupt)),
         };
+    let detach = match cx.new_host_function(
+        realm_ref,
+        "detachArrayBuffer",
+        1,
+        detach_array_buffer_steps,
+        false,
+        None,
+    )? {
+        Ok(function) => function,
+        Err(abrupt) => return Ok(Err(abrupt)),
+    };
     for (object, name, value) in [
         (dollar, "createRealm", Value::Object(create_realm)),
         (dollar, "evalScript", Value::Object(eval_script)),
         (dollar, "global", Value::Object(global)),
+        (dollar, "detachArrayBuffer", Value::Object(detach)),
         (global, "print", Value::Object(print)),
         (global, "$262", Value::Object(dollar)),
     ] {
@@ -519,6 +531,16 @@ fn eval_script_steps(cx: &mut Cx<'_, RunnerHost>, call: HostCall<'_>) -> Complet
         Parsed::Terminated(termination) => return Err(Abrupt::Terminated(termination)),
     };
     fault_on_host_error(cx.evaluate_script(script))?
+}
+
+/// `$262.detachArrayBuffer(buffer)` (`INTERPRETING.md`, "Host-Defined Functions"): the
+/// DetachArrayBuffer (`#sec-detacharraybuffer`) of the ArrayBuffer, with no key, and null. A
+/// value that is not an ArrayBuffer is a `TypeError`.
+fn detach_array_buffer_steps(cx: &mut Cx<'_, RunnerHost>, call: HostCall<'_>) -> Completion<Value> {
+    let buffer = call.args.first().copied().unwrap_or(Value::Undefined);
+    let object = fault_on_host_error(cx.to_object(buffer))??;
+    fault_on_host_error(cx.detach_array_buffer(object))??;
+    Ok(Value::Null)
 }
 
 /// The realm of the `evalScript` function `callee`: the realm the host keeps at the index of

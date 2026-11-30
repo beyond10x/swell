@@ -38,6 +38,7 @@ use alloc::vec::Vec;
 
 pub(crate) mod arguments;
 pub(crate) mod array;
+pub(crate) mod array_buffer;
 pub(crate) mod async_builtin;
 pub(crate) mod async_function;
 pub(crate) mod async_generator;
@@ -70,6 +71,7 @@ use crate::host::{Abrupt, Completion, Host, Termination};
 use crate::value::{ObjectRef, Value};
 use arguments::ArgumentsObject;
 use array::Array;
+use array_buffer::ArrayBuffer;
 use async_builtin::AsyncBuiltinActivation;
 use async_function::AsyncActivation;
 use async_generator::AsyncGenerator;
@@ -245,6 +247,9 @@ pub(crate) enum ObjectKind {
     /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
     /// `story:module-namespace-objects` (`object/module_namespace.rs`).
     ModuleNamespace(ModuleNamespace),
+    /// An ArrayBuffer instance (25.1.5), with [[ArrayBufferData]] and the rest in a box of its
+    /// kind, `story:array-buffer` (`object/array_buffer.rs`).
+    ArrayBuffer(alloc::boxed::Box<ArrayBuffer>),
 }
 
 /// Which kind an object is, for the dispatch.
@@ -271,6 +276,7 @@ pub(crate) enum KindTag {
     Proxy,
     WeakCollection,
     ModuleNamespace,
+    ArrayBuffer,
 }
 
 impl ObjectRecord {
@@ -318,6 +324,7 @@ impl ObjectRecord {
             ObjectKind::Proxy(proxy) => proxy.trace(mark),
             ObjectKind::WeakCollection(table) => table.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
+            ObjectKind::ArrayBuffer(buffer) => buffer.trace(mark),
         }
     }
 
@@ -347,6 +354,7 @@ impl ObjectRecord {
             ObjectKind::Proxy(_) => KindTag::Proxy,
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
+            ObjectKind::ArrayBuffer(_) => KindTag::ArrayBuffer,
         }
     }
 }
