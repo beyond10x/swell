@@ -651,6 +651,25 @@ pub enum Instruction {
     /// tag: for a completion of [`TAG_THROW`] nothing; otherwise a throw of `r` for an `rtag` of
     /// [`TAG_THROW`], and a `TypeError` when `r` is not an Object.
     AsyncIteratorClosed,
+    /// `[..] -> [.., r]`: the DisposeCapability of a scope that holds `using` declarations,
+    /// created when the scope is entered (`#sec-block-runtime-semantics-evaluation`, "Let
+    /// disposeCapability be NewDisposeCapability()"): an empty resource list `r`, an entry of
+    /// the operand stack for the whole scope, under what the scope's code pushes.
+    PushResources,
+    /// `[.., r, v] -> [.., r, v]`: AddDisposableResource (`#sec-adddisposableresource`) of the
+    /// value `v` to the list `r` under it, with the hint `sync-dispose` for `false` and
+    /// `async-dispose` for `true`: null and undefined add nothing for `sync-dispose`, any other
+    /// value without a dispose method is a `TypeError`. It follows the evaluation of the
+    /// initializer of a `using` binding and precedes the binding's initialization
+    /// (`#sec-let-and-const-declarations-runtime-semantics-evaluation`).
+    AddDisposable(bool),
+    /// `[r, v, tag] -> [r, v, tag]`: DisposeResources (`#sec-disposeresources`) of the list `r`
+    /// with the completion record `v`, `tag` (a throw for [`TAG_THROW`], any other tag is a
+    /// completion that is no throw): the methods run in reverse order, and a throw of a method
+    /// replaces `v` and `tag` with a throw, as a SuppressedError of it and the pending throw
+    /// when one is pending. A termination ends the run at once. It stands where the block of a
+    /// `finally` would, at the entry the scope's exits go to.
+    DisposeResources,
     /// `[v] -> `: throws `v`.
     Throw,
     /// Throws a `SyntaxError` of the current realm with the message `strings[k]`: evaluating a
@@ -1150,6 +1169,9 @@ impl Instruction {
             | Instruction::GetAsyncIterator
             | Instruction::AsyncIteratorNext
             | Instruction::AsyncIteratorClosed
+            | Instruction::PushResources
+            | Instruction::AddDisposable(_)
+            | Instruction::DisposeResources
             | Instruction::Throw
             | Instruction::ThrowSyntaxError(_)
             | Instruction::ThrowReferenceError(_)

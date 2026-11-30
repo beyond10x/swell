@@ -53,6 +53,7 @@ fn held_bytes(entries: &[Entry]) -> u64 {
     entries.iter().fold(0u64, |held, entry| match entry {
         Entry::Enumerator(enumerator) => held.saturating_add(enumerator.bytes),
         Entry::Iterator(_) => held.saturating_add(super::for_of::record_bytes()),
+        Entry::Resources(_) => held.saturating_add(super::using::resources_bytes()),
         _ => held,
     })
 }
@@ -597,6 +598,10 @@ impl<H: Host> Agent<H> {
             I::AsyncIteratorStep(target) => self.async_iterator_step_instruction(target),
             I::AsyncIteratorClose(target) => self.async_iterator_close_instruction(target),
             I::AsyncIteratorClosed => self.async_iterator_closed_instruction(),
+            // `interp/using.rs`.
+            I::PushResources => self.push_resources_instruction(),
+            I::AddDisposable(asynchronous) => self.add_disposable_instruction(asynchronous),
+            I::DisposeResources => self.dispose_resources_instruction(),
             I::Throw => self.throw_instruction(),
             I::ThrowSyntaxError(index) => self.throw_syntax_error(index),
             I::ThrowReferenceError(index) => self.throw_reference_error(index),

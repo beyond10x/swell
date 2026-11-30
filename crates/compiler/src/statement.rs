@@ -113,10 +113,22 @@ pub(crate) fn compile_module_body(
         }
         None => None,
     };
+    // A `using` declaration at the top of the module: the whole body is a scope of resources
+    // (`resources.rs`), disposed after the last item and by a throw out of it.
+    let using = module
+        .items
+        .iter()
+        .any(|item| matches!(item, ModuleItem::Stmt(s) if c.holds_using(core::slice::from_ref(s))));
+    if using {
+        c.resources_open(end)?;
+    }
     for item in &module.items {
         m.visit()?;
         let tasks = c.module_item(item)?;
         c.run_tasks(tasks)?;
+    }
+    if using {
+        c.resources_close(end)?;
     }
     c.emit(Instruction::Undefined, end)?;
     match start {
@@ -255,14 +267,23 @@ impl<'a, 'm> Compiler<'a, 'm> {
             }
             // `#sec-block-runtime-semantics-evaluation`, with BlockDeclarationInstantiation.
             Stmt::Block(list) => {
+                // A block with a `using` declaration is a scope of resources around its record
+                // (`resources.rs`).
+                let using = self.holds_using(list);
+                if using {
+                    t.push(Task::ResourcesOpen(span))?;
+                }
                 let record = self.enter_scope(ScopeKey::Block(id), span, &mut t)?;
                 self.block_functions(list, &mut t)?;
                 t.extend(list.iter().map(|s| Task::Stmt(*s)))?;
                 leave_scope(record, span, &mut t)?;
+                if using {
+                    t.push(Task::ResourcesClose(span))?;
+                }
             }
             // `#sec-let-and-const-declarations-runtime-semantics-evaluation`.
             Stmt::Var(kind, declarators) if kind.is_lexical() => {
-                self.lexical_declarators(id, declarators, &mut t)?;
+                self.lexical_declarators(id, *kind, declarators, &mut t)?;
             }
             // `#sec-variable-statement-runtime-semantics-evaluation`.
             Stmt::Var(_, declarators) => self.declarators(id, declarators, &mut t)?,
@@ -348,13 +369,20 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 body,
             } => {
                 self.reset_completion(span, &mut t)?;
+                // A `using` head is a scope of resources around the whole loop, outside the
+                // head's record: the list is an operand stack entry the loop's control entry
+                // counts, and the loop's end disposes it once (`resources.rs`).
+                let using = matches!(init, Some(ForInit::Var(kind, _)) if kind.is_using());
+                if using {
+                    t.push(Task::ResourcesOpen(span))?;
+                }
                 let mut record = false;
                 let mut copy = false;
                 match init {
                     Some(ForInit::Var(kind, declarators)) if kind.is_lexical() => {
                         record = self.enter_scope(ScopeKey::Head(id), span, &mut t)?;
                         copy = record && *kind == DeclKind::Let;
-                        self.lexical_declarators(id, declarators, &mut t)?;
+                        self.lexical_declarators(id, *kind, declarators, &mut t)?;
                     }
                     Some(ForInit::Var(_, declarators)) => {
                         self.declarators(id, declarators, &mut t)?;
@@ -377,7 +405,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 t.push(Task::PushControl(Control::Loop {
                     exit,
                     next,
-                    items: self.items,
+                    // The list of a `using` head is not counted yet: its task has not run.
+                    items: self.items.saturating_add(u32::from(using)),
                     envs: self.envs.saturating_add(u32::from(record)),
                     labels: core::mem::take(&mut labels),
                 }))?;
@@ -394,6 +423,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 t.push(Task::Goto(top, span))?;
                 t.push(Task::Bind(exit))?;
                 leave_scope(record, span, &mut t)?;
+                if using {
+                    t.push(Task::ResourcesClose(span))?;
+                }
             }
             // `#sec-for-in-and-for-of-statements-runtime-semantics-labelledevaluation`:
             // ForIn/OfHeadEvaluation, then ForIn/OfBodyEvaluation
@@ -709,12 +741,19 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// value, `undefined` without an initializer, then InitializeBinding of its binding: the
     /// store into its slot, or into the global environment's [[DeclarativeRecord]] for a name
     /// of the script's top level (`#sec-let-and-const-declarations-runtime-semantics-evaluation`).
+    /// Of a `using` declaration the value is added to the scope's resource list first
+    /// ([`Instruction::AddDisposable`], `resources.rs`: AddDisposableResource, then
+    /// InitializeReferencedBinding); `await using` is not compiled yet.
     fn lexical_declarators(
         &mut self,
         id: StmtId,
+        kind: DeclKind,
         declarators: &[VarDeclarator],
         t: &mut Tasks<'_, '_>,
     ) -> Result<(), CompileError> {
+        if kind == DeclKind::AwaitUsing {
+            return Err(malformed("an await using declaration"));
+        }
         for (i, d) in declarators.iter().enumerate() {
             let n = u32::try_from(i).map_err(|_| CompileError::TooMany("declarators"))?;
             let span = d.target.span();
@@ -740,6 +779,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             match d.init {
                 Some(init) => t.push(Task::Expr(init))?,
                 None => t.push(Task::Emit(Instruction::Undefined, span))?,
+            }
+            if kind == DeclKind::Using {
+                t.push(Task::Emit(Instruction::AddDisposable(false), span))?;
             }
             t.push(Task::Emit(store, span))?;
             t.push(Task::Emit(Instruction::Pop, span))?;
@@ -935,9 +977,19 @@ impl<'a, 'm> Compiler<'a, 'm> {
         }))?;
         t.push(Task::Bind(top))?;
         t.push(Task::Emit(Instruction::IteratorStep(exit), span))?;
+        // A `using` head: each pass is a scope of resources, whose list goes under the value
+        // the step left, and is disposed at the end of the pass (`resources.rs`).
+        let using = matches!(target, ForInTarget::Var(DeclKind::Using, _));
+        if using {
+            t.push(Task::ResourcesOpen(span))?;
+            t.push(Task::Emit(Instruction::Bury(1), span))?;
+        }
         let iteration = match target {
             ForInTarget::Var(kind, target) if kind.is_lexical() => {
                 let iteration = self.enter_scope(ScopeKey::Iteration(id), span, t)?;
+                if *kind == DeclKind::Using {
+                    t.push(Task::Emit(Instruction::AddDisposable(false), span))?;
+                }
                 self.initialize_head(id, target, t)?;
                 iteration
             }
@@ -948,6 +1000,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
         };
         t.push(Task::Stmt(body))?;
         leave_scope(iteration, span, t)?;
+        if using {
+            t.push(Task::ResourcesClose(span))?;
+        }
         t.push(Task::PopControl(Some(key)))?;
         t.push(Task::Goto(top, span))?;
         t.push(Task::Bind(end))?;
@@ -1132,10 +1187,19 @@ impl<'a, 'm> Compiler<'a, 'm> {
         if blocks_tail {
             t.push(Task::TailBlocker(true))?;
         }
+        // The block of the `try`, of the `catch` and of the `finally` is a block: one with a
+        // `using` declaration is a scope of resources (`resources.rs`).
+        let using = self.holds_using(block);
+        if using {
+            t.push(Task::ResourcesOpen(span))?;
+        }
         let record = self.enter_scope(ScopeKey::Try(id), span, t)?;
         self.block_functions(block, t)?;
         t.extend(block.iter().map(|s| Task::Stmt(*s)))?;
         leave_scope(record, span, t)?;
+        if using {
+            t.push(Task::ResourcesClose(span))?;
+        }
         let catch_end = if catch {
             let Some(Stmt::Try {
                 handler: Some(h), ..
@@ -1199,10 +1263,17 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 }
             };
             self.reset_completion(span, t)?;
+            let using = self.holds_using(&h.body);
+            if using {
+                t.push(Task::ResourcesOpen(span))?;
+            }
             let record = self.enter_scope(ScopeKey::Catch(id), span, t)?;
             self.block_functions(&h.body, t)?;
             t.extend(h.body.iter().map(|s| Task::Stmt(*s)))?;
             leave_scope(record, span, t)?;
+            if using {
+                t.push(Task::ResourcesClose(span))?;
+            }
             leave_scope(names, span, t)?;
             if env {
                 t.push(Task::Emit(Instruction::PopEnv, span))?;
@@ -1234,10 +1305,17 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 // UpdateEmpty(finallyResult, undefined): its own value or undefined, not the
                 // value it kept.
                 self.reset_completion(span, t)?;
+                let using = self.holds_using(list);
+                if using {
+                    t.push(Task::ResourcesOpen(span))?;
+                }
                 let record = self.enter_scope(ScopeKey::Finally(id), span, t)?;
                 self.block_functions(list, t)?;
                 t.extend(list.iter().map(|s| Task::Stmt(*s)))?;
                 leave_scope(record, span, t)?;
+                if using {
+                    t.push(Task::ResourcesClose(span))?;
+                }
                 if self.script {
                     t.push(Task::Emit(Instruction::StoreCompletion, span))?;
                     t.push(Task::ItemsDown)?;

@@ -226,3 +226,4 @@ HOST-225 test swell::top_level_await::host_225_a_checkpoint_inside_evaluate_modu
 HOST-226 test swell::tail_calls::host_226_a_tail_recursion_past_frame_depth_ends_normally
 HOST-227 test swell::tail_calls::host_227_a_tail_recursion_that_never_ends_ends_in_the_step_budget
 HOST-228 test swell::tail_calls::host_228_an_interrupt_ends_a_loop_of_tail_calls
+HOST-283 test swell::using_declarations::host_283_a_termination_in_a_using_scope_exit_runs_no_further_method
