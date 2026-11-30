@@ -9,9 +9,18 @@
 //! The decoders (FromBase64, `#sec-frombase64`, and FromHex, `#sec-fromhex`) read the String one
 //! code unit at a time and charge one step for each unit they read; the list of bytes they make
 //! is charged to the memory budget, at the most the String can make, before it is made. The
-//! encoders charge their result String before they build it and one step for each source byte.
+//! encoders compare the length of their result String with `Limits.string_length` (a
+//! `RangeError`), charge it before they build it, and charge one step for each source byte.
+//! A decoder charges its list from the length of the input before it reads the input (the bound
+//! of the list is taken before the walk; a walk first would read every unit twice), so an
+//! invalid String longer than the budget's room ends in `Terminated(MemoryBudget)` where the
+//! clause ends in a `SyntaxError`.
 //! No decoder runs script, so a list of bytes is never stale; the options object may, so a
 //! method that reads options reads the typed array again after them, as the clauses say.
+//! The two `keep`s of a fresh object (the result object, the buffer) hold a value no test can
+//! lose: a safe point comes only at a builtin call boundary and in the interpreter's dispatch,
+//! and no code between the allocation and the release reaches one; the activation's `this` and
+//! arguments are rooted by the call. The keeps stand for the day a safe point moves.
 
 use swell_num::element::ElementType;
 
@@ -290,6 +299,7 @@ impl<H: Host> Agent<H> {
         let Some(size) = full.checked_mul(4).and_then(|size| size.checked_add(tail)) else {
             return Err(self.fault());
         };
+        self.check_string_length(size)?;
         let mut text = self.new_charged_vec::<u8>(size)?;
         let mut index = 0;
         while index < length {
@@ -339,6 +349,7 @@ impl<H: Host> Agent<H> {
         let Some(size) = length.checked_mul(2) else {
             return Err(self.fault());
         };
+        self.check_string_length(size)?;
         let mut text = self.new_charged_vec::<u8>(size)?;
         for index in 0..length {
             self.charge_steps(1)?;
@@ -359,6 +370,19 @@ impl<H: Host> Agent<H> {
             }
         }
         self.new_ascii_string(&text)
+    }
+
+    /// A `RangeError` when a String of `size` code units is longer than `Limits.string_length`
+    /// (the host-interface row for a String made at run time from other values); nothing is
+    /// charged and no step is taken.
+    fn check_string_length(&mut self, size: usize) -> Completion<()> {
+        if u64::try_from(size).unwrap_or(u64::MAX) > self.limits.string_length {
+            return Err(self.throw_error(
+                ErrorKind::RangeError,
+                "the string would be longer than string_length",
+            ));
+        }
+        Ok(())
     }
 
     /// A String of the ASCII `text`; the heap charges the String itself, while `text` is still
