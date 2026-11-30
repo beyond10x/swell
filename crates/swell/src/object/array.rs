@@ -157,7 +157,9 @@ fn holds_indices_in_its_list(kind: &ObjectKind) -> bool {
         | ObjectKind::AsyncBuiltinActivation(_)
         | ObjectKind::WeakCollection(_)
         | ObjectKind::WeakRef(_)
-        | ObjectKind::IteratorHelper(_) => true,
+        | ObjectKind::IteratorHelper(_)
+        // An ArrayBuffer's methods are all ordinary (`#sec-properties-of-arraybuffer-instances`).
+        | ObjectKind::ArrayBuffer(_) => true,
     }
 }
 

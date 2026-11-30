@@ -38,6 +38,7 @@ use alloc::vec::Vec;
 
 pub(crate) mod arguments;
 pub(crate) mod array;
+pub(crate) mod array_buffer;
 pub(crate) mod async_builtin;
 pub(crate) mod async_function;
 pub(crate) mod async_generator;
@@ -71,6 +72,7 @@ use crate::host::{Abrupt, Completion, Host, Termination};
 use crate::value::{ObjectRef, Value};
 use arguments::ArgumentsObject;
 use array::Array;
+use array_buffer::ArrayBuffer;
 use async_builtin::AsyncBuiltinActivation;
 use async_function::AsyncActivation;
 use async_generator::AsyncGenerator;
@@ -253,6 +255,9 @@ pub(crate) enum ObjectKind {
     /// in a box of its kind, `story:iterator-constructor-helper-objects-and-from`
     /// (`builtins/iterator/helper.rs`).
     IteratorHelper(alloc::boxed::Box<crate::builtins::iterator::helper::IteratorHelper>),
+    /// An ArrayBuffer instance (25.1.5), with [[ArrayBufferData]] and the rest in a box of its
+    /// kind, `story:array-buffer` (`object/array_buffer.rs`).
+    ArrayBuffer(alloc::boxed::Box<ArrayBuffer>),
 }
 
 /// Which kind an object is, for the dispatch.
@@ -281,6 +286,7 @@ pub(crate) enum KindTag {
     WeakRef,
     ModuleNamespace,
     IteratorHelper,
+    ArrayBuffer,
 }
 
 impl ObjectRecord {
@@ -330,6 +336,7 @@ impl ObjectRecord {
             ObjectKind::WeakRef(data) => data.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
             ObjectKind::IteratorHelper(helper) => helper.trace(mark),
+            ObjectKind::ArrayBuffer(buffer) => buffer.trace(mark),
         }
     }
 
@@ -361,6 +368,7 @@ impl ObjectRecord {
             ObjectKind::WeakRef(_) => KindTag::WeakRef,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
             ObjectKind::IteratorHelper(_) => KindTag::IteratorHelper,
+            ObjectKind::ArrayBuffer(_) => KindTag::ArrayBuffer,
         }
     }
 }

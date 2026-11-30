@@ -1170,6 +1170,17 @@ impl<H: Host> Cx<'_, H> {
         Ok(hand_out_throw(agent, completion))
     }
 
+    /// DetachArrayBuffer (`#sec-detacharraybuffer`) of `buffer` with no key.
+    pub fn detach_array_buffer(&mut self, buffer: ObjectRef) -> Result<Completion<()>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        agent.check_object(buffer)?;
+        let completion = agent
+            .begin()
+            .and_then(|()| agent.host_detach_array_buffer(buffer));
+        Ok(hand_out_throw(agent, completion))
+    }
+
     /// ToPrimitive (`#sec-toprimitive`).
     pub fn to_primitive(
         &mut self,

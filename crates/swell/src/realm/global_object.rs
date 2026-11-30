@@ -102,6 +102,7 @@ impl<H: Host> Agent<H> {
             ("WeakRef", Intrinsic::WeakRef),
             ("BigInt", Intrinsic::BigInt),
             ("Iterator", Intrinsic::Iterator),
+            ("ArrayBuffer", Intrinsic::ArrayBuffer),
         ] {
             let value = self.intrinsic(realm, which)?;
             let key = self.name_key(name)?;

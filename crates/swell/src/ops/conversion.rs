@@ -445,6 +445,23 @@ impl<H: Host> Agent<H> {
         Ok(length.min(9_007_199_254_740_991.0))
     }
 
+    /// ToIndex (`#sec-toindex`): the integer of `value`, 0 to 2^53 - 1, or a `RangeError`.
+    pub(crate) fn to_index(&mut self, value: Value) -> Completion<u64> {
+        // 1. Let integer be ? ToIntegerOrInfinity(value).
+        let integer = self.to_integer_or_infinity(value)?;
+        // 2. If integer is not in the inclusive interval from 0 to 2^53 - 1, throw a RangeError.
+        if !(0.0..=9_007_199_254_740_991.0).contains(&integer) {
+            return Err(self.throw_error(ErrorKind::RangeError, "the index is out of range"));
+        }
+        // 3. Return integer. The value is an integer in range, so the cast is exact.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "an integer from 0 to 2^53 - 1"
+        )]
+        Ok(integer as u64)
+    }
+
     /// CanonicalNumericIndexString (`#sec-canonicalnumericindexstring`).
     #[cfg_attr(not(test), expect(dead_code, reason = "typed arrays: slice 13"))]
     pub(crate) fn canonical_numeric_index_string(
