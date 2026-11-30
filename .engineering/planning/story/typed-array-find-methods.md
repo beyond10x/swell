@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/find.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_find.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:22Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:22Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,31 @@ The runner passes every run, in every mode, of the 156 cases of the list, with `
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tafind` (`impl/tafind`: `1a7b6877`, the correction
+`2bdc334c` and the corrected ground taken in `6664b3fa`, on the base `faebee43`), read by
+one adversary pass and by the coordinator.
+
+- `find`, `findIndex`, `findLast` and `findLastIndex` of `%TypedArray%.prototype`, in
+  `builtins/typed_array/find.rs`. The realm gains 4 places.
+- The clause the four share, FindViaPredicate, is 23.1.3.12.1 in the pinned draft (the
+  story's brief named another number).
+- `install` has the form of the ground's stub: `install<H: Host>(agent, making, target)`.
+- The `TypeError` of a predicate that is not callable names no method: the four share the
+  clause.
+- The walk charges one step an index. Each element is kept for its predicate call and
+  released after it, so a walk holds one element at a time (a `BigInt64Array` of 2^16
+  elements under a memory budget of 5 MiB answers).
+- The story names one test at 2^22 elements under 2^20 steps. Delivered a mode: 2^19
+  under 2^17 in the default mode (the story's size took 1.2 CPU seconds for one method),
+  2^13 under 2^9 with a collection at every safe point; all four methods run.
+- The unit has 14 tests in `crates/swell/tests/typed_array_find.rs`; the rule of the gate's
+  collect step keeps four of them (655 tests on the unit's branch).
+- Two keeps are held by no test (of the element across its predicate call, of the typed
+  array across the walk): the activation of the builtin holds `this` and the arguments,
+  and nothing allocates between the predicate's return and the release. The module's doc
+  comment says so. They stay for the day a safe point moves.
+- `typed_array_element_get` in `create.rs` loses its mark `expect(dead_code)`.
+- The part run of the story reads `passed 3168 bound 3168 B 3012 F 156 R 0`.

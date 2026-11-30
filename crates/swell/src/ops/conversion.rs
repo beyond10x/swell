@@ -463,7 +463,6 @@ impl<H: Host> Agent<H> {
     }
 
     /// CanonicalNumericIndexString (`#sec-canonicalnumericindexstring`).
-    #[cfg_attr(not(test), expect(dead_code, reason = "typed arrays: slice 13"))]
     pub(crate) fn canonical_numeric_index_string(
         &mut self,
         string: StringRef,

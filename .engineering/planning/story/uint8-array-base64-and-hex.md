@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/base64.rs
 - confidence: cited
   path: crates/swell/tests/uint8_array_base64.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:29Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:30Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,40 @@ The runner passes every run, in every mode, of the 65 cases of the list, with `g
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tabase64` (`impl/tabase64`: `ab4e98ca`, the correction
+`8b90a6bd` and the corrected ground taken in `139660cc`, on the base `faebee43`), read by
+one adversary pass and by the coordinator.
+
+- `Uint8Array.fromBase64`, `Uint8Array.fromHex` and `setFromBase64`, `setFromHex`,
+  `toBase64`, `toHex` of `Uint8Array.prototype`, in `builtins/typed_array/base64.rs`. The
+  realm gains 6 places.
+- `install` takes `(agent, making, constructor, prototype)` as the ground's stub does.
+- The decoders read the String one code unit at a time and charge a step before each
+  read; no copy of the String is made. The byte list is a `ChargedVec<u8>` of
+  `min(len / 4 * 3 + 3, maxLength)` bytes, charged from the length of the input before the
+  walk.
+- A limit that follows from it: an invalid String longer than the room the memory budget
+  leaves ends in `Terminated(MemoryBudget)` where the clause ends in a `SyntaxError`. The
+  module's doc comment says so.
+- The buffer of the result of `fromBase64` and `fromHex` is made by
+  `allocate_array_buffer`: a refusal there is a `RangeError`.
+- `toBase64` and `toHex` encode from the buffer in the order of the bytes, one step a
+  source byte, with no list of the bytes: nothing runs script after the bounds are
+  validated.
+- Both encoders compare the length of their text with `Limits.string_length` after the
+  clause's last read and before the list is charged: over the limit is a `RangeError`,
+  with nothing charged and no step taken a byte. An empty text at a limit of 0 is no
+  error.
+- The story names one test; the unit has 20 in
+  `crates/swell/tests/uint8_array_base64.rs`, with a model of the clauses (test code).
+  Counts a mode: 500 random base64 cases in the default mode, 20 with a collection at
+  every safe point, 2,100 under `SWELL_FULL_COUNTS=1`; 200, 20 and 1,500 hex cases.
+- Two keeps (the result object, the buffer) are held by no test: no safe point lies
+  between the allocation and the release. The module's doc comment says so.
+- The pinned test262 holds `setFromBase64/subarray.js` and
+  `setFromBase64/trailing-garbage.js`, which the story's list does not hold; they call
+  `subarray` and `fill` of other stories and are read at the join.
+- The part run of the story reads `passed 3077 bound 3077 B 3012 F 65 R 0`.

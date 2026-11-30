@@ -302,6 +302,32 @@ mod termination;
 mod top_level_await;
 #[cfg(any(not(test_modules), test_modules = "tracing"))]
 mod tracing;
+#[cfg(any(not(test_modules), test_modules = "typed_array_budgets"))]
+mod typed_array_budgets;
+#[cfg(any(not(test_modules), test_modules = "typed_array_callbacks"))]
+mod typed_array_callbacks;
+#[cfg(any(not(test_modules), test_modules = "typed_array_fill_copy_reverse"))]
+mod typed_array_fill_copy_reverse;
+#[cfg(any(not(test_modules), test_modules = "typed_array_find"))]
+mod typed_array_find;
+#[cfg(any(not(test_modules), test_modules = "typed_array_limits"))]
+mod typed_array_limits;
+#[cfg(any(not(test_modules), test_modules = "typed_array_map_filter"))]
+mod typed_array_map_filter;
+#[cfg(any(not(test_modules), test_modules = "typed_array_memory_budgets"))]
+mod typed_array_memory_budgets;
+#[cfg(any(not(test_modules), test_modules = "typed_array_scripts"))]
+mod typed_array_scripts;
+#[cfg(any(not(test_modules), test_modules = "typed_array_search"))]
+mod typed_array_search;
+#[cfg(any(not(test_modules), test_modules = "typed_array_set"))]
+mod typed_array_set;
+#[cfg(any(not(test_modules), test_modules = "typed_array_slice_subarray"))]
+mod typed_array_slice_subarray;
+#[cfg(any(not(test_modules), test_modules = "typed_array_values"))]
+mod typed_array_values;
+#[cfg(any(not(test_modules), test_modules = "uint8_array_base64"))]
+mod uint8_array_base64;
 #[cfg(any(not(test_modules), test_modules = "using_declarations"))]
 mod using_declarations;
 #[cfg(any(not(test_modules), test_modules = "using_scope_exits"))]

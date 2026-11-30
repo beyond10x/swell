@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T13:58:18Z",
+  "actor": "human:operator",
+  "artifact": "story:the-bindings-realm-ceiling-counts-records-and-holds-at-every-size-of-the-realm",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:host187-coordinator-read",
+    "review": "review-result:host187-coordinator-read",
+    "outcome": "no-op"
+  }
+}
