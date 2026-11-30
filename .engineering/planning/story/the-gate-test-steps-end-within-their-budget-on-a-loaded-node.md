@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The gate's test steps end within their budget on a loaded build node
 summary: The build node read the test steps of check at 145.4 s of 120 under load after the gate-room unit; the lists leave the clock and the gate's collect step runs the tests a collection can change, the full collect run moves to the lane slow.
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T05:04:55Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-30T05:04:55Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -144,7 +144,9 @@ one adversary pass and by the coordinator.
 - Readings of the test steps: 145.4 s of 120 on the base at a load of 39; 27.6, 40.4 and 31.0 s
   on the first delivery at loads of 22 to 35; 17.5, 16.2 and 16.0 s after the correction at
   loads of 13 to 15.
-- The lane on the forge read 833.1 and 955.5 s of its 900 before the unit; the new part adds
-  10.6 to 14.3 s on 4 test threads on the build node. No bound was raised.
+- The lane on the forge read 955.5 s of its 900 before the unit of
+  `story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner` and 833.1 s after it, on
+  the pushed head of the wave branch; the new part adds 10.6 to 14.3 s on 4 test threads on the
+  build node. No bound was raised. The lane with this unit has no forge reading yet.
 - `task check-runner` exits 201 on the head as on the base: the expected file of test262 is
   written at the next join.
