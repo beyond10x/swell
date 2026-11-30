@@ -243,6 +243,49 @@ pub fn host_149_hook_cx_cannot_perform_a_microtask_checkpoint() {}
 #[cfg(doctest)]
 pub fn host_150_hook_cx_cannot_evaluate_a_module() {}
 
+/// HOST-88: `Cx` has no `run_job` (decision 9: a job runs only when no code runs, so the method
+/// takes `&mut Agent`, which no code inside an entry holds). Running a job through a `Cx` does
+/// not compile:
+///
+/// ```compile_fail,E0599
+/// use swell::{Host, Cx, Job};
+/// fn host_function<H: Host>(cx: &mut Cx<'_, H>, job: Job) {
+///     let _ = cx.run_job(job);
+/// }
+/// ```
+///
+/// and the same call on the `Agent` compiles:
+///
+/// ```
+/// use swell::{Host, Agent, Job};
+/// fn host<H: Host>(agent: &mut Agent<H>, job: Job) {
+///     let _ = agent.run_job(job);
+/// }
+/// ```
+#[cfg(doctest)]
+pub fn host_88_cx_has_no_run_job() {}
+
+/// HOST-151: `HookCx` has no method that runs a job (a hook runs no code, and a job is code).
+/// Running a job through a `HookCx` does not compile:
+///
+/// ```compile_fail,E0599
+/// use swell::{Host, HookCx, Job};
+/// fn hook<H: Host>(cx: &mut HookCx<'_, H>, job: Job) {
+///     let _ = cx.run_job(job);
+/// }
+/// ```
+///
+/// and the same call on the `Agent` compiles:
+///
+/// ```
+/// use swell::{Host, Agent, Job};
+/// fn host<H: Host>(agent: &mut Agent<H>, job: Job) {
+///     let _ = agent.run_job(job);
+/// }
+/// ```
+#[cfg(doctest)]
+pub fn host_151_hook_cx_has_no_run_job() {}
+
 /// HOST-200, the half the compiler holds: `Cx` and `HookCx` have no `clear_microtasks`
 /// (decision 11, "Steps, the interrupt and what a checkpoint leaves": it takes `&mut Agent`,
 /// which no code inside an entry holds, so a job cannot drop the entries behind it). The other

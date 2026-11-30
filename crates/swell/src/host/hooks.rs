@@ -44,6 +44,34 @@ pub(crate) enum JobWork {
     /// root holds, which the job keeps alive until it is run or dropped; the guard says to the
     /// registry that the host holds a job of it.
     Cleanup(Root, OutstandingJob),
+    /// The resolution of an `Atomics.waitAsync` promise (`#sec-hostenqueuegenericjob`): the
+    /// promise, which the job's root keeps alive until it is run or dropped, is fulfilled with
+    /// the String of `result`.
+    Generic { promise: Root, result: WaitResult },
+    /// The timeout of an `Atomics.waitAsync` waiter (`#sec-hostenqueuetimeoutjob`): the host runs
+    /// it once the milliseconds it was given have passed; the promise is the waiter's.
+    Timeout { promise: Root },
+}
+
+/// What a generic job resolves its promise with: the String `"ok"` or `"timed-out"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "made by Atomics.waitAsync, a later story")
+)]
+pub(crate) enum WaitResult {
+    Ok,
+    TimedOut,
+}
+
+impl WaitResult {
+    /// The String the promise is fulfilled with.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            WaitResult::Ok => "ok",
+            WaitResult::TimedOut => "timed-out",
+        }
+    }
 }
 
 /// The mark a cleanup job leaves on its registry while it exists: the registry gets no second
@@ -100,6 +128,45 @@ impl Job {
         }
     }
 
+    /// The generic job of the promise `promise`, which `result` fulfils, made by the agent `key`
+    /// for `realm`. The root keeps the promise alive until the job is run or dropped.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "made by Agent::enqueue_generic_job, which Atomics calls"
+        )
+    )]
+    pub(crate) fn generic(
+        key: u32,
+        realm: Option<RealmRef>,
+        promise: Root,
+        result: WaitResult,
+    ) -> Job {
+        Job {
+            key,
+            realm,
+            work: JobWork::Generic { promise, result },
+        }
+    }
+
+    /// The timeout job of the waiter whose promise is `promise`, made by the agent `key` for
+    /// `realm`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "made by Agent::enqueue_timeout_job, which Atomics calls"
+        )
+    )]
+    pub(crate) fn timeout(key: u32, realm: Option<RealmRef>, promise: Root) -> Job {
+        Job {
+            key,
+            realm,
+            work: JobWork::Timeout { promise },
+        }
+    }
+
     /// The key of the agent that made the job.
     pub(crate) fn key(&self) -> u32 {
         self.key
@@ -114,6 +181,8 @@ impl Job {
     pub fn kind(&self) -> JobKind {
         match self.work {
             JobWork::Cleanup(..) => JobKind::FinalizationRegistryCleanup,
+            JobWork::Generic { .. } => JobKind::Generic,
+            JobWork::Timeout { .. } => JobKind::Timeout,
         }
     }
 
