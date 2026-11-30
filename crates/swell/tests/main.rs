@@ -165,6 +165,8 @@ mod host_objects;
 mod host_overrides;
 #[cfg(any(not(test_modules), test_modules = "host_types"))]
 mod host_types;
+#[cfg(any(not(test_modules), test_modules = "html_comments"))]
+mod html_comments;
 #[cfg(any(not(test_modules), test_modules = "import_meta"))]
 mod import_meta;
 #[cfg(any(not(test_modules), test_modules = "index_stores"))]
