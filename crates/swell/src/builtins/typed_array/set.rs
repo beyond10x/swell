@@ -4,14 +4,34 @@
 //! on `%TypedArray.prototype%` by [`install`].
 //!
 //! The array-like path converts and writes one element at a time, and the conversion can run
-//! script (a `valueOf`, a getter of the source): each element is charged a step before it is
+//! script (a `valueOf`, a getter of the source): each element is charged one step before it is
 //! read, and the target is checked again by TypedArraySetElement after the conversion, so a
-//! buffer that was detached, shrunk or grown is never read past its end. The typed array path
-//! runs no script after its checks. It copies the bytes of a source of the same element type
-//! (and of the two 64-bit integer types, whose bytes are the same), one step per 64 bytes, in
-//! the way of `memmove`, which is what cloning the buffer of a source in the target's own
-//! buffer comes to; a source of another type converts element by element, one step each, and
-//! one in the target's own buffer is read into a list charged before it is made.
+//! buffer that was detached, shrunk or grown is never read past its end. The loop has no safe
+//! point, and on this base a String or a Boolean element of a `BigInt64Array` or
+//! `BigUint64Array` target makes one BigInt an element (`ToBigInt` in the element write) that
+//! nothing frees until the walk ends (2.36 MB at 65,536 elements, so a long source ends in the
+//! memory budget); the correction of the element write that makes no BigInt for them removes
+//! this cost, and a typed array source or an Array of BigInts makes no object an element.
+//!
+//! What holds the handles across the script a conversion runs: the object `ToObject` makes of
+//! a primitive source is held by its own keep alone, and a test holds it (script runs on
+//! `Number.prototype` accessors between two reads, with a collection at every safe point). The
+//! keep of the target (the `this` of the activation, which the collector reads) and the keep of
+//! an element's value (the `this` of the call that converts it) can be held by no test: no safe
+//! point lies between the read and the end of the conversion except inside those calls, which
+//! root the same handles, so the two keeps stand for the day a safe point moves. The two
+//! comparisons of the offset with `+Infinity` are the clause's own steps: the sum is
+//! `+Infinity` too and fails the length check, so removing them changes no answer.
+//!
+//! The typed array path runs no script after its checks. It copies the bytes of a source of
+//! the same element type (and of the two 64-bit integer types, whose bytes are the same), one
+//! step per 64 bytes, in the way of `memmove`, which is what cloning the buffer of a source in
+//! the target's own buffer comes to, so that case makes no clone. A source of another type
+//! converts element by element, one step each; one in the target's own buffer is cloned first,
+//! the bytes of the source charged to the memory budget before the clone is made (one step per
+//! 64 bytes), and a clone the budget refuses is a `RangeError` with the agent `Alive`.
+
+use swell_num::element::decode_number;
 
 use super::TypedArrayBuiltin;
 use crate::host::agent::Agent;
@@ -20,6 +40,9 @@ use crate::host::{ErrorKind, Host};
 use crate::object::builtin_function::BuiltinId;
 use crate::realm::intrinsics::Making;
 use crate::value::{ObjectRef, Value};
+
+/// The bytes a step is charged for in a bulk byte copy.
+const BYTES_PER_STEP: usize = 64;
 
 /// The builtins of this file, by their steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,13 +167,11 @@ fn copy_from_array_like<H: Host>(
     let count = index_of(source_length);
     // 7. Let k be 0. 8. Repeat, while k < sourceLength,
     for k in 0..count {
-        // One step for the read of the element and one for its write, as the element loop of
-        // the constructors charges them.
+        // One step an element, before it is read (the story's charge).
         agent.charge_steps(1)?;
         // a. Let propertyKey be ! ToString(𝔽(k)). b. Let value be ? Get(source, propertyKey).
         let key = agent.index_key(k as f64)?;
         let value = agent.get(source, key)?;
-        agent.charge_steps(1)?;
         // c. Let targetIndex be 𝔽(targetOffset + k). d. Perform ? TypedArraySetElement(target,
         // targetIndex, value). The conversion of the value runs script: the value is kept, and
         // the target is looked at again after it.
@@ -235,16 +256,44 @@ fn set_typed_array_from_typed_array<H: Host>(
         element: source_slots.element,
     };
     if shared_buffer && source_length > 0 {
-        // The values are read before any is written: the ranges may overlap.
-        let mut values = agent.new_charged_vec::<f64>(source_length)?;
-        for _ in 0..source_length {
+        // 16. Set sourceBuffer to ? CloneArrayBuffer(sourceBuffer, sourceByteOffset,
+        // sourceByteLength): the bytes of the source, charged to the memory budget before the
+        // clone is made; a clone the budget refuses is a RangeError the script can catch, with
+        // the agent `Alive`. The clone is given back when it is dropped, on every way out.
+        let Some(byte_count) = source_length.checked_mul(source_size) else {
+            return Err(agent.fault());
+        };
+        let Ok(mut clone) = agent.try_new_charged_vec::<u8>(byte_count) else {
+            return Err(agent.throw_error(
+                ErrorKind::RangeError,
+                "the TypedArray cannot be copied within the memory limit",
+            ));
+        };
+        // One step per 64 bytes, before the chunk (the unit of a bulk byte copy).
+        let mut at = 0;
+        while at < byte_count {
             agent.charge_steps(1)?;
-            let number = read.next_number(agent)?;
-            agent.push_vec(&mut values, number)?;
+            let size = (byte_count - at).min(BYTES_PER_STEP);
+            let Some(piece) =
+                agent.read_bytes(source_slots.buffer, source_slots.byte_offset + at, size)
+            else {
+                return Err(agent.fault());
+            };
+            if clone.extend_from_slice(piece).is_err() {
+                return Err(agent.fault());
+            }
+            at += size;
         }
+        // 21. The loop reads from the clone.
         let mut write = target_byte_index;
-        for &number in &values {
+        for k in 0..source_length {
             agent.charge_steps(1)?;
+            let bytes = clone.get(k * source_size..(k + 1) * source_size);
+            let Some(number) =
+                bytes.and_then(|bytes| decode_number(source_slots.element, bytes, true))
+            else {
+                return Err(agent.fault());
+            };
             agent.set_value_in_buffer(
                 target_slots.buffer,
                 write,
