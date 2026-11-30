@@ -315,6 +315,7 @@ global.Date.prototype.getUTCMilliseconds
 global.Date.prototype.getUTCMinutes
 global.Date.prototype.getUTCMonth
 global.Date.prototype.getUTCSeconds
+global.Date.prototype.getYear
 global.Date.prototype.setDate
 global.Date.prototype.setFullYear
 global.Date.prototype.setHours
@@ -330,6 +331,7 @@ global.Date.prototype.setUTCMilliseconds
 global.Date.prototype.setUTCMinutes
 global.Date.prototype.setUTCMonth
 global.Date.prototype.setUTCSeconds
+global.Date.prototype.setYear
 global.Date.prototype.toDateString
 global.Date.prototype.toISOString
 global.Date.prototype.toJSON

@@ -67,7 +67,7 @@ use crate::host::{ErrorKind, HookCx, Host, IsoDateTime, PreferredType};
 use crate::object::ObjectKind;
 use crate::object::builtin_function::BuiltinId;
 use crate::object::ordinary::OrdinaryData;
-use crate::object::property::{Key, Property};
+use crate::object::property::{Key, Property, Slot};
 use crate::realm::intrinsics::{Intrinsic, Making};
 use crate::value::{ObjectRef, StringRef, Value};
 
@@ -170,6 +170,10 @@ pub(crate) enum DateBuiltin {
     ValueOf,
     /// `Date.prototype [ %Symbol.toPrimitive% ] ( hint )` (21.4.4.45).
     ToPrimitive,
+    /// `Date.prototype.getYear ( )` (B.2.3.1, `#sec-date.prototype.getyear`).
+    GetYear,
+    /// `Date.prototype.setYear ( year )` (B.2.3.2, `#sec-date.prototype.setyear`).
+    SetYear,
 }
 
 /// The functions of `%Date%` (21.4.3) but `prototype`, in the order of the clauses; `length`
@@ -184,7 +188,7 @@ const CONSTRUCTOR_METHODS: [Method<DateBuiltin>; 3] = [
 /// The methods of `%Date.prototype%` (21.4.4) keyed by a String, in the order of the clauses;
 /// `length` as each clause's required parameters give it, and as its "length" sentence says
 /// where it has one. `[Symbol.toPrimitive]` (21.4.4.45) is defined after them.
-const PROTOTYPE_METHODS: [Method<DateBuiltin>; 43] = [
+const PROTOTYPE_METHODS: [Method<DateBuiltin>; 45] = [
     ("getDate", 0, DateBuiltin::GetDate),
     ("getDay", 0, DateBuiltin::GetDay),
     ("getFullYear", 0, DateBuiltin::GetFullYear),
@@ -203,6 +207,7 @@ const PROTOTYPE_METHODS: [Method<DateBuiltin>; 43] = [
     ("getUTCMinutes", 0, DateBuiltin::GetUtcMinutes),
     ("getUTCMonth", 0, DateBuiltin::GetUtcMonth),
     ("getUTCSeconds", 0, DateBuiltin::GetUtcSeconds),
+    ("getYear", 0, DateBuiltin::GetYear),
     ("setDate", 1, DateBuiltin::SetDate),
     ("setFullYear", 3, DateBuiltin::SetFullYear),
     ("setHours", 4, DateBuiltin::SetHours),
@@ -218,6 +223,7 @@ const PROTOTYPE_METHODS: [Method<DateBuiltin>; 43] = [
     ("setUTCMinutes", 3, DateBuiltin::SetUtcMinutes),
     ("setUTCMonth", 2, DateBuiltin::SetUtcMonth),
     ("setUTCSeconds", 2, DateBuiltin::SetUtcSeconds),
+    ("setYear", 1, DateBuiltin::SetYear),
     ("toDateString", 0, DateBuiltin::ToDateString),
     ("toISOString", 0, DateBuiltin::ToIsoString),
     ("toJSON", 1, DateBuiltin::ToJson),
@@ -253,6 +259,8 @@ const INSTANT_BYTES: u64 = 16;
 #[derive(Clone, Copy)]
 enum Field {
     Year,
+    /// YearFromTime minus 1900 (`getYear`, `#sec-date.prototype.getyear`).
+    YearSince1900,
     Month,
     Date,
     WeekDay,
@@ -299,6 +307,10 @@ fn getter_of(id: DateBuiltin) -> Option<(&'static str, Getter)> {
         DateBuiltin::GetUtcMinutes => ("Date.prototype.getUTCMinutes", Getter::Utc(Field::Minute)),
         DateBuiltin::GetUtcMonth => ("Date.prototype.getUTCMonth", Getter::Utc(Field::Month)),
         DateBuiltin::GetUtcSeconds => ("Date.prototype.getUTCSeconds", Getter::Utc(Field::Second)),
+        DateBuiltin::GetYear => (
+            "Date.prototype.getYear",
+            Getter::Local(Field::YearSince1900),
+        ),
         _ => return None,
     })
 }
@@ -314,6 +326,10 @@ fn field_of(t: f64, field: Field) -> f64 {
     };
     match field {
         Field::Year => i32::try_from(fields.year).map_or(f64::NAN, f64::from),
+        Field::YearSince1900 => i32::try_from(fields.year).map_or(f64::NAN, |year| {
+            // |year| <= 275,761, so the difference is exact in an f64.
+            f64::from(year) - 1900.0
+        }),
         Field::Month => f64::from(fields.month),
         Field::Date => f64::from(fields.date),
         Field::WeekDay => f64::from(fields.weekday),
@@ -499,6 +515,18 @@ impl<H: Host> Agent<H> {
         )?;
         self.define_group_methods(making, constructor, &CONSTRUCTOR_METHODS, BuiltinId::Date)?;
         self.define_group_methods(making, prototype, &PROTOTYPE_METHODS, BuiltinId::Date)?;
+        // B.2.3.3: the initial value of "toGMTString" is %Date.prototype.toUTCString%, the
+        // function object read back from the prototype, so the two keys share one object, with
+        // { [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }.
+        let to_utc_key = self.name_key("toUTCString")?;
+        let Some(Property {
+            slot: Slot::Data { value: to_utc, .. },
+            ..
+        }) = self.get_own_property(prototype, to_utc_key)?
+        else {
+            return Err(self.fault());
+        };
+        self.define_builtin_property(prototype, "toGMTString", to_utc)?;
         // 21.4.4.45: named "[Symbol.toPrimitive]", length 1, with { [[Writable]]: false,
         // [[Enumerable]]: false, [[Configurable]]: true }.
         let to_primitive = self.create_builtin(
@@ -550,7 +578,8 @@ impl<H: Host> Agent<H> {
             | DateBuiltin::GetUtcMilliseconds
             | DateBuiltin::GetUtcMinutes
             | DateBuiltin::GetUtcMonth
-            | DateBuiltin::GetUtcSeconds => self.date_prototype_get(id, this),
+            | DateBuiltin::GetUtcSeconds
+            | DateBuiltin::GetYear => self.date_prototype_get(id, this),
             // `#sec-date.prototype.gettime`: 1. Let dateObj be the this value. 2. Perform ?
             // RequireInternalSlot(dateObj, [[DateValue]]). 3. Return dateObj.[[DateValue]].
             DateBuiltin::GetTime => self
@@ -570,7 +599,8 @@ impl<H: Host> Agent<H> {
             | DateBuiltin::SetUtcMilliseconds
             | DateBuiltin::SetUtcMinutes
             | DateBuiltin::SetUtcMonth
-            | DateBuiltin::SetUtcSeconds => self.date_prototype_set(id, this, args),
+            | DateBuiltin::SetUtcSeconds
+            | DateBuiltin::SetYear => self.date_prototype_set(id, this, args),
             // `#sec-date.prototype.valueof`: the steps of `getTime`.
             DateBuiltin::ValueOf => self
                 .this_time_value(this, "Date.prototype.valueOf")
@@ -889,6 +919,53 @@ impl<H: Host> Agent<H> {
         Ok(Value::Number(v))
     }
 
+    /// `Date.prototype.setYear ( year )` (`#sec-date.prototype.setyear`), in the order of the
+    /// pinned draft's clause: 1. Let dateObj be the this value. 2. Perform ?
+    /// RequireInternalSlot(dateObj, [[DateValue]]). 3. Let time be dateObj.[[DateValue]]. 4. If
+    /// time is NaN, set time to +0; else set time to LocalTime(time) (2 hook calls). 5. Let
+    /// fullYear be MakeFullYear(? ToNumber(year)). Then MakeDay(fullYear, MonthFromTime(time),
+    /// DateFromTime(time)), MakeDate(day, TimeWithinDay(time)), TimeClip(UTC(date)), stored into
+    /// dateObj.[[DateValue]] last and returned. So the hooks of LocalTime run before the year
+    /// is converted, a year whose conversion throws leaves the Date unchanged after those two
+    /// calls, and a `valueOf` that sets the Date does not change the `time` already read. The
+    /// test262 cases of the clause quote an older text with the conversion first and pass with
+    /// either order. The Date is held by this builtin's activation while ToNumber runs code and
+    /// while the hooks are called.
+    #[inline(never)]
+    fn date_prototype_set_year(&mut self, this: Value, args: &[Value]) -> Completion<Value> {
+        let tv = self.this_time_value(this, "Date.prototype.setYear")?;
+        let Value::Object(date) = this else {
+            return Err(self.fault());
+        };
+        let time = if tv.is_nan() {
+            0.0
+        } else {
+            self.local_time_of(tv)?
+        };
+        let year = make_full_year(self.to_number(argument(args, 0))?);
+        let [_, month, day, hour, minute, second, millisecond] = fields_of_time(time);
+        let new_date = make_date(
+            make_day(year, month, day),
+            make_time(hour, minute, second, millisecond),
+        );
+        let v = time_clip(self.utc_of_local(new_date)?);
+        let stored = match &mut self.engine_object_mut(date)?.kind {
+            ObjectKind::Ordinary(ordinary) => match &mut ordinary.data {
+                OrdinaryData::Date(slot) => {
+                    *slot = v;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        // The object was a Date when tv was read, and an object's slots do not change kind.
+        if !stored {
+            return Err(self.fault());
+        }
+        Ok(Value::Number(v))
+    }
+
     /// The time value (UTC) identifying the current time: one step is charged (HOST-211's rule
     /// for every hook of the clock and the time zone, `docs/design/host-interface.md`,
     /// decision 17, item 5), then `host_system_utc_epoch_nanoseconds` is called once with the
@@ -1045,6 +1122,9 @@ impl<H: Host> Agent<H> {
         // dispatch's frame; its steps are its own.
         if id == DateBuiltin::SetTime {
             return self.date_prototype_set_time(this, args);
+        }
+        if id == DateBuiltin::SetYear {
+            return self.date_prototype_set_year(this, args);
         }
         let Some(setter) = setter_of(id) else {
             return Err(self.fault());
