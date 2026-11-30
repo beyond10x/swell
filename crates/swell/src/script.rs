@@ -57,9 +57,10 @@ use swell_syntax::Failure;
 use swell_syntax::ParseOptions;
 use swell_syntax::ledger::{Ledger, Stop};
 
-use crate::heap::accounting::Accounting;
+use crate::heap::accounting::{Accounting, Charge};
 use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
+use crate::heap::map::KeyedMap;
 use crate::host::agent::Agent;
 use crate::host::host_object::{Brand, HostData, HostObject, Tracer};
 use crate::host::outcome::{Abrupt, Completion, Termination};
@@ -110,6 +111,7 @@ fn host_defined_object(value: HostDefined) -> HostObject {
         brand: Brand(0),
         data: Some(Box::new(ScriptHostDefined(value))),
         error_kind: None,
+        is_html_dda: false,
     }
 }
 
@@ -772,6 +774,7 @@ impl<H: Host> Agent<H> {
             completion: Value::Undefined,
             constructed: Constructed::None,
             charged,
+            annex_b: None,
         };
         self.run_frame(frame, |agent| {
             agent.global_declaration_instantiation(&compiled, script, realm)
@@ -840,6 +843,10 @@ impl<H: Host> Agent<H> {
                 ));
             }
         }
+        // B.3.2.2 step 12: the block functions that get a `var` binding as well.
+        if !code.annex_b.is_empty() {
+            self.global_block_functions(compiled, realm)?;
+        }
         // Step 15: the lexical bindings, uninitialized until their declarations run.
         for lexical in &code.lexical {
             self.step()?;
@@ -870,6 +877,86 @@ impl<H: Host> Agent<H> {
             self.create_global_var_binding(realm, name, false)?;
         }
         Ok(())
+    }
+
+    /// GlobalDeclarationInstantiation of Annex B, step 12 of B.3.2.2
+    /// (`#sec-web-compat-globaldeclarationinstantiation`): for each block-level function
+    /// declaration `Code::annex_b[i]` of the script, in source order, a step; when the realm
+    /// has no lexical declaration of its name F and CanDeclareGlobalVar(F) answers true, F gets
+    /// a global `var` binding unless it is a name of a top-level function or `var` of the script
+    /// or of an earlier declaration (declaredFunctionOrVarNames), and bit `i` of the running
+    /// frame is set, which lets the declaration's `AnnexBStore` assign F when it is evaluated.
+    /// A declaration whose checks fail changes nothing and throws nothing. Both checks read
+    /// the global environment before step 15 binds this script's lexical names. The set of
+    /// declaredFunctionOrVarNames is charged as it grows and credited when the function
+    /// returns.
+    fn global_block_functions(&mut self, compiled: &Compiled, realm: Handle) -> Completion<()> {
+        let code = &compiled.code;
+        let mut declared = DeclaredNames {
+            set: KeyedMap::with_hasher(self.heap.hasher),
+            charge: Charge::default(),
+        };
+        for &function in &code.function_declarations {
+            self.step()?;
+            let name = self.name_key_of(compiled, function)?;
+            self.declare_name(&mut declared, name)?;
+        }
+        for &variable in &code.var_names {
+            self.step()?;
+            let name = self.string_key_of(compiled, variable)?;
+            self.declare_name(&mut declared, name)?;
+        }
+        for (index, entry) in code.annex_b.iter().enumerate() {
+            self.step()?;
+            let name = self.string_key_of(compiled, entry.name)?;
+            if self.has_lexical_declaration(realm, name)?
+                || !self.can_declare_global_var(realm, name)?
+            {
+                continue;
+            }
+            if self.declare_name(&mut declared, name)? {
+                self.create_global_var_binding(realm, name, false)?;
+            }
+            self.enable_annex_b(index)?;
+        }
+        Ok(())
+    }
+
+    /// Adds `name` to `declared` and answers whether it was not in it. The growth of the table
+    /// is charged before it is made, by the bytes of the room [`KeyedMap::growth_for`] answers;
+    /// over the budget the run ends in `Terminated(MemoryBudget)` and nothing is added.
+    fn declare_name(&mut self, declared: &mut DeclaredNames, name: Key) -> Completion<bool> {
+        if declared.set.get(&name).is_some() {
+            return Ok(false);
+        }
+        let room = match declared.set.growth_for(1) {
+            Ok(Some(room)) => KeyedMap::<Key, ()>::table_bytes_for(room),
+            Ok(None) => 0,
+            Err(_) => u64::MAX,
+        };
+        let more = room.saturating_sub(declared.charge.bytes());
+        if more > 0
+            && declared
+                .charge
+                .grow(&mut self.heap.accounting, more)
+                .is_err()
+        {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        if declared.set.insert(name, ()).is_err() {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        let held = declared.set.table_bytes();
+        let rest = held.saturating_sub(declared.charge.bytes());
+        if rest > 0
+            && declared
+                .charge
+                .grow(&mut self.heap.accounting, rest)
+                .is_err()
+        {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        Ok(true)
     }
 
     /// The `SyntaxError` of GlobalDeclarationInstantiation, steps 3 and 4, and of
@@ -907,6 +994,14 @@ impl<H: Host> Agent<H> {
     pub(crate) fn script_record_host_defined(&self, script: Handle) -> Option<HostDefined> {
         self.heap.scripts.get(script).ok()?.host_defined()
     }
+}
+
+/// declaredFunctionOrVarNames of B.3.2.2: the names of the top-level functions and `var`s of a
+/// script and of the block functions given a `var` binding, with the bytes charged for the room
+/// of the table, credited when it drops.
+struct DeclaredNames {
+    set: KeyedMap<Key, ()>,
+    charge: Charge,
 }
 
 /// The value of an abrupt completion that ended a parse: a throw cannot happen, since parsing

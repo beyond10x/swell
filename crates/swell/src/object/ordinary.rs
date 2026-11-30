@@ -104,6 +104,7 @@ impl Ordinary {
     /// Kind site of the collector: [[SymbolData]], [[BigIntData]], what an Array Iterator and a String Iterator
     /// iterate, and the RegExp and the String of a RegExp String Iterator; the other slots hold
     /// no handle.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/ordinary.rs Ordinary::trace");
         match self.data {

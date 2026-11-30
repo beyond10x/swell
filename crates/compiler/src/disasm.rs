@@ -5,6 +5,7 @@
 //!   var "<name>" ...                     the declaredVarNames, when there are any
 //!   declare <function> ...               the functionsToInitialize, when there are any
 //!   lexical let|const "<name>"[ local <n>|env <n>] ...   the top level's lexical names
+//!   annexb <function> "<name>" ...       the Annex B.3.2 candidates of the top code, when any
 //!   template <k> "<cooked>"|undefined ... raw "<raw>" ...   each tagged template site
 //!   <index> <line>:<column> <instruction> <operands>
 //!   catch|finally|pattern <start>..<end> -> <target> items <n> envs <n>[ strict]
@@ -113,6 +114,13 @@ pub fn disassemble(code: &Code) -> String {
             if let Some(at) = l.slot {
                 let _ = write!(out, " {}", slot(at));
             }
+        }
+        out.push('\n');
+    }
+    if !code.annex_b.is_empty() {
+        out.push_str("  annexb");
+        for entry in &code.annex_b {
+            let _ = write!(out, " {} {}", entry.function, string(code, entry.name));
         }
         out.push('\n');
     }
@@ -404,7 +412,8 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
                     .iter()
                     .map(|n| {
                         let mark = if n.is_constant() { "const " } else { "" };
-                        format!("{mark}{}", s(n.name()))
+                        let catch = if n.is_catch_parameter() { "catch " } else { "" };
+                        format!("{catch}{mark}{}", s(n.name()))
                     })
                     .collect()
             })
@@ -494,6 +503,12 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::IteratorStep(t) => format!("IteratorStep {t:04}"),
         I::AsyncIteratorStep(t) => format!("AsyncIteratorStep {t:04}"),
         I::AsyncIteratorClose(t) => format!("AsyncIteratorClose {t:04}"),
+        I::AddDisposable(asynchronous) => {
+            format!(
+                "AddDisposable {}",
+                if asynchronous { "async" } else { "sync" }
+            )
+        }
         I::ThrowSyntaxError(k) => format!("ThrowSyntaxError {}", s(k)),
         I::ThrowReferenceError(k) => format!("ThrowReferenceError {}", s(k)),
         I::NewRegExp { body, flags } => format!("NewRegExp {} {}", s(body), s(flags)),
@@ -513,6 +528,7 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::ToString => "ToString".to_string(),
         I::Argument(n) => format!("Argument {n}"),
         I::JumpIfNotUndefined(t) => format!("JumpIfNotUndefined {t:04}"),
+        I::JumpIfNullish(t) => format!("JumpIfNullish {t:04}"),
         I::RestArguments(n) => format!("RestArguments {n}"),
         I::PushVarEnv(t) => format!("PushVarEnv {t} {}", names(t)),
         I::PatternGet { depth, name } => format!("PatternGet {depth} {}", s(name)),
@@ -547,6 +563,7 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
                 "ImportCall".to_string()
             }
         }
+        I::AnnexBStore { index } => format!("AnnexBStore {index}"),
         other => format!("{other:?}"),
     }
 }

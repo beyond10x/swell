@@ -1,0 +1,52 @@
+module locals 1 strict tla 0
+  slot 0 var "c" plain
+  slot 1 let "a" lexical
+  slot 2 let "b" lexical
+  slot 3 function "f" plain
+  slot 4 default "*default*" lexical
+  export "b" slot 2
+  export "f" slot 3
+  export "c" slot 0
+  export "default" slot 4
+  declare 0 slot 3
+  0000 0:0 AsyncStart 0
+  0001 1:9 Number 1
+  0002 1:5 SetEnv 0 1
+  0003 1:5 Pop
+  0004 2:7 Number 0
+  0005 2:1 Await 0
+  0006 2:1 JumpIfTag 0 0008
+  0007 2:1 EndFinally
+  0008 2:1 Pop
+  0009 3:16 GetEnv 0 1
+  0010 3:20 Number 1
+  0011 3:16 Add
+  0012 3:12 SetEnv 0 2
+  0013 3:12 Pop
+  0014 4:7 GetGlobal "Promise"
+  0015 4:7 Dup
+  0016 4:7 GetNamed "resolve"
+  0017 4:7 Call 0
+  0018 4:1 Await 0
+  0019 4:1 JumpIfTag 0 0021
+  0020 4:1 EndFinally
+  0021 4:1 Pop
+  0022 6:15 Number 3
+  0023 6:9 Await 0
+  0024 6:9 JumpIfTag 0 0026
+  0025 6:9 EndFinally
+  0026 6:5 SetEnv 0 0
+  0027 6:5 Pop
+  0028 8:16 GetEnv 0 1
+  0029 8:16 SetEnv 0 4
+  0030 8:16 Pop
+  0031 0:0 Undefined
+  0032 0:0 AsyncReturn 0
+  0033 0:0 AsyncReject 0
+  catch 0001..0033 -> 0033 items 0 envs 0
+
+function 0 declaration "f" length 0 locals 0 strict
+  0000 5:30 GetEnvChecked 0 2
+  0001 5:23 Return
+  0002 5:8 Undefined
+  0003 5:8 Return

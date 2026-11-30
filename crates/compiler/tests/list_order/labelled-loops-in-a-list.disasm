@@ -1,0 +1,73 @@
+script locals 0
+  var "n"
+  0000 1:5 ResolveGlobal "n"
+  0001 1:9 Number 0
+  0002 1:5 PutGlobalRef "n"
+  0003 1:5 Pop
+  0004 2:4 Undefined
+  0005 2:4 StoreCompletion
+  0006 2:18 Undefined
+  0007 2:18 StoreCompletion
+  0008 2:29 ResolveGlobal "n"
+  0009 2:29 GetGlobalRef "n"
+  0010 2:29 ToNumeric
+  0011 2:29 Dup
+  0012 2:29 Bury 2
+  0013 2:29 Increment
+  0014 2:29 PutGlobalRef "n"
+  0015 2:29 Pop
+  0016 2:29 StoreCompletion
+  0017 2:34 Undefined
+  0018 2:34 StoreCompletion
+  0019 2:38 GetGlobal "n"
+  0020 2:42 Number 2
+  0021 2:38 Gt
+  0022 2:34 JumpIfFalse 0024
+  0023 2:45 Jump 0027
+  0024 2:54 Jump 0026
+  0025 2:18 LoopJump 0008
+  0026 2:4 LoopJump 0006
+  0027 3:4 Undefined
+  0028 3:4 StoreCompletion
+  0029 3:11 GetGlobal "n"
+  0030 3:15 Number 5
+  0031 3:11 Lt
+  0032 3:4 JumpIfFalse 0044
+  0033 3:20 ResolveGlobal "n"
+  0034 3:20 GetGlobalRef "n"
+  0035 3:20 ToNumeric
+  0036 3:20 Dup
+  0037 3:20 Bury 2
+  0038 3:20 Increment
+  0039 3:20 PutGlobalRef "n"
+  0040 3:20 Pop
+  0041 3:20 StoreCompletion
+  0042 3:25 LoopJump 0029
+  0043 3:4 LoopJump 0029
+  0044 4:4 Undefined
+  0045 4:4 StoreCompletion
+  0046 4:9 ResolveGlobal "n"
+  0047 4:9 GetGlobalRef "n"
+  0048 4:9 ToNumeric
+  0049 4:9 Dup
+  0050 4:9 Bury 2
+  0051 4:9 Increment
+  0052 4:9 PutGlobalRef "n"
+  0053 4:9 Pop
+  0054 4:9 StoreCompletion
+  0055 4:14 Undefined
+  0056 4:14 StoreCompletion
+  0057 4:18 GetGlobal "n"
+  0058 4:22 Number 8
+  0059 4:18 Lt
+  0060 4:14 JumpIfFalse 0062
+  0061 4:25 Jump 0062
+  0062 4:46 GetGlobal "n"
+  0063 4:50 Number 8
+  0064 4:46 Lt
+  0065 4:4 JumpIfFalse 0067
+  0066 4:4 LoopJump 0046
+  0067 5:1 GetGlobal "n"
+  0068 5:1 StoreCompletion
+  0069 0:0 LoadCompletion
+  0070 0:0 Return
