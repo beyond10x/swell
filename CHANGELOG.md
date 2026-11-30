@@ -764,6 +764,10 @@ Every number below comes from the gate, `task check`, on the released commit.
   `#sec-runtime-errors-for-function-call-assignment-targets`,
   `story:annexb-for-in-initializer-and-call-targets`). `swell-compiler` gains
   `Instruction::ThrowReferenceError(u32)`, the syntax tree `ForInTarget::VarInit`.
+- A function declaration as the clause of an `if` and after a label, in non-strict code:
+  `if (c) function f() {}` and `L: function f() {}` are no syntax errors
+  (`#sec-functiondeclarations-in-ifstatement-statement-clauses`,
+  `#sec-labelled-function-declarations`, `story:annexb-if-and-labelled-functions`).
 - `Object.prototype.__proto__` (accessor), `__defineGetter__`, `__defineSetter__`,
   `__lookupGetter__` and `__lookupSetter__` (`story:annexb-object-proto-and-accessors`).
 - `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object

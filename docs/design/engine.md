@@ -1017,6 +1017,25 @@ the story that built it.
   and the targets inside an assignment pattern keep the early error "invalid assignment
   target". The compiler emits the rest of the assignment after the throw; a later check of the
   stack depth per instruction treats the code after a `ThrowReferenceError` as unreachable.
+- If-clause and labelled function declarations (`story:annexb-if-and-labelled-functions`). In
+  non-strict code the clause of an `if` (B.3.3,
+  `#sec-functiondeclarations-in-ifstatement-statement-clauses`) that is a plain function
+  declaration is a `Stmt::Block` that holds that one `Stmt::FunctionDeclaration`, with the span
+  of the declaration: the scope analysis gives it the scope of any block. A labelled function
+  declaration (B.3.1, `#sec-labelled-function-declarations`) is the `Stmt::FunctionDeclaration`
+  itself: the parser drops the `Stmt::Labelled` nodes of the chain `L: M: function f() {}` and
+  returns the declaration to the list that holds it, so the compiler and the resolver find it
+  where they find every declaration of its level and no `break` or `continue` can name its
+  label. The `Stmt::Labelled` node reserved for a dropped label stays in the arena as a
+  `Stmt::Empty` that no list reaches (the arena cannot be shortened); it is charged like any
+  node, one per dropped label, and the bytes of its name are credited. Strict code, a generator
+  or `async` declaration and a labelled function that is the statement of a loop or an `if`
+  clause stay `SyntaxError`s. The duplicate label is checked by the parser, which keeps the
+  labels that enclose the statement being parsed in the function (or static block) that holds
+  it and answers `duplicate label <name>` as the walk does. Two early checks of `Walker::label`
+  are lost with the dropped node and are not taken yet: a label `yield` in a generator body and
+  a label `await` in an async function body, before a function declaration
+  (`story:a-yield-or-await-label-before-a-function-declaration-is-an-early-error`).
 
 **Annex B built-ins.** Added on 2026-11-30 for slice 18.
 

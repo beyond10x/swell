@@ -1531,8 +1531,8 @@ tasks:
           run::eval_script_cases_declare_throw_answer_and_fail_on_a_refusal_and_the_nesting_limit
           and swell-test262::main run::runs_file_names_the_refusal_and_the_thrown_error: a
           sample, one for each fixture tree that holds a case at the parser's nesting limit
-          (eval-script and refused), so that the gate still runs the runner's worker thread at
-          that limit with unoptimized frames. The other tests that read those trees move; what
+          (eval-script and parse-errors), so that the gate still runs the runner's worker thread
+          at that limit with unoptimized frames. The other tests that read those trees move; what
           they hold is what the runner prints. The bound of the stack itself is held at
           opt-level 0 by the parser's tests and by the stack tests of swell::main.
       The task test-split writes the two nextest configurations, copies of .config/nextest.toml
