@@ -18,7 +18,7 @@ use swell::{
     WellKnownSymbol,
 };
 use swell::{
-    BINDINGS_REALM_HEAP_BYTES, HOST_FUNCTION_LIVE_BYTES, HOST_OBJECT_LIVE_BYTES,
+    BINDINGS_REALM_LIVE_BYTES, HOST_FUNCTION_LIVE_BYTES, HOST_OBJECT_LIVE_BYTES,
     PROPERTY_LIVE_BYTES,
 };
 
@@ -1257,24 +1257,69 @@ struct Bindings {
     /// The 300 host functions: the 13 interface objects, then the 287 members.
     functions: Vec<Root>,
     /// The 40 host objects: the 13 interface prototype objects, then the 27 others.
-    _objects: Vec<Root>,
-    /// `heap_bytes()` after `create_realm`, before the first `with_cx`.
+    objects: Vec<Root>,
+    /// `heap_bytes()` after `create_realm` and the host's own globals, before the first
+    /// `with_cx` of the build.
     heap_before: u64,
-    /// `heap_bytes()` once the last definition was made.
+    /// `heap_bytes()` once the last definition was made, before the collections that follow.
     heap_after: u64,
+    /// `live_bytes()` after `create_realm`, the host's own globals and two collections, before
+    /// the first `with_cx` of the build.
+    live_before: u64,
+    /// `live_bytes()` once the last definition was made and two collections ran, every host
+    /// function, every host object and the global rooted. One more collection reads the same
+    /// (`build_bindings` asserts it).
+    live_after: u64,
 }
 
-/// Build a realm of 300 host functions and 40 host objects with 600 definitions, the size of a
-/// browser's generated bindings, asserting the steps of HOST-187 on the way. The setup closure
-/// makes the global, a host object on `%Object.prototype%`. A first `with_cx` defines the
-/// global's `@@toStringTag` (the baseline of `last_entry_steps()`, 0 after it); then one
-/// `with_cx` per kind of call: the 40 host objects (each interface prototype object on its
-/// parent's, the root one and the 27 others on `%Object.prototype%`), the 300 host functions,
-/// the 12 `set_prototype_of` that give each interface object but the first its parent, and the
-/// other 599 definitions (each member on an interface prototype object as a data property or the
-/// getter of an accessor, each interface's `prototype`, each prototype's `constructor`, each
-/// interface as a global, and 273 data properties on the others).
-fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
+/// How a realm of bindings is built: how many properties the host defined on the global before
+/// the first reading, and where the 287 members go.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// Own data properties of the global the host defined after `create_realm` and before the
+    /// first reading: the global's property list and its index map grow by doubling, so this
+    /// moves where the build's 14 definitions on the global cross a power of two.
+    own_globals: usize,
+    /// The 287 members all on the first interface prototype object, by 287 names of their own
+    /// (not the keys of the 273 properties on the other objects, which a String would share),
+    /// and the 273 properties all on the first of the other host objects, in place of spread over
+    /// the 13 and the 27.
+    concentrated: bool,
+}
+
+impl Shape {
+    /// The shape of HOST-187: the host defined nothing on the global, the 287 members are
+    /// spread over the 13 interface prototype objects (at most 24 definitions on one object,
+    /// 14 on the global).
+    const SPEC: Shape = Shape {
+        own_globals: 0,
+        concentrated: false,
+    };
+}
+
+/// Define `count` own data properties on the global of `realm`, as a host binds its own.
+fn define_own_globals(agent: &mut Agent<TestHost>, realm: &Realm, count: usize) {
+    let global_root = support::host::global(agent, realm);
+    agent
+        .with_cx(realm, |cx| {
+            let global = support::host::object(cx, &global_root);
+            for i in 0..count {
+                let key = support::host::key(cx, &format!("hostGlobal{i}"));
+                cx.define_property_or_throw(
+                    global,
+                    key,
+                    support::host::data(Value::Undefined, true, false, true),
+                )
+                .unwrap()
+                .unwrap();
+            }
+        })
+        .unwrap();
+}
+
+/// The realm of a build of bindings: its global is a host object on `%Object.prototype%`, and
+/// the lane pads it as it pads every realm (`support::host::create_realm`).
+fn bindings_realm(agent: &mut Agent<TestHost>) -> Realm {
     let mut setup = |cx: &mut HookCx<'_, TestHost>, realm: RealmRef| -> Completion<GlobalObjects> {
         let global = cx
             .new_host_object(on(Prototype::ObjectPrototypeOf(realm), OTHER))
@@ -1286,7 +1331,46 @@ fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
     else {
         panic!("create_realm did not answer Normal");
     };
+    realm
+}
+
+/// The own properties of the global object of a realm of bindings at the size the lane runs
+/// at, read by a script in an agent of its own.
+fn own_globals_of_the_realm() -> usize {
+    let mut agent = support::host::agent().unwrap();
+    let realm = bindings_realm(&mut agent);
+    let source = "Reflect.ownKeys(globalThis).length";
+    match support::script::eval(&mut agent, &realm, source) {
+        Outcome::Normal(value) => {
+            match agent.with_cx(&realm, |cx| cx.get(&value).unwrap()).unwrap() {
+                Value::Number(count) => count as usize,
+                other => panic!("{source} answered {other:?}"),
+            }
+        }
+        other => panic!("{source} answered {other:?}"),
+    }
+}
+
+/// Build a realm of 300 host functions and 40 host objects with 600 definitions, the size of a
+/// browser's generated bindings, asserting the steps of HOST-187 on the way. The setup closure
+/// makes the global, a host object on `%Object.prototype%`. A first `with_cx` defines the
+/// global's `@@toStringTag` (the baseline of `last_entry_steps()`, 0 after it); then one
+/// `with_cx` per kind of call: the 40 host objects (each interface prototype object on its
+/// parent's, the root one and the 27 others on `%Object.prototype%`), the 300 host functions,
+/// the 12 `set_prototype_of` that give each interface object but the first its parent, and the
+/// other 599 definitions (each member on an interface prototype object as a data property or the
+/// getter of an accessor, each interface's `prototype`, each prototype's `constructor`, each
+/// interface as a global, and 273 data properties on the others). `shape` says what the host
+/// defined on the global first and where the members go (`Shape::SPEC`: nothing, and spread).
+/// The readings: `live_before` after two collections and `live_after` after two more, and a third
+/// reading after one more collection must equal `live_after`.
+fn build_bindings(agent: &mut Agent<TestHost>, shape: Shape) -> Bindings {
+    let realm = bindings_realm(agent);
+    define_own_globals(agent, &realm, shape.own_globals);
     let heap_before = agent.heap_bytes().unwrap();
+    collect(agent);
+    collect(agent);
+    let live_before = agent.live_bytes().unwrap();
     let global_root = support::host::global(agent, &realm);
     let steps = |agent: &Agent<TestHost>| agent.last_entry_steps().unwrap();
 
@@ -1382,14 +1466,25 @@ fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
     agent
         .with_cx(&realm, |cx| {
             let global = support::host::object(cx, &global_root);
-            let names: Vec<PropertyKey> = NAMES
-                .iter()
-                .map(|name| support::host::key(cx, name))
-                .collect();
+            let names: Vec<PropertyKey> = if shape.concentrated {
+                (0..MEMBERS)
+                    .map(|member| support::host::key(cx, &numbered_name(2000 + member)))
+                    .collect()
+            } else {
+                NAMES
+                    .iter()
+                    .map(|name| support::host::key(cx, name))
+                    .collect()
+            };
             let prototype_key = support::host::key(cx, "prototype");
             let constructor_key = support::host::key(cx, "constructor");
             for member in 0..MEMBERS {
-                let holder = support::host::object(cx, &objects[member % INTERFACES.len()]);
+                let on_prototype = if shape.concentrated {
+                    0
+                } else {
+                    member % INTERFACES.len()
+                };
+                let holder = support::host::object(cx, &objects[on_prototype]);
                 let function = Value::Object(support::host::object(
                     cx,
                     &functions[INTERFACES.len() + member],
@@ -1404,7 +1499,7 @@ fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
                         ..PropertyDescriptor::default()
                     }
                 };
-                cx.define_property_or_throw(holder, names[member % NAMES.len()], descriptor)
+                cx.define_property_or_throw(holder, names[member % names.len()], descriptor)
                     .unwrap()
                     .unwrap();
             }
@@ -1420,7 +1515,10 @@ fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
                 define(cx, global, key, Value::Object(interface));
             }
             for j in 0..OTHER_DEFINITIONS {
-                let holder = support::host::object(cx, &objects[INTERFACES.len() + j % OTHERS]);
+                let holder = support::host::object(
+                    cx,
+                    &objects[INTERFACES.len() + if shape.concentrated { 0 } else { j % OTHERS }],
+                );
                 let key = support::host::key(cx, &numbered_name(j));
                 let descriptor = support::host::data(Value::Number(j as f64), false, true, false);
                 cx.define_property_or_throw(holder, key, descriptor)
@@ -1435,15 +1533,76 @@ fn build_bindings(agent: &mut Agent<TestHost>) -> Bindings {
         "definitions that do not compact, by keys of at most 32 code units"
     );
     let heap_after = agent.heap_bytes().unwrap();
+    collect(agent);
+    collect(agent);
+    let live_after = agent.live_bytes().unwrap();
+    collect(agent);
+    assert_eq!(
+        agent.live_bytes().unwrap(),
+        live_after,
+        "live_bytes() after one more collection, every binding rooted"
+    );
 
     Bindings {
         realm,
         global: global_root,
         functions,
-        _objects: objects,
+        objects,
         heap_before,
         heap_after,
+        live_before,
+        live_after,
     }
+}
+
+/// The rise of `live_bytes()` over a build: from the reading after `create_realm` to the one
+/// after the bindings.
+fn live_rise_of(built: &Bindings) -> u64 {
+    built
+        .live_after
+        .checked_sub(built.live_before)
+        .unwrap_or_else(|| {
+            panic!(
+                "live_bytes() fell from {} to {}",
+                built.live_before, built.live_after
+            )
+        })
+}
+
+/// Use every host function and every host object of `built` through the root the build holds:
+/// call each function (it answers `undefined`) and read `constructor` of each object (the
+/// interface object for the 13 interface prototype objects, `%Object%` through
+/// `%Object.prototype%` for the others).
+fn use_every_binding(agent: &mut Agent<TestHost>, built: &Bindings) {
+    assert_eq!(built.objects.len(), 40, "the roots of the host objects");
+    assert_eq!(
+        built.functions.len(),
+        300,
+        "the roots of the host functions"
+    );
+    agent
+        .with_cx(&built.realm, |cx| {
+            let constructor_key = support::host::key(cx, "constructor");
+            for (i, root) in built.objects.iter().enumerate() {
+                let object = support::host::object(cx, root);
+                let found = cx.get_property(object, constructor_key).unwrap().unwrap();
+                if i < INTERFACES.len() {
+                    let interface = support::host::object(cx, &built.functions[i]);
+                    assert_eq!(found, Value::Object(interface), "constructor of object {i}");
+                } else {
+                    assert!(
+                        matches!(found, Value::Object(_)),
+                        "constructor of object {i}"
+                    );
+                }
+            }
+            for (i, root) in built.functions.iter().enumerate() {
+                let function = cx.get(root).unwrap();
+                let answer = cx.call(function, Value::Undefined, &[]).unwrap().unwrap();
+                assert_eq!(answer, Value::Undefined, "the call of function {i}");
+            }
+        })
+        .unwrap();
 }
 
 /// The steps the script `source` spent in `realm`; its value must be `undefined`.
@@ -1496,8 +1655,16 @@ fn run_scripts(agent: &mut Agent<TestHost>, bindings: &Bindings) -> ScriptSteps 
 
 /// HOST-187: a realm of 300 host functions and 40 host objects with 600 definitions, built in
 /// this test's own body (`build_bindings`, which asserts the steps of the `with_cx` calls),
-/// raises `heap_bytes()` from its reading after `create_realm` by at most
-/// `BINDINGS_REALM_HEAP_BYTES`. Bound after that reading as the globals `f0`, `f150` and `f299`,
+/// raises `live_bytes()` from its reading after `create_realm` by at most
+/// `BINDINGS_REALM_LIVE_BYTES`, both readings after two collections with every binding rooted,
+/// and one more collection reads the second again. After the readings the test calls every host
+/// function and reads `constructor` of every host object through the roots it holds, so a root
+/// dropped before a reading does not compile (`Bindings` owns them). The rise of `heap_bytes()`
+/// is printed and has no bound: the arenas double when full, so it holds the records' bytes plus
+/// the free room the last doublings left, which the size of the realm `create_realm` made sets
+/// (read on 2026-11-30 at a realm of 440 places: 534,941 with the realm padded by 200 host
+/// functions, over the 506,112 the old ceiling of it, fitted to one size, allowed). Bound after
+/// the first reading as the globals `f0`, `f150` and `f299`,
 /// three of its host functions make the scripts `f0()`, `f150()` and `f299()` spend the same
 /// steps, 2 fewer than the script `g()` of `function g() {}`. Once its roots are dropped and
 /// `collect` ran twice, `live_bytes()` reads its value from before `create_realm`, and the same
@@ -1518,20 +1685,23 @@ fn host_187_a_realm_of_300_host_functions_and_40_host_objects() {
     collect(&mut agent);
     let live_before = agent.live_bytes().unwrap();
 
-    let first = build_bindings(&mut agent);
-    let realm_rise = first.heap_after - first.heap_before;
+    let first = build_bindings(&mut agent, Shape::SPEC);
+    let heap_rise = first.heap_after - first.heap_before;
+    let realm_rise = live_rise_of(&first);
     println!(
         "host-ceilings measured: HOST_FUNCTION_LIVE_BYTES {} HOST_OBJECT_LIVE_BYTES {} \
-         PROPERTY_LIVE_BYTES {} BINDINGS_REALM_HEAP_BYTES {realm_rise}",
+         PROPERTY_LIVE_BYTES {} BINDINGS_REALM_LIVE_BYTES {realm_rise} (heap_bytes() rose by \
+         {heap_rise}, no bound)",
         items.function,
         items.object,
         items.definitions.div_ceil(DEFINITIONS)
     );
     assert!(
-        realm_rise <= BINDINGS_REALM_HEAP_BYTES,
-        "the realm raised heap_bytes() by {realm_rise}, over {BINDINGS_REALM_HEAP_BYTES}"
+        realm_rise <= BINDINGS_REALM_LIVE_BYTES,
+        "the realm raised live_bytes() by {realm_rise}, over {BINDINGS_REALM_LIVE_BYTES}"
     );
 
+    use_every_binding(&mut agent, &first);
     let steps = run_scripts(&mut agent, &first);
     assert_eq!(steps.host, vec![steps.host[0]; 3], "f0(), f150(), f299()");
     assert_eq!(
@@ -1551,7 +1721,8 @@ fn host_187_a_realm_of_300_host_functions_and_40_host_objects() {
         "live_bytes() once the realm's roots were dropped and collect ran twice"
     );
 
-    let second = build_bindings(&mut agent);
+    let second = build_bindings(&mut agent, Shape::SPEC);
+    use_every_binding(&mut agent, &second);
     let second_steps = run_scripts(&mut agent, &second);
     assert!(
         second_steps.heap_after <= steps.heap_after,
@@ -1569,6 +1740,106 @@ fn host_187_a_realm_of_300_host_functions_and_40_host_objects() {
         steps.heap_after,
         second_steps.heap_after,
         started.elapsed().as_millis()
+    );
+}
+
+/// What a property list and its index map add when the list outgrows 512 entries: the step
+/// HOST-187 and `BINDINGS_REALM_LIVE_BYTES` name for the global's list at 512 (the steps at
+/// 64, 128 and 256 are 6,272, 12,544 and 25,088: each twice the one before).
+const LIST_STEP_AT_512: u64 = 50_176;
+
+/// The same step at 256 entries, for a list of an interface prototype object.
+const LIST_STEP_AT_256: u64 = 25_088;
+
+/// HOST-187, the window of the global's list: the build defines 14 properties on the global
+/// (`@@toStringTag` and the 13 interface names), and a property list and its index map grow by
+/// doubling, so the rise of `live_bytes()` gains a step when those 14 take the global past 64,
+/// 128, 256 or 512 own properties (6,272, 12,544, 25,088 and 50,176 bytes). With the host's own
+/// globals defined first so that the 14 pass 64, 128 and 256 the rise stays at most
+/// `BINDINGS_REALM_LIVE_BYTES`; passing 512 it is over it and at most the constant plus the
+/// step at 512.
+#[test]
+fn host_187_the_ceiling_covers_the_global_up_to_512_own_properties() {
+    let base = own_globals_of_the_realm();
+    // The global is full at `power` own properties, so the first definition of the build
+    // doubles its list and its index map.
+    let own_globals = |power: usize| {
+        assert!(
+            base <= power,
+            "the realm's global has {base} own properties, past {power}"
+        );
+        power - base
+    };
+    for power in [64usize, 128, 256] {
+        let mut agent = support::host::agent().unwrap();
+        let built = build_bindings(
+            &mut agent,
+            Shape {
+                own_globals: own_globals(power),
+                concentrated: false,
+            },
+        );
+        let rise = live_rise_of(&built);
+        println!(
+            "host_187: the build past {power} own properties on the global raised live_bytes() by {rise}"
+        );
+        assert!(
+            rise <= BINDINGS_REALM_LIVE_BYTES,
+            "the build took the global past {power} own properties and raised live_bytes() by \
+             {rise}, over {BINDINGS_REALM_LIVE_BYTES}"
+        );
+    }
+    let mut agent = support::host::agent().unwrap();
+    let built = build_bindings(
+        &mut agent,
+        Shape {
+            own_globals: own_globals(512),
+            concentrated: false,
+        },
+    );
+    let rise = live_rise_of(&built);
+    println!(
+        "host_187: the build past 512 own properties on the global raised live_bytes() by {rise}"
+    );
+    assert!(
+        rise > BINDINGS_REALM_LIVE_BYTES,
+        "the build took the global past 512 own properties and raised live_bytes() by {rise}, \
+         not over {BINDINGS_REALM_LIVE_BYTES}: the window of the list at 512 is gone"
+    );
+    assert!(
+        rise <= BINDINGS_REALM_LIVE_BYTES + LIST_STEP_AT_512,
+        "live_bytes() rose by {rise}, over {BINDINGS_REALM_LIVE_BYTES} + {LIST_STEP_AT_512}"
+    );
+}
+
+/// HOST-187, the spread of the definitions: the 287 members on one interface prototype object
+/// (distinct names) and the 273 properties on one other host object, in place of 22 or 23 on
+/// each of the 13 and 10 or 11 on each of the 27, take both lists past 256 entries, so the rise
+/// is over `BINDINGS_REALM_LIVE_BYTES` and at most that plus the step of a list at 256 entries.
+/// An object that takes more definitions than the test's 24 follows `PROPERTY_LIVE_BYTES` and
+/// the doubling of its list.
+#[test]
+fn host_187_the_ceiling_is_of_the_spread_of_the_definitions_over_the_objects() {
+    // The 600 definitions of the build, by object: 24 or fewer on each of 13 prototype objects,
+    // 10 or 11 on each of 27 others, 14 on the global; here 288 on the first prototype object
+    // (287 members and `constructor`) and 273 on the first other object.
+    let mut agent = support::host::agent().unwrap();
+    let built = build_bindings(
+        &mut agent,
+        Shape {
+            own_globals: 0,
+            concentrated: true,
+        },
+    );
+    let rise = live_rise_of(&built);
+    println!("host_187: the 287 members on one prototype raised live_bytes() by {rise}");
+    assert!(
+        rise > BINDINGS_REALM_LIVE_BYTES,
+        "live_bytes() rose by {rise}, not over {BINDINGS_REALM_LIVE_BYTES}"
+    );
+    assert!(
+        rise <= BINDINGS_REALM_LIVE_BYTES + LIST_STEP_AT_256,
+        "live_bytes() rose by {rise}, over {BINDINGS_REALM_LIVE_BYTES} + {LIST_STEP_AT_256}"
     );
 }
 
@@ -1604,7 +1875,7 @@ fn the_design_quotes_the_ceilings_of_the_engine() {
         ("HOST_FUNCTION_LIVE_BYTES", HOST_FUNCTION_LIVE_BYTES),
         ("HOST_OBJECT_LIVE_BYTES", HOST_OBJECT_LIVE_BYTES),
         ("PROPERTY_LIVE_BYTES", PROPERTY_LIVE_BYTES),
-        ("BINDINGS_REALM_HEAP_BYTES", BINDINGS_REALM_HEAP_BYTES),
+        ("BINDINGS_REALM_LIVE_BYTES", BINDINGS_REALM_LIVE_BYTES),
     ] {
         let quoted = quoted_values(&text, name);
         assert!(

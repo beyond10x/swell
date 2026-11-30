@@ -750,8 +750,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   `story:using-declarations-syntax-and-early-errors`): the statement-list item, the head of a
   `for` and of a for-of or for-await-of, each early error with a message of its own. The
   construct is held (`using declaration is not supported before slice 15`, `await using
-  declaration is not supported before slice 15`) until the run stories lift it (the first is
-  lifted, see `story:using-declarations-run` below). `DeclKind` gains
+  declaration is not supported before slice 15`) until the run stories lift it (both are
+  lifted, see `story:using-declarations-run` and `story:await-using-declarations-run`
+  below). `DeclKind` gains
   `Using` and `AwaitUsing`. No public name of the host interface changes.
 - `swell-num` gains `float16` (`f64_to_f16_bits`, `f16_bits_to_f64`, `f16round`: binary16 with
   one rounding, ties to even, the canonical quiet NaN `0x7e00`) and `element` (`ElementType` and
@@ -823,8 +824,19 @@ Every number below comes from the gate, `task check`, on the released commit.
   `for` head, a for-of body, the blocks of a `try` statement and a module body. The resources
   are disposed in reverse order at every exit of the scope, and a throw of a dispose method
   over a pending throw makes a `SuppressedError`. The hold `using declaration is not supported
-  before slice 15` is lifted; `await using` is still held. A scope with a `using` declaration
+  before slice 15` is lifted; the one of `await using` is lifted by the story below. A scope
+  with a `using` declaration
   has no tail call inside it.
+- `await using` declarations run (`story:await-using-declarations-run`): in the places of a
+  `using` declaration, in the head of a for-of and a for-await-of, in an async function, an
+  async arrow, an async generator and the top level of a module. The resources are disposed in
+  reverse order at every exit of the scope with the awaits the draft asks for: the result of
+  each method is awaited in turn, a resource of null or undefined costs one await, a sync
+  `[Symbol.dispose]` stands in for a missing `[Symbol.asyncDispose]`, and a rejection (or a
+  throw of the await itself) is chained into the pending error as a `SuppressedError`. A
+  disposal of n resources costs steps and CPU in n. The hold `await using declaration is not
+  supported before slice 15` is lifted; `swell_syntax::HOLDS` is empty. A scope with an `await
+  using` declaration has no tail call inside it.
 - `AsyncDisposableStack` (`story:async-disposable-stack`): the constructor and the methods `use`,
   `adopt`, `defer`, `move` and `disposeAsync`, the accessor `disposed`, `@@asyncDispose` (the
   function object of `disposeAsync`) and `@@toStringTag`. `disposeAsync` is a built-in async
@@ -904,6 +916,23 @@ Every number below comes from the gate, `task check`, on the released commit.
 
 ### Changed
 
+- The gate's test steps end far under their budget on a loaded build node
+  (story the-gate-test-steps-end-within-their-budget-on-a-loaded-node): 145.4 s of 120
+  before at a load of 39 on 32 cores; 27.6, 40.4 and 31.0 s at loads of 22 to 35; 17.5,
+  16.2 and 16.0 s on a node that was not loaded. What changed:
+  - `test-collect` runs the tests the rule `COLLECT_GATE_FILTER` keeps
+    (`taskfiles/collect-mode.yml`; 651 of the tests of `swell`) and fails when fewer than
+    `COLLECT_GATE_COUNT` pass; `task collect-gate-count` writes the count. Nine of ten
+    planted collector faults fail a test the rule keeps.
+  - The lane `slow` has a new part, `slow-test-collect`: every test of `swell::main` in the
+    collect mode that `slow-tests` does not run, each bounded at 20 s, and the doc tests of
+    `swell` in that mode. The lane's parts together run every test of the mode.
+  - `build-tests` takes the three lists of the step `test` before the clock starts;
+    `test-split-check` refuses a list whose binary differs in size or time of change.
+  - Inside the clock a step calls cargo in three named forms only
+    (`tests/gate/fixtures/clock.awk`).
+  - `builtins_object::a_lookup_through_fresh_proxies_survives_collections` walks 10 Proxy
+    levels in the gate and 50 under `SWELL_FULL_COUNTS=1` in the lane.
 - The test262 count spends about a third fewer CPU seconds
   (story slow-test262-keeps-room-under-its-bound-on-the-slower-runner): the whole count with
   4 workers, base and head at the same time on the build node, 1,479.2 CPU seconds against
@@ -1063,7 +1092,8 @@ Every number below comes from the gate, `task check`, on the released commit.
   bytes, before 393,818; `live_bytes()` 282,792, before 281,115 (the test
   `realm_padding::a_padded_realm_holds_k_functions_more`, k = 0; at k = 200 645,964 and 428,053,
   before 645,031 and 426,376). The reading of HOST-187 is 398,621 bytes, unchanged, its bound
-  `BINDINGS_REALM_HEAP_BYTES` (506,112) unchanged; `heap_bytes()` in `host_187` after the build
+  `BINDINGS_REALM_HEAP_BYTES` (506,112; removed later in this version, see "Host interface")
+  unchanged; `heap_bytes()` in `host_187` after the build
   793,372 and 795,036 (792,439 and 794,103), after the scripts 799,499 in the default mode and
   790,919 in the collect mode (798,566 and 789,986). `host_186` unchanged: a host function
   512, a host object 208, with 4,096 bytes of data 4,624 and 4,304, 300 definitions 107,816.
@@ -1097,7 +1127,8 @@ Every number below comes from the gate, `task check`, on the released commit.
   counts objects rises by 8 bytes per object, over the readings of the next entry:
   `heap_bytes()` after `create_realm` reads 393,818 bytes (389,722 without the field),
   `live_bytes()` 281,115 (277,947); the reading of HOST-187 is 398,621 bytes (394,525), its
-  bound `BINDINGS_REALM_HEAP_BYTES` (506,112) unchanged; a host function reads 512 live bytes
+  bound `BINDINGS_REALM_HEAP_BYTES` (506,112; removed later in this version, see "Host
+  interface") unchanged; a host function reads 512 live bytes
   (504) and a host object 208 (200), with 4,096 bytes of host data 4,624 (4,616) and 4,304
   (4,296) (`host_186`, `host_187`). `JSON.parse` of 100,000 nested brackets, which returned
   its result under a memory budget of 64 MiB, needs 66,304 KiB now
@@ -1111,7 +1142,8 @@ Every number below comes from the gate, `task check`, on the released commit.
   277,947, before 237,374 (the test `realm_padding::a_padded_realm_holds_k_functions_more`
   prints both, in the default mode). The reading of HOST-187, a realm with 300 host functions
   and 40 host objects, is 394,525 bytes, before 386,781; its bound `BINDINGS_REALM_HEAP_BYTES`
-  (506,112) is unchanged (`story:weak-map-and-weak-set`).
+  (506,112; removed later in this version, see "Host interface") is unchanged
+  (`story:weak-map-and-weak-set`).
 
 - A Proxy method called directly by a builtin no longer counts one re-entry more than code
   that the builtin calls: the builtin's activation is that re-entry, as in
@@ -1576,6 +1608,40 @@ Every number below comes from the gate, `task check`, on the released commit.
   (`swell::array_buffer_limits::host_<n>_*`), and so have `HOST-11` and `HOST-122`. `HOST-122`
   (changed, slice 13) says that after `Handled` from `host_resize_array_buffer` the buffer
   keeps the length it had.
+- `HOST-232` (new, slice 13) has a test (`swell::typed_array_limits::host_232_*`): a typed
+  array constructor whose byte length is over what is left of the memory budget throws a
+  `RangeError` and the agent stays `Alive`; a byte length that fits while a record of the
+  engine does not ends the run in `Terminated(MemoryBudget)`. No public name changes.
+- `BINDINGS_REALM_HEAP_BYTES` (removed), `BINDINGS_REALM_LIVE_BYTES` (new, 330,240) and `HOST-187`
+  (changed). The fourth ceiling of decision 14 bounded the rise of `heap_bytes()` when a realm of
+  300 host functions and 40 host objects with 600 definitions is added to the realm
+  `create_realm` made, and the free room of the arenas moved it with the size of that realm: an
+  arena doubles when it is full, so the room the last doublings leave is set by what the arena
+  held before. Read on 2026-11-30 at a realm of 440 places, the same bindings raised
+  `heap_bytes()` by 398,621 on the realm alone and by 534,941 with the realm padded by 200 host
+  functions (records of that day, not claims about a later engine). The new ceiling bounds the
+  rise of `live_bytes()` from the reading after `create_realm` and two collections to the reading
+  after the bindings and two collections, with every binding rooted: 287,232 at k = 0 and 293,504
+  at every other padding read (to 1,024), plus an eighth, rounded up to a multiple of 64. It is
+  the ceiling of one spread of the definitions (287 members over 13 interface prototype objects,
+  at most 24 definitions on one; 273 properties over 27 other host objects; 14 definitions on
+  the global) and of a window of the global: a property list and its index map grow by doubling,
+  so a list that passes 64, 128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or 50,176
+  bytes, each step twice the one before. The ceiling covers the steps up to 256 and the global's
+  list up to 512 entries: it holds while the global has fewer than 499 own properties at the
+  first reading (at 499 to 512 the rise reads 337,408, over it by 7,168), and an object that
+  takes more than 24 definitions follows `PROPERTY_LIVE_BYTES` and the doubling (the 287 members
+  on one object, or the 273 properties on one other, read 337,540 to 343,812). The constant
+  bounds `live_bytes()`; the rise of `heap_bytes()` has no constant, and no bound of it can be
+  computed from two readings. A host that sets `memory_bytes` for its bindings reads
+  `heap_bytes()` once after it built them, in an agent without that budget, and claims no ratio
+  to `live_bytes()`. The test is
+  `host_objects::host_187_a_realm_of_300_host_functions_and_40_host_objects`, with
+  `host_187_the_ceiling_covers_the_global_up_to_512_own_properties` and
+  `host_187_the_ceiling_is_of_the_spread_of_the_definitions_over_the_objects` for the window and
+  the spread. The entries of this version that call `BINDINGS_REALM_HEAP_BYTES` unchanged were
+  written before this change
+  (`story:the-bindings-realm-ceiling-counts-records-and-holds-at-every-size-of-the-realm`).
 - `ErrorKind::SuppressedError` (new, slice 15): `error_summary` of a `SuppressedError` answers
   this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
   message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is

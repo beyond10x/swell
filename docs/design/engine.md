@@ -1162,14 +1162,14 @@ function afterwards (`Undefined`, `Bury(1)`), so the `?.` of the inner call jump
 the chain with only its own values on the stack and skips the outer call too
 (`#sec-optional-chaining-evaluation`).
 
-**The `using` holds.** Added on 2026-11-30 for slice 15. `swell-syntax` parses the `using` and
-`await using` declarations with their early errors and holds the construct until the run
-stories lift it: `HOLDS` has the two lines `("using declaration", 15)` and `("await using
-declaration", 15)`, each hit by one call of `Parser::hold` in `Parser::hold_using`
-(`parser/statement.rs`), made at the keyword where the declaration is accepted, in a
-statement-list item and in a `for` head. `using of` in a `for` head declares `of` only before
-`=`, `;` or `,`; before a for-of's `of` it is the expression `using`. `await using` at the top
-level of a module sets [[HasTLA]]. The run stories delete the two calls and the two lines.
+**The `using` holds.** Added on 2026-11-30 for slice 15 and lifted by
+`story:using-declarations-run` (`using`) and `story:await-using-declarations-run` (`await
+using`). `swell-syntax` parses the `using` and `await using` declarations with their early
+errors. `HOLDS` is empty again and `Parser::hold` keeps `#[cfg_attr(not(test),
+expect(dead_code))]` for the holds of later slices (a library test of the parser calls it and
+reads the refusal at the end of the parse); `Parser::hold_using` and its two calls are deleted.
+`using of` in a `for` head declares `of` only before `=`, `;` or `,`; before a for-of's `of` it
+is the expression `using`. `await using` at the top level of a module sets [[HasTLA]].
 
 **Suspended frames.** Added on 2026-11-23 for slice 7, written so that slice 10 uses it as it
 is. What a script sees, the standard's: a generator's code runs in an execution context of its
@@ -2598,7 +2598,40 @@ the next round runs. A termination out of a round leaves the progress in the box
 collector frees with the activation; no further dispose method runs and the promise of the call
 stays pending (HOST-282).
 
-`story:await-using-declarations-run` adds its own part to this paragraph.
+`await using` declarations (`story:await-using-declarations-run`). A scope that holds an `await
+using` declaration (the same places as for `using`, and the head of a for-of or a for-await-of,
+inside an async function, an async arrow, an async generator, or at the top level of a module,
+whose body then runs as an async body) is lowered as for `using`, with `AddDisposable(true)` at each
+binding, and its entry disposes by a loop of bytecode over `Await` in place of `DisposeResources`:
+`DisposeAsyncBegin` `[r, v, tag] -> [r, v, tag]` makes the `DisposalProgress` of the core from the
+list and the record and puts it in the scope's box (`DisposalScope::progress`, inline in the box
+that `PushResources` already charges and `truncate_stack` and `held_bytes` credit, so nothing is
+charged for it again); the head `DisposeAsyncNext(done)` calls `Agent::dispose_async_next_in_frame`
+(the frame is the owner: the progress stays in its box, which the frame traces for the whole
+call, and the core reaches it by frame index and stack index each time it needs it, so a call
+keeps a constant number of values and the work of a disposal is linear in its list; the local
+form `dispose_async_next`, which keeps the whole list in each call, costs `O(n^2)` CPU), then
+either pushes the value to await and goes on to `Await(slot)`, or takes the progress out of the
+box and drops it, leaves the completion in place of `[v, tag]` (a throw of a method replaces the
+pending one) and jumps to `done`; `DisposeAsyncResume` `[r, v, tag, r2, tag2] -> [r, v, tag]`
+hands `dispose_async_resume` how the await settled (the one place the progress is out of its box,
+with no safe point inside the call); `LoopJump` goes back to the head; `done` is the `finally`
+dispatch of every scope. Outside that call the progress is in the box, so the frame's trace
+(`Entry::Resources`, which now also calls `DisposalProgress::trace`) holds the list and the
+pending completion while the activation waits at the `await`. A throw of the `await` itself
+(the PromiseResolve of the value) enters a `Finally` handler whose region is the one `Await`
+instruction and whose target is the instruction after it, with `items` of the scope plus two,
+so it arrives at `DisposeAsyncResume` as the rejection of that resource (`[r, v, tag, reason,
+TAG_THROW]`); the handler is emitted at the close, before the scope's own row. A scope with
+only `using` declarations keeps `DisposeResources` and never awaits; a resource of null or
+undefined still costs one Await at the end of the disposal (core, `needsAwait`); the sync
+`@@dispose` fallback is `SyncToAsync`, one Await. A termination out of a method or a round
+ends the run at once with no handler entered (HOST-283); the progress goes with the frame. The
+throw site is not put aside: the body is an async body, where a throw ends in a rejection and
+the site of an entry is cleared at the next entry. No call is in tail position in the scope:
+the `Control::Finally` entry stops `is_tail_return` already (an async function has none),
+and the lowering calls `tail_blocker_raise` and `tail_blocker_lower` directly, as for `using`;
+it pushes no `Task::TailBlocker`. Nothing was added to `Frame`, to `Agent::execute` or to the realm.
 
 ## 4. Values and the heap without unsafe code
 

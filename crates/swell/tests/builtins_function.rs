@@ -508,9 +508,12 @@ fn a_sloppy_function_has_an_own_undefined_caller_and_a_strict_one_has_none() {
 }
 
 /// The bytes a script adds to a fresh agent that holds `var f;`: `parse_script` of `make`
-/// before the first reading, `heap_bytes()` after a collection before and after the script
+/// before the first reading, `live_bytes()` after a collection before and after the script
 /// assigns `f`, and after a collection once the script `f = null` dropped it. Answers the
-/// growth and the credit.
+/// growth and the credit. The live reading, not `heap_bytes()`: the function and its prototype
+/// may take the last free slots of the arena of objects where the realm leaves it full and grow
+/// it once (114,688 bytes at 17 host functions of `task test-realm-sizes`), which the arenas keep
+/// (`docs/design/engine.md`, decision 4); the property and its credit are in both readings.
 fn function_bytes(make: &str) -> (u64, u64) {
     let mut agent = agent().unwrap();
     let realm = realm(&mut agent);
@@ -521,19 +524,19 @@ fn function_bytes(make: &str) -> (u64, u64) {
     let make = parse(&mut agent, &realm, make);
     let drop_it = parse(&mut agent, &realm, "f = null; 0;");
     agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
+    let before = agent.live_bytes().unwrap();
     assert!(matches!(
         agent.evaluate_script(&make).unwrap(),
         Outcome::Normal(_)
     ));
     agent.collect().unwrap();
-    let held = agent.heap_bytes().unwrap();
+    let held = agent.live_bytes().unwrap();
     assert!(matches!(
         agent.evaluate_script(&drop_it).unwrap(),
         Outcome::Normal(_)
     ));
     agent.collect().unwrap();
-    let freed = agent.heap_bytes().unwrap();
+    let freed = agent.live_bytes().unwrap();
     (held.saturating_sub(before), held.saturating_sub(freed))
 }
 

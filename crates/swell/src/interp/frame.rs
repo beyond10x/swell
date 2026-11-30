@@ -330,7 +330,12 @@ impl Frame {
                     mark.object(record.iterator);
                     mark.value(record.next_method);
                 }
-                Entry::Resources(scope) => trace_resources(&scope.resources, mark),
+                Entry::Resources(scope) => {
+                    trace_resources(&scope.resources, mark);
+                    if let Some(progress) = &scope.progress {
+                        progress.trace(mark);
+                    }
+                }
                 Entry::DeclarativeReference(env) => mark.push(Item::Environment(*env)),
                 Entry::ObjectReference(object) => mark.object(*object),
                 Entry::Reference(_) | Entry::Tag(_) => {}

@@ -576,6 +576,30 @@ pub fn bytes_kept_by_a_turn(
     bytes
 }
 
+/// Runs `work` six times in `agent`, each run followed by a collection, and checks that
+/// `heap_bytes()` after the third run and after the sixth are equal. The first runs grow the
+/// arenas to what a run's garbage needs and the arenas keep that capacity; a later run takes the
+/// slots the one before freed. A heap that frees a slot and never hands it out again grows an
+/// arena every few runs, which a test that reads `live_bytes()` (the free slots left out) does not
+/// see. The check reads no constant fitted to the realm: both readings come from `agent`. `what`
+/// names the work in the message.
+pub fn assert_the_runs_reuse_their_slots(
+    agent: &mut Agent<TestHost>,
+    what: &str,
+    mut work: impl FnMut(&mut Agent<TestHost>),
+) {
+    let mut heap = Vec::new();
+    for _ in 0..6 {
+        work(agent);
+        assert!(
+            matches!(agent.collect(), Ok(Outcome::Normal(_))),
+            "{what}: the collection"
+        );
+        heap.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(heap[2], heap[5], "{what}: the runs grew the heap: {heap:?}");
+}
+
 /// Leaves the arena of Strings of `agent` with at least `count` free slots after its next
 /// collection: the host makes `count` Strings in one call, with no safe point between them, so
 /// that the arena grows to hold them, and lets them go. The arena keeps the capacity it grew to
@@ -595,6 +619,48 @@ pub fn leave_free_string_slots<H: Host>(agent: &mut Agent<H>, realm: &Realm, cou
             }
         })
         .unwrap();
+}
+
+/// A reading of a test's own realm: the base that a budget the realm must fit and the work must
+/// not adds the work's share to, as a constant. Taken by [`realm_room`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// `heap_bytes()` after the collection: the base of a `memory_bytes`, the arenas' capacity
+    /// and the atom table's included.
+    pub bytes: u64,
+    /// `live_bytes()` after the collection: what the realm and the setup hold, the arenas' free
+    /// slots left out.
+    pub live: u64,
+    /// `last_entry_steps()` after the setup's last entry, before the collection: the base of a
+    /// `steps_per_entry` fitted to a run the setup measured.
+    pub steps: u64,
+}
+
+/// The room of a probe: an agent of its own with [`limits`] and a [`realm`] (padded by
+/// [`realm_functions`] like every realm of a test), on which `prepare` runs what the agent under
+/// the budget runs before the budget matters, in the same order (its host functions, its setup
+/// scripts, a run of each script that grows an arena or the atom table once), then one
+/// collection. Every growth that happens once lands in [`Room::bytes`], whatever size the realm
+/// has: an arena that the realm leaves full doubles by tens of KiB (212 bytes a slot of the arena
+/// of objects), and a budget whose room is a constant above a reading taken before that growth
+/// meets the doubling at one size of the realm and not at the next (story
+/// `the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm`). The agent under the
+/// budget does the same, so its budget is `bytes` plus the work's share, and a realm that grows
+/// moves the base and no test's bar.
+pub fn realm_room(prepare: impl FnOnce(&mut Agent<TestHost>, &Realm)) -> Room {
+    let mut probe = agent().unwrap();
+    let probe_realm = realm(&mut probe);
+    prepare(&mut probe, &probe_realm);
+    let steps = probe.last_entry_steps().unwrap();
+    assert!(
+        matches!(probe.collect(), Ok(Outcome::Normal(_))),
+        "the collection of the probe"
+    );
+    Room {
+        bytes: probe.heap_bytes().unwrap(),
+        live: probe.live_bytes().unwrap(),
+        steps,
+    }
 }
 
 /// What `Agent::create_realm` answers, with a `Normal` realm padded by [`realm_functions`]
@@ -625,6 +691,8 @@ pub fn leave_free_string_slots<H: Host>(agent: &mut Agent<H>, realm: &Realm, cou
 /// - `misuse.rs::host_48_a_faulted_agent_answers_faulted_everywhere`: a faulted agent, a setup.
 /// - `misuse.rs::host_160_a_handle_returned_by_the_host_faults_the_agent`: a setup's handle
 ///   faults the agent.
+/// - `list_steps.rs::refusals`: `steps_per_entry` from 0 among its budgets, which the padding's
+///   entries need steps of; that half of the test reads no room.
 /// - `realm_padding.rs::padded`: pads the bare realm by the k it is given, not the variable's.
 /// - `realms.rs::host_12_create_realm_with_zero_memory_is_memory_budget`: the budget refuses the
 ///   bare realm.

@@ -234,6 +234,60 @@ impl<H: Host> Agent<H> {
     }
 }
 
+/// The BigInt ToBigInt answers for a caller that reads its bits and keeps no record of it: the
+/// record of a BigInt the script already holds, or the value ToBigInt made of a Boolean or a
+/// String, which no record holds.
+pub(crate) enum BigIntValue {
+    /// A BigInt the script held.
+    Record(BigIntRef),
+    /// A value of the conversion of a Boolean or a String, made with no record.
+    Owned(BigInt),
+}
+
+impl<H: Host> Agent<H> {
+    /// ToBigInt ( argument ) (`#sec-tobigint`) as [`Agent::to_bigint`] has it, with the same errors
+    /// and charges, except that a Boolean and a String make no BigInt record: a loop over the
+    /// elements of a typed array runs no call and so no collection, and a record for each of
+    /// 2^16 elements would stay until the loop ends. A String's value is the one of
+    /// `Agent::string_to_bigint` (its charge credited when the value is returned).
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "the name is ECMA-262's; the operation calls into the agent, so it needs `&mut self`"
+    )]
+    pub(crate) fn to_bigint_value(&mut self, argument: Value) -> Completion<BigIntValue> {
+        // 1. Let prim be ? ToPrimitive(argument, number).
+        let primitive = self.to_primitive(argument, Some(PreferredType::Number))?;
+        // 2. Return the value that prim corresponds to in Table 12.
+        match primitive {
+            Value::Undefined | Value::Null => Err(self.throw_error(
+                ErrorKind::TypeError,
+                "Cannot convert undefined or null to a BigInt",
+            )),
+            Value::Boolean(boolean) => match BigInt::from_u64(u64::from(boolean)) {
+                Ok(value) => Ok(BigIntValue::Owned(value)),
+                Err(_) => Err(self.terminate(Termination::MemoryBudget)),
+            },
+            Value::BigInt(bigint) => Ok(BigIntValue::Record(bigint)),
+            Value::Number(_) => {
+                Err(self.throw_error(ErrorKind::TypeError, "Cannot convert a Number to a BigInt"))
+            }
+            Value::String(string) => match self.string_to_bigint(string)? {
+                Some((value, _charge)) => Ok(BigIntValue::Owned(value)),
+                None => Err(self.throw_error(
+                    ErrorKind::SyntaxError,
+                    "the String is not an integer, so it cannot be converted to a BigInt",
+                )),
+            },
+            Value::Symbol(_) => Err(self.throw_error(
+                ErrorKind::TypeError,
+                "Cannot convert a Symbol value to a BigInt",
+            )),
+            // ToPrimitive answers no object.
+            Value::Object(_) => Err(self.fault()),
+        }
+    }
+}
+
 /// StringToBigInt ( string ) (`#sec-stringtobigint`): `None` for a String that is no
 /// `StringIntegerLiteral`, whatever its length. A step per code unit is charged before its
 /// units are read (`charged_units`); then its form is read (`scan_string`), the lower bound of
