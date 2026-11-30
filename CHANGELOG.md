@@ -797,6 +797,10 @@ Every number below comes from the gate, `task check`, on the released commit.
   agent `Alive`; a zero-fill and a copy of bytes charge one step per 64 bytes. A resizable
   buffer charges its length, not its `maxByteLength`. The test262 runner gains
   `$262.detachArrayBuffer`.
+- `DataView` (`story:data-view-ground`): the constructor with the out-of-bounds and
+  length-tracking rules of `GetViewByteLength` and `IsViewOutOfBounds`, the accessors `buffer`,
+  `byteLength` and `byteOffset`, `@@toStringTag`, and `ArrayBuffer.isView` for a DataView. The
+  `get` and `set` methods follow in `story:data-view-get-and-set`.
 - `Iterator` (`story:iterator-constructor-helper-objects-and-from`): the constructor (a call
   and `new Iterator()` throw a `TypeError`; a subclass constructs), the accessors `constructor`
   and `@@toStringTag` of `%Iterator.prototype%`, and `Iterator.from` with its wrapper objects.
