@@ -239,6 +239,61 @@ fn an_endless_case_is_printed_as_budget() -> TestResult {
 }
 
 #[test]
+fn the_runner_limits_keep_a_string_error_before_the_memory_budget() {
+    // HOST-20's premise: with `memory_bytes` at least 8 x `string_length`, a String too long
+    // for the memory budget is refused with a RangeError before the memory budget ends the run.
+    let memory: u64 = run::LIMITS.memory_bytes;
+    let string: u64 = run::LIMITS.string_length;
+    assert!(
+        memory >= 8 * string,
+        "memory_bytes {memory} is under 8 x string_length {string}"
+    );
+}
+
+/// The run line of the one case of `tests/fixtures/string-limit/` (a script that doubles a String
+/// until the engine refuses it and demands a `RangeError`) under `limits`, through the functions
+/// `count` calls.
+fn doubling_line(limits: &Limits) -> Result<String, Box<dyn Error>> {
+    let design = std::fs::read_to_string(fixture("design.md"))?;
+    let (rules, problems) = slices::read(&design);
+    assert_eq!(problems, Vec::<String>::new());
+    let (listed, problems) =
+        features::read_listed(&std::fs::read_to_string(fixture("features.txt"))?);
+    assert_eq!(problems, Vec::<String>::new());
+    let tree = std::path::PathBuf::from(fixture("string-limit"));
+    let mut loaded = count::load(&tree)?;
+    let ran = count::run_cases(
+        &tree,
+        &mut loaded,
+        &rules,
+        &listed,
+        NonZeroUsize::MIN,
+        limits,
+    )?;
+    assert_eq!(ran.runs.len(), 1, "{:?}", ran.runs);
+    Ok(ran.runs.concat())
+}
+
+#[test]
+fn a_doubled_string_under_the_runner_limits_is_printed_as_a_range_error() -> TestResult {
+    let line = doubling_line(&run::LIMITS)?;
+    assert!(line.contains("\tPassed"), "{line}");
+    Ok(())
+}
+
+#[test]
+fn a_doubled_string_under_a_string_length_of_two_to_the_30_is_printed_as_budget() -> TestResult {
+    // The control: the runner's table before the limit was lowered.
+    let limits = Limits {
+        string_length: 1 << 30,
+        ..run::LIMITS
+    };
+    let line = doubling_line(&limits)?;
+    assert!(line.contains("\tBudget"), "{line}");
+    Ok(())
+}
+
+#[test]
 fn twenty_most_expensive_runs_are_printed() -> TestResult {
     let printed = counted()?;
     let lines = printed.errors("test262-steps");

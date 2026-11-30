@@ -9,6 +9,7 @@ relations:
 - decomposes: epic:slice-16-weak-references
 - depends_on: story:weak-ref-and-kept-objects
 - depends_on: story:finalization-registry-and-cleanup-jobs
+- depends_on: story:slice-13-conformance-close
 scope:
 - confidence: cited
   path: conformance/test262/expected.digest

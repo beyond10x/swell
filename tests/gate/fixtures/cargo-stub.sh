@@ -13,8 +13,11 @@
 # - cargo nextest run: a Starting and a Summary line over the tests that match, a PASS line per
 #   test and a JUnit file target/nextest/default/junit.xml; with no test it says so and exits 4,
 #   as cargo-nextest does;
-# - cargo nextest run --no-run: a Finished line.
-# Each call appends one line to STUB_LOG (default /dev/null): "<what> profile=<p>
+# - cargo nextest run --no-run: a Finished line;
+# - cargo build --locked --release -p swell-test262 (the release runner of test262, the lane's
+#   build-test262-runner), these arguments only: a Finished line, and one line "runner build
+#   rustflags=[<RUSTFLAGS>] args: <arguments>" in STUB_LOG.
+# Each other call appends one line to STUB_LOG (default /dev/null): "<what> profile=<p>
 # features=<f> full=[<SWELL_FULL_COUNTS>] guard=[<SWELL_NO_STACK_TESTS>]
 # rustflags=[<RUSTFLAGS>] incremental=[<CARGO_INCREMENTAL>] config=<file name or none>
 # argmax=<bytes of its longest argument> envbytes=<bytes of its environment but PWD, OLDPWD and
@@ -33,6 +36,11 @@
 # - STUB_FAIL="<binary-id> <test>": a run that holds that test counts it failed and exits 100.
 here=$(cd "$(dirname "$0")" && pwd)
 log=${STUB_LOG:-/dev/null}
+if [ "$*" = "build --locked --release -p swell-test262" ]; then
+  echo "runner build rustflags=[${RUSTFLAGS:-}] args: $*" >> "$log"
+  echo "    Finished \`release\` profile [optimized] target(s) in 0.00s" >&2
+  exit 0
+fi
 [ "$1" = nextest ] || { echo "stub cargo: only cargo nextest is planted, not cargo $*" >&2; exit 2; }
 cmd=$2
 shift 2

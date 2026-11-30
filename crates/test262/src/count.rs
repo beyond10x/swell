@@ -230,7 +230,8 @@ fn plan(loaded: &Loaded, rules: &Rules, listed: &Listed) -> (Slice, Plan) {
     let slice = rules.slice_of(&loaded.case.path, meta.feature_list(), meta.flag_list());
     let excluded = meta.feature_list().any(|name| listed.excludes(name))
         || rules.excludes_slice(&slice).is_some()
-        || rules.excludes_include(meta.include_list());
+        || rules.excludes_include(meta.include_list())
+        || rules.excludes_case(&loaded.case.path).is_some();
     let plan = if loaded.error.is_some() {
         Plan::Unreadable
     } else if excluded {

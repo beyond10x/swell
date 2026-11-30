@@ -8,6 +8,7 @@ summary: builtins/atomics/mod.rs, one BuiltinId group with seams rmw.rs and wait
 relations:
 - decomposes: epic:slice-14-shared-memory
 - depends_on: story:shared-array-buffer
+- depends_on: story:slice-13-conformance-close
 scope:
 - confidence: inferred
   path: crates/swell/src/builtins/atomics

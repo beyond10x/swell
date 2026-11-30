@@ -936,7 +936,7 @@ fn resolve_module_with<'a>(
                 }
             },
             (Stmt::Var(kind, _), false) if kind.is_lexical() => {
-                let constant = *kind == DeclKind::Const;
+                let constant = kind.is_constant();
                 let slot_kind = if constant {
                     ModuleSlot::Const
                 } else {
@@ -1301,7 +1301,7 @@ impl<'a, 'm> Resolver<'a, 'm> {
                 .into_iter()
                 .map(|name| LexicalName {
                     name: name.clone(),
-                    constant: kind == DeclKind::Const,
+                    constant: kind.is_constant(),
                     declaration: id,
                 })
                 .collect::<Vec<_>>()

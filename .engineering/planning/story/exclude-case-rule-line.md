@@ -16,7 +16,7 @@ scope:
   path: crates/test262/tests/fixtures/design.md
 - confidence: cited
   path: crates/test262/tests/runner.rs
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:20:48Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
@@ -64,3 +64,27 @@ Writes: `crates/test262/src/slices.rs` (the struct field, the kind, its arm, two
 ## Out of scope
 
 The three lines themselves, the rows of the table and `expected.txt` (`story:slice-19-conformance-close`); building any of the three behaviours; a check that a line names an existing case; a line that excludes a directory or a pattern of cases; any change of the features list `conformance/test262/features.txt`.
+
+## As delivered
+
+Delivered on 2026-11-29 by the unit `exclcase` (`impl/exclcase`, commits `fe6ed09a` and
+`16123fe3` on the base `db0886e9`), read by one adversary pass and by the coordinator.
+
+- The block reads `exclude-case <path> <reason>`. The path is the whole path of one `.js`
+  file under `test/`: it starts `test/`, ends `.js`, and holds no empty segment, no `.` or
+  `..` segment and no trailing slash. Any other path is the problem line `swell-slices: an
+  exclude-case line names the whole path of one .js file under test/: <line>`.
+- A named case keeps its slice, prints in the `excluded` column of its directory, its
+  slice and the total, stays in the `cases` of its section, and gets no run line. A case
+  that cannot be read stays failed. A line that names a path in no checkout changes
+  nothing and is no problem.
+- Tests: three in `slices.rs`, five in `crates/test262/tests/runner.rs`
+  (`a_case_named_by_an_exclude_case_line_is_counted_excluded` and four that came from the
+  adversary's cases), with the fixture `design-exclude-case.md`, a copy of `design.md`
+  with one line. `design.md` itself is unchanged. The lane reads 95 tests (87 before).
+- The runner test reads the run lines through `--runs <file>` under the test's own
+  directory of the target; `tests/main.rs` is not touched.
+- Not in this unit: the three lines of the block for the staging cases, the paragraph of
+  section 12 and the regenerated expected file (the close of the slice and the join).
+- Left for the close: `docs/plan/slice-19/check.sh` prints `missing` for a listed case
+  that is excluded; the moves check does not read the kind.

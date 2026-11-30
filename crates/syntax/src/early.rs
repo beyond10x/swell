@@ -1590,11 +1590,13 @@ impl<'a, 'm> Checker<'a, 'm> {
                     "missing initializer in a destructuring declaration",
                     d.target.span(),
                 );
-            } else if kind == DeclKind::Const {
-                self.error(
-                    "missing initializer in a const declaration",
-                    d.target.span(),
-                );
+            } else if kind.is_constant() {
+                let message = match kind {
+                    DeclKind::Using => "missing initializer in a using declaration",
+                    DeclKind::AwaitUsing => "missing initializer in an await using declaration",
+                    _ => "missing initializer in a const declaration",
+                };
+                self.error(message, d.target.span());
             }
         }
     }

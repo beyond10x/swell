@@ -55,7 +55,7 @@ use swell_syntax::ast::{Ast, BindingTarget, ExprId, Function, FunctionId, Functi
 use swell_syntax::ledger::Meter;
 
 use crate::bytecode::{FunctionTemplate, Handler, HandlerKind, Instruction, SlotName, TAG_RETURN};
-use crate::resolve::{Binding, FunctionInfo, Resolution, Site};
+use crate::resolve::{Binding, FunctionInfo, LexicalPlace, Resolution, Site};
 use crate::{
     Body, Chain, CompileError, Compiler, Constants, Control, Label, Task, malformed, release_jumps,
 };
@@ -124,6 +124,17 @@ pub(crate) fn compile_function(
         let store = match c.binding(Site::Declaration(*d))? {
             Binding::Local(n) => Instruction::SetLocal(n),
             Binding::Env { hops, slot } => Instruction::SetEnv { hops, slot },
+            // A parameter of a list that is not simple is a lexical binding, and every
+            // parameter is initialized by now: the declaration replaces its value
+            // (`#sec-functiondeclarationinstantiation`, step 36).
+            Binding::Lexical {
+                at: LexicalPlace::Local(n),
+                ..
+            } => Instruction::SetLocal(n),
+            Binding::Lexical {
+                at: LexicalPlace::Env { hops, slot },
+                ..
+            } => Instruction::SetEnv { hops, slot },
             _ => return Err(malformed("a function declaration's binding")),
         };
         c.emit(Instruction::Closure(d.0), span)?;

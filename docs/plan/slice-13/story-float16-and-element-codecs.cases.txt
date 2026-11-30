@@ -1,0 +1,5 @@
+test/built-ins/Math/f16round/length.js
+test/built-ins/Math/f16round/name.js
+test/built-ins/Math/f16round/not-a-constructor.js
+test/built-ins/Math/f16round/prop-desc.js
+test/built-ins/Math/f16round/value-conversion.js

@@ -4,6 +4,7 @@ mod bigint_ops;
 mod calendar;
 mod date;
 mod date_text;
+mod element_codecs;
 mod fmath;
 mod format;
 mod literal;

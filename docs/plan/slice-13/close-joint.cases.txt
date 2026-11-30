@@ -1,0 +1,14 @@
+test/built-ins/Array/prototype/toLocaleString/resizable-buffer.js
+test/built-ins/TypedArray/from/from-typedarray-into-itself-mapper-detaches-result.js
+test/built-ins/TypedArray/from/from-typedarray-into-itself-mapper-makes-result-out-of-bounds.js
+test/built-ins/TypedArray/prototype/lastIndexOf/negative-index-and-resize-to-smaller.js
+test/built-ins/TypedArray/prototype/set/BigInt/array-arg-set-values-in-order.js
+test/built-ins/TypedArray/prototype/set/array-arg-set-values-in-order.js
+test/built-ins/TypedArray/prototype/slice/resize-count-bytes-to-zero.js
+test/built-ins/TypedArray/prototype/sort/stability.js
+test/built-ins/TypedArray/prototype/toReversed/this-value-invalid.js
+test/built-ins/TypedArray/prototype/toSorted/this-value-invalid.js
+test/built-ins/TypedArray/prototype/with/this-value-invalid.js
+test/built-ins/Uint8Array/prototype/setFromBase64/subarray.js
+test/built-ins/Uint8Array/prototype/setFromBase64/trailing-garbage.js
+test/built-ins/Uint8Array/prototype/setFromHex/subarray.js

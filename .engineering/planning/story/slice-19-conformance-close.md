@@ -17,6 +17,7 @@ relations:
 - depends_on: story:staging-reread-iterator-helpers-and-resource-management
 - depends_on: story:staging-reread-weak-references
 - depends_on: story:staging-reread-annex-b
+- depends_on: story:slice-17-conformance-close
 scope:
 - confidence: cited
   path: conformance/test262/expected.digest
