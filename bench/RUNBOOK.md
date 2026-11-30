@@ -63,7 +63,7 @@ Run from the repository root of a managed worktree, in this order:
    beside it". After each job, it reads the list again and writes
    `logs/<config>.<suite>.neighbours.json` beside the job's log: the node's record of the job
    (id, start, end) and every other pool job whose time overlaps it (id, repository, start,
-   end, the first 80 characters of its command with `/home/<name>/` cut to `~/`).
+   end, the first 80 characters of its command with the prefix of a home directory cut to `~/`).
 
    It writes `bench/results/<date>-<commit>.json` and stops at the first job the pool refuses.
    The first line of each job's log is `== inputs bin=<sha256 of BENCH_SWELL_HEAD_BIN or none>

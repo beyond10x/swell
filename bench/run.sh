@@ -736,7 +736,7 @@ wait_idle() {
 # job of `bench/run.sh job CONFIG SUITE WORKER ORIGIN` that started at or after SINCE) and every
 # other pool job whose time overlaps it, into FILE: {job: {id, started_ms, ended_ms},
 # neighbours: [{id, repo, started_ms, ended_ms, command}]}, the command its first 80
-# characters with each /home/<name>/ cut to ~/, an ended_ms of 0 a job that still runs. Without
+# characters with the prefix of a home directory cut to ~/, an ended_ms of 0 a job that still runs. Without
 # a record of the job, {job: null, neighbours: [], unwatched: <why>}.
 neighbours_once() {
   if ! state=$(node_state); then
@@ -756,7 +756,7 @@ neighbours_once() {
          neighbours: [$jobs[] | select(.id != $j.id and .started_ms > 0
              and .started_ms < ($j | ends) and ends > $j.started_ms)
            | {id, repo, started_ms, ended_ms,
-              command: ((.argv // []) | join(" ") | gsub("/home/[^/]+/"; "~/") | .[0:80])}]}
+              command: ((.argv // []) | join(" ") | gsub("[/]home/[^/]+/"; "~/") | .[0:80])}]}
       end' > "$6"
 }
 

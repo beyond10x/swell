@@ -4,7 +4,7 @@
 # configuration, three jobs: bench-v8 has another pool job beside it on the node; start has
 # one beside it and a load over the bound; are-we-fast-yet is alone. `all` must write
 # logs/<config>.<suite>.neighbours.json beside each job's log, with the job's id, start and end
-# and each neighbour's id, repository, start, end and command (a path under /home/<name>/ cut
+# and each neighbour's id, repository, start, end and command (the prefix of a home directory cut
 # to ~/), and the result file must mark every row of bench-v8 loaded: true with loaded_reason
 # "neighbour", every row of start loaded: true with ["neighbour","load"], and every row of
 # are-we-fast-yet loaded: false without loaded_reason; its metadata .loaded counts 3 jobs, 2
@@ -41,11 +41,11 @@ jq -e '.job.id == 1000001 and .job.started_ms == 1000010 and .job.ended_ms == 10
   and (.neighbours[0].command | endswith("/planted/Cargo.toml"))' "$nb" > /dev/null ||
   fail "the neighbours file does not name the job and its one neighbour: $(jq -c . "$nb")"
 case $HOME in
-  /home/?*/*|/home/?*)
+  [/]home/?*/*|[/]home/?*)
     jq -e '.neighbours[0].command == "cargo test --manifest-path ~/planted/Cargo.toml"' "$nb" > /dev/null ||
       fail "the neighbour's command keeps the home directory: $(jq -c '.neighbours[0].command' "$nb")" ;;
 esac
-grep -q '/home/' "$nb" && fail "the neighbours file names a path under /home/: $nb"
+grep -q '[/]home/' "$nb" && fail "the neighbours file names a path under a home directory: $nb"
 jq -e '(.neighbours | length) == 0' "$logs/planted.are-we-fast-yet.neighbours.json" > /dev/null 2>&1 ||
   fail "the job alone has no neighbours file that lists no neighbour: $logs/planted.are-we-fast-yet.neighbours.json"
 
