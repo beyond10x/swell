@@ -13,6 +13,11 @@
 //! buffer. What the walk holds across a call into script is on the agent's kept stack: the
 //! typed array from the validation on and the accumulator of `reduce` and `reduceRight`; an
 //! element is read again after each call, never carried over it.
+//!
+//! No test can hold the two keeps, the typed array and the accumulator: no safe point lies
+//! between a callback's answer and the next call, every callee roots its arguments before its
+//! first safe point, and the activation's `this` is traced, so another root already holds each
+//! value; the keeps stand for the day a safe point moves.
 
 use crate::builtins::object::argument;
 use crate::host::agent::Agent;
