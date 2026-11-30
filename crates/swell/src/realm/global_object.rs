@@ -109,6 +109,12 @@ impl<H: Host> Agent<H> {
             ("Iterator", Intrinsic::Iterator),
             ("DataView", Intrinsic::DataView),
             ("ArrayBuffer", Intrinsic::ArrayBuffer),
+            ("DisposableStack", Intrinsic::DisposableStack),
+            ("FinalizationRegistry", Intrinsic::FinalizationRegistry),
+            // The constructor property `AsyncDisposableStack` (27.4.1,
+            // `#sec-asyncdisposablestack-constructor`) of slice 15
+            // (`story:async-disposable-stack`).
+            ("AsyncDisposableStack", Intrinsic::AsyncDisposableStack),
         ] {
             let value = self.intrinsic(realm, which)?;
             let key = self.name_key(name)?;

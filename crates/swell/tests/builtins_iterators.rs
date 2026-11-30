@@ -211,7 +211,7 @@ fn iterator_prototype_iterator_answers_this() {
           f.name, f.length, d.writable, d.enumerable, d.configurable,\n\
           Object.getOwnPropertyNames(proto).length, Object.getOwnPropertyNames(arrayProto).join(\"+\"),\n\
           Object.getOwnPropertyNames(stringProto).join(\"+\")].join();",
-        "true,true,true,true,true,true,true,true,[Symbol.iterator],0,true,false,true,1,next,next",
+        "true,true,true,true,true,true,true,true,[Symbol.iterator],0,true,false,true,15,next,next",
     );
 }
 

@@ -25,7 +25,7 @@ scope:
   path: crates/swell/tests/eval.rs
 - confidence: cited
   path: crates/swell/tests/lexical_declarations.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:09Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:10Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -87,3 +87,42 @@ Function code (`story:annexb-function-code-hoisting`), script code (`story:annex
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `evhoist` (`impl/evhoist`: `0824ec8c`, the correction
+`1433f388`, the wave branch taken in `af7d86b0` and two test files in `73f45ab0`, on the
+base `95223f46`), read by one adversary pass and by the coordinator.
+
+- The record of a Catch clause is told by a mark on the names of its table, not by a flag
+  on the record: `SlotName::catch_parameter` (bit 29 of the four bytes; the index keeps
+  29 bits), set by the compiler for a parameter that is a name (`PushNamedEnv`) and for a
+  pattern (the scope `ScopeKey::CatchParameter`). `SlotNames::is_catch_parameter` reads
+  it; the walk of the hoisting and `eval_var_conflicts` of step 3 both pass over such a
+  record. The story named no file of the compiler; `bytecode.rs`, `statement.rs`,
+  `class.rs`, `lib.rs` and `disasm.rs` changed, and one golden
+  (`with-var-initializer.disasm`).
+- The step is step 13 of the pinned draft's list of B.3.2.3; the story's "step 12" is of
+  an older draft.
+- A parameter `f` of a function whose parameters have an initializer: an eval code in a
+  parameter initializer meets the parameters' record in its walk and makes no `var`; an
+  eval code in the body does not meet it, and the `var` is made and shadows the
+  parameter. One test holds both answers.
+- `many_eval_block_functions_are_charged_a_step_each` compares two eval codes of equal
+  length (a candidate and a generator, which is none) and does not eval half the step
+  limit of blocks: the source's length alone would end the run.
+- `Agent::enable_annex_b`: the `expect(dead_code)` attribute is removed.
+- The strict guard around the call of `eval_block_functions` is gone (strict code has no
+  candidate); a `debug_assert!` in the function says so. It is the one debug assertion
+  of the engine crates.
+- The charge of the list of declared names (`ChargedVec<Key>`) shows in no budget; a
+  library test reads the charged bytes through a hook of test builds while the list
+  lives.
+- `an_eval_without_a_candidate_costs_what_it_cost_before` holds the steps of four evals
+  as numbers (20, 57, 43, 35); they held across the merge of the wave branch.
+- `block_function_tables::script_eval_and_function_constructor_code_answer_as_before`:
+  three eval entries read `"function"` where they read `"undefined"`.
+- Tests: 31 in `crates/swell/tests/block_functions.rs` (the story's four, the
+  adversary's 14 adopted in the correction, one of them split in two), one in the
+  compiler's `compile.rs`, one in the library.
+- The part run of the story: 468 of 468 cases pass.

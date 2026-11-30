@@ -24,7 +24,14 @@ fn realm_bytes() -> u64 {
 /// the steps of the code the compiler emitted: a list compiled in another order, or with an
 /// instruction more or less, moves it. `07-for-heads.js` moved with the merge of the wave head
 /// `f76a26cc`: 262 at the base, 267 now; the red proxy_shape_traps test of the cost of a for-in
-/// on that head reads a changed cost of a for-in too.
+/// on that head reads a changed cost of a for-in too. `04-switch-functions.js` and
+/// `06-hoisting.js` moved with the hoisting of block functions in script code (B.3.2.2,
+/// `Agent::global_block_functions`): 86 to 89 and 118 to 125. The block spends a step for each
+/// top-level function, each `var` name and each block function of the script: 06 has 4 + 2 + 1
+/// (+7), 04 has 0 + 1 + 4 (+5). In 04 the hoisted `k` is a property of the global object, so
+/// `typeof k` ends one prototype step sooner than the unresolvable name did (-1), and
+/// `out.length + typeof k` copies `"2function"` where it copied `"2undefined"`, a step for each
+/// code unit (-1): 5 - 2 = +3.
 const STEPS: &[(&str, &str, u64)] = &[
     (
         "01-completion-first.js",
@@ -44,7 +51,7 @@ const STEPS: &[(&str, &str, u64)] = &[
     (
         "04-switch-functions.js",
         include_str!("list_steps/04-switch-functions.js"),
-        80,
+        89,
     ),
     (
         "05-labelled-loops.js",
@@ -54,7 +61,7 @@ const STEPS: &[(&str, &str, u64)] = &[
     (
         "06-hoisting.js",
         include_str!("list_steps/06-hoisting.js"),
-        113,
+        125,
     ),
     (
         "07-for-heads.js",

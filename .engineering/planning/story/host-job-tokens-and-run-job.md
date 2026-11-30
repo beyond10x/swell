@@ -19,7 +19,7 @@ scope:
   path: crates/swell/src/host/job.rs
 - confidence: cited
   path: crates/swell/src/host/mod.rs
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:19:06Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:19:06Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
@@ -75,3 +75,34 @@ test262. This story adds no engine behaviour a case reads; the jobs guard, `docs
 ## Out of scope
 
 The waiter list, `Atomics.waitAsync` and the body of `time_out_waiter` (`story:atomics-wait-notify-and-wait-async`); the runner's loop over the jobs it receives (the same story: `crates/test262`); the cleanup job, `host_enqueue_finalization_registry_cleanup_job`, the `Job` record and `run_job` themselves (slice 16's `story:finalization-registry-and-cleanup-jobs`); the ESS target's two job commands (`story:ess-target-job-commands`); `conformance/host/surface.txt`; any change to `host_prepare_to_run_job` and `host_clean_up_after_job`.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `jobtokens` (`impl/jobtokens`: `b7add7ec`, the
+correction `b08ec5fd`, the wave branch taken in `7834d89e` and the requirement lines in
+`740cbe6c`, on the base `cbef53e0`), read by one adversary pass and by the coordinator.
+
+- The private work enum of `Job` is `JobWork`, in `host/hooks.rs`. Its new variants are
+  `Generic { promise: Root, result: WaitResult }` and `Timeout { promise: Root }`.
+- `run_job` is in `crates/swell/src/host/job.rs`; `host/agent.rs` and `host/mod.rs` do not
+  change. The two arms run in `entry_with`, as the cleanup arm does.
+- The entry before the match spends no step (`Agent::begin` charges none): each arm
+  charges one step first, so a budget of 0 leaves the promise pending.
+- A generic job cut by a budget: the answer is the termination, the token is spent, the
+  agent stays alive, the promise is settled or pending, the reactions that reached the
+  hook are the first of its list in order, and the token's root is released.
+- One generic token for each promise is the caller's duty. A second token of a promise
+  the first fulfilled ends in `Terminated(EngineFault)` and faults the agent.
+- `Job::generic` and `Job::timeout`, `Agent::enqueue_generic_job`, `enqueue_timeout_job`
+  and `time_out_waiter` are `pub(crate)` and answer `Completion<()>`. With the enum
+  `WaitResult` they carry `cfg_attr(not(test), expect(dead_code))` until the Atomics story
+  calls them.
+- The enqueue functions take `realm: Option<RealmRef>`; a token made with `None` answers
+  `StaleHandle` and runs nothing.
+- A token holds one slot of the root table, which is the host's storage and charged to
+  neither budget.
+- Tests: 20 in `crates/swell/src/host/job/tests.rs`, with one host type of their own, and
+  the `compile_fail` blocks of HOST-88 and HOST-151 with twins that differ by the call.
+- `conformance/host/requirements.txt`: HOST-88, HOST-151 and HOST-154 name their tests.
+  HOST-85, HOST-86 and HOST-123 stay pending.
+- No public name is added or changed.

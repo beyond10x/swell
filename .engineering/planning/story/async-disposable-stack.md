@@ -23,7 +23,7 @@ scope:
   path: crates/swell/src/realm/intrinsics.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_async_disposable_stack.rs
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:52Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:53Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
@@ -80,3 +80,40 @@ test262, with the list as committed (99 cases, 198 runs, all 99 cases failing on
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `asyncstack` (`impl/asyncstack`: `fdbbcf6c`, the
+correction `b1573888` and the wave branch taken three times, last in `5b389cee`, on the
+base `6b4c1cbd`), read by one adversary pass and by the coordinator.
+
+- Part e of `run_builtin` holds eight groups; `AsyncDisposableStack` is the last, after
+  `FinalizationRegistry`, in the dispatch and in the fault lists of parts a to d.
+- The state of the activation does not hold the stack object: after `stack_begin_dispose`
+  nothing reads the stack again.
+- The box of the state (`DisposeAsyncState`) is charged with its activation:
+  `start_async_builtin` passes `steps_box_bytes() + steps.extra_bytes()`. A library test
+  (`the_state_box_of_dispose_async_is_charged_with_its_activation`) holds the charge.
+- The progress of a disposal stays in that box for the whole disposal. A round reaches it
+  through `Agent::dispose_async_next_in(owner, ProgressAccess)` and keeps the error a
+  method threw and the values of the SuppressedError it builds; the work of a disposal is
+  linear in its list (`a_disposal_keeps_a_number_of_values_linear_in_its_list`, at most 24
+  keeps for each resource). `dispose_async_next`, which lends a local progress, is as
+  before.
+- `ops/disposal.rs`: the `cfg_attr(test, expect(dead_code))` of `DisposalProgress::trace`
+  is dropped. The module's `expect(dead_code)` stays.
+- A throw of the PromiseResolve of an Await of a method's result (a `constructor` getter
+  of a promise) is a throw completion of that method: it goes to `dispose_async_resume`
+  as a rejection and the next round runs.
+- `builtins/array/from_async.rs`: `array_from_async_mut` has an arm for the new variant
+  that answers an engine fault.
+- Jobs between the call of `disposeAsync` and the settlement of its promise, pinned in
+  two tests: no resource 0; `use(null)` and `use(undefined)` 1; a thenable 2; a promise
+  of a foreign constructor 3; the fallback to the synchronous method with a pending
+  result 1; two awaits 2.
+- The requirement HOST-282 (a termination while `disposeAsync` runs) is the last line of
+  `conformance/host/requirements.txt`, held by a test of the unit.
+- The realm gains 7 places and two intrinsics.
+- `Promise.prototype.then` at the re-entry limit answers a TypeError: older than the
+  unit, filed as a story of its own.
+- The part run of the story: 99 of 99 cases pass.

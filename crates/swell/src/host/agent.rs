@@ -170,7 +170,7 @@ fn not_a_promise_unless_object(value: Value) -> Result<ObjectRef, HostError> {
 }
 
 /// Whether two thrown values are the same value by identity: the same record, or the same bits.
-fn same_thrown(a: Value, b: Value) -> bool {
+pub(crate) fn same_thrown(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
         _ => a == b,
@@ -301,6 +301,9 @@ pub struct Agent<H: Host> {
     /// inside it answers at once ("performing a microtask checkpoint",
     /// `html:perform-a-microtask-checkpoint`).
     pub(crate) checkpointing: bool,
+    /// A cleanup job runs (`host/job.rs`): every call of a callback is a nested entry that spends
+    /// from the job's one step budget (`Agent::begin`), as the entries of a checkpoint do.
+    pub(crate) cleanup_job: bool,
     /// The [[HostDefined]] of the JobCallbacks of the promise jobs that run, innermost last, as
     /// host data the collector traces (`host/jobs.rs`): a job taken off the queue is no longer
     /// reached through it.
@@ -412,6 +415,7 @@ impl<H: Host> Agent<H> {
             #[cfg(test)]
             queue_tally: crate::object::string::copies::Tally::default(),
             checkpointing: false,
+            cleanup_job: false,
             running_host_defined: Vec::new(),
             running_job: None,
             #[cfg(test)]
@@ -477,8 +481,11 @@ impl<H: Host> Agent<H> {
         Ok(self.heap.live_bytes())
     }
 
-    /// A full collection now (decision 18). It runs no code and calls no hook. A stale handle
-    /// reported by a trace answers `Terminated(EngineFault)` and faults the agent.
+    /// A full collection now (decision 18). It runs no code. After its sweep it calls
+    /// `host_enqueue_finalization_registry_cleanup_job` once for each registry that has a cell
+    /// with an empty target (emptied now, or left by a job that did not take it) and of which
+    /// the host holds no job (HOST-130), and no other hook. A stale handle reported by a trace
+    /// answers `Terminated(EngineFault)` and faults the agent.
     pub fn collect(&mut self) -> Result<Outcome<CollectReport>, HostError> {
         self.alive()?;
         let found = self.collect_now();
@@ -698,6 +705,17 @@ impl<H: Host> Agent<H> {
         realm: Handle,
         f: impl FnOnce(&mut Self) -> Completion<Value>,
     ) -> Outcome<Root> {
+        self.entry_with(realm, f, |agent, value| agent.heap.roots.add(value))
+    }
+
+    /// [`Agent::outermost_entry`] for a closure that answers a `T`, which `normal` makes the
+    /// answer of a normal completion from; a throw answers a root of the thrown value.
+    pub(crate) fn entry_with<T, U>(
+        &mut self,
+        realm: Handle,
+        f: impl FnOnce(&mut Self) -> Completion<T>,
+        normal: impl FnOnce(&mut Self, T) -> U,
+    ) -> Outcome<U> {
         self.termination = None;
         self.clear_error_sites();
         if self.safe_point().is_err() {
@@ -708,7 +726,7 @@ impl<H: Host> Agent<H> {
         let completion = self.in_entry_realm(realm, |agent| agent.begin().and_then(|()| f(agent)));
         self.scope.truncate(start);
         let (outcome, site) = match completion {
-            Ok(value) => (Outcome::Normal(self.heap.roots.add(value)), None),
+            Ok(value) => (Outcome::Normal(normal(self, value)), None),
             Err(Abrupt::Throw(value)) => (
                 Outcome::Throw(self.heap.roots.add(value)),
                 self.answered_site(value),
@@ -1516,13 +1534,19 @@ impl<H: Host> Agent<H> {
     /// when no builtin runs and no checkpoint runs, it is an outermost entry, whose step counter
     /// starts at 0 and which a set interrupt flag ends before it spends a step (decision 12).
     /// Inside a checkpoint every call of an entry is nested and spends from the checkpoint
-    /// (`engine.md`, decision 3, "The microtask checkpoint is one entry"). Inside the override
+    /// (`engine.md`, decision 3, "The microtask checkpoint is one entry"), and inside a cleanup
+    /// job every call of a callback is nested and spends from the job (`Agent::run_job`: a job is
+    /// one entry). Inside the override
     /// of a host object (`object/host_overrides.rs`), which runs as an internal method of an
     /// object with no activation of its own, every call is nested too: it spends from the entry
     /// that called the internal method.
     pub(crate) fn begin(&mut self) -> Completion<()> {
         self.running()?;
-        if self.activations.is_empty() && !self.checkpointing && self.interp.proxy_nesting == 0 {
+        if self.activations.is_empty()
+            && !self.checkpointing
+            && !self.cleanup_job
+            && self.interp.proxy_nesting == 0
+        {
             self.steps = 0;
             if self.interrupt.is_set() {
                 self.interrupt.clear();
@@ -1570,14 +1594,20 @@ impl<H: Host> Agent<H> {
     /// A collection, with the bytes of the property maps it freed credited and the host's
     /// charges whose `HostBytes` were dropped (in the sweep, with the host data that held them,
     /// or before by the host), and then the collection threshold set from the live reading.
-    /// Both credits read a `Cell`: the collection allocates nothing for them.
+    /// Both credits read a `Cell`: the collection allocates nothing for them. After the sweep and
+    /// the credits, when a pass emptied a cell of a registry, the host gets one cleanup job for
+    /// each such registry (`story:finalization-registry-and-cleanup-jobs`, HOST-130); the hook
+    /// runs no code, and the roots of the jobs are made after the collection, outside it.
     fn collect_now(&mut self) -> Result<CollectReport, Stale> {
-        let mut report = collect::collect(self)?;
+        let (mut report, flagged) = collect::collect(self)?;
         let freed = self.credit.replace(0);
         self.heap.accounting.credit(freed);
         self.credit_dropped_host_bytes();
         self.heap.collected();
         report.heap_bytes_after = self.heap.bytes();
+        if flagged > 0 {
+            self.enqueue_cleanup_jobs()?;
+        }
         Ok(report)
     }
 

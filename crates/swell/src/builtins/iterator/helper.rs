@@ -165,13 +165,6 @@ impl<H: Host> Agent<H> {
     /// budget the run ends in `Terminated(MemoryBudget)`. Every method that makes a helper calls
     /// it and nothing else makes one. The caller holds the handles `kind` names until the new
     /// object holds them: no safe point is passed here.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first method that makes a helper: story:iterator-lazy-helpers"
-        )
-    )]
     pub(crate) fn make_iterator_helper(&mut self, kind: HelperKind) -> Completion<ObjectRef> {
         let prototype = self.current_intrinsic(Intrinsic::IteratorHelperPrototype)?;
         let record = ObjectRecord::new(

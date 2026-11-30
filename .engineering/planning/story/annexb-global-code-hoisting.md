@@ -15,7 +15,7 @@ scope:
   path: crates/swell/tests/block_functions.rs
 - confidence: cited
   path: crates/swell/tests/lexical_declarations.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:12Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:13Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
@@ -77,3 +77,35 @@ Function code (`story:annexb-function-code-hoisting`), eval code (`story:annexb-
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `glhoist` (`impl/glhoist`: `c41eca00`, the correction
+`c4352c53` and the wave branch taken in `e6388d08`, on the base `95223f46`), read by one
+adversary pass and by the coordinator.
+
+- The block of B.3.2.2 is a function of its own, `Agent::global_block_functions`, called
+  after step 10 and before step 15 of `global_declaration_instantiation` when
+  `Code::annex_b` is not empty.
+- declaredFunctionOrVarNames is a `KeyedMap<Key, ()>` with a charge, seeded from the
+  script's function declarations and `var` names with a step for each name, so that a
+  lookup scans no list. Its table grows by 128 buckets of 13 bytes at the 113th name; a
+  test names that constant.
+- `Agent::enable_annex_b`: the `expect(dead_code)` attribute is removed.
+- Two older tests of `block_functions.rs` changed expectations: the script-level answers
+  of `a_block_function_is_not_visible_after_the_block` are the hoisted function's, and
+  `typeof f` after an if-clause function in a script is `"function"` (the story did not
+  name the second).
+- `block_function_tables::script_eval_and_function_constructor_code_answer_as_before`:
+  three script entries read `"function"`. One read `"number"` before: the script
+  redefines the value of the property the instantiation made, and the store at the
+  declaration takes.
+- The story's termination test at 100,000 names is written with 10,000 blocks (2,500
+  with a collection at every safe point): the parse of 100,000 ends on the memory budget
+  of the test.
+- The steps of a script without a block function are pinned as numbers (22, 25, 28).
+- Tests: 20 in `crates/swell/tests/block_functions_global.rs` (the adversary's 19,
+  adopted in the correction, and the step-budget case) and two in `block_functions.rs`.
+- The part run of the story: 153 of 153 cases pass; `check.sh` prints `B 80 F 73` where
+  the story has `B 30 F 123`, since the base run already passed 50 more cases of the
+  list.

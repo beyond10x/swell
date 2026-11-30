@@ -9,7 +9,7 @@ function 0 declaration "f" length 1 locals 0
   0000 2:36 Number 0
   0001 2:30 Throw
   0002 2:24 Jump 0014
-  0003 2:48 PushNamedEnv 0 "e"
+  0003 2:48 PushNamedEnv 0 catch "e"
   0004 2:48 SetEnv 0 0
   0005 2:48 Pop
   0006 2:59 GetEnv 1 0

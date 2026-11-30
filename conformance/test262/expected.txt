@@ -282,6 +282,7 @@ test262-section sec-parse-script incomplete 42 42 1
 test262-section sec-performeval incomplete 347 347 1
 test262-section sec-createdynamicfunction incomplete 509 508 1
 test262-section sec-ecmascript-function-objects-call-thisargument-argumentslist incomplete 92 92 1
+test262-section sec-tail-position-calls incomplete 35 35 2
 test262-section sec-applystringornumericbinaryoperator incomplete 48 48 2
 test262-section sec-arguments-exotic-objects complete 263 263 0
 test262-section sec-block-level-function-declarations-web-legacy-compatibility-semantics incomplete 781 387 1

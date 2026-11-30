@@ -40,7 +40,7 @@ scope:
   path: crates/syntax/src/parser/statement.rs
 - confidence: cited
   path: crates/syntax/tests/sources/
-revision: 19
+revision: 20
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:57Z", actor: "human:operator", revision: 18, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:58Z", actor: "human:operator", revision: 19, executor: "agent:coordinator"}
@@ -98,3 +98,37 @@ test262, with the list as committed (55 cases, 105 runs, 51 cases failing on the
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `usingrun` (`impl/usingrun`: `ff86eef5`, the
+correction `597ae1dc` and the wave branch taken in `78e526b4`, on the base `ae6c7cda`),
+read by one adversary pass and by the coordinator.
+
+- `AddDisposable` carries one operand (asynchronous: bool); the story names none.
+- The open and close of a scope are lowered in a new file,
+  `crates/compiler/src/resources.rs`; the story named `lib.rs` and `statement.rs`.
+- `DisposalScope` has only `resources`; `story:await-using-declarations-run` adds the
+  progress of an async disposal.
+- `resources_bytes()` takes no argument and is the box only; the list charges and credits
+  itself.
+- The scopes of the lowering also cover the three blocks of a try statement. A `using` in
+  a switch case clause is a syntax error, so a case block needs none.
+- A scope with a `using` declaration blocks tail calls inside it; the blocker raised at the
+  open is redundant with the finally the scope pushes.
+- The throw site across a disposal: a throw that stands after the disposal keeps the site
+  where it first arose; a SuppressedError made by the disposal is sited at the scope.
+- HOST-283: a termination while a using scope is exited runs no further dispose method
+  and enters no handler. Its test has a step-budget part and an interrupt raised by a host
+  function inside the method; it asserts `Alive`, which a budget leaves.
+- `module-using-declaration.js` stays in the syntax tests' `held` sources (`valid/` is
+  parsed as a Script); `using-declaration.js` and `using-for-of-head.js` moved to `valid/`.
+- The language script `using-is-refused-in-eval-and-function.js` is renamed
+  `using-in-eval-and-function.js`; only `await using` is still refused.
+- The hold `using declaration` left `swell_syntax::HOLDS`; `await using declaration` stays.
+- Tests: 16 in `crates/swell/tests/using_declarations.rs` and 33 in
+  `using_scope_exits.rs`, with counts per mode (the credit test runs 2,000 passes in the
+  default mode and 16 with a collection at every safe point).
+- The charged reading after a generator was resumed many times and terminated stays above
+  the reading before: the capacity of the arenas, with and without `using`.
+- The part run of the story, on `78e526b4`: `passed 5039 bound 5039 B 4988 F 51 R 0`.

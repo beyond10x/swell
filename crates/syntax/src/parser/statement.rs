@@ -690,17 +690,15 @@ impl<'a, 'm> Parser<'a, 'm> {
         self.advance()
     }
 
-    /// Holds the declaration of `kind` that starts at `span`, when it is a `using` or an
-    /// `await using` one (slice 15): the parse goes on, so the grammar and the early errors of
-    /// the declaration are reported first. The two calls of [`Parser::hold`] here are the ones
-    /// `story:using-declarations-run` and `story:await-using-declarations-run` delete, each
-    /// with its line of `HOLDS`.
+    /// Holds the declaration of `kind` that starts at `span`, when it is an `await using` one
+    /// (slice 15): the parse goes on, so the grammar and the early errors of the declaration are
+    /// reported first. A `using` declaration is no longer held (`story:using-declarations-run`).
+    /// The call of [`Parser::hold`] here is the one `story:await-using-declarations-run`
+    /// deletes, with its line of `HOLDS`.
     #[inline(never)]
     fn hold_using(&mut self, kind: DeclKind, span: Span) {
-        match kind {
-            DeclKind::Using => self.hold("using declaration", 15, span),
-            DeclKind::AwaitUsing => self.hold("await using declaration", 15, span),
-            _ => {}
+        if kind == DeclKind::AwaitUsing {
+            self.hold("await using declaration", 15, span);
         }
     }
 

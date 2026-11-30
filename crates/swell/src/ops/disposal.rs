@@ -110,12 +110,16 @@ pub(crate) fn trace_resources(list: &ResourceList, mark: &mut Mark) {
 /// `#sec-asyncdisposablestack`): [[DisposableState]] or [[AsyncDisposableState]] as `disposed`,
 /// and [[DisposeCapability]]'s list as `resources`. One kind of object for both; `asynchronous`
 /// says which, and `default_prototype` is the intrinsic prototype that `move` gives the new
-/// stack of the same kind.
+/// stack of the same kind. `moved_to` is the stack `move` gave the list to: the draft hands the
+/// DisposeCapability record itself to the new stack, so an AddDisposableResource that began
+/// before the move (a `use` whose `[Symbol.dispose]` getter calls `move`) appends to the list
+/// the new stack holds; [`Agent::push_resource`] follows it.
 pub(crate) struct DisposableStack {
     pub(crate) asynchronous: bool,
     pub(crate) disposed: bool,
     pub(crate) resources: ResourceList,
     pub(crate) default_prototype: Intrinsic,
+    pub(crate) moved_to: Option<ObjectRef>,
 }
 
 impl DisposableStack {
@@ -127,6 +131,9 @@ impl DisposableStack {
     /// Kind site of the collector: every value of the list.
     pub(crate) fn trace(&self, mark: &mut Mark) {
         trace_resources(&self.resources, mark);
+        if let Some(moved) = self.moved_to {
+            mark.object(moved);
+        }
     }
 }
 
@@ -170,10 +177,6 @@ impl DisposalProgress {
     }
 
     /// Report every value to the collector: the trace function of the owner.
-    #[cfg_attr(
-        test,
-        expect(dead_code, reason = "the owners of a progress are in later stories")
-    )]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         self.for_each_value(|value| mark.value(value));
     }
@@ -186,6 +189,33 @@ pub(crate) enum DisposalStep {
     Await(Value),
     /// The disposal is over: the completion DisposeResources returns.
     Done(Completion<Value>),
+}
+
+/// How [`Agent::dispose_async_next_in`] reaches the progress of its owner: the progress `owner`
+/// holds, or `None` when it holds none.
+pub(crate) type ProgressAccess<H> =
+    for<'a> fn(&'a mut Agent<H>, ObjectRef) -> Option<&'a mut DisposalProgress>;
+
+/// The values a call of [`Agent::dispose_async_next_in`] keeps at once: the error a method threw,
+/// and the three the SuppressedError holds while it is made, one more for the room's margin.
+const OWNED_ROOM: usize = 5;
+
+/// Where a round finds the progress it works on.
+enum Place<'p, H: Host> {
+    /// A progress the caller lends for the call; the call keeps its values.
+    Local(&'p mut DisposalProgress),
+    /// A progress an owner holds where the collector traces it.
+    Owner(ObjectRef, ProgressAccess<H>),
+}
+
+impl<H: Host> Place<'_, H> {
+    /// The progress, borrowed from the place or from `agent`; `None` when an owner holds none.
+    fn get<'a>(&'a mut self, agent: &'a mut Agent<H>) -> Option<&'a mut DisposalProgress> {
+        match self {
+            Place::Local(progress) => Some(&mut **progress),
+            Place::Owner(owner, access) => access(agent, *owner),
+        }
+    }
 }
 
 impl<H: Host> Agent<H> {
@@ -420,6 +450,11 @@ impl<H: Host> Agent<H> {
     /// first method runs; the caller needs to hold nothing across a call but the answer it gets.
     /// What the owner must hold: while the disposal waits (from an answer of `Await` until the
     /// next call), `progress` itself, by [`DisposalProgress::trace`], and the value to await.
+    ///
+    /// The keeps of a call are the list's and the completion's, `3n + 1` values, made once per
+    /// call: a disposal of `n` resources that awaits each one makes `n` calls and `O(n^2)` keeps.
+    /// An owner that holds the progress where the collector traces it during the call uses
+    /// [`Agent::dispose_async_next_in`] instead, whose calls keep only what they make.
     pub(crate) fn dispose_async_next(
         &mut self,
         progress: &mut DisposalProgress,
@@ -437,17 +472,48 @@ impl<H: Host> Agent<H> {
             progress.for_each_value(|value| {
                 agent.keep(value);
             });
-            agent.dispose_async_rounds(progress)
+            agent.dispose_async_rounds(Place::Local(progress))
         })
     }
 
-    /// The rounds of [`Agent::dispose_async_next`], with the values of `progress` kept.
-    fn dispose_async_rounds(
+    /// The next round of an async DisposeResources like [`Agent::dispose_async_next`], for an
+    /// owner that holds the progress where the collector traces it (its list, its pending
+    /// completion) for the whole call: `access` answers the progress of `owner`, and is called
+    /// again each time the round needs it, since no reference to it can be held across a method.
+    /// The call keeps nothing of the progress: only the error a method threw, until it is
+    /// chained into the pending completion, and the values of the SuppressedError being made, in
+    /// a room of [`OWNED_ROOM`] values reserved and charged before the first method runs. The
+    /// work of a call is the rounds it runs, so that of a disposal is linear in its list.
+    pub(crate) fn dispose_async_next_in(
         &mut self,
-        progress: &mut DisposalProgress,
+        owner: ObjectRef,
+        access: ProgressAccess<H>,
     ) -> Completion<DisposalStep> {
+        let mut place = Place::Owner(owner, access);
+        let Some((waiting, output)) = place.get(self).map(|p| (p.waiting, p.output)) else {
+            return Err(self.fault());
+        };
+        if waiting != Waiting::No {
+            return Err(self.fault());
+        }
+        if let Err(terminated @ Abrupt::Terminated(_)) = output {
+            return Err(terminated);
+        }
+        self.with_kept_room(|agent, kept| {
+            agent.reserve_kept(kept, OWNED_ROOM)?;
+            agent.dispose_async_rounds(place)
+        })
+    }
+
+    /// The rounds of [`Agent::dispose_async_next`], with the values of `place` held.
+    fn dispose_async_rounds(&mut self, mut place: Place<'_, H>) -> Completion<DisposalStep> {
+        let owned = matches!(place, Place::Owner(..));
         loop {
             self.charge_steps(1)?;
+            // What the round reads of the progress, and the change it makes before it calls.
+            let Some(progress) = place.get(self) else {
+                return Err(self.fault());
+            };
             let Some(index) = progress.remaining.checked_sub(1) else {
                 // 9. If needsAwait is true and hasAwaited is false, then perform ! Await(undefined).
                 // 11. Return ? outputCompletion.
@@ -475,11 +541,15 @@ impl<H: Host> Agent<H> {
                 progress.needs_await = true;
                 continue;
             }
+            let mark = self.kept.len();
             match self.call_resource_method(&resource) {
                 Ok(result) => {
                     // 1. If result is a normal completion and kind is async-dispose, then
                     // Set result to Completion(Await(result.[[Value]])), and hasAwaited to true.
                     if resource.hint == DisposeHint::Async {
+                        let Some(progress) = place.get(self) else {
+                            return Err(self.fault());
+                        };
                         progress.has_awaited = true;
                         progress.waiting = Waiting::Method;
                         return Ok(DisposalStep::Await(result));
@@ -487,9 +557,24 @@ impl<H: Host> Agent<H> {
                 }
                 Err(Abrupt::Throw(error)) => {
                     self.keep(error);
-                    self.chain_pending(progress, error)?;
-                    if let Err(Abrupt::Throw(pending)) = progress.output {
-                        self.keep(pending);
+                    let Some(progress) = place.get(self) else {
+                        return Err(self.fault());
+                    };
+                    let pending = match progress.output {
+                        Err(Abrupt::Throw(pending)) => Some(pending),
+                        _ => None,
+                    };
+                    let thrown = self.chain_disposal_error(error, pending)?;
+                    let Some(progress) = place.get(self) else {
+                        return Err(self.fault());
+                    };
+                    progress.output = Err(Abrupt::Throw(thrown));
+                    if owned {
+                        // The error is in the pending completion or under the SuppressedError
+                        // now, which the owner traces; the room goes back for the next round.
+                        self.release(mark);
+                    } else {
+                        self.keep(thrown);
                     }
                 }
                 Err(terminated) => return Err(terminated),
@@ -579,12 +664,20 @@ impl<H: Host> Agent<H> {
         answer.ok_or_else(|| self.fault())
     }
 
-    /// Append `resource` to the list of the stack `object`, its room reserved and charged first.
-    /// The list is out of the object only while no code runs.
+    /// Append `resource` to the list that the stack `object` held when the method began, its room
+    /// reserved and charged first: that list is the DisposeCapability record, which `move` hands to
+    /// the new stack, so the stack is found by following `moved_to` to the end of the chain. A
+    /// stack disposed meanwhile holds a new empty list; the resource goes to it and is never
+    /// disposed, as the draft appends to a capability that was run and emptied. The list is out of
+    /// the object only while no code runs.
     fn push_resource(&mut self, object: ObjectRef, resource: DisposableResource) -> Completion<()> {
-        let mut list = self.with_stack(object, |stack| core::mem::take(&mut stack.resources))?;
+        let mut holder = object;
+        while let Some(next) = self.with_stack(holder, |stack| stack.moved_to)? {
+            holder = next;
+        }
+        let mut list = self.with_stack(holder, |stack| core::mem::take(&mut stack.resources))?;
         let pushed = self.push_vec(&mut list, resource);
-        self.with_stack(object, move |stack| stack.resources = list)?;
+        self.with_stack(holder, move |stack| stack.resources = list)?;
         pushed
     }
 
@@ -603,6 +696,7 @@ impl<H: Host> Agent<H> {
             disposed: false,
             resources,
             default_prototype,
+            moved_to: None,
         };
         let record = ObjectRecord::new(
             Some(prototype),
@@ -736,6 +830,7 @@ impl<H: Host> Agent<H> {
             core::mem::take(&mut stack.resources)
         })?;
         let moved = self.new_stack_object(prototype, default_prototype, asynchronous, resources)?;
+        self.with_stack(object, |stack| stack.moved_to = Some(moved))?;
         Ok(Value::Object(moved))
     }
 

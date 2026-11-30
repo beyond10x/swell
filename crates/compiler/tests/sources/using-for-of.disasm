@@ -1,0 +1,56 @@
+script locals 0
+  declare 0
+  0000 0:0 LoadCompletion
+  0001 0:0 Return
+
+function 0 declaration "f" length 2 locals 5
+  params local 0, local 1
+  0000 3:19 GetLocal 0
+  0001 3:19 GetIterator
+  0002 3:3 IteratorStep 0021
+  0003 3:3 PushResources
+  0004 3:3 Bury 1
+  0005 3:3 AddDisposable sync
+  0006 3:14 SetLocal 3
+  0007 3:14 Pop
+  0008 4:5 Undefined
+  0009 4:5 GetLocal 1
+  0010 4:9 GetLocalChecked 3 "x"
+  0011 4:5 Call 1
+  0012 4:5 Pop
+  0013 3:3 Undefined
+  0014 3:3 Tag 0
+  0015 3:3 DisposeResources
+  0016 3:3 EndFinally
+  0017 3:3 Pop
+  0018 3:3 LoopJump 0002
+  0019 3:3 IteratorClose
+  0020 3:3 EndFinally
+  0021 3:3 Pop
+  0022 6:3 PushResources
+  0023 6:3 Uninitialize 4
+  0024 6:18 GetLocal 0
+  0025 6:14 AddDisposable sync
+  0026 6:14 SetLocal 4
+  0027 6:14 Pop
+  0028 6:24 Undefined
+  0029 6:24 GetLocal 1
+  0030 6:28 GetLocalChecked 4 "y"
+  0031 6:24 Call 1
+  0032 6:3 JumpIfFalse 0039
+  0033 7:5 Undefined
+  0034 7:5 GetLocal 1
+  0035 7:9 GetLocalChecked 4 "y"
+  0036 7:5 Call 1
+  0037 7:5 Pop
+  0038 6:3 LoopJump 0028
+  0039 6:3 Undefined
+  0040 6:3 Tag 0
+  0041 6:3 DisposeResources
+  0042 6:3 EndFinally
+  0043 6:3 Pop
+  0044 2:1 Undefined
+  0045 2:1 Return
+  finally 0004..0013 -> 0015 items 2 envs 0
+  finally 0002..0019 -> 0019 items 1 envs 0
+  finally 0023..0039 -> 0041 items 1 envs 0

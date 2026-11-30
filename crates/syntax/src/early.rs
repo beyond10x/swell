@@ -129,9 +129,20 @@
 //! against the frames of its own function. The frame of a block, a `case` block and a `try`,
 //! `catch` or `finally` block holds its function declarations beside its `let` and `const` ones
 //! (LexicallyDeclaredNames, `#sec-block-static-semantics-early-errors`,
-//! `#sec-switch-statement-static-semantics-early-errors`), in strict and non-strict code alike:
-//! the duplicate declarations Annex B allows in non-strict code (B.3.2.4) wait for slice 18.
-//! The errors are sorted into source order at the end.
+//! `#sec-switch-statement-static-semantics-early-errors`). In strict code a name declared twice
+//! in such a frame is an error; in non-strict code two declarations of a name stand when every
+//! declaration of that name in the frame is a plain `FunctionDeclaration` (B.3.2.4,
+//! `#sec-block-level-function-declarations-web-legacy-compatibility-semantics`). The errors are
+//! sorted into source order at the end.
+//!
+//! The same walk finds the function declarations that B.3.2 gives a `var` binding of the
+//! function, script or eval code around them, as far as that is static: the declaration is in
+//! non-strict code, a plain `FunctionDeclaration` directly in a block, a `case` or `default`
+//! clause or a block of a `try`, and replacing it by `var F;` would produce no early error, so
+//! no frame of lexical names between its own block (its own binding does not count) and the top
+//! of the code binds F (a `catch` parameter that is a pattern, a `for` head with `let` or
+//! `const`, a block, a `case` block and the top level are such frames), and F is no parameter
+//! name ([`check`]'s second answer, `Scope::annex_b`).
 //!
 //! The parser reports the early errors it meets as it reads: a name written with an escape that
 //! spells a reserved word ([`escaped_keyword`], `#sec-identifiers-static-semantics-early-errors`)
@@ -149,7 +160,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::ast::{
-    AssignOp, Ast, BindingTarget, Child, Class, ClassElement, ClassKey, DeclKind,
+    AnnexBFunction, AssignOp, Ast, BindingTarget, Child, Class, ClassElement, ClassKey, DeclKind,
     ExportDeclaration, Expr, ExprId, ForInTarget, ForInit, FromClause, Function, FunctionId,
     FunctionKind, ModuleExportName, ModuleItem, Name, NumberForm, NumberLiteral, PatternKind,
     PatternTarget, PropertyKey, PropertyValue, RegExpLiteral, Span, Stmt, StmtId, StringLiteral,
@@ -324,6 +335,11 @@ const STRICT_RESERVED: [&str; 9] = [
 /// (until its check ends), the private names in scope (an entry each) and the errors (a
 /// message is charged by its capacity once it is formatted). The walk calls [`Meter::visit`]
 /// for every node and ends at the first stop; the entry then answers the stop.
+///
+/// The second answer is the list of the Annex B.3.2 candidates (see the module comment), each
+/// with the function whose code it stands in (`None` for the script or eval code itself), in
+/// source order; the list and the name of each are charged to `m`, and the caller takes them
+/// over (the list is credited by the caller once it has moved the entries, the names stay).
 pub(crate) fn check(
     ast: &Ast,
     body: &[StmtId],
@@ -331,7 +347,7 @@ pub(crate) fn check(
     max_nesting: u32,
     private_names: &[&str],
     m: &Meter<'_>,
-) -> Vec<SyntaxError> {
+) -> (Vec<SyntaxError>, Vec<AnnexBCandidate>) {
     let mut checker = Checker::new(ast, strict, max_nesting, m);
     for &name in private_names {
         if !checker.private.contains_key(name) && m.charge(PRIVATE_ENTRY).is_ok() {
@@ -341,8 +357,13 @@ pub(crate) fn check(
     let frame = checker.frame(Names::List(body), &[], "");
     checker.push_frame(frame);
     checker.walk(body);
-    checker.finish()
+    let candidates = core::mem::take(&mut checker.annex_b);
+    (checker.finish(), candidates)
 }
+
+/// A function declaration that B.3.2 may give a `var` binding, with the function whose code it
+/// stands in (`None`: the script or eval code).
+pub(crate) type AnnexBCandidate = (Option<FunctionId>, AnnexBFunction);
 
 /// The early errors of the module whose items are `items` and whose statements are `body`
 /// (`#sec-module-semantics-static-semantics-early-errors`, `#sec-imports-static-semantics-early-errors`,
@@ -506,6 +527,7 @@ enum Step {
         lexical_base: usize,
         arguments: Option<&'static str>,
         static_block_await: bool,
+        owner: Option<FunctionId>,
     },
     /// Adds the private names the body of the class `Child` declares to those in scope, once
     /// its heritage is walked (AllPrivateIdentifiersValid,
@@ -583,6 +605,11 @@ struct Checker<'a, 'm> {
     /// The VarDeclaredNames of the module, gathered by the walk, for the rule on exported
     /// bindings ([`Checker::exported_bindings`]); an entry and a copy of each name charged.
     module_vars: BTreeSet<String>,
+    /// The function whose code the current position is in (`None`: the top of the script or eval
+    /// code), for the parameter names of the Annex B.3.2 test.
+    owner: Option<FunctionId>,
+    /// The Annex B.3.2 candidates found so far, in source order (see [`check`]).
+    annex_b: Vec<AnnexBCandidate>,
 }
 
 impl<'a, 'm> Checker<'a, 'm> {
@@ -608,6 +635,8 @@ impl<'a, 'm> Checker<'a, 'm> {
             static_block_await: false,
             module: false,
             module_vars: BTreeSet::new(),
+            owner: None,
+            annex_b: Vec::new(),
         }
     }
 
@@ -658,7 +687,11 @@ impl<'a, 'm> Checker<'a, 'm> {
                     ExportDeclaration::Declaration(s)
                     | ExportDeclaration::DefaultDeclaration { statement: s, .. },
                 )
-                | ModuleItem::Stmt(s) => self.frame_statement(&mut frame, *s, &[], "", true),
+                | ModuleItem::Stmt(s) => {
+                    let mut other = BTreeSet::new();
+                    self.frame_statement(&mut frame, &mut other, *s, &[], "", true);
+                    self.m.release(other);
+                }
                 ModuleItem::Export(_) => {}
             }
         }
@@ -854,21 +887,24 @@ impl<'a, 'm> Checker<'a, 'm> {
         what: &str,
     ) -> BTreeSet<String> {
         let mut frame = BTreeSet::new();
+        // The names bound by anything but a plain function declaration, for the duplicates that
+        // B.3.2.4 allows in non-strict code; dropped, and credited, at the end.
+        let mut other = BTreeSet::new();
         match names {
             Names::List(list) => {
                 for &s in list {
-                    self.frame_statement(&mut frame, s, others, what, false);
+                    self.frame_statement(&mut frame, &mut other, s, others, what, false);
                 }
             }
             Names::Block(list) => {
                 for &s in list {
-                    self.frame_statement(&mut frame, s, others, what, true);
+                    self.frame_statement(&mut frame, &mut other, s, others, what, true);
                 }
             }
             Names::Cases(cases) => {
                 for c in cases {
                     for &s in &c.body {
-                        self.frame_statement(&mut frame, s, others, what, true);
+                        self.frame_statement(&mut frame, &mut other, s, others, what, true);
                     }
                 }
             }
@@ -885,14 +921,20 @@ impl<'a, 'm> Checker<'a, 'm> {
                 }
             }
         }
+        self.m.release(other);
         frame
     }
 
     /// The names the statement `s` binds when it is a `let` or `const` declaration, or, with
-    /// `functions`, a function declaration of a block or a `case` block, into `frame`.
+    /// `functions`, a function declaration of a block or a `case` block, into `frame`; `other`
+    /// holds the names bound by anything but a plain function declaration (non-strict code only).
+    /// In non-strict code a plain function declaration whose name only plain function
+    /// declarations of the frame bind is no duplicate (B.3.2.4,
+    /// `#sec-block-level-function-declarations-web-legacy-compatibility-semantics`).
     fn frame_statement(
         &mut self,
         frame: &mut BTreeSet<String>,
+        other: &mut BTreeSet<String>,
         s: StmtId,
         others: &[BindingTarget],
         what: &str,
@@ -904,12 +946,27 @@ impl<'a, 'm> Checker<'a, 'm> {
         if let Some(Stmt::Class(class)) = statement {
             if let Some(name) = &class.name {
                 self.frame_name(frame, name, others, what);
+                self.bound_otherwise(other, name);
             }
             return;
         }
         if let Some(Stmt::FunctionDeclaration(f)) = statement {
-            if functions && let Some(name) = ast.function(*f).and_then(|x| x.name.as_ref()) {
+            if functions
+                && let Some(function) = ast.function(*f)
+                && let Some(name) = function.name.as_ref()
+            {
+                let plain = !function.generator && !function.asynchronous;
+                if plain
+                    && !self.strict
+                    && frame.contains(&name.name)
+                    && !other.contains(&name.name)
+                {
+                    return;
+                }
                 self.frame_name(frame, name, others, what);
+                if !plain {
+                    self.bound_otherwise(other, name);
+                }
             }
             return;
         }
@@ -922,7 +979,21 @@ impl<'a, 'm> Checker<'a, 'm> {
         for d in declarators {
             for name in d.target.names() {
                 self.frame_name(frame, name, others, what);
+                self.bound_otherwise(other, name);
             }
+        }
+    }
+
+    /// Notes in `other` that `name` is bound by something that is no plain function declaration;
+    /// only non-strict code reads the set, so strict code keeps it empty. The entry and a copy of
+    /// the name are charged first.
+    fn bound_otherwise(&mut self, other: &mut BTreeSet<String>, name: &Name) {
+        if self.strict {
+            return;
+        }
+        if let Ok(key) = self.m.string(&name.name) {
+            // A refusal stops the meter; the walk ends at its next node.
+            let _ = self.m.insert(other, key);
         }
     }
 
@@ -1287,7 +1358,9 @@ impl<'a, 'm> Checker<'a, 'm> {
                     lexical_base,
                     arguments,
                     static_block_await,
+                    owner,
                 } => {
+                    self.owner = owner;
                     (self.strict, self.loops, self.breakables) = (strict, loops, breakables);
                     (self.label_base, self.lexical_base) = (label_base, lexical_base);
                     (self.yields, self.awaits, self.parameters) = (yields, awaits, parameters);
@@ -1341,6 +1414,7 @@ impl<'a, 'm> Checker<'a, 'm> {
                 lexical_base: self.lexical_base,
                 arguments: self.arguments,
                 static_block_await: self.static_block_await,
+                owner: self.owner,
             };
             // A class is strict mode code from `class` to its `}`, the walk of its children too;
             // its private names are in scope from its body on, its heritage excepted.
@@ -1378,6 +1452,7 @@ impl<'a, 'm> Checker<'a, 'm> {
                     self.push_step(stack, restore);
                     let outer = (self.yields, self.awaits);
                     self.strict = f.strict;
+                    self.owner = Some(id);
                     self.loops = 0;
                     self.breakables = 0;
                     self.label_base = self.labels.len();
@@ -1532,11 +1607,14 @@ impl<'a, 'm> Checker<'a, 'm> {
             // a `case` block is a name of that block's frame, checked as the frame was made, and
             // so is one at the top level of a module (LexicallyDeclaredNames of ModuleItem).
             Stmt::FunctionDeclaration(f) => {
-                if self.at_top_level()
-                    && !(self.module && self.lexical_base == 0)
-                    && let Some(name) = self.ast.function(*f).and_then(|x| x.name.as_ref())
-                {
-                    self.var_name(name);
+                if self.at_top_level() {
+                    if !(self.module && self.lexical_base == 0)
+                        && let Some(name) = self.ast.function(*f).and_then(|x| x.name.as_ref())
+                    {
+                        self.var_name(name);
+                    }
+                } else {
+                    self.annex_b_candidate(id, *f);
                 }
             }
             Stmt::Continue(None) if self.loops == 0 => {
@@ -1581,6 +1659,49 @@ impl<'a, 'm> Checker<'a, 'm> {
             Stmt::Switch { .. } => (0, 1),
             _ => (0, 0),
         }
+    }
+
+    /// Records the function declaration `function`, the statement `id`, directly in a block, a
+    /// `case` block or a block of a `try`, when B.3.2 may give it a `var` binding: non-strict
+    /// code, a plain function (no generator, no `async` function), a name no frame of lexical
+    /// names around the block binds (the frame of the block itself holds the declaration's own
+    /// binding and is the last one), and no parameter name of the function around it.
+    fn annex_b_candidate(&mut self, id: StmtId, function: FunctionId) {
+        let ast = self.ast;
+        if self.strict {
+            return;
+        }
+        let Some(f) = ast.function(function) else {
+            return;
+        };
+        let Some(name) = &f.name else {
+            return;
+        };
+        if f.generator || f.asynchronous {
+            return;
+        }
+        let frames = self.lexical.get(self.lexical_base..).unwrap_or(&[]);
+        let outer = frames.split_last().map_or(&[][..], |(_, outer)| outer);
+        if outer.iter().any(|frame| frame.contains(&name.name)) {
+            return;
+        }
+        if let Some(owner) = self.owner
+            && ast
+                .function(owner)
+                .is_some_and(|o| o.parameter_names().any(|p| p.name == name.name))
+        {
+            return;
+        }
+        let Ok(copy) = self.m.string(&name.name) else {
+            return;
+        };
+        let entry = AnnexBFunction {
+            name: copy,
+            function,
+            statement: id,
+        };
+        let owner = self.owner;
+        let _ = self.m.push(&mut self.annex_b, (owner, entry));
     }
 
     /// The names of the declarators of a declaration or of the head of a `for`, declared as
@@ -2004,6 +2125,7 @@ impl<'a, 'm> Checker<'a, 'm> {
             lexical_base: self.lexical_base,
             arguments: self.arguments,
             static_block_await: self.static_block_await,
+            owner: self.owner,
         }
     }
 
@@ -2204,7 +2326,7 @@ mod tests {
             panic!("the class did not parse");
         };
         let before = ledger.charged;
-        let errors = {
+        let (errors, _) = {
             let meter = Meter::new(&mut ledger);
             super::check(&parsed.ast, &parsed.body, parsed.strict, 100, &[], &meter)
         };
