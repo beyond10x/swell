@@ -432,8 +432,21 @@ fn room_for(scripts: &[&str]) -> u64 {
 /// array buffer the budget refuses, or `Terminated(MemoryBudget)`, never in another outcome; the
 /// agent stays `Alive`, and after a collection the next entry runs, or ends in the memory budget
 /// where the budget is the room the realm needs for it.
+///
+/// The probe of the base and every agent of the sweep leave free slots in the arena of Strings
+/// (`support::host::leave_free_string_slots`) for the Strings the reading of an outcome makes
+/// (the key `name` of a thrown RangeError): at 6 host functions of `task test-realm-sizes` the
+/// realm left that arena full, and the key needed a growth of it that the budget the run had
+/// used up did not hold.
 fn sweep(which: &str, script: &str, points: &[u64]) {
-    let base = room_for(&[script, "'' + (1 + 1)"]);
+    const READING_STRINGS: usize = 16;
+    let base = realm_room(|agent, realm| {
+        for script in [script, "'' + (1 + 1)"] {
+            parse(agent, realm, script);
+        }
+        support::host::leave_free_string_slots(agent, realm, READING_STRINGS);
+    })
+    .bytes;
     let mut bad = Vec::new();
     let mut ended = String::new();
     for &kib in points {
@@ -444,6 +457,8 @@ fn sweep(which: &str, script: &str, points: &[u64]) {
             continue;
         };
         let realm = new_realm(&mut agent);
+        support::host::leave_free_string_slots(&mut agent, &realm, READING_STRINGS);
+        agent.collect().unwrap();
         let got = eval_text(&mut agent, &realm, script);
         let tag = match &got {
             Outcome::Normal(_) => 'N',

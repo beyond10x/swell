@@ -22,7 +22,7 @@ scope:
   path: crates/swell/src/object/ordinary.rs
 - confidence: inferred
   path: crates/swell/src/ops
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:27Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:27Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
@@ -62,3 +62,19 @@ The runner passes every run, in every mode, of the 176 cases of the list, with t
 ## Out of scope
 
 New builtins and any file of the ground stories or of the method stories; cases that read a method of a method story (`close-joint.cases.txt`); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `taother` with no change of a file, read by the
+coordinator.
+
+- The story's change (a fix in a generic function per failing case) is empty: all 176
+  cases of the list pass on the typed array ground (`story:typed-array-ground`) with no
+  edit. No file of the tree changed; there is no commit and no branch to merge.
+- The story expects 176 cases failing before; 7 of them (the `ArrayBuffer` cases) passed
+  on the base run already, so the part run reads `passed 8444 bound 8444 B 8275 F 169 R
+  0`.
+- `built-ins/Object/seal/seal-dataview.js` passed before `story:data-view-ground` merged.
+- On the full run of the join after the last unit of the slice the 176 cases pass in
+  their 350 runs.
+- No new test, no new place of the realm, no adversary pass.

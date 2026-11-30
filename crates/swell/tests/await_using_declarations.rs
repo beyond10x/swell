@@ -627,23 +627,26 @@ const HEAP_PASSES: u32 = if cfg!(feature = "collect-every-safe-point") {
     200
 };
 
-/// The heap after the jobs of `call` ran equals the heap before it: the box, the progress and the
-/// list of every scope are credited on every way out. The script is parsed and run once before
-/// the first reading.
-fn heap_before_and_after(agent: &mut Agent<TestHost>, realm: &Realm, call: &str) -> (u64, u64) {
+/// `live_bytes()` after the jobs of `call` ran and two collections, and before it: the box, the
+/// progress and the list of every scope are credited on every way out, so the two are equal. The
+/// script is parsed and run once before the first reading. `heap_bytes()` is not compared: the
+/// second run of `viaGenReturn` grew an arena the first had not (by 229,376 bytes) at 400 host
+/// functions of `task test-realm-sizes`, and the arenas keep their capacity; a charge left
+/// behind is in the live reading.
+fn live_before_and_after(agent: &mut Agent<TestHost>, realm: &Realm, call: &str) -> (u64, u64) {
     let script = parse(agent, realm, call);
     drop(agent.evaluate_script(&script).unwrap());
     normal(agent);
     agent.collect().unwrap();
     agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
+    let before = agent.live_bytes().unwrap();
     let outcome = agent.evaluate_script(&script).unwrap();
     assert!(matches!(outcome, HostOutcome::Normal(_)), "{call}");
     drop(outcome);
     normal(agent);
     agent.collect().unwrap();
     agent.collect().unwrap();
-    (before, agent.heap_bytes().unwrap())
+    (before, agent.live_bytes().unwrap())
 }
 
 /// The heap returns after every way out of an `await using` scope: the end, `break`, `continue`,
@@ -690,7 +693,7 @@ fn the_heap_returns_after_every_way_out_of_an_await_using_scope() {
         "viaGenDropped",
     ] {
         let (before, after) =
-            heap_before_and_after(&mut agent, &realm, &format!("{name}({HEAP_PASSES});"));
+            live_before_and_after(&mut agent, &realm, &format!("{name}({HEAP_PASSES});"));
         if before != after {
             wrong.push(format!("{name}: {before} -> {after}"));
         }

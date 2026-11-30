@@ -459,12 +459,27 @@ fn many_sites(n: u32) -> String {
 #[test]
 fn many_sites_end_at_the_memory_budget() {
     let n = mode_count(1_000, 40);
-    let (none_outcome, none) = heap_after(&many_sites(0));
-    let (kept_outcome, kept) = heap_after(&many_sites(n));
-    assert_eq!(none_outcome, Outcome::Normal("0".to_string()));
-    assert_eq!(kept_outcome, Outcome::Normal(n.to_string()));
+    // `heap_bytes()` and `live_bytes()` after `source` and a collection. The room is half of
+    // what the sites add to `live_bytes()`: the run of the sites may grow an arena the realm
+    // leaves full (by 57,344 bytes at 6 host functions of `task test-realm-sizes`), whose free
+    // room `heap_bytes()` keeps and the budget's run of the sites would take uncharged.
+    let readings = |source: &str| {
+        let mut agent = agent().unwrap();
+        let realm = realm(&mut agent);
+        let answer = support::host::number_answer(&mut agent, &realm, source);
+        agent.collect().unwrap();
+        (
+            answer,
+            agent.heap_bytes().unwrap(),
+            agent.live_bytes().unwrap(),
+        )
+    };
+    let (none_answer, none, none_live) = readings(&many_sites(0));
+    let (kept_answer, kept, kept_live) = readings(&many_sites(n));
+    assert_eq!(none_answer, Ok(0.0));
+    assert_eq!(kept_answer, Ok(f64::from(n)));
     assert!(kept > none, "{n} objects hold {kept} against {none}");
-    let room = (kept - none) / 2;
+    let room = (kept_live - none_live) / 2;
     let mut bounded = limits();
     bounded.memory_bytes = none + room;
     println!(
@@ -475,9 +490,15 @@ fn many_sites_end_at_the_memory_budget() {
         run(bounded, &many_sites(n)),
         Outcome::Terminated(Termination::MemoryBudget)
     );
+    // The answer is read as a Number with no allocation (`support::host::number_answer`): the
+    // String `describe` makes of it can need a growth of the arena of Strings that the budget,
+    // the reading of none, does not hold (at 6 host functions with a collection at every safe
+    // point).
+    let mut agent = support::host::agent_with(bounded).unwrap();
+    let realm = realm(&mut agent);
     assert_eq!(
-        run(bounded, &many_sites(0)),
-        Outcome::Normal("0".to_string())
+        support::host::number_answer(&mut agent, &realm, &many_sites(0)),
+        Ok(0.0)
     );
 }
 
