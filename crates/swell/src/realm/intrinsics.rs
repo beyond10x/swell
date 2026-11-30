@@ -280,10 +280,16 @@ pub(crate) enum Intrinsic {
     /// `%AsyncDisposableStack.prototype%` (27.4.3).
     AsyncDisposableStackPrototype,
     /// `%TypedArray%` (23.2.1), `story:typed-array-ground`: no global property.
-    #[expect(dead_code, reason = "read by the method stories of slice 13")]
+    #[expect(
+        dead_code,
+        reason = "the typed array install makes it; no source names it"
+    )]
     TypedArray,
     /// `%TypedArray.prototype%` (23.2.3).
-    #[expect(dead_code, reason = "read by the method stories of slice 13")]
+    #[expect(
+        dead_code,
+        reason = "the typed array install makes it; no source names it"
+    )]
     TypedArrayPrototype,
     /// The constructor of one of the twelve typed arrays (23.2.5, `Int8Array` and the rest).
     TypedArrayConstructor(ElementType),

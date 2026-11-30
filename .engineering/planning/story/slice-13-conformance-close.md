@@ -59,7 +59,7 @@ scope:
   path: docs/plan/slice-13/close-into-13.tsv
 - confidence: inferred
   path: docs/plan/slice-13/close-later.tsv
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:20Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:20Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
@@ -108,3 +108,31 @@ The text of `docs/design/` that the coordinator puts in after the merge is not n
 ## Out of scope
 
 Any engine, compiler, parser or runner source file outside the defects that the 14 joint cases and the join show in a file of a story of this slice; the shared memory and `Atomics` (slice 14); the epic, `AGENTS.md`, `README.md`, `CHANGELOG.md`, `conformance/slices-delivered.txt` and `docs/design/` outside section 12 (the coordinator); `taskfiles/test262.yml` (the moves check as it stands).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `close13` (`impl/close13`: `4d53363b`, on the base
+`32c5b36a`), read by the coordinator.
+
+- Every case of the slice passes in every run: `test262-slice 13 3206 6361 0 0 3206 3206 0
+  0`. Before the cases that come in the line read `3066 6088 0 0 3066 3066 0 0`.
+- 140 cases (273 runs) come in from slice 19, the cases of
+  `docs/plan/slice-19/later-13.cases.txt`, by 134 lines of the block (two directory lines,
+  `test/staging/sm/ArrayBuffer/` and `test/staging/sm/DataView/`, and 132 file lines);
+  `docs/plan/slice-13/close-into-13.tsv` lists them. Slice 19 counts 923 cases and 1,704
+  runs after it.
+- No case moves to a later slice: `moves.tsv`, `later-parts.tsv` and `close-later.tsv` are
+  unchanged. The 14 joint cases pass in their 28 runs.
+- 14 candidates stay in their slice (2 of slice 16, 1 of slice 18, 11 of slice 15).
+- `sections.txt` gains no line. The file has no section for the typed arrays.
+- The walk of the realm stays at two parts (519 places, 267 and 252).
+- `crates/swell/src/realm/intrinsics.rs`: the reason of the mark `expect(dead_code)` on
+  `Intrinsic::TypedArray` and `TypedArrayPrototype` names no slice; nothing reads the two
+  variants by name.
+- The features of the slice's cases with no `feature` line of the block: `cross-realm` 22,
+  `change-array-by-copy` 11, `Array.prototype.values` 3, `Array.prototype.flatMap` 2,
+  `array-find-from-last` 2; none is the only link of a case to the slice.
+- Duplicates left between stories: `index_of` of `set.rs` and `index_of_number` of
+  `search.rs` (the same cast); `argument` of `base64.rs` and of `object/mod.rs`.
+- Known limit, not built: the own keys of a typed array of 2^32 elements or more end in
+  `Terminated(EngineFault)`.
