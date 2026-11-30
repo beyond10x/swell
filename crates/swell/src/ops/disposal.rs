@@ -1366,7 +1366,7 @@ mod tests {
     /// Further cases of the disposal core.
     mod cases {
         use super::*;
-        use crate::host::hooks::test_host::new_realm;
+        use crate::host::hooks::test_host::{new_realm, room_of};
         use crate::host::{Cx, HostCall};
         use crate::object::ObjectKind;
         use crate::object::promise::PromiseState;
@@ -2613,9 +2613,48 @@ mod tests {
             );
         }
 
-        /// A memory budget swept in steps of 256 bytes over 100 `stack_use` and over a disposal
-        /// of 20 methods that all throw: each run completes or ends in
-        /// `Terminated(MemoryBudget)`, the agent stays alive, and runs again.
+        /// Scenario 0 of [`memory_budget_sweep`]: a stack and 100 uses of `resource`; the stack
+        /// is kept until the caller releases it.
+        fn hundred_uses(
+            agent: &mut Agent<NoHooks>,
+            realm: &Realm,
+            resource: Value,
+        ) -> Completion<()> {
+            let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+            let constructor = agent.intrinsic(handle, Intrinsic::Object)?;
+            let stack =
+                agent.stack_construct(Some(constructor), Intrinsic::ObjectPrototype, false)?;
+            agent.keep(stack);
+            for _ in 0..100 {
+                agent.stack_use(stack, resource, false)?;
+            }
+            Ok(())
+        }
+
+        /// The list of scenario 1 of [`memory_budget_sweep`]: 20 resources of `thrower`.
+        fn twenty_throwers(agent: &mut Agent<NoHooks>, thrower: Value) -> ResourceList {
+            let mut list: ResourceList = ChargedVec::new();
+            for _ in 0..20 {
+                agent
+                    .add_disposable_resource(&mut list, thrower, DisposeHint::Sync, None)
+                    .unwrap();
+            }
+            list
+        }
+
+        /// The budgets of [`memory_budget_sweep`] per scenario: 48, from no room to twice the
+        /// scenario's need.
+        const SWEEP_BUDGETS: u64 = 48;
+
+        /// A memory budget swept over 100 `stack_use` and over a disposal of 20 methods that all
+        /// throw, at [`SWEEP_BUDGETS`] budgets each, from no room above the reading to twice what
+        /// the scenario needs: each run completes or ends in `Terminated(MemoryBudget)`, the
+        /// agent stays alive, and runs again. Each scenario runs once with no budget first, and
+        /// its need is the most it then holds above the reading after a collection
+        /// (`test_host::room_of`): the first run grows an arena once where the realm leaves it
+        /// full (at 428 places the 20 SuppressedErrors needed more than the 14,336 bytes the
+        /// sweep's room ended at before, and no disposal finished), and both ends of the sweep
+        /// are read, not fitted to one size of the realm.
         #[test]
         fn memory_budget_sweep() {
             let (mut agent, realm) = agent_with_realm();
@@ -2628,32 +2667,38 @@ mod tests {
             let resource = read(&mut agent, global, "resource");
             let thrower = read(&mut agent, global, "thrower");
             let old = read(&mut agent, global, "old");
+            let kept = agent.kept.len();
+            let mut need = [0_u64; 2];
+            for round in 0..2 {
+                let (ran, room) =
+                    room_of(&mut agent, |agent| hundred_uses(agent, &realm, resource));
+                assert!(ran.is_ok(), "round {round}: {ran:?}");
+                need[0] = room.peak;
+                agent.release(kept);
+                agent.end_entry();
+                agent.collect().unwrap();
+                let list = twenty_throwers(&mut agent, thrower);
+                let (result, room) = room_of(&mut agent, |agent| {
+                    agent.dispose_resources_sync(&list, Err(Abrupt::Throw(old)))
+                });
+                assert!(matches!(result, Err(Abrupt::Throw(_))), "round {round}");
+                need[1] = room.peak;
+                agent.end_entry();
+                agent.steps = 0;
+            }
+            assert!(need[0] > 0 && need[1] > 0, "need {need:?}");
             let mut finished = [0_u32; 2];
             let mut terminated = [0_u32; 2];
-            for extra in (0..=14_336_u64).step_by(256) {
+            for budget in 0..SWEEP_BUDGETS {
+                let extra = |scenario: usize| need[scenario] * 2 * budget / (SWEEP_BUDGETS - 1);
                 agent.collect().unwrap();
                 // Scenario 0: a stack and 100 uses.
-                let kept = agent.kept.len();
                 let used = agent.heap.accounting.used();
-                agent.heap.accounting.set_limit(used + extra);
-                let ran = (|| -> Completion<()> {
-                    let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
-                    let constructor = agent.intrinsic(handle, Intrinsic::Object)?;
-                    let stack = agent.stack_construct(
-                        Some(constructor),
-                        Intrinsic::ObjectPrototype,
-                        false,
-                    )?;
-                    agent.keep(stack);
-                    for _ in 0..100 {
-                        agent.stack_use(stack, resource, false)?;
-                    }
-                    Ok(())
-                })();
-                match ran {
+                agent.heap.accounting.set_limit(used + extra(0));
+                match hundred_uses(&mut agent, &realm, resource) {
                     Ok(()) => finished[0] += 1,
                     Err(Abrupt::Terminated(Termination::MemoryBudget)) => terminated[0] += 1,
-                    Err(other) => panic!("stack_use at +{extra}: {other:?}"),
+                    Err(other) => panic!("stack_use at +{}: {other:?}", extra(0)),
                 }
                 agent.release(kept);
                 agent.heap.accounting.set_limit(1 << 24);
@@ -2661,19 +2706,14 @@ mod tests {
                 assert_eq!(agent.state(), AgentState::Alive);
                 agent.collect().unwrap();
                 // Scenario 1: 20 methods that throw, a throw pending.
-                let mut list: ResourceList = ChargedVec::new();
-                for _ in 0..20 {
-                    agent
-                        .add_disposable_resource(&mut list, thrower, DisposeHint::Sync, None)
-                        .unwrap();
-                }
+                let list = twenty_throwers(&mut agent, thrower);
                 let used = agent.heap.accounting.used();
-                agent.heap.accounting.set_limit(used + extra);
+                agent.heap.accounting.set_limit(used + extra(1));
                 let result = agent.dispose_resources_sync(&list, Err(Abrupt::Throw(old)));
                 match result {
                     Err(Abrupt::Throw(_)) => finished[1] += 1,
                     Err(Abrupt::Terminated(Termination::MemoryBudget)) => terminated[1] += 1,
-                    other => panic!("disposal at +{extra}: {other:?}"),
+                    other => panic!("disposal at +{}: {other:?}", extra(1)),
                 }
                 assert_eq!(agent.kept.len(), kept);
                 agent.heap.accounting.set_limit(1 << 24);
@@ -2683,7 +2723,7 @@ mod tests {
             }
             assert!(
                 finished[0] > 0 && terminated[0] > 0 && finished[1] > 0 && terminated[1] > 0,
-                "finished {finished:?}, terminated {terminated:?}"
+                "finished {finished:?}, terminated {terminated:?}, need {need:?}"
             );
             run(&mut agent, &realm, "1;");
         }
