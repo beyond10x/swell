@@ -451,6 +451,8 @@ global.AsyncDisposableStack.prototype.disposeAsync
 global.AsyncDisposableStack.prototype.disposed get
 global.AsyncDisposableStack.prototype.move
 global.AsyncDisposableStack.prototype.use
+global.Int8Array.[[Prototype]].from
+global.Int8Array.[[Prototype]].of
 global.Int8Array.[[Prototype]][Symbol(Symbol.species)] get
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]
