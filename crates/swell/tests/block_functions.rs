@@ -192,35 +192,70 @@ fn a_case_clause_function_is_shared_by_every_clause() {
 
 /// `#sec-performeval` and `#sec-evaldeclarationinstantiation`: a function of a Block of eval
 /// code, direct or indirect, belongs to that Block, never to the record PerformEval makes, so
-/// it is visible neither after the Block in the eval code nor in the code that called `eval`;
-/// a top-level function of eval code stays a `var` declaration of it (decision 3, "Function
-/// declarations in a block", item 3): of the caller's variable environment for non-strict
-/// direct eval code, of the global object for indirect eval code, and of the eval code's own
-/// record for strict eval code.
+/// the Block's own binding is the Block's alone, and a `var` of the same name is the whole of
+/// what the code outside it sees; a top-level function of eval code stays a `var` declaration
+/// of it (decision 3, "Function declarations in a block", item 3): of the caller's variable
+/// environment for non-strict direct eval code, of the global object for indirect eval code,
+/// and of the eval code's own record for strict eval code. The `var` of a Block function is
+/// the one of B.3.2.3 (`#sec-web-compat-evaldeclarationinstantiation`) and exists in non-strict
+/// eval code only: a strict caller makes the direct eval code strict, and indirect eval code
+/// is non-strict whatever its caller is.
 #[test]
 fn a_block_function_in_eval_code_belongs_to_its_block() {
-    for (source, expected) in [
+    // A direct eval: the caller's strictness decides, so the strict half has no `var`.
+    for (source, sloppy, strict) in [
         (
             "eval(\"{ function f() { return 1; } } typeof f\")",
+            "\"function\"",
             "\"undefined\"",
         ),
-        ("eval(\"{ function f() { return 1; } f(); }\")", "1"),
-        ("eval(\"{ function f() {} }\"); typeof f", "\"undefined\""),
+        ("eval(\"{ function f() { return 1; } f(); }\")", "1", "1"),
+        (
+            "eval(\"{ function f() {} }\"); typeof f",
+            "\"function\"",
+            "\"undefined\"",
+        ),
         (
             "function g() { eval(\"{ function f() {} }\"); return typeof f; } g()",
-            "\"undefined\"",
-        ),
-        (
-            "(0, eval)(\"{ function f() {} } typeof f\")",
-            "\"undefined\"",
-        ),
-        (
-            "(0, eval)(\"{ function h() {} }\"); typeof h",
+            "\"function\"",
             "\"undefined\"",
         ),
         (
             "eval(\"let a = 1; switch (a) { case 1: function f() { return a; } } typeof f\")",
+            "\"function\"",
             "\"undefined\"",
+        ),
+        // The Block's binding is the Block's: an assignment to it before the declaration is
+        // evaluated is what the `var` takes, one after it is not.
+        (
+            "eval(\"{ function f() { return 1; } f = 2; f; }\")",
+            "2",
+            "2",
+        ),
+        (
+            "eval(\"{ function f() { return 1; } f = 2; } typeof f\")",
+            "\"function\"",
+            "\"undefined\"",
+        ),
+        (
+            "eval(\"{ f = 2; function f() { return 1; } } typeof f\")",
+            "\"number\"",
+            "\"undefined\"",
+        ),
+    ] {
+        let (sloppy_outcome, strict_outcome) = run_both(source);
+        assert_eq!(sloppy_outcome, normal(sloppy), "sloppy: {source}");
+        assert_eq!(strict_outcome, normal(strict), "strict: {source}");
+    }
+    // An indirect eval is non-strict in both halves, and so is its `var`.
+    for (source, expected) in [
+        (
+            "(0, eval)(\"{ function f() {} } typeof f\")",
+            "\"function\"",
+        ),
+        (
+            "(0, eval)(\"{ function h() {} }\"); typeof h",
+            "\"function\"",
         ),
         ("(0, eval)(\"function top2() { return 3; }\"); top2()", "3"),
         (
@@ -232,12 +267,13 @@ fn a_block_function_in_eval_code_belongs_to_its_block() {
         both(source, &normal(expected));
     }
     // Non-strict direct eval code adds its top-level function to the caller's variable
-    // environment; the strict caller's eval code is strict and keeps it.
+    // environment, and a function of its Block a `var` there as well; the strict caller's eval
+    // code is strict and keeps both to itself.
     let (sloppy, strict) = run_both(
         "function g() { eval(\"function top() { return 2; } { function inner() {} }\"); \
          return typeof top + typeof inner; } g()",
     );
-    assert_eq!(sloppy, normal("\"functionundefined\""));
+    assert_eq!(sloppy, normal("\"functionfunction\""));
     assert_eq!(strict, normal("\"undefinedundefined\""));
 }
 
@@ -708,4 +744,220 @@ fn a_block_may_declare_a_function_twice_in_non_strict_code_and_the_last_wins() {
         assert!(errors(source), "{source}");
         assert!(errors(&format!("\"use strict\";\n{source}")), "{source}");
     }
+}
+
+// story:annexb-eval-code-hoisting: B.3.2.3, the `var` of a Block function in non-strict eval code.
+
+/// B.3.2.3 (`#sec-web-compat-evaldeclarationinstantiation`) and B.3.4: the binding a Block
+/// function of non-strict eval code gets is created by CreateGlobalVarBinding(F, true) or as a
+/// deletable binding of the caller's record, so `delete` removes it and the name is gone; and
+/// the record of a `catch` clause is not in the way: a `catch` parameter of the same name
+/// keeps its own value inside the clause, and the `var` is the function's, seen after the
+/// clause.
+#[test]
+fn an_eval_block_function_var_is_deletable_and_a_catch_parameter_does_not_stop_it() {
+    for (source, expected) in [
+        (
+            "eval(\"{ function f() {} }\"); var before = typeof f; \
+             var deleted = delete f; before + \",\" + deleted + \",\" + typeof f",
+            "\"function,true,undefined\"",
+        ),
+        (
+            "(0, eval)(\"{ function f() {} }\"); var before = typeof f; \
+             var deleted = delete f; before + \",\" + deleted + \",\" + typeof f",
+            "\"function,true,undefined\"",
+        ),
+        (
+            "function g() { eval(\"{ function f() {} }\"); var before = typeof f; \
+             var deleted = delete f; return before + \",\" + deleted + \",\" + typeof f; } g()",
+            "\"function,true,undefined\"",
+        ),
+        (
+            "function g() { var seen; try { throw 1; } catch (f) { \
+             eval(\"{ function f() {} }\"); seen = f; } return seen + \",\" + typeof f; } g()",
+            "\"1,function\"",
+        ),
+        (
+            "var seen; try { throw 1; } catch (f) { eval(\"{ function f() {} }\"); seen = f; } \
+             seen + \",\" + typeof f",
+            "\"1,function\"",
+        ),
+        (
+            "function g() { try { throw 1; } catch (f) { eval(\"{ function f() {} }\"); } \
+             var deleted = delete f; return deleted + \",\" + typeof f; } g()",
+            "\"true,undefined\"",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}
+
+/// B.3.2.3, the walk from the eval code's LexicalEnvironment to its VariableEnvironment: a
+/// binding of any record between them (a caller's `let`, a Block function of the caller, the
+/// parameters of an eval code that stands in a parameter initializer, whose record lies
+/// inside the VariableEnvironment) makes `bindingExists` true, so the Block function of the
+/// eval code gets no `var` and its Block binding is all there is, and throws nothing; the
+/// global environment's `let` of the name does the same. An Object Environment Record of a
+/// `with` statement is passed over, and a simple parameter lives in the VariableEnvironment,
+/// which the walk does not reach: the `var` is that binding, so the parameter is the function
+/// afterwards. The body of a function with parameter expressions has a VariableEnvironment of
+/// its own, outside which the parameters lie: the walk of an eval code in that body ends
+/// there and the `var` shadows the parameter.
+#[test]
+fn a_block_function_in_eval_code_does_not_hoist_over_a_caller_let_or_a_separate_parameter_record() {
+    for (source, expected) in [
+        (
+            "function g() { let f = 1; eval(\"{ function f() { return 2; } }\"); \
+             return typeof f; } g()",
+            "\"number\"",
+        ),
+        (
+            "function g() { { let f = 1; eval(\"{ function f() { return 2; } }\"); } \
+             return typeof f; } g()",
+            "\"undefined\"",
+        ),
+        (
+            "let f = 1; eval(\"{ function f() { return 2; } }\"); typeof f",
+            "\"number\"",
+        ),
+        (
+            "let f = 1; (0, eval)(\"{ function f() { return 2; } f(); }\")",
+            "2",
+        ),
+        (
+            "let f = 1; eval(\"{ function f() { return 2; } }\"); \
+             typeof this.f + (\"f\" in this)",
+            "\"undefinedfalse\"",
+        ),
+        // A name the eval code declares itself gets no binding of this step, and its Block
+        // function still copies to the one steps 17 and 18 make.
+        (
+            "function g() { eval(\"function f() { return 1; } { function f() { return 2; } }\"); \
+             return f(); } g()",
+            "2",
+        ),
+        (
+            "eval(\"var f = 1; { function f() { return 2; } } typeof f\")",
+            "\"function\"",
+        ),
+        (
+            "function g() { { function f() { return 1; } \
+             eval(\"{ function f() { return 2; } }\"); } return f(); } g()",
+            "1",
+        ),
+        (
+            "function g(f = 1, a = eval(\"{ function f() { return 2; } f(); }\")) { \
+             return a + \",\" + f; } g()",
+            "\"2,1\"",
+        ),
+        (
+            "function g(f = 1, a = eval(\"{ function f() { return 2; } } typeof f\")) { \
+             return a + \",\" + f; } g()",
+            "\"number,1\"",
+        ),
+        (
+            "function g(a = eval(\"0\"), f = 1) { eval(\"{ function f() { return 2; } }\"); \
+             return typeof f; } g()",
+            "\"function\"",
+        ),
+        (
+            "function g() { with ({ f: 1 }) { eval(\"{ function f() { return 2; } }\"); } \
+             return typeof f; } g()",
+            "\"function\"",
+        ),
+        (
+            "var o = { f: 1 }; with (o) { eval(\"{ function f() { return 2; } }\"); } \
+             typeof f + o.f",
+            "\"function1\"",
+        ),
+        (
+            "function g(f) { eval(\"{ function f() { return 2; } }\"); return typeof f; } g(1)",
+            "\"function\"",
+        ),
+        (
+            "function g() { var f = 1; eval(\"{ function f() { return 2; } }\"); \
+             return typeof f; } g()",
+            "\"function\"",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+}
+
+/// The Block functions of [`many_eval_block_functions_are_charged_a_step_each`]: 1,000 in the
+/// gate; 100 with the feature `collect-every-safe-point`, where each step may collect.
+const EVAL_BLOCKS: u32 = if cfg!(feature = "collect-every-safe-point") {
+    100
+} else {
+    1_000
+};
+
+/// The declaration of a Block of [`many_eval_block_functions_are_charged_a_step_each`]: a
+/// function, which gets a `var`, or a generator (the same 14 characters), which is no
+/// candidate of B.3.2.3, so that two sources differ in nothing but whether their Blocks get
+/// a `var`.
+fn eval_declaration(hoisting: bool) -> &'static str {
+    if hoisting {
+        "function f(){}"
+    } else {
+        "function*f(){}"
+    }
+}
+
+/// A script whose direct eval code holds [`EVAL_BLOCKS`] Blocks that declare `f` under an `if`
+/// that is never taken, so that no Block runs and the instructions are the same with or
+/// without a `var`.
+fn eval_of_blocks(hoisting: bool) -> String {
+    let block = format!("if(gone){{{}}}", eval_declaration(hoisting));
+    format!(
+        "var gone = 0; eval(\"{}\")",
+        block.repeat(EVAL_BLOCKS as usize)
+    )
+}
+
+/// A script whose direct eval code holds one such Block and stands in `depth` nested `with`
+/// statements, whose records its walk passes over.
+fn eval_under_withs(depth: u32, hoisting: bool) -> String {
+    let open = "with(o){".repeat(depth as usize);
+    let close = "}".repeat(depth as usize);
+    format!(
+        "var gone = 0; var o = {{}}; {open}eval(\"if(gone){{{}}}\"){close}",
+        eval_declaration(hoisting)
+    )
+}
+
+/// B.3.2.3 and decision 3, "Function declarations in a block", item 5: EvalDeclarationInstantiation
+/// charges a step for each Block function it considers and a step for each record its walk
+/// visits. An eval of [`EVAL_BLOCKS`] Blocks spends at least that many steps more than the
+/// same eval code whose Blocks declare generators (no `var`), and a budget of half that room
+/// ends the first in `Terminated(StepBudget)` while the second completes; an eval of one Block
+/// under 50 `with` records spends at least 51 more.
+#[test]
+fn many_eval_block_functions_are_charged_a_step_each() {
+    let n = u64::from(EVAL_BLOCKS);
+    let (plain_outcome, plain_steps, _) = measured(limits(), &eval_of_blocks(false));
+    let (hoisted_outcome, hoisted_steps, _) = measured(limits(), &eval_of_blocks(true));
+    assert_eq!(plain_outcome, normal("undefined"));
+    assert_eq!(hoisted_outcome, normal("undefined"));
+    println!("{n} blocks: no var {plain_steps} steps; with a var {hoisted_steps} steps");
+    assert!(
+        hoisted_steps >= plain_steps + n,
+        "{hoisted_steps} steps against {plain_steps}"
+    );
+    let mut stepped = limits();
+    stepped.steps_per_entry = plain_steps + n / 2;
+    assert_eq!(
+        run(stepped, &eval_of_blocks(true)),
+        Outcome::Terminated(Termination::StepBudget)
+    );
+    assert_eq!(run(stepped, &eval_of_blocks(false)), normal("undefined"));
+
+    let (_, plain_steps, _) = measured(limits(), &eval_under_withs(50, false));
+    let (hoisted_outcome, hoisted_steps, _) = measured(limits(), &eval_under_withs(50, true));
+    assert_eq!(hoisted_outcome, normal("undefined"));
+    println!("50 records: no var {plain_steps} steps; with a var {hoisted_steps} steps");
+    assert!(
+        hoisted_steps >= plain_steps + 51,
+        "{hoisted_steps} steps against {plain_steps}"
+    );
 }

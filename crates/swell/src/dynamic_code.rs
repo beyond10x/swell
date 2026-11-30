@@ -75,6 +75,7 @@ use crate::module::ScriptOrModule;
 use crate::object::ObjectKind;
 use crate::object::builtin_function::{Activation, KeptRoom};
 use crate::object::class_constructor::ConstructorKind;
+use crate::object::property::{Key, SMALL};
 use crate::realm::intrinsics::Intrinsic;
 use crate::script::{Compiled, ParsedTree, SourceCopy, vec_bytes};
 use crate::value::{ObjectRef, RealmRef, StringRef, Value};
@@ -726,9 +727,15 @@ impl<H: Host> Agent<H> {
     ///   (or one eval code added). The binding of a `catch` parameter passes, as the normative
     ///   optional rule for VariableStatements in Catch Blocks (B.3.4), which a web host
     ///   supports, has it. A step per name and record.
-    /// - The block-level function declarations of B.3.2.3 (step 12) are slice 18.
     /// - Steps 8 and 10 on a global VariableEnvironment: CanDeclareGlobalFunction and
     ///   CanDeclareGlobalVar, a `TypeError` when one answers false.
+    /// - For non-strict code only, after them: the function declarations of Blocks, `case` and
+    ///   `default` clauses that B.3.2.3 gives a `var` (`#sec-web-compat-evaldeclarationinstantiation`,
+    ///   [`Agent::eval_block_functions`]): each candidate of `Code::annex_b` whose name no
+    ///   record between the eval code and its VariableEnvironment binds and the
+    ///   VariableEnvironment takes as a `var` gets that binding, `undefined` and deletable, unless
+    ///   the code or an earlier candidate declares it, and its bit of the frame, which its
+    ///   `AnnexBStore` reads.
     /// - Step 16: the lexical bindings were created uninitialized with the frame
     ///   (`eval_environments`, `eval_frame`); their declarations initialize them.
     /// - Steps 17 and 18: each function made in the LexicalEnvironment and bound, each `var`
@@ -770,6 +777,10 @@ impl<H: Host> Agent<H> {
                     ));
                 }
             }
+        }
+        // Step 13 of the pinned draft, B.3.2.3: the `var` bindings of the Block functions.
+        if !envs.strict {
+            self.eval_block_functions(compiled, realm, envs)?;
         }
         // Step 17.
         for &function in &code.function_declarations {
@@ -882,6 +893,125 @@ impl<H: Host> Agent<H> {
             }
         }
         Ok(())
+    }
+
+    /// EvalDeclarationInstantiation, the Block functions of non-strict eval code that B.3.2.3
+    /// (`#sec-web-compat-evaldeclarationinstantiation`) gives a `var`: for each candidate of
+    /// `Code::annex_b` (the static test, whether a `var` of the name would be an early error,
+    /// was made by the parse), in source order, when [`Agent::eval_binding_exists`] is false
+    /// and the VariableEnvironment takes the name (on the global environment: no lexical
+    /// declaration of it in the [[DeclarativeRecord]] and CanDeclareGlobalVar; on a declarative
+    /// record always), the `var` binding is made unless the eval code declares the name itself
+    /// (a function or a `var` of its top level, which steps 17 and 18 make) or an earlier
+    /// candidate made it: CreateGlobalVarBinding(F, true) on the global environment, otherwise a
+    /// mutable, deletable binding `undefined` unless the record has F. Then the bit of the
+    /// candidate is set in the frame (`Agent::enable_annex_b`), so that its `AnnexBStore` copies
+    /// the Block's binding to the VariableEnvironment's when the declaration is evaluated:
+    /// SetMutableBinding(F, value, false). A candidate any check refuses keeps its Block
+    /// binding and nothing else, and nothing is thrown for it.
+    ///
+    /// A step per candidate, a step per record the walk visits and a step per name of the set
+    /// of declared names past the first [`SMALL`] that a candidate is compared with, as a
+    /// lookup by name spends them; the set is a [`ChargedVec`] charged by its capacity before
+    /// it grows and credited when this function returns. The names are keys of the eval code's
+    /// own constants, which its frame keeps alive.
+    fn eval_block_functions(
+        &mut self,
+        compiled: &Rc<Compiled>,
+        realm: Handle,
+        envs: EvalEnvironments,
+    ) -> Completion<()> {
+        let code = &compiled.code;
+        if code.annex_b.is_empty() {
+            return Ok(());
+        }
+        // declaredFunctionOrVarNames: the names steps 17 and 18 make, then those made here.
+        let mut declared: ChargedVec<Key> = ChargedVec::new();
+        for &function in &code.function_declarations {
+            self.step()?;
+            let name = self.name_key_of(compiled, function)?;
+            self.push_vec(&mut declared, name)?;
+        }
+        for &variable in &code.var_names {
+            self.step()?;
+            let name = self.string_key_of(compiled, variable)?;
+            self.push_vec(&mut declared, name)?;
+        }
+        for (index, entry) in code.annex_b.iter().enumerate() {
+            self.step()?;
+            let name = self.string_key_of(compiled, entry.name)?;
+            if self.eval_binding_exists(name, envs)? {
+                continue;
+            }
+            let definable = match envs.variable {
+                None => {
+                    !self.has_lexical_declaration(realm, name)?
+                        && self.can_declare_global_var(realm, name)?
+                }
+                Some(_) => true,
+            };
+            if !definable {
+                continue;
+            }
+            self.charge_steps(
+                u64::try_from(declared.len().saturating_sub(SMALL)).unwrap_or(u64::MAX),
+            )?;
+            if !declared.contains(&name) {
+                match envs.variable {
+                    None => self.create_global_var_binding(realm, name, true)?,
+                    Some(env) => {
+                        if !self.declarative_has_binding(env, name)? {
+                            self.add_binding(env, name, Value::Undefined)?;
+                        }
+                    }
+                }
+                self.push_vec(&mut declared, name)?;
+            }
+            self.enable_annex_b(index)?;
+        }
+        Ok(())
+    }
+
+    /// The walk of B.3.2.3 for a candidate named `name`: `bindingExists` is true when a record
+    /// from the eval code's LexicalEnvironment out to, not including, its VariableEnvironment
+    /// has a binding of that name, one step per record. An Object Environment Record (of a `with`
+    /// statement) is passed without a look, and so is the record of a `catch` parameter, as the
+    /// normative optional rule for VariableStatements in Catch Blocks (B.3.4), which a web host
+    /// supports, has it, the rule step 3 follows ([`Agent::eval_var_conflicts`]).
+    ///
+    /// The record of a `catch` parameter is the one `PushNamedEnv` makes, the only instruction
+    /// that makes a record whose names are plain (`var`, not `let` or `const`) in a table of the
+    /// code's scopes and that this walk can reach: the record `PushVarEnv` makes with the same
+    /// kind of names is a function's VariableEnvironment, where the walk ends, and every record
+    /// of a block, an iteration, a head or eval code names `let` or `const` bindings.
+    fn eval_binding_exists(&mut self, name: Key, envs: EvalEnvironments) -> Completion<bool> {
+        let mut this = envs.lexical;
+        while this != envs.variable {
+            let Some(env) = this else {
+                break;
+            };
+            self.step()?;
+            let (outer, with, catch_clause) = {
+                let record = self.environment(env)?;
+                let catch_clause = matches!(
+                    &record.names,
+                    Some(RecordNames::Slots(SlotNames {
+                        table: NameTable::Scope { .. },
+                        ..
+                    }))
+                );
+                (record.outer, record.binding_object.is_some(), catch_clause)
+            };
+            if !with {
+                match self.bound(env, name)? {
+                    None => {}
+                    Some(Bound::Slot(_, SlotKind::Mutable)) if catch_clause => {}
+                    Some(_) => return Ok(true),
+                }
+            }
+            this = outer;
+        }
+        Ok(false)
     }
 
     /// `Function ( ...parameterArgs, bodyArg )` (`#sec-function-p1-p2-pn-body`): the active
