@@ -1133,14 +1133,15 @@ const FLAT_BLOCKS: usize = (1 << 16) - 1;
 
 /// The bytes beyond the realm that a script of [`FLAT_BLOCKS`] empty blocks needs to parse,
 /// resolve and compile, as measured on 2026-11-30 by running the script in agents of a room
-/// bisected to 1,024 bytes: 9,438,208 bytes, 144 per block, after the statement node went from
+/// bisected to 1,024 bytes: 5,242,880 bytes, 80 per block, after the statement node went from
 /// 144 to 56 bytes (the records of `for`, for-in and `try` and the labels are boxed) and the
-/// resolver walks a statement list in place. Before: 15,205,376 bytes, 232 per block. The room
-/// is that figure and 1,024 bytes (one step of the bisection). The walk of the early errors
-/// and the compile step still hold one entry of 80 and of 56 bytes for each statement of the
-/// list, and the peak is in the first; with both walking the list one statement at a time the
-/// floor measured was 5,242,880 bytes, 80 per block.
-const FLAT_BLOCKS_ROOM: u64 = 9_439_232;
+/// resolver, the walk of the early errors and the compile step walk a statement list one
+/// statement at a time. Before: 15,205,376 bytes, 232 per block; with the node of 56 bytes and
+/// the early errors and the compile step still holding one entry of 80 and of 56 bytes for
+/// each statement of the list, 9,438,208 bytes, 144 per block. The room is the figure and
+/// 1,024 bytes (one step of the bisection), so the test fails when any of the walks holds an
+/// entry per statement of a list again.
+const FLAT_BLOCKS_ROOM: u64 = 5_243_904;
 
 /// A script of millions of empty blocks fits the memory budget (`engine.md`, decision 4: the
 /// frontend's vectors are charged by capacity): the bytes charged for each block of a flat

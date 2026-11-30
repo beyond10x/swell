@@ -1248,10 +1248,27 @@ impl<'a, 'm> Checker<'a, 'm> {
     /// children in source order, so the errors come in source order.
     fn walk(&mut self, body: &[StmtId]) {
         let m = self.m;
-        let Ok(mut stack) = m.with_capacity::<Step>(body.len()) else {
+        let Ok(mut stack) = m.with_capacity::<Step>(1) else {
             return;
         };
-        stack.extend(body.iter().rev().map(|s| Step::Node(Child::Stmt(*s))));
+        for s in body {
+            if m.grow(&mut stack).is_err() {
+                break;
+            }
+            stack.push(Step::Node(Child::Stmt(*s)));
+            self.walk_stack(&mut stack);
+            if m.stopped().is_some() {
+                break;
+            }
+        }
+        m.release(stack);
+    }
+
+    /// Walks the nodes on `stack` and what they push, until the stack is empty. [`Self::walk`]
+    /// puts one statement of a list on it at a time, so a flat list of millions of statements
+    /// holds one entry, not one for each.
+    fn walk_stack(&mut self, stack: &mut Vec<Step>) {
+        let m = self.m;
         while let Some(step) = stack.pop() {
             let node = match step {
                 Step::Node(node) => node,
@@ -1326,22 +1343,22 @@ impl<'a, 'm> Checker<'a, 'm> {
             let class = self.class_early_errors(node);
             if class {
                 let back = self.restore_step();
-                self.push_step(&mut stack, back);
-                self.push_step(&mut stack, Step::LeavePrivate(node));
+                self.push_step(stack, back);
+                self.push_step(stack, Step::LeavePrivate(node));
                 self.strict = true;
             }
             match node {
                 Child::Stmt(id) => {
                     let (loops, breakables) = self.check_stmt(id);
                     if loops + breakables > 0 {
-                        self.push_step(&mut stack, restore);
+                        self.push_step(stack, restore);
                         self.loops += loops;
                         self.breakables += breakables;
                     }
                     if self.label(id) {
-                        self.push_step(&mut stack, Step::PopLabel);
+                        self.push_step(stack, Step::PopLabel);
                     }
-                    if self.lexical_scope(id, &mut stack) {
+                    if self.lexical_scope(id, stack) {
                         continue;
                     }
                 }
@@ -1354,7 +1371,7 @@ impl<'a, 'm> Checker<'a, 'm> {
                     let Some(f) = ast.function(id) else {
                         continue;
                     };
-                    self.push_step(&mut stack, restore);
+                    self.push_step(stack, restore);
                     let outer = (self.yields, self.awaits);
                     self.strict = f.strict;
                     self.loops = 0;
@@ -1379,9 +1396,9 @@ impl<'a, 'm> Checker<'a, 'm> {
                     };
                     self.lexical_base = self.lexical.len();
                     let frame = self.frame(Names::List(&f.body), &f.params, "a parameter");
-                    self.push_step(&mut stack, Step::PopLexical);
+                    self.push_step(stack, Step::PopLexical);
                     self.push_frame(frame);
-                    if self.push_function(f, outer, &mut stack).is_err() {
+                    if self.push_function(f, outer, stack).is_err() {
                         break;
                     }
                     continue;
@@ -1389,16 +1406,15 @@ impl<'a, 'm> Checker<'a, 'm> {
             }
             if self
                 .ast
-                .push_children_charged(node, &mut stack, Step::Node, m)
+                .push_children_charged(node, stack, Step::Node, m)
                 .is_err()
             {
                 break;
             }
             if class {
-                self.enter_private_after_heritage(node, &mut stack);
+                self.enter_private_after_heritage(node, stack);
             }
         }
-        m.release(stack);
     }
 
     /// Pushes the parameters and the body of the function `f`, inside code whose [Yield] and
