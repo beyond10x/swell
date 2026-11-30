@@ -11,6 +11,12 @@
 //! (`#sec-aggregate-error`), with the kind `ErrorKind::AggregateError` in [[ErrorData]]
 //! (`docs/design/host-interface.md`, "The kind of an AggregateError, and kinds to come").
 //!
+//! `%SuppressedError%` and `%SuppressedError.prototype%` (20.5.8, `#sec-suppressederror-objects`)
+//! are `story:resources-symbols-suppressed-error-and-disposal-core`: made after the
+//! AggregateError ones in the same way, with the kind `ErrorKind::SuppressedError` in [[ErrorData]];
+//! the constructor takes `error` and `suppressed` before `message` and has no `options`
+//! (`#sec-suppressederror`).
+//!
 //! `Error.captureStackTrace` and `Error.prototype.stack` are not in the pinned draft.
 
 use crate::builtins::object::argument;
@@ -115,11 +121,49 @@ impl<H: Host> Agent<H> {
         realm: Handle,
         error: ErrorIntrinsics,
     ) -> Completion<ErrorIntrinsics> {
-        let kind = ErrorKind::AggregateError;
+        self.create_extra_error_intrinsics(
+            realm,
+            error,
+            ErrorKind::AggregateError,
+            BuiltinId::AggregateErrorConstructor,
+            2,
+        )
+    }
+
+    /// `%SuppressedError%` and `%SuppressedError.prototype%` of a realm
+    /// (`#sec-properties-of-the-suppressederror-constructors`,
+    /// `#sec-properties-of-the-suppressederror-prototype-objects`), made after the AggregateError
+    /// ones as they are: the constructor's [[Prototype]] is `%Error%` and its `length` 3, the
+    /// prototype's [[Prototype]] is `%Error.prototype%`, with `constructor`, the empty `message`
+    /// and `name` "SuppressedError".
+    pub(crate) fn create_suppressed_error_intrinsics(
+        &mut self,
+        realm: Handle,
+        error: ErrorIntrinsics,
+    ) -> Completion<ErrorIntrinsics> {
+        self.create_extra_error_intrinsics(
+            realm,
+            error,
+            ErrorKind::SuppressedError,
+            BuiltinId::SuppressedErrorConstructor,
+            3,
+        )
+    }
+
+    /// The constructor and the prototype of `kind`, a kind that [`ErrorKind::ALL`] does not hold:
+    /// the constructor runs the steps of `id` and has the `length` `length`.
+    fn create_extra_error_intrinsics(
+        &mut self,
+        realm: Handle,
+        error: ErrorIntrinsics,
+        kind: ErrorKind,
+        id: BuiltinId,
+        length: u32,
+    ) -> Completion<ErrorIntrinsics> {
         let prototype = self.ordinary_object_create(Some(error.prototype), OrdinaryData::Plain)?;
         let constructor = self.create_builtin_function(
-            Behaviour::Builtin(BuiltinId::AggregateErrorConstructor),
-            2,
+            Behaviour::Builtin(id),
+            length,
             kind.name(),
             realm,
             Some(error.constructor),
@@ -209,6 +253,26 @@ impl<H: Host> Agent<H> {
         }
         let options = args.get(1).copied().unwrap_or(Value::Undefined);
         self.install_error_cause(error, options)
+    }
+
+    /// The constructor `id` names, of the two whose kind `ErrorKind::ALL` does not hold:
+    /// `AggregateError` or `SuppressedError`. Any other `id` is an engine fault.
+    pub(crate) fn extra_error_constructor(
+        &mut self,
+        id: BuiltinId,
+        function: ObjectRef,
+        args: &[Value],
+        new_target: Option<ObjectRef>,
+    ) -> Completion<Value> {
+        match id {
+            BuiltinId::AggregateErrorConstructor => {
+                self.aggregate_error_constructor(function, args, new_target)
+            }
+            BuiltinId::SuppressedErrorConstructor => {
+                self.suppressed_error_constructor(function, args, new_target)
+            }
+            _ => Err(self.fault()),
+        }
     }
 
     /// `AggregateError ( errors, message [ , options ] )` (`#sec-aggregate-error`).
@@ -327,6 +391,85 @@ impl<H: Host> Agent<H> {
         made
     }
 
+    /// `SuppressedError ( error, suppressed, message )` (`#sec-suppressederror`).
+    pub(crate) fn suppressed_error_constructor(
+        &mut self,
+        function: ObjectRef,
+        args: &[Value],
+        new_target: Option<ObjectRef>,
+    ) -> Completion<Value> {
+        let kind = ErrorKind::SuppressedError;
+        // 1. If NewTarget is undefined, let newTarget be the active function object; else let
+        // newTarget be NewTarget.
+        let new_target = new_target.unwrap_or(function);
+        // 2. Let obj be ? OrdinaryCreateFromConstructor(newTarget, "%SuppressedError.prototype%",
+        // « [[ErrorData]] »).
+        let error = self.ordinary_create_from_constructor(
+            new_target,
+            Intrinsic::ErrorPrototype(kind),
+            OrdinaryData::Error(kind),
+        )?;
+        let keep = self.keep(Value::Object(error));
+        let done = self.suppressed_error_steps(error, args);
+        self.release(keep);
+        done.map(|()| Value::Object(error))
+    }
+
+    /// Steps 3 to 5 of `SuppressedError`, with `obj` kept: the message, then `error` and
+    /// `suppressed`, each a non-enumerable data property.
+    fn suppressed_error_steps(&mut self, error: ObjectRef, args: &[Value]) -> Completion<()> {
+        // 3. If message is not undefined, then a. Let messageString be ? ToString(message). b.
+        // Perform CreateNonEnumerableDataPropertyOrThrow(obj, "message", messageString).
+        let message = argument(args, 2);
+        if message != Value::Undefined {
+            let message = self.to_string(message)?;
+            let key = self.name_key("message")?;
+            self.create_non_enumerable_data_property_or_throw(error, key, Value::String(message))?;
+        }
+        // 4. Perform CreateNonEnumerableDataPropertyOrThrow(obj, "error", error). 5. Perform
+        // CreateNonEnumerableDataPropertyOrThrow(obj, "suppressed", suppressed).
+        for (name, value) in [
+            ("error", argument(args, 0)),
+            ("suppressed", argument(args, 1)),
+        ] {
+            let key = self.name_key(name)?;
+            self.create_non_enumerable_data_property_or_throw(error, key, value)?;
+        }
+        Ok(())
+    }
+
+    /// A SuppressedError of `realm`: [[ErrorData]] of the kind `SuppressedError`, an own "message"
+    /// when `message` is given, then the own "error" `error` and "suppressed" `suppressed`, each {
+    /// [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }; both values are kept
+    /// while the error is made. Runs no code.
+    pub(crate) fn create_suppressed_error_in(
+        &mut self,
+        realm: Handle,
+        message: Option<&str>,
+        error: Value,
+        suppressed: Value,
+    ) -> Completion<ObjectRef> {
+        let kind = ErrorKind::SuppressedError;
+        let mark = self.keep(error);
+        self.keep(suppressed);
+        let made = self
+            .intrinsic(realm, Intrinsic::ErrorPrototype(kind))
+            .and_then(|prototype| match message {
+                Some(message) => self.create_error(kind, prototype, message),
+                None => self.ordinary_object_create(Some(prototype), OrdinaryData::Error(kind)),
+            })
+            .and_then(|object| {
+                self.keep(Value::Object(object));
+                for (name, value) in [("error", error), ("suppressed", suppressed)] {
+                    let key = self.name_key(name)?;
+                    self.add_property(object, key, Property::data(value, true, false, true))?;
+                }
+                Ok(object)
+            });
+        self.release(mark);
+        made
+    }
+
     /// CreateNonEnumerableDataPropertyOrThrow (`#sec-createnonenumerabledatapropertyorthrow`).
     fn create_non_enumerable_data_property_or_throw(
         &mut self,
@@ -434,7 +577,8 @@ impl<H: Host> Agent<H> {
     /// `realm` with the message `message`. For `ErrorKind::AggregateError` it is the object
     /// `new AggregateError([], message)` makes in `realm`, with an own "errors" that is a new
     /// empty Array of `realm` ("The kind of an AggregateError, and kinds to come"); both objects
-    /// are charged and no code runs.
+    /// are charged and no code runs. For `ErrorKind::SuppressedError` it is the object `new
+    /// SuppressedError(undefined, undefined, message)` makes in `realm`.
     pub(crate) fn new_error_in(
         &mut self,
         realm: Handle,
@@ -445,6 +589,14 @@ impl<H: Host> Agent<H> {
             let array_prototype = self.intrinsic(realm, Intrinsic::ArrayPrototype)?;
             let errors = self.array_create(0.0, Some(array_prototype))?;
             return self.create_aggregate_error(realm, Some(message), errors);
+        }
+        if kind == ErrorKind::SuppressedError {
+            return self.create_suppressed_error_in(
+                realm,
+                Some(message),
+                Value::Undefined,
+                Value::Undefined,
+            );
         }
         let prototype = self.intrinsic(realm, Intrinsic::ErrorPrototype(kind))?;
         self.create_error(kind, prototype, message)

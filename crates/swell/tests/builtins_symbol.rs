@@ -1,8 +1,8 @@
 //! Symbol objects (ECMA-262 20.4, `#sec-symbol-objects`), `story:symbol-constructor-and-well-known-symbols`:
 //! the `Symbol` function (`#sec-symbol-description`), `Symbol.for` and `Symbol.keyFor`
 //! (`#sec-symbol.for`, `#sec-symbol.keyfor`) over the agent's GlobalSymbolRegistry
-//! (`#sec-globalsymbolregistry-records`), the thirteen well-known symbols (twelve of slice 6,
-//! `asyncIterator` of slice 10) as properties
+//! (`#sec-globalsymbolregistry-records`), the fifteen well-known symbols (twelve of slice 6,
+//! `asyncIterator` of slice 10, `dispose` and `asyncDispose` of slice 15) as properties
 //! of the constructor (`#sec-well-known-symbols`), `%Symbol.prototype%`
 //! (`#sec-properties-of-the-symbol-prototype-object`), ToObject of a Symbol (`#sec-toobject`) and
 //! the TypeError of ToString and ToNumber of one (`#sec-tostring`, `#sec-tonumber`). The design
@@ -147,16 +147,18 @@ fn symbol_key_for_answers_the_key_of_a_registered_symbol_only() {
 }
 
 /// `#sec-well-known-symbols` and `#sec-properties-of-the-symbol-constructor`: the constructor
-/// has thirteen own properties whose values are Symbols, each a well-known symbol whose
+/// has fifteen own properties whose values are Symbols, each a well-known symbol whose
 /// [[Description]] is "Symbol." and its name (Table 1), not writable, not enumerable and not
-/// configurable; `Symbol.asyncIterator`, the last of them, is one. They are "shared by all
-/// realms" (6.1.5.1): two realms of one agent read the same thirteen Symbols. The script runs in
+/// configurable. They are "shared by all
+/// realms" (6.1.5.1): two realms of one agent read the same fifteen Symbols. The script runs in
 /// sloppy code only, in the first of the two realms: no step of it differs in strict code, and
 /// with the feature `collect-every-safe-point` each of its instructions collects.
 #[test]
-fn the_well_known_symbols_are_thirteen_and_the_same_in_every_realm() {
-    const NAMES: [&str; 13] = [
+fn the_well_known_symbols_are_fifteen_and_the_same_in_every_realm() {
+    const NAMES: [&str; 15] = [
+        "asyncDispose",
         "asyncIterator",
+        "dispose",
         "hasInstance",
         "isConcatSpreadable",
         "iterator",
