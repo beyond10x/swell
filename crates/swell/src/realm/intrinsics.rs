@@ -245,6 +245,10 @@ pub(crate) enum Intrinsic {
     BigInt,
     /// `%BigInt.prototype%` (21.2.3).
     BigIntPrototype,
+    /// `%ArrayBuffer%` (25.1.4), `story:array-buffer`: the global `ArrayBuffer`.
+    ArrayBuffer,
+    /// `%ArrayBuffer.prototype%` (25.1.6).
+    ArrayBufferPrototype,
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -325,6 +329,8 @@ pub(crate) struct Intrinsics {
     weak_ref_prototype: ObjectRef,
     bigint: ObjectRef,
     bigint_prototype: ObjectRef,
+    array_buffer: ObjectRef,
+    array_buffer_prototype: ObjectRef,
 }
 
 impl Intrinsics {
@@ -404,6 +410,8 @@ impl Intrinsics {
             Intrinsic::WeakRefPrototype => self.weak_ref_prototype,
             Intrinsic::BigInt => self.bigint,
             Intrinsic::BigIntPrototype => self.bigint_prototype,
+            Intrinsic::ArrayBuffer => self.array_buffer,
+            Intrinsic::ArrayBufferPrototype => self.array_buffer_prototype,
         }
     }
 
@@ -491,6 +499,8 @@ impl Intrinsics {
             self.weak_ref_prototype,
             self.bigint,
             self.bigint_prototype,
+            self.array_buffer,
+            self.array_buffer_prototype,
         ] {
             mark.object(object);
         }
@@ -696,6 +706,8 @@ impl<H: Host> Agent<H> {
         let (weak_set, weak_set_prototype) = self.create_weak_set_constructor(making)?;
         let (weak_ref, weak_ref_prototype) = self.create_weak_ref_constructor(making)?;
         let (bigint, bigint_prototype) = self.create_bigint_constructor(making)?;
+        let (array_buffer, array_buffer_prototype) =
+            self.create_array_buffer_constructor(making)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
         // methods `create_array_constructor` has defined on %Array.prototype%, read before any
@@ -761,6 +773,8 @@ impl<H: Host> Agent<H> {
             weak_ref_prototype,
             bigint,
             bigint_prototype,
+            array_buffer,
+            array_buffer_prototype,
         };
         match self.heap.realms.get_mut(realm) {
             Ok(record) => {
