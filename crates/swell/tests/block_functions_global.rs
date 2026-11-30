@@ -577,7 +577,20 @@ fn a_script_run_from_a_function_hoists_its_own() {
     assert_eq!(outcome, text("function,function,function,f"));
 }
 
-const NAMES: usize = if COLLECT { 12 } else { 50 };
+/// The count of names of `fifty_names_survive_collections_forced_from_traps`: the gate's count,
+/// and the full count with `SWELL_FULL_COUNTS=1` (50 names; 12 with a collection at every safe
+/// point, where a run costs the square of the count). The gate's count (10; 4 with the
+/// collection at every safe point) still catches a name the collector frees: the mutant that
+/// leaves the names of the code unmarked fails at the gate's count as at the full one.
+fn survivor_names() -> usize {
+    let full = std::env::var("SWELL_FULL_COUNTS").is_ok_and(|value| value == "1");
+    match (COLLECT, full) {
+        (true, false) => 4,
+        (true, true) => 12,
+        (false, false) => 10,
+        (false, true) => 50,
+    }
+}
 
 /// Blocks `b0` to `b{n-1}`, each declaring a function that answers its number; the names are
 /// held by the compiled code and nothing else.
@@ -596,32 +609,34 @@ fn many_blocks(n: usize) -> String {
 /// function.
 #[test]
 fn fifty_names_survive_collections_forced_from_traps() {
-    let source = many_blocks(NAMES);
-    let mut pair = pair_with(blob_limits(1 << 26));
-    pair.arm(-1, -1, -1, -1);
-    assert_eq!(pair.run_b(&source), normal("0"));
-    let full = pair.log();
+    let count = survivor_names();
+    let source = many_blocks(count);
     let calls: Vec<usize> = if COLLECT {
         vec![usize::MAX]
     } else {
-        (0..NAMES)
-            .step_by(49)
+        let mut pair = pair_with(blob_limits(1 << 26));
+        pair.arm(-1, -1, -1, -1);
+        assert_eq!(pair.run_b(&source), normal("0"));
+        let full = pair.log();
+        (0..count)
+            .step_by(count - 1)
             .map(|i| first_of(&full, &format!("defineProperty b{i}")))
             .chain(
-                (0..NAMES)
+                (0..count)
                     .step_by(100)
                     .map(|i| first_of(&full, &format!("getOwnPropertyDescriptor b{i}"))),
             )
             .collect()
     };
-    let reads = (0..NAMES)
+    let reads = (0..count)
         .map(|i| format!("b{i}()"))
         .collect::<Vec<_>>()
         .join(", ");
-    let expected: String = (0..NAMES)
+    let expected: String = (0..count)
         .map(|i| i.to_string())
         .collect::<Vec<_>>()
         .join(",");
+    let last = format!("b{}", count - 1);
     for at in calls {
         let mut pair = pair_with(blob_limits(1 << 26));
         pair.arm(-1, -1, i64::try_from(at).unwrap_or(-1), -1);
@@ -632,7 +647,7 @@ fn fifty_names_survive_collections_forced_from_traps() {
             text(&expected),
             "collection at call {at}"
         );
-        let bits = pair.bound(&["g", "v", "b0", "b11"]);
+        let bits = pair.bound(&["g", "v", "b0", &last]);
         assert_eq!(bits, "1111");
     }
 }
