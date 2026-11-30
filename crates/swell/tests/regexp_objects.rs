@@ -1048,22 +1048,28 @@ fn a_budget_near_the_base_ends_a_compile_loop_as_a_new_regexp_loop_does() {
     ];
     let mut bounded = limits();
     bounded.steps_per_entry = 1 << 30;
-    // The reading with the short program is that of a probe that ran the setup and the compile
-    // loop (it ends on the short program) and collected: the loop's records may grow an arena
-    // the realm leaves full (by 57,344 bytes at 64 host functions of `task test-realm-sizes`,
-    // more than the room of three programs), and the arenas keep their capacity.
-    let with_short = {
+    // The readings `heap_bytes()` and `live_bytes()` of a probe that ran `scripts` and collected.
+    let reading = |scripts: &[&String]| -> (u64, u64) {
         let (mut agent, realm) = agent_and_realm(bounded);
-        for script in [&setup, &loops[0]] {
+        for script in scripts {
             assert_eq!(
                 eval_text(&mut agent, &realm, script),
                 Outcome::Normal("0".to_string())
             );
         }
         agent.collect().unwrap();
-        agent.heap_bytes().unwrap()
+        (agent.heap_bytes().unwrap(), agent.live_bytes().unwrap())
     };
-    let room = with_short + 3 * program;
+    // The base is the reading with the short program after the setup, plus the free room the
+    // compile loop (which ends on the short program) left in the arenas: its records may grow an
+    // arena the realm leaves full (by 57,344 bytes at 64 host functions of `task
+    // test-realm-sizes`, more than the room of three programs), and the arenas keep their
+    // capacity. Only the free room is taken (`heap_bytes()` less `live_bytes()`): a byte the loop
+    // failed to credit is in both readings and raises no base.
+    let (with_short, live_short) = reading(&[&setup]);
+    let (after_loop, live_after_loop) = reading(&[&setup, &loops[0]]);
+    let grown = (after_loop - live_after_loop).saturating_sub(with_short - live_short);
+    let room = with_short + grown + 3 * program;
     bounded.memory_bytes = room;
     let overflow = format!("var big = \"x\".repeat({}); big.length", 4 * room);
     let mut ends = Vec::new();
