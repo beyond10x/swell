@@ -829,6 +829,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   `adopt`, `defer`, `move` and `disposeAsync`, the accessor `disposed`, `@@asyncDispose` (the
   function object of `disposeAsync`) and `@@toStringTag`. `disposeAsync` is a built-in async
   function: the methods run in reverse order and each result is awaited.
+- `Iterator.prototype.map`, `filter`, `take`, `drop` and `flatMap` (`story:iterator-lazy-helpers`):
+  lazy helpers on `%IteratorHelperPrototype%`, built to the pinned draft. The limit of `take` and
+  `drop` is a RangeError for NaN, a negative integer and a finite value above 2^53 - 1.
 - `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `Iterator.prototype.chunks` and
   `Iterator.prototype.windows` (`story:iterator-concat-zip-chunks-and-windows`), built to the
   pinned draft: `windows(windowSize [, undersized])` takes `"only-full"` or `"allow-partial"`.
@@ -1569,6 +1572,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   (`swell::finalization_registry::host_<n>_*`). `HOST-130` (changed, slice 16) says "at most
   once, and exactly once when the host holds no job of that registry", and that the cells a
   dropped or cut job left are offered again by the next collection.
+- `HOST-280` (new, slice 15): a termination that ends a call to an Iterator helper's `next` or
+  `return` runs no `return` method of an underlying iterator. It has a test
+  (`swell::builtins_iterator_lazy::host_280_*`). No public name changes.
 - `HOST-281` (new, slice 15): a termination inside `DisposableStack.prototype.dispose`, or
   inside a dispose method it calls, runs no further dispose method. It has a test
   (`swell::builtins_disposable_stack::host_281_*`). No public name changes.

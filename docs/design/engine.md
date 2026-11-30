@@ -2416,6 +2416,20 @@ one step before each `step`, one per property read of GetIteratorFlattenable, ea
 a builtin call. A termination in a helper runs no `return` of an underlying iterator and completes
 the helper, as "A termination closes nothing" says.
 
+The lazy helpers `map`, `filter`, `take`, `drop` and `flatMap` (`story:iterator-lazy-helpers`)
+keep their state in `LazyState`, a `Copy` value in the helper's record: a step copies it out
+through a short borrow and writes it back whole, so that no borrow of the helper is held across a
+call into script. Each round of a helper's loop charges one step before it; `flatMap` charges one
+for each turn of its loop. The limit of `take` and `drop` is read as the pinned draft has it: NaN,
+a finite value above 2^53 - 1 and a negative integer are each a RangeError, with the underlying
+iterator closed. `drop` skips with a step that reads `done` and not `value`. `close` closes the
+inner iterator of `flatMap` before the outer one, and `flatMap` lets go of an inner iterator that
+ended before it asks the outer one. An abrupt completion of a callback closes the underlying
+iterator and keeps the callback's error over an error of `return`; a termination closes nothing
+(HOST-280). A round is pinned as the steps of one round of the helper minus those of one round of
+a loop in script that calls `next` and the callback by hand
+(`crates/swell/tests/builtins_iterator_lazy_draft.rs`).
+
 The helpers of `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `chunks` and `windows`
 (`story:iterator-concat-zip-chunks-and-windows`) keep their state in the helper's record
 (`StaticsState`), which the collector traces at every safe point. A list of it (the iterables of
