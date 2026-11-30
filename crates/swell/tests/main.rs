@@ -199,6 +199,8 @@ mod language;
 mod lexical_declarations;
 #[cfg(any(not(test_modules), test_modules = "limits_scripts"))]
 mod limits_scripts;
+#[cfg(any(not(test_modules), test_modules = "list_steps"))]
+mod list_steps;
 #[cfg(any(not(test_modules), test_modules = "math_platform"))]
 mod math_platform;
 #[cfg(any(not(test_modules), test_modules = "math_random"))]

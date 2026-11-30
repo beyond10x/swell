@@ -1957,14 +1957,14 @@ fn for_in_holds_the_keys_of_an_ordinary_object_after_the_first_proxy() {
     );
 }
 
-/// `c`, a chain of three Proxies of 20 keys each (`k<level>_<i>`), whose traps answer
+/// `c`, a chain of three Proxies of 40 keys each (`k<level>_<i>`), whose traps answer
 /// arrays and descriptor objects made once, so that a run makes little garbage; `pads` holds
 /// the Strings that take the room of the memory sweep.
 #[cfg(not(feature = "collect-every-safe-point"))]
 const THREE: &str = "var c = null;\n\
   for (var d = 2; d >= 0; d--) (function (d, proto) {\n\
     var t = {}, keys = [], descs = {};\n\
-    for (var i = 0; i < 20; i++) { var k = \"k\" + d + \"_\" + i; t[k] = i; keys.push(k); descs[k] = { value: i, writable: true, enumerable: true, configurable: true }; }\n\
+    for (var i = 0; i < 40; i++) { var k = \"k\" + d + \"_\" + i; t[k] = i; keys.push(k); descs[k] = { value: i, writable: true, enumerable: true, configurable: true }; }\n\
     c = new Proxy(t, { ownKeys: function () { return keys; }, getOwnPropertyDescriptor: function (t, k) { return descs[k]; }, getPrototypeOf: function () { return proto; } });\n\
   })(d, c);\n\
   var pads = [], started = 0; 0;";
