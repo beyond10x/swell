@@ -7,11 +7,25 @@
 //! The walk charges one step per index before it reads it, holes of a buffer that shrank
 //! included, so a typed array of 2^22 elements under a small budget ends in
 //! `Terminated(StepBudget)`. The length is read once, before the walk, as the clause says; the
-//! element of each index is read again from the array after the predicate has run
-//! (TypedArrayGetElement answers `undefined` for an index the buffer no longer holds), so no
-//! index is read past the buffer. The typed array is kept from ValidateTypedArray to the end,
-//! and each element across its predicate call: a BigInt element is made by the read and held by
-//! nothing else, and it is the answer of `find` and `findLast`.
+//! element of each index is read just before its own predicate call, so after the call of the
+//! index before it (TypedArrayGetElement answers `undefined` for an index the buffer no longer
+//! holds), and no index is read past the buffer. The answer is the element read before the
+//! call that answered true, not a second read. The typed array is kept from ValidateTypedArray
+//! to the end, and each element across its predicate call, and the kept element is released at
+//! each index, so a walk holds one element at a time.
+//!
+//! No test can turn red when either keep is removed, and the module says why in one sentence:
+//! the activation of the builtin holds `this` and the arguments, the activation of a script
+//! callee, `proxy_call` (`with_kept_arguments`) and a host function hold the arguments of the
+//! call, and nothing allocates between the return of the predicate and the release, so the
+//! keeps of the typed array (in `run_find_builtin`) and of the element (in
+//! `find_via_predicate`) stand for the day a safe point moves. The release of each of them is
+//! held by a test (`a_throwing_predicate_leaves_the_kept_stack_as_it_was` with a collection at
+//! every safe point, `find_leaves_nothing_kept_between_calls_under_a_memory_budget` and
+//! `a_long_bigint_walk_releases_each_element_under_a_memory_budget` in the default mode). The
+//! check of the predicate comes after ValidateTypedArray, as the clause orders the steps, and
+//! `find_follows_the_clause_steps_for_this_the_predicate_and_the_arguments` holds the order by
+//! the message of the TypeError.
 
 use crate::builtins::object::argument;
 use crate::host::agent::Agent;
@@ -111,6 +125,8 @@ fn find_via_predicate<H: Host>(
         } else {
             length - 1 - visited
         };
+        // Unreachable by any script: the index is below a length that came from a `usize`, so the
+        // conversion always succeeds; the fault is the way out the lints ask for.
         let Ok(at) = usize::try_from(index) else {
             return Err(agent.fault());
         };
