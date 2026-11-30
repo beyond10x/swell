@@ -1632,3 +1632,32 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
     }
     super::jobs::trace_roots(agent, mark);
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::host::hooks::test_host::{agent_with, limits};
+
+    /// HOST-164, "one more per refusal": no source is refused any more, so the arm that counts
+    /// is shown with literal messages. A message that names a construct and a slice is a
+    /// refusal and is counted; a grammar error, the nesting limit and a text that only looks
+    /// like a refusal are not.
+    #[test]
+    fn count_refusal_counts_the_message_of_a_refusal_and_no_other() {
+        let mut agent = agent_with(limits());
+        assert_eq!(agent.refusals(), 0);
+        agent.count_refusal("using declaration is not supported before slice 15");
+        assert_eq!(agent.refusals(), 1);
+        agent.count_refusal("a construct is not supported before slice 7");
+        assert_eq!(agent.refusals(), 2);
+        for message in [
+            "unexpected token )",
+            "duplicate label L",
+            "nesting deeper than parser_nesting (100)",
+            " is not supported before slice 2",
+            "x is not supported before slice 2a",
+        ] {
+            agent.count_refusal(message);
+            assert_eq!(agent.refusals(), 2, "{message}");
+        }
+    }
+}

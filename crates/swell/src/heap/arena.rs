@@ -108,6 +108,7 @@ pub(crate) enum Marked {
 impl Workspace {
     /// Mark the slot `index` for the record of `generation`; the first time, put it on the
     /// worklist. Allocates nothing.
+    #[inline]
     pub(crate) fn mark(&mut self, index: u32, generation: u32) -> Marked {
         let Some(word) = generation.checked_add(1) else {
             return Marked::Stale;
@@ -133,6 +134,7 @@ impl Workspace {
     }
 
     /// The next slot on the worklist, with the generation it was marked for.
+    #[inline]
     pub(crate) fn pop(&mut self) -> Option<(u32, u32)> {
         let index = self.work.pop()?;
         let generation = usize::try_from(index)
@@ -150,6 +152,7 @@ impl Workspace {
     }
 
     /// Whether the slot `index` is marked for the record of `generation`.
+    #[inline]
     pub(crate) fn is_marked(&self, index: u32, generation: u32) -> bool {
         usize::try_from(index)
             .ok()
@@ -184,6 +187,7 @@ impl Workspace {
     }
 
     /// Whether the slot `index` is marked.
+    #[inline]
     fn marked(&self, index: usize) -> bool {
         self.marks.get(index).is_some_and(|&word| word != 0)
     }
@@ -363,6 +367,7 @@ impl<T> Arena<T> {
         Ok(handle)
     }
 
+    #[inline]
     fn slot(&self, handle: Handle) -> Result<&Slot<T>, Access> {
         if handle.key != self.key {
             return Err(Access::Foreign);
@@ -377,6 +382,7 @@ impl<T> Arena<T> {
     }
 
     /// The record `handle` names.
+    #[inline]
     pub(crate) fn get(&self, handle: Handle) -> Result<&T, Access> {
         self.slot(handle)?.value.as_ref().ok_or(Access::Stale)
     }
@@ -389,6 +395,24 @@ impl<T> Arena<T> {
             .and_then(|i| self.slots.get_mut(i));
         slot.and_then(|slot| slot.value.as_mut())
             .ok_or(Access::Stale)
+    }
+
+    /// Set what the record `handle` names owns beside its slot to `bytes`, and answer what it
+    /// owned before. The caller has charged the growth or credits the shrink; the sweep that
+    /// frees the record credits `bytes` (`story:annexb-regexp-compile`: a RegExp object whose
+    /// program `compile` replaces).
+    pub(crate) fn set_owned(&mut self, handle: Handle, bytes: u64) -> Result<u64, Access> {
+        self.slot(handle)?;
+        let slot = usize::try_from(handle.index)
+            .ok()
+            .and_then(|i| self.slots.get_mut(i))
+            .ok_or(Access::Stale)?;
+        let before = core::mem::replace(&mut slot.bytes, bytes);
+        #[cfg(test)]
+        {
+            self.owned = self.owned.saturating_sub(before).saturating_add(bytes);
+        }
+        Ok(before)
     }
 
     /// Free the record `handle` names: drop it and move its slot's generation. Answers the bytes
@@ -524,12 +548,14 @@ impl<T> Arena<T> {
     /// slot of this arena marked for its generation (`story:weak-map-and-weak-set`: the clearing
     /// of the weak tables reads the Symbols arena with it while it visits the objects with
     /// [`Arena::visit_marked_mut`]).
+    #[inline]
     pub(crate) fn is_marked(&self, handle: Handle) -> bool {
         marked_for(self.key, &self.workspace.marks, handle)
     }
 }
 
 /// Whether `handle` names a slot of the arena `key` whose mark word is its generation plus one.
+#[inline]
 fn marked_for(key: u32, marks: &[u32], handle: Handle) -> bool {
     handle.key == key
         && usize::try_from(handle.index)

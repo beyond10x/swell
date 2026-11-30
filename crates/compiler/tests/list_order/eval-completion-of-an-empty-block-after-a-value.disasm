@@ -1,0 +1,19 @@
+script locals 0
+  0000 1:1 Number 7
+  0001 1:1 StoreCompletion
+  0002 1:20 Undefined
+  0003 1:20 StoreCompletion
+  0004 1:24 Number 1
+  0005 1:20 JumpIfFalse 0006
+  0006 1:32 Undefined
+  0007 1:32 StoreCompletion
+  0008 1:32 Undefined
+  0009 1:32 Tag 0
+  0010 1:32 LoadCompletion
+  0011 1:32 Undefined
+  0012 1:32 StoreCompletion
+  0013 1:32 StoreCompletion
+  0014 1:32 EndFinally
+  0015 0:0 LoadCompletion
+  0016 0:0 Return
+  finally 0008..0008 -> 0010 items 0 envs 0

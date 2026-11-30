@@ -370,6 +370,7 @@ impl<H: Host> Agent<H> {
                 brand: Brand(0),
                 data: Some(Box::new(RealmHostDefined(value))),
                 error_kind: None,
+                is_html_dda: false,
             }),
             ..RealmRecord::new(random)
         };

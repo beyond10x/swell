@@ -616,6 +616,8 @@ of slice 12 start when `dynamic-import` has landed. The joined order is the tabl
 | 1 | `tail-calls-replace-the-frame` | the four `Tail*` instructions; the compiler's tail position from the syntax (`tail.rs`, with the named functions the compile of `using` calls); `replace_frame` in the interpreter (`interp/tail.rs`), with steps, `frame_depth`, `memory_bytes` and the interrupt honoured; HOST-226 to HOST-228; three tests of earlier slices kept to their subject; the 35 cases (34 failing today) and the guard list |
 | 2 | `slice-17-conformance-close` | the close of the slice: the section `sec-tail-position-calls` and its omission lines in `sections.txt`, section 12, `expected.txt` and `expected.digest`, the passing cases of later slices taken in |
 
+Delivered on 2026-11-30 in wave big-4 (`docs/plan/wave-big-4.md`, the row of the unit `close17`): all 35 cases of the slice pass in all 35 runs (`test262-slice 17 35 35 0 0 35 35 0 0`); no case moved to a later slice and none came in; the section `sec-tail-position-calls` has two omission lines (a builtin as the callee of a tail call, a tail call in a frame made by `new`); no host requirement is pending for slice 17.
+
 On `main` at `ce8b09cb`: 1 of the 35 cases passes (`test262-slice 17 35 35 0 0 35 1 34 0`), and no host requirement is pending for the slice (`grep -c 'pending slice 17$' conformance/host/requirements.txt` prints `0`); no refusal in `crates/syntax/src` or `crates/compiler/src` names slice 17, and no entry of "What later slices take over" names it.
 
 For the coordinator, at the join:

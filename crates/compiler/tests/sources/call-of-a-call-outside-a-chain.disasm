@@ -6,20 +6,17 @@ script locals 0
   0004 2:1 Call 0
   0005 2:1 StoreCompletion
   0006 3:1 GetGlobal "a"
-  0007 3:1 Dup
-  0008 3:1 Null
-  0009 3:1 Eq
-  0010 3:1 JumpIfTrue 0013
-  0011 3:1 GetNamed "b"
-  0012 3:1 Jump 0015
-  0013 3:1 Pop
-  0014 3:1 Undefined
-  0015 3:1 StoreCompletion
-  0016 4:1 Undefined
-  0017 4:1 Undefined
-  0018 4:1 GetGlobal "f"
-  0019 4:1 Call 0
-  0020 4:1 Call 0
-  0021 4:1 StoreCompletion
-  0022 0:0 LoadCompletion
-  0023 0:0 Return
+  0007 3:1 JumpIfNullish 0010
+  0008 3:1 GetNamed "b"
+  0009 3:1 Jump 0012
+  0010 3:1 Pop
+  0011 3:1 Undefined
+  0012 3:1 StoreCompletion
+  0013 4:1 Undefined
+  0014 4:1 Undefined
+  0015 4:1 GetGlobal "f"
+  0016 4:1 Call 0
+  0017 4:1 Call 0
+  0018 4:1 StoreCompletion
+  0019 0:0 LoadCompletion
+  0020 0:0 Return

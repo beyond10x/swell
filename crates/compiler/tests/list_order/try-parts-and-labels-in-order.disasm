@@ -1,0 +1,148 @@
+script locals 3
+  var "s"
+  0000 1:5 ResolveGlobal "s"
+  0001 1:9 String ""
+  0002 1:5 PutGlobalRef "s"
+  0003 1:5 Pop
+  0004 2:4 Undefined
+  0005 2:4 StoreCompletion
+  0006 2:10 ResolveGlobal "s"
+  0007 2:10 GetGlobalRef "s"
+  0008 2:15 String "a"
+  0009 2:10 Add
+  0010 2:10 PutGlobalRef "s"
+  0011 2:10 StoreCompletion
+  0012 2:20 Undefined
+  0013 2:20 Tag 3
+  0014 2:20 Jump 0028
+  0015 2:4 Jump 0026
+  0016 2:38 SetLocal 0
+  0017 2:38 Pop
+  0018 2:4 Undefined
+  0019 2:4 StoreCompletion
+  0020 2:43 ResolveGlobal "s"
+  0021 2:43 GetGlobalRef "s"
+  0022 2:48 String "b"
+  0023 2:43 Add
+  0024 2:43 PutGlobalRef "s"
+  0025 2:43 StoreCompletion
+  0026 2:4 Undefined
+  0027 2:4 Tag 0
+  0028 2:4 LoadCompletion
+  0029 2:4 Undefined
+  0030 2:4 StoreCompletion
+  0031 2:65 ResolveGlobal "s"
+  0032 2:65 GetGlobalRef "s"
+  0033 2:70 String "c"
+  0034 2:65 Add
+  0035 2:65 PutGlobalRef "s"
+  0036 2:65 StoreCompletion
+  0037 2:4 StoreCompletion
+  0038 2:4 JumpIfTag 3 0041
+  0039 2:4 EndFinally
+  0040 2:4 Jump 0043
+  0041 2:4 Pop
+  0042 2:4 Jump 0043
+  0043 3:1 Undefined
+  0044 3:1 StoreCompletion
+  0045 3:13 Number 1
+  0046 3:7 Throw
+  0047 3:1 Jump 0058
+  0048 3:25 SetLocal 1
+  0049 3:25 Pop
+  0050 3:1 Undefined
+  0051 3:1 StoreCompletion
+  0052 3:30 ResolveGlobal "s"
+  0053 3:30 GetGlobalRef "s"
+  0054 3:35 String "d"
+  0055 3:30 Add
+  0056 3:30 PutGlobalRef "s"
+  0057 3:30 StoreCompletion
+  0058 4:1 Undefined
+  0059 4:1 StoreCompletion
+  0060 4:7 ResolveGlobal "s"
+  0061 4:7 GetGlobalRef "s"
+  0062 4:12 String "e"
+  0063 4:7 Add
+  0064 4:7 PutGlobalRef "s"
+  0065 4:7 StoreCompletion
+  0066 4:1 Undefined
+  0067 4:1 Tag 0
+  0068 4:1 LoadCompletion
+  0069 4:1 Undefined
+  0070 4:1 StoreCompletion
+  0071 4:29 ResolveGlobal "s"
+  0072 4:29 GetGlobalRef "s"
+  0073 4:34 String "f"
+  0074 4:29 Add
+  0075 4:29 PutGlobalRef "s"
+  0076 4:29 StoreCompletion
+  0077 4:1 StoreCompletion
+  0078 4:1 EndFinally
+  0079 5:4 Undefined
+  0080 5:4 StoreCompletion
+  0081 5:10 Undefined
+  0082 5:10 StoreCompletion
+  0083 5:16 ResolveGlobal "s"
+  0084 5:16 GetGlobalRef "s"
+  0085 5:21 String "g"
+  0086 5:16 Add
+  0087 5:16 PutGlobalRef "s"
+  0088 5:16 StoreCompletion
+  0089 5:26 GetGlobal "continue_never"
+  0090 5:26 StoreCompletion
+  0091 5:10 Undefined
+  0092 5:10 Tag 0
+  0093 5:10 LoadCompletion
+  0094 5:10 Undefined
+  0095 5:10 StoreCompletion
+  0096 5:54 ResolveGlobal "s"
+  0097 5:54 GetGlobalRef "s"
+  0098 5:59 String "h"
+  0099 5:54 Add
+  0100 5:54 PutGlobalRef "s"
+  0101 5:54 StoreCompletion
+  0102 5:10 StoreCompletion
+  0103 5:10 EndFinally
+  0104 5:4 Jump 0118
+  0105 5:75 SetLocal 2
+  0106 5:75 Pop
+  0107 5:4 Undefined
+  0108 5:4 StoreCompletion
+  0109 5:80 ResolveGlobal "s"
+  0110 5:80 GetGlobalRef "s"
+  0111 5:85 String "i"
+  0112 5:80 Add
+  0113 5:80 PutGlobalRef "s"
+  0114 5:80 StoreCompletion
+  0115 5:90 Undefined
+  0116 5:90 Tag 3
+  0117 5:90 Jump 0120
+  0118 5:4 Undefined
+  0119 5:4 Tag 0
+  0120 5:4 LoadCompletion
+  0121 5:4 Undefined
+  0122 5:4 StoreCompletion
+  0123 5:111 ResolveGlobal "s"
+  0124 5:111 GetGlobalRef "s"
+  0125 5:116 String "j"
+  0126 5:111 Add
+  0127 5:111 PutGlobalRef "s"
+  0128 5:111 StoreCompletion
+  0129 5:4 StoreCompletion
+  0130 5:4 JumpIfTag 3 0133
+  0131 5:4 EndFinally
+  0132 5:4 Jump 0135
+  0133 5:4 Pop
+  0134 5:4 Jump 0135
+  0135 6:1 GetGlobal "s"
+  0136 6:1 StoreCompletion
+  0137 0:0 LoadCompletion
+  0138 0:0 Return
+  catch 0006..0016 -> 0016 items 0 envs 0
+  finally 0006..0026 -> 0028 items 0 envs 0
+  catch 0045..0048 -> 0048 items 0 envs 0
+  finally 0060..0066 -> 0068 items 0 envs 0
+  finally 0083..0091 -> 0093 items 0 envs 0
+  catch 0081..0105 -> 0105 items 0 envs 0
+  finally 0081..0118 -> 0120 items 0 envs 0

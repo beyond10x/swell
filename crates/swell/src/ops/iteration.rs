@@ -50,6 +50,17 @@ pub(crate) struct IteratorRecord {
     pub(crate) done: bool,
 }
 
+/// The primitiveHandling argument of GetIteratorFlattenable (`#sec-getiteratorflattenable`).
+/// The default is the stricter one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PrimitiveHandling {
+    /// reject-primitives: a value that is not an Object throws a TypeError.
+    #[default]
+    RejectPrimitives,
+    /// iterate-string-primitives: a String is iterated; any other primitive throws a TypeError.
+    IterateStrings,
+}
+
 impl<H: Host> Agent<H> {
     /// GetIteratorFromMethod ( obj, method ) (`#sec-getiteratorfrommethod`). The caller holds
     /// `object` and `method` across the call; the record answered is not kept.
@@ -70,7 +81,10 @@ impl<H: Host> Agent<H> {
 
     /// GetIteratorDirect ( obj ) (`#sec-getiteratordirect`): `obj` is kept while "next" is read,
     /// a Get that may run a getter.
-    fn get_iterator_direct(&mut self, iterator: ObjectRef) -> Completion<IteratorRecord> {
+    pub(crate) fn get_iterator_direct(
+        &mut self,
+        iterator: ObjectRef,
+    ) -> Completion<IteratorRecord> {
         let mark = self.keep(Value::Object(iterator));
         // 1. Let nextMethod be ? Get(obj, "next").
         let next_method = self
@@ -84,6 +98,41 @@ impl<H: Host> Agent<H> {
             next_method: next_method?,
             done: false,
         })
+    }
+
+    /// GetIteratorFlattenable ( obj, primitiveHandling ) (`#sec-getiteratorflattenable`). The
+    /// caller holds `value` across the call; the record answered is not kept.
+    pub(crate) fn get_iterator_flattenable(
+        &mut self,
+        value: Value,
+        primitive_handling: PrimitiveHandling,
+    ) -> Completion<IteratorRecord> {
+        // 1. If obj is not an Object, then a. If primitiveHandling is reject-primitives, throw
+        // a TypeError exception. b. Assert: primitiveHandling is iterate-string-primitives. c.
+        // If obj is not a String, throw a TypeError exception.
+        if !matches!(value, Value::Object(_))
+            && (primitive_handling == PrimitiveHandling::RejectPrimitives
+                || !matches!(value, Value::String(_)))
+        {
+            return Err(self.throw_error(ErrorKind::TypeError, "the value is not an object"));
+        }
+        let Some(symbols) = self.well_known() else {
+            return Err(self.fault());
+        };
+        // 2. Let method be ? GetMethod(obj, %Symbol.iterator%).
+        let method = self.get_method(value, Key::Symbol(symbols.iterator))?;
+        // 3. If method is undefined, then a. Let iterator be obj. 4. Else, a. Let iterator be ?
+        // Call(method, obj).
+        let iterator = match method {
+            None => value,
+            Some(method) => self.call_value(method, value, &[])?,
+        };
+        // 5. If iterator is not an Object, throw a TypeError exception.
+        let Value::Object(iterator) = iterator else {
+            return Err(self.throw_error(ErrorKind::TypeError, "the iterator is not an object"));
+        };
+        // 6. Return ? GetIteratorDirect(iterator).
+        self.get_iterator_direct(iterator)
     }
 
     /// GetIterator ( obj, sync ) (`#sec-getiterator`). The caller holds `object` across the
