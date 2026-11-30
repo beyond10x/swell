@@ -1450,8 +1450,8 @@ fn heap_loop(index: usize) {
         ),
         (
             "stepped chain",
-            format!(
-                "(function () {{ var it = {{ next: function () {{ return {{ done: true }}; }} }}; for (var i = 0; i < 20; i++) it = Iterator.prototype.map.call(it, function (v) {{ return v; }}); it.next(); return 0; }})();"
+            String::from(
+                "(function () { var it = { next: function () { return { done: true }; } }; for (var i = 0; i < 20; i++) it = Iterator.prototype.map.call(it, function (v) { return v; }); it.next(); return 0; })();",
             ),
         ),
         (
