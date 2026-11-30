@@ -10,3 +10,7 @@ for (f() in x) {}
 for (f() of x) {}
 async() = 1;
 async() += 1;
+async function a(x) { for await (f() of x) {} }
+f() **= 1;
+f() <<= 1;
+f() >>>= 1;

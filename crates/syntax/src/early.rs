@@ -1702,6 +1702,7 @@ impl<'a, 'm> Checker<'a, 'm> {
                     if let (PatternKind::Assignment, PatternTarget::Expr(t)) = (kind, &p.target)
                         && !self.is_pattern(*t)
                     {
+                        // No call reaches here: the parser refuses a call in a pattern first.
                         self.target(*t, false);
                     }
                 }
@@ -1711,6 +1712,7 @@ impl<'a, 'm> Checker<'a, 'm> {
                     if let (PatternKind::Assignment, PatternTarget::Expr(t)) = (kind, &p.target)
                         && !self.is_pattern(*t)
                     {
+                        // No call reaches here: the parser refuses a call in a pattern first.
                         self.target(*t, false);
                     }
                 }

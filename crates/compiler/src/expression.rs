@@ -167,7 +167,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 }),
                 _ => Err(malformed("a private name outside its private record")),
             },
-            // The early errors let only a call of non-strict code stand here.
+            // Strict code never gets here with a call: the early check refuses it first.
             Expr::Call { .. } if !self.strict => Ok(Target::Call { call: e }),
             _ => Err(malformed("an assignment target that is no reference")),
         }
