@@ -33,6 +33,7 @@ global.WeakRef
 global.BigInt
 global.Iterator
 global.ArrayBuffer
+global.AsyncDisposableStack
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
@@ -399,5 +400,11 @@ global.ArrayBuffer.prototype.resize
 global.ArrayBuffer.prototype.slice
 global.ArrayBuffer.prototype.transfer
 global.ArrayBuffer.prototype.transferToFixedLength
+global.AsyncDisposableStack.prototype.adopt
+global.AsyncDisposableStack.prototype.defer
+global.AsyncDisposableStack.prototype.disposeAsync
+global.AsyncDisposableStack.prototype.disposed get
+global.AsyncDisposableStack.prototype.move
+global.AsyncDisposableStack.prototype.use
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]

@@ -44,6 +44,7 @@
 
 pub(crate) mod array;
 pub(crate) mod array_buffer;
+pub(crate) mod async_disposable_stack;
 pub(crate) mod async_function;
 pub(crate) mod async_generator;
 pub(crate) mod async_iteration;

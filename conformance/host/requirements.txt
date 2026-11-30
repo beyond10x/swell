@@ -228,4 +228,5 @@ HOST-227 test swell::tail_calls::host_227_a_tail_recursion_that_never_ends_ends_
 HOST-228 test swell::tail_calls::host_228_an_interrupt_ends_a_loop_of_tail_calls
 HOST-230 test swell::array_buffer_limits::host_230_a_host_function_detaches_a_buffer
 HOST-231 test swell::array_buffer_limits::host_231_resize_and_transfer_over_the_budget_throw_a_range_error
+HOST-282 test swell::builtins_async_disposable_stack::host_282_a_termination_in_dispose_async_leaves_its_promise_pending
 HOST-320 test swell::host_objects::host_320_a_host_function_made_as_html_dda_is_callable_and_undefined_to_typeof

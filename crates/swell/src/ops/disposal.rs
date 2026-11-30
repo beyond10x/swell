@@ -170,10 +170,6 @@ impl DisposalProgress {
     }
 
     /// Report every value to the collector: the trace function of the owner.
-    #[cfg_attr(
-        test,
-        expect(dead_code, reason = "the owners of a progress are in later stories")
-    )]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         self.for_each_value(|value| mark.value(value));
     }
