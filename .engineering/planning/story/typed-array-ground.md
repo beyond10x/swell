@@ -32,7 +32,7 @@ scope:
   path: crates/swell/src/realm/intrinsics.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_limits.rs
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:23Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:24Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
@@ -85,3 +85,52 @@ The runner passes every run, in every mode, of the 725 cases of the list, with t
 ## Out of scope
 
 The methods of `%TypedArray%.prototype` other than the accessors and the iteration functions, `%TypedArray%.from` and `.of`, and the Uint8Array base64 functions (the ten stories of order 3 that own a stub file); DataView (`story:data-view-ground`, `story:data-view-get-and-set`); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `typedground` (`impl/typedground`: `03990720`, the
+correction `d8ee2ff1` and the wave branch taken, head `06be606a`), read by one adversary
+pass and by the coordinator.
+
+- The `%TypedArray%` intrinsic, the twelve constructors with their prototypes, the
+  integer-indexed internal methods, the witness of a buffer's state and the helpers of
+  `builtins/typed_array/create.rs`. The realm gains 22 places.
+- `install` of the nine stub files is `install<H: Host>(agent, making, target)` (the story
+  says `install(agent, typed_array_prototype)`); `from_of::install` takes the
+  `%TypedArray%` object, `base64::install` takes
+  `(agent, making, uint8_constructor, uint8_prototype)`.
+- The stub of `set.rs` forwards to `run_typed_array_set_builtin`: `Agent::run_set_builtin`
+  is the Set collection's. The enum stays `set::SetBuiltin`.
+- The ten stub enums are kept live by `impl From<XBuiltin> for TypedArrayBuiltin` (macro
+  `group_id!`), so no stub carries `expect(dead_code)`.
+- `typed_array_element_get` and `typed_array_element_set` take the index as `usize`;
+  `typed_array_create_from_constructor` returns `ObjectRef`;
+  `typed_array_species_create(exemplar, args) -> Completion<ObjectRef>`. Helpers nothing
+  calls yet carry `cfg_attr(not(test), expect(dead_code, …))`; each method story removes
+  the mark of what it calls first.
+- `typed_array_set_element` makes no BigInt record for a Boolean or a String written
+  into a BigInt array (`to_bigint_value`, `set_bigint_value_in_buffer`): a loop of a
+  builtin reaches no safe point, and 65,536 such elements answer under 4 MiB of room.
+- HOST-232: a typed array constructor given a length whose byte length is over what is
+  left of the memory budget throws a `RangeError` and the agent stays alive; a byte
+  length that fits while a record of the engine does not ends the run in
+  `Terminated(MemoryBudget)`. The test holds both sides with no constant of the engine.
+- A limit: an index key is 32 bits wide, and no limit keeps a typed array's length under
+  2^32. The own keys of a typed array of 2^32 elements or more end the run in
+  `Terminated(EngineFault)` before anything is charged.
+- The step-budget test of `typed_array_limits.rs` uses 2^22 bytes and a step budget of
+  2^18 (the story says 2^24 and 2^20): the story's sizes took 2.7 s in the default mode.
+- Test files beyond the story's list: `typed_array_values.rs`, `typed_array_scripts.rs`,
+  `typed_array_budgets.rs`, `typed_array_memory_budgets.rs` and the library module
+  `create_clauses.rs` (the pass's cases among them). The rule of the gate's collect step
+  keeps 668 tests on the unit's head.
+- Edits outside the story's writes: `object/ordinary.rs` (a typed array's key walk goes
+  to its own [[Get]] and [[Set]], 10.4.5.4 and 10.4.5.5), `object/builtin_function.rs`,
+  `builtins/array_buffer/mod.rs` (the `typed` flag of the species check),
+  `builtins/iterator.rs` (Array Iterator `next` reads TypedArrayLength),
+  `ops/conversion.rs`, `ops/testing.rs` (`string_to_bigint` is `pub(crate)`), and three
+  tests older than the unit that read the realm's room (`super_property.rs`,
+  `regexp_objects.rs`, `builtins_bigint.rs`): each declares its globals or collects
+  before its base reading.
+- The part run of the story reads `passed 8991 bound 8991 B 8268 F 725 R 2`; the two
+  cases left read `subarray`, which `story:typed-array-slice-and-subarray` provides.
