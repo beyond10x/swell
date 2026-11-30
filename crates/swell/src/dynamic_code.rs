@@ -547,6 +547,7 @@ impl<H: Host> Agent<H> {
             completion: Value::Undefined,
             constructed: Constructed::None,
             charged,
+            annex_b: Vec::new(),
         })
     }
 

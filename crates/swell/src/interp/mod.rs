@@ -249,6 +249,83 @@ impl<H: Host> Agent<H> {
         }
     }
 
+    /// Turns on bit `index` of the running frame's Annex B bits: the block-level function
+    /// declaration `Code::annex_b[index]` of its script or eval code got a `var` binding
+    /// (B.3.2.2 step 12 and B.3.2.3 step 14, `#sec-web-compat-globaldeclarationinstantiation`,
+    /// `#sec-web-compat-evaldeclarationinstantiation`), so its `AnnexBStore { index }` stores
+    /// to the VariableEnvironment. Called by the declaration instantiation of the code, once
+    /// for each such declaration, before the body runs. The bits grow by words, the growth
+    /// charged to the frame; over the budget the run ends in `Terminated(MemoryBudget)`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "called by the declaration instantiation of script and eval code, in the stories that follow"
+        )
+    )]
+    pub(crate) fn enable_annex_b(&mut self, index: usize) -> Completion<()> {
+        let word = index / 64;
+        let have = self.top_frame()?.annex_b.len();
+        if word >= have {
+            let added = word.saturating_add(1).saturating_sub(have);
+            let bytes = u64::try_from(added.saturating_mul(size_of::<u64>())).unwrap_or(u64::MAX);
+            self.charge_bytes(bytes)?;
+            let frame = self.top_frame()?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "charged by the statement before, eight bytes per added word; a refusal ends the run"
+            )]
+            let reserved = frame.annex_b.try_reserve_exact(added).is_ok();
+            if !reserved {
+                self.heap.accounting.credit(bytes);
+                return Err(self.terminate(Termination::MemoryBudget));
+            }
+            let frame = self.top_frame()?;
+            frame.charged = frame.charged.saturating_add(bytes);
+            frame.annex_b.resize(word.saturating_add(1), 0);
+        }
+        let frame = self.top_frame()?;
+        match frame.annex_b.get_mut(word) {
+            Some(bits) => {
+                *bits |= 1u64 << (index % 64);
+                Ok(())
+            }
+            None => Err(self.fault()),
+        }
+    }
+
+    /// `AnnexBStore { index }`: pops the value `v` of a block-level function declaration's
+    /// binding; when bit `index` of the running frame is set, SetMutableBinding(F, v, false) of
+    /// the VariableEnvironment of the running execution context, where F is the name of
+    /// `Code::annex_b[index]`: the global environment for a script (`var_env` is `None`), the
+    /// record of the frame's `var_env` for eval code. Never a lookup by name from the block.
+    #[inline(never)]
+    pub(crate) fn annex_b_store(&mut self, index: u32) -> Completion<()> {
+        // The value stays on the stack, rooted, while the store runs: a setter of the global
+        // object may collect.
+        let value = self.peek_value(0)?;
+        let position = usize::try_from(index).unwrap_or(usize::MAX);
+        let frame = self.top_frame()?;
+        let on = frame
+            .annex_b
+            .get(position / 64)
+            .is_some_and(|bits| (bits >> (position % 64)) & 1 == 1);
+        if on {
+            let entry = frame.compiled.code.annex_b.get(position).copied();
+            let (var_env, realm) = (frame.var_env, frame.realm);
+            let Some(entry) = entry else {
+                return Err(self.fault());
+            };
+            let key = self.constant_key(entry.name)?;
+            let reference = match var_env {
+                None => crate::env::NameReference::Global,
+                Some(env) => crate::env::NameReference::Declarative(env),
+            };
+            self.put_name_value(reference, realm, key, value, false)?;
+        }
+        self.pop_value().map(drop)
+    }
+
     /// Drop the frames above `base`, as a termination or an uncaught throw leaves them.
     pub(crate) fn drop_frames(&mut self, base: usize) {
         while self.interp.frames.len() > base {

@@ -189,6 +189,12 @@ pub(crate) enum Site {
     /// The binding a function declaration initializes, from the top of the enclosing function,
     /// or for one of a block or a `case` block from the entry of that scope.
     Declaration(FunctionId),
+    /// The `var` binding of the function around the block function declaration `f`, which B.3.2.1
+    /// gives it: sited in the block like [`Site::Declaration`] (the hops are counted from
+    /// there), but looked up from the scope of the function's `var` names, so that no binding
+    /// of the same name in between (the declaration's own, a `catch` parameter, a `let`) is
+    /// taken. A declaration of function code has this site only when it has such a binding.
+    AnnexB(FunctionId),
     /// The parameter of the `catch` clause of a try statement, from inside the clause.
     CatchParam(StmtId),
     /// The binding `arguments` of a function that needs an arguments object, from the top of
@@ -401,6 +407,10 @@ pub(crate) struct Resolution {
     /// and the index of the element its first field is (the number of elements when it has none),
     /// from which [`initializer_fields_of`] reads them.
     pub field_classes: BTreeMap<FunctionId, (ClassAt, usize)>,
+    /// Of script and eval code: the index of each block function declaration of the top code in
+    /// `Scope::annex_b`, by the declaration's function (`crate::bytecode::Code::annex_b`); empty
+    /// for a module.
+    pub annex_b_indices: BTreeMap<FunctionId, u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -550,6 +560,11 @@ struct Resolver<'a, 'm> {
     eval_top: Option<usize>,
     /// Whether the code is strict.
     strict: bool,
+    /// The scope of the `var` names of the function around each block function declaration of
+    /// function code that gets a `var` binding ([`Site::AnnexB`]), by the declaration's function.
+    annex_b_vars: BTreeMap<FunctionId, usize>,
+    /// [`Resolution::annex_b_indices`].
+    annex_b_indices: BTreeMap<FunctionId, u32>,
 }
 
 fn malformed(what: &str) -> CompileError {
@@ -616,7 +631,13 @@ pub(crate) fn resolve(
         caller_private,
         eval_top: None,
         strict: script.strict,
+        annex_b_vars: BTreeMap::new(),
+        annex_b_indices: BTreeMap::new(),
     };
+    for (i, candidate) in script.scope.annex_b.iter().enumerate() {
+        let index = u32::try_from(i).map_err(|_| CompileError::TooMany("block functions"))?;
+        r.m.insert_entry(&mut r.annex_b_indices, candidate.function, index)?;
+    }
     let resolution = resolve_with(&mut r, &script.body, &script.scope.lexical, eval_code);
     // The resolver's own structures are dropped with it; on a stop the compile step credits
     // everything at once.
@@ -709,6 +730,7 @@ fn resolve_with(
         default_derived_constructors: core::mem::take(&mut r.default_derived_constructors),
         this_by_name: r.this_by_name,
         field_classes: core::mem::take(&mut r.field_classes),
+        annex_b_indices: core::mem::take(&mut r.annex_b_indices),
     })
 }
 
@@ -800,6 +822,8 @@ pub(crate) fn resolve_module(
         caller_private: BTreeMap::new(),
         eval_top: None,
         strict: true,
+        annex_b_vars: BTreeMap::new(),
+        annex_b_indices: BTreeMap::new(),
     };
     let answer = resolve_module_with(&mut r, module);
     if answer.is_ok() {
@@ -1127,6 +1151,7 @@ impl<'a, 'm> Resolver<'a, 'm> {
             .len()
             .saturating_add(self.function_scopes.len())
             .saturating_add(self.vars_scopes.len())
+            .saturating_add(self.annex_b_vars.len())
             .saturating_mul(map_entry_bytes::<FunctionId, usize>());
         let private_keys = self.private_keys.values().fold(
             self.private_keys
@@ -1251,6 +1276,9 @@ impl<'a, 'm> Resolver<'a, 'm> {
             if let Some(Stmt::FunctionDeclaration(f)) = declaration.map(|s| &s.stmt) {
                 self.declare_as(scope, &n.name.name, None);
                 self.occur(Site::Declaration(*f), &n.name.name);
+                if self.annex_b_vars.contains_key(f) {
+                    self.occur(Site::AnnexB(*f), &n.name.name);
+                }
                 continue;
             }
             let end = declaration.map_or(u32::MAX, |s| s.span.end);
@@ -2526,6 +2554,23 @@ impl<'a, 'm> Resolver<'a, 'm> {
             }
             self.work.push(Walk::Leave);
         }
+        // B.3.2.1 (`#sec-web-compat-functiondeclarationinstantiation`), step 29.a.ii: a block
+        // function declaration of the body that passed the static test (`Scope::annex_b`) gets
+        // a `var` binding of its name, unless the binding exists: a `var` or a function of that
+        // name keeps its own, a parameter was excluded by the test, and `arguments` (the
+        // binding of the arguments object, in `parameterNames` when there is one) is never
+        // given one. The binding lives in the scope of the body's `var` names, which is where
+        // `Site::AnnexB` is looked up from.
+        let var_scope = self.current;
+        for candidate in &f.scope.annex_b {
+            self.m.visit()?;
+            if candidate.name == "arguments" {
+                continue;
+            }
+            self.declare(var_scope, &candidate.name);
+            self.m
+                .insert_entry(&mut self.annex_b_vars, candidate.function, var_scope)?;
+        }
         // Steps 30 to 35: the top level of the body is a scope of its own inside the function's,
         // in which the functions it declares are made.
         self.enter_lexical(ScopeKey::Body(id));
@@ -2877,7 +2922,14 @@ impl<'a, 'm> Resolver<'a, 'm> {
             self.m.visit()?;
             self.m
                 .charge(map_entry_bytes::<Site, Binding>().saturating_add(name.len()))?;
-            let found = self.lookup(*scope, name);
+            // The `var` binding of a block function is looked up from the scope of the
+            // function's `var` names, past every binding of the same name in between; the
+            // environments are counted from the block all the same.
+            let start = match site {
+                Site::AnnexB(f) => self.annex_b_vars.get(f).copied().unwrap_or(*scope),
+                _ => *scope,
+            };
+            let found = self.lookup(start, name);
             let home = match found {
                 Some(b) => Some(
                     self.bindings

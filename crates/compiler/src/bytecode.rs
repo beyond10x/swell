@@ -1018,6 +1018,21 @@ pub enum Instruction {
     ImportCall {
         options: bool,
     },
+    /// `[v] -> []`: the copy of Annex B.3.2.2 and B.3.2.3 for script and eval code
+    /// (`#sec-web-compat-globaldeclarationinstantiation`,
+    /// `#sec-web-compat-evaldeclarationinstantiation`), placed where the block-level function
+    /// declaration `Code::annex_b[index]` is evaluated, with the value of its block binding
+    /// loaded before it. It pops `v`. When bit `index` of the running frame's `annex_b` bits
+    /// is on (the instantiation sets the bit of each declaration that got a `var` binding, and
+    /// of no other), it stores `v` into the variable environment as
+    /// `SetMutableBinding(F, v, false)` of the VariableEnvironment of the running execution
+    /// context; with the bit off it does nothing else. It never looks `F` up from the block: a
+    /// block, `catch` or `with` between the declaration and the variable environment does not
+    /// see the store. A function's own code never has it: the compiler resolves the `var`
+    /// binding statically and stores with `SetLocal` or `SetEnv`.
+    AnnexBStore {
+        index: u32,
+    },
 }
 
 impl Instruction {
@@ -1195,7 +1210,9 @@ impl Instruction {
             | Instruction::AsyncGeneratorReturn(_)
             | Instruction::AsyncGeneratorReject(_)
             | Instruction::AsyncDelegateYield(_) => None,
-            Instruction::ImportMeta | Instruction::ImportCall { .. } => None,
+            Instruction::ImportMeta
+            | Instruction::ImportCall { .. }
+            | Instruction::AnnexBStore { .. } => None,
             Instruction::Argument(_)
             | Instruction::RestArguments(_)
             | Instruction::PushVarEnv(_) => None,
@@ -1512,6 +1529,12 @@ pub struct Code {
     /// PerformEval makes for its lexical bindings (`#sec-performeval`, steps 17 to 19), when one
     /// of them lives there; `None` otherwise.
     pub eval_scope: Option<u32>,
+    /// Of script and eval code: the block-level function declarations of the top code that
+    /// B.3.2.2 and B.3.2.3 may give a `var` binding ([`AnnexBEntry`], one per declaration in
+    /// source order, those of nested functions excluded); the index of an entry is the operand
+    /// of the [`Instruction::AnnexBStore`] of its declaration and the number of its bit in the
+    /// frame's `annex_b` bits. Empty for a module.
+    pub annex_b: Vec<AnnexBEntry>,
     /// The site table: each tagged template of the code, its functions' included, numbered as
     /// the compile step reaches it ([`Instruction::TemplateObject`] names the number), with its
     /// template strings (`docs/design/engine.md`, decision 4, "Template objects", item 1).
@@ -1525,6 +1548,16 @@ pub struct Code {
     /// the code takes them over (the engine's script record owns them) or credits them when it
     /// drops the code.
     pub charged: usize,
+}
+
+/// A block-level function declaration of script or eval code that may get a `var` binding
+/// ([`Code::annex_b`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnnexBEntry {
+    /// The declaration's function, as a [`Code::functions`] index.
+    pub function: u32,
+    /// Its name F, as a [`Code::strings`] index.
+    pub name: u32,
 }
 
 /// The kind of a slot of a module environment ([`ModuleCode::slots`]), which says how
@@ -1728,6 +1761,7 @@ impl Code {
             buffer(&self.var_names),
             buffer(&self.function_declarations),
             buffer(&self.lexical),
+            buffer(&self.annex_b),
             self.template_sites
                 .iter()
                 .fold(buffer(&self.template_sites), |sum, site| {

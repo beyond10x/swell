@@ -230,6 +230,11 @@ pub(crate) struct Frame {
     /// The bytes charged for the frame, the key lists of the enumerators and the Iterator
     /// Records on its operand stack, credited when it is popped.
     pub(crate) charged: u64,
+    /// The Annex B.3.2.2 and B.3.2.3 bits of script and eval code: bit `i` is set when the
+    /// block-level function declaration `Code::annex_b[i]` got a `var` binding, which its
+    /// `AnnexBStore { index: i }` then stores to (`Agent::enable_annex_b`); empty, and no bit
+    /// set, for every other frame.
+    pub(crate) annex_b: Vec<u64>,
 }
 
 /// Which [[Construct]] a frame runs (`#sec-ecmascript-function-objects-construct-argumentslist-newtarget`;
@@ -357,5 +362,130 @@ mod tests {
         use super::Constructed;
         use crate::value::ObjectRef;
         assert_eq!(size_of::<Constructed>(), size_of::<Option<ObjectRef>>());
+    }
+
+    /// `AnnexBStore` (B.3.2.2, B.3.2.3) of the one block function of `{ function g() {} }`, run in
+    /// a script frame by hand: with the frame's bit clear it stores nothing, with it set
+    /// (`Agent::enable_annex_b`) it stores into the frame's VariableEnvironment: a property of
+    /// the global object when `var_env` is `None`, a binding of the record otherwise. The bits
+    /// grow by words, the growth charged to the frame.
+    #[test]
+    fn annex_b_store_writes_the_variable_environment_only_when_its_bit_is_set() {
+        use super::{Constructed, Frame};
+        use crate::env::{Bound, NameReference};
+        use crate::heap::arena::Handle;
+        use crate::host::agent::Agent;
+        use crate::host::hooks::test_host::{NoHooks, agent_with_realm, enter};
+        use crate::module::ScriptOrModule;
+        use crate::{Parsed, Source};
+        use alloc::vec;
+
+        // The record is made inside, after the last safe point before the frame holds it: a
+        // collection at every safe point frees a record nothing holds.
+        fn run(
+            agent: &mut Agent<NoHooks>,
+            script: Handle,
+            record: bool,
+            set: bool,
+        ) -> Option<Handle> {
+            let var_env = record.then(|| agent.new_environment(None, 0, None).unwrap());
+            let (realm, compiled) = agent.script_parts(script).unwrap();
+            let count = usize::try_from(compiled.code.locals).unwrap();
+            let strict = compiled.code.strict;
+            let frame = Frame {
+                compiled,
+                template: None,
+                pc: 0,
+                stack: vec![],
+                locals: vec![SlotValue::Value(Value::Undefined); count],
+                env: None,
+                var_env,
+                pushed_envs: 0,
+                this: Value::Undefined,
+                function: None,
+                new_target: None,
+                realm,
+                script: ScriptOrModule::script(script),
+                strict,
+                completion: Value::Undefined,
+                constructed: Constructed::None,
+                charged: 0,
+                annex_b: vec![],
+            };
+            let entered = agent.enter_code(None).unwrap();
+            let result = agent.run_frame(
+                frame,
+                |agent| {
+                    if set { agent.enable_annex_b(0) } else { Ok(()) }
+                },
+            );
+            agent.leave_code(entered);
+            assert!(result.is_ok(), "the script did not complete: {result:?}");
+            var_env
+        }
+
+        let (mut agent, realm) = agent_with_realm();
+        let source = "{ function g() { return 7; } }";
+        let script = match agent.parse_script(&realm, Source::Utf8(source), None) {
+            Ok(Parsed::Parsed(script)) => script,
+            other => panic!("{source:?} did not parse: {other:?}"),
+        };
+        enter(&mut agent, &realm);
+        let handle = agent.heap.roots.get_script(&script.0).unwrap();
+        let (realm_handle, compiled) = agent.script_parts(handle).unwrap();
+        assert_eq!(compiled.code.annex_b.len(), 1);
+        let key = compiled.keys[compiled.code.annex_b[0].name as usize];
+        let global = agent.global_binding_object(realm_handle).unwrap();
+
+        run(&mut agent, handle, false, false);
+        assert!(!agent.has_property(global, key).unwrap());
+        let record = run(&mut agent, handle, true, false).unwrap();
+        assert!(agent.bound(record, key).unwrap().is_none());
+
+        let record = run(&mut agent, handle, true, true).unwrap();
+        assert!(matches!(
+            agent.bound(record, key).unwrap(),
+            Some(Bound::Added(_))
+        ));
+        let stored = agent
+            .name_value(NameReference::Declarative(record), realm_handle, key, false)
+            .unwrap();
+        assert!(matches!(stored, Some(Value::Object(_))), "{stored:?}");
+        assert!(!agent.has_property(global, key).unwrap());
+
+        run(&mut agent, handle, false, true);
+        assert!(agent.has_property(global, key).unwrap());
+        assert!(matches!(agent.get(global, key), Ok(Value::Object(_))));
+
+        // Bit 70 is in the second word: two words, sixteen bytes charged to the frame, which
+        // `pop_frame` credits.
+        let (_, compiled) = agent.script_parts(handle).unwrap();
+        let frame = Frame {
+            compiled,
+            template: None,
+            pc: 0,
+            stack: vec![],
+            locals: vec![],
+            env: None,
+            var_env: None,
+            pushed_envs: 0,
+            this: Value::Undefined,
+            function: None,
+            new_target: None,
+            realm: realm_handle,
+            script: ScriptOrModule::script(handle),
+            strict: false,
+            completion: Value::Undefined,
+            constructed: Constructed::None,
+            charged: 0,
+            annex_b: vec![],
+        };
+        agent.push_frame(frame);
+        agent.enable_annex_b(70).unwrap();
+        agent.enable_annex_b(1).unwrap();
+        let top = agent.top_frame().unwrap();
+        assert_eq!(top.annex_b, vec![2, 1 << 6]);
+        assert_eq!(top.charged, 16);
+        agent.pop_frame().unwrap();
     }
 }

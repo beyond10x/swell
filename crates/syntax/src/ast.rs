@@ -1164,6 +1164,29 @@ pub struct Scope {
     /// themselves (not in a nested function): in non-strict code its `var` names go to a
     /// record outside the parameters' (`#sec-functiondeclarationinstantiation`, step 20).
     pub parameters_contain_direct_eval: bool,
+    /// The function declarations of the body's own code (not a nested function's) that satisfy
+    /// the static half of the test of B.3.2.1, B.3.2.2 and B.3.2.3
+    /// (`#sec-block-level-function-declarations-web-legacy-compatibility-semantics`), in source
+    /// order, one entry for each declaration (a name declared twice has two): the code is
+    /// non-strict, the declaration is a plain `FunctionDeclaration` directly in a Block, a
+    /// `case` or `default` clause or a block of a `try`, replacing it by `var F;` would be no
+    /// early error, and `F` is no parameter name of the function. The run-time half (`F` is not
+    /// `arguments`, no binding of that name exists yet, the global and variable environments of
+    /// script and eval code) is the instantiation's.
+    pub annex_b: Vec<AnnexBFunction>,
+}
+
+/// A function declaration of [`Scope::annex_b`]: a block-level declaration that also gets a
+/// `var` binding of the enclosing function, script or eval code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnnexBFunction {
+    /// The StringValue of its BindingIdentifier, F.
+    pub name: String,
+    /// The function the declaration makes.
+    pub function: FunctionId,
+    /// The `FunctionDeclaration` statement, in a Block, a `case` or `default` clause or a block
+    /// of a `try`.
+    pub statement: StmtId,
 }
 
 /// A `FunctionDeclaration`, `FunctionExpression`, an accessor or method of an object literal, or
@@ -1671,6 +1694,13 @@ impl HeapBytes for Scope {
             .saturating_add(self.functions.heap_bytes())
             .saturating_add(self.lexical.heap_bytes())
             .saturating_add(self.references.heap_bytes())
+            .saturating_add(self.annex_b.heap_bytes())
+    }
+}
+
+impl HeapBytes for AnnexBFunction {
+    fn heap_bytes(&self) -> usize {
+        self.name.heap_bytes()
     }
 }
 
