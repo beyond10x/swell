@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The tests that read the realm's room hold at every size of the realm
 summary: 'The lane slow is red on the wave branch: 4 of the 8 runs of test-realm-sizes, 8 failures, and more with each unit that adds to the realm; the tests hold budgets fitted to one size of the realm. One unit makes them read the realm''s share from their own agent.'
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T05:20:51Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-30T05:20:51Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -103,3 +103,44 @@ own realm, so that adding a global moves no test's bar.
 - The count of `room` lines of `taskfiles/realm-room-tests.awk` does not fall.
 - No file outside `crates/swell/tests/`, the test modules of `crates/swell/src/` and
   `taskfiles/realm-room-tests.awk` changes.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `realmroom` (`impl/realmroom`: five commits from
+`709fde38` to `272bf61d` on the start `27a57fb7`, the correction `13b00096` and `90d7c2c5`,
+the head `4e6974e6`, with the wave branch taken at `fbf7f3e7`), read by one adversary pass
+and by the coordinator.
+
+- Two helpers. `support::host::realm_room(prepare)` (integration tests,
+  `crates/swell/tests/support/host.rs`) makes a probe agent with a realm of the same size,
+  runs `prepare` and answers `Room { bytes, live, steps }`. `test_host::room_of(agent, run)`
+  (library tests, `crates/swell/src/host/hooks.rs`, `cfg(test)`) answers the peak of a run
+  above the reading before it.
+- The rule the tests follow now:
+  - a test whose budget, heap reading or sweep depends on what the realm holds takes its
+    base from a probe that ran the same setup and parsed every script the agent parses
+    later, or reads `live_bytes()` where the arenas keep their capacity;
+  - a test that reads `live_bytes()` also checks that the runs reuse their slots
+    (`support::host::assert_the_runs_reuse_their_slots`: six runs, `heap_bytes()` after
+    run 3 equals after run 6);
+  - a probe never runs the work whose leak the test catches: it takes only the free room
+    that work grew (`heap_bytes()` less `live_bytes()`).
+- 29 tests in 14 test files and one library test (`ops/disposal.rs`) follow it. They are
+  green at k = 0, 1, 2, 3, 5, 7, 8, 11, 17, 23, 38, 50, 90, 100, 150, 200, 256, 300, 400
+  and 512 in the default mode and with a collection at every safe point. The lane's own
+  list of sizes is unchanged.
+- Two files of the engine change, both in test code: the helper in `host/hooks.rs` and
+  the library test of `ops/disposal.rs`.
+- Beside `builtins_bigint_json_and_number.rs`, which the story names as the other story's,
+  that story's unit also changed `private_methods.rs` and the `STEPS` table of
+  `list_steps.rs`; this unit kept those two as the wave had them.
+- One limit: no reader of an arena's capacity is open to an integration test, so
+  `tail_calls::a_spread_tail_recursion_credits_its_argument_list` does not fail for an
+  arena that grows to three times its size where twice is enough.
+- Left red, as the story says, at k = 200 in both modes:
+  `host_objects::host_187_a_realm_of_300_host_functions_and_40_host_objects` (the rise of
+  `heap_bytes()` 534,941 against the ceiling 506,112; the rise of `live_bytes()` 311,670
+  at k = 128, 200 and 400). Its story is
+  `story:the-bindings-realm-ceiling-counts-records-and-holds-at-every-size-of-the-realm`.
+- The collect rule keeps 652 tests (651 before): the slot-reuse test of the private-name
+  evals.

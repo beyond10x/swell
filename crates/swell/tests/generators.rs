@@ -141,6 +141,13 @@ fn return_and_throw_complete_a_suspended_start_generator_without_running_it() {
     let returned = parse(&mut agent, &realm, "g.return(1); 0;");
     let answered = parse(&mut agent, &realm, "done.return(1); 0;");
     let thrown = parse(&mut agent, &realm, "try { h.throw(1); } catch (e) {} 0;");
+    // The same calls once on generators of their own, garbage at the collection below: their
+    // records leave free slots for the records of the readings, which then grow no arena the
+    // realm leaves full (the `throw` grew one by 57,344 bytes at 64 host functions of `task
+    // test-realm-sizes`, more than the frame it credits). The readings take no collection.
+    let warm = "var w1 = gen(), w2 = gen(), w3 = gen(); w3.return(0); w1.return(1); \
+                w3.return(1); try { w2.throw(1); } catch (e) {} w1 = w2 = w3 = undefined; 0;";
+    assert_eq!(eval_text(&mut agent, &realm, warm), zero());
     assert_eq!(evaluate(&mut agent, &realm, &make), zero());
     agent.collect().unwrap();
     let before = agent.heap_bytes().unwrap();
