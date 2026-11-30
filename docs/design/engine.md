@@ -4359,6 +4359,14 @@ inventory's `meta.tsv`, counting slice `12`): `12 391 779`. Every case that come
 15 or 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to
 53,801 and 103,360.
 
+Slice 17 had 35 cases and 35 runs by its rules (its one line, `feature tail-call-optimization 17`,
+and the order of delivery); 31 of the cases carry `onlyStrict` and 4 `noStrict`, so each runs once.
+35 cases and 35 runs are what slice 17 counts after its close: no case needs a later slice and no
+case comes into it (the paragraph "Slice 17's cases that need a later slice"). Measured on
+2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
+`test262-slice 17 35 35 0 0 35 35 0 0`, every run passed. No case changes its slice, so slices 1 to
+19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
 What each slice builds, and the directories it raises most (paths under `test/`, cases):
 
 1. `harness`: lexer, parser and compile step for the ES5 grammar with strict mode (the runner
@@ -5291,6 +5299,90 @@ passes because its BigInt literal parses, and a line `dir <file> 12` would count
 slice 15) is a negative case that passes on another parse error than the one it is written for,
 as the paragraph "Slice 11's cases that need a later slice" says. Slice 15 passes 87 cases on the
 base of this close and 86 after it, slice 19 passes 617 and 608: the 10 that come in leave them.
+
+**Slice 17's cases that need a later slice.** Measured at the close of slice 17 (2026-11-30,
+`story:slice-17-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after
+`story:tail-calls-replace-the-frame` was merged (`887c437a`; the run before the close was made on
+`a3160ff5`, a head that holds that story): none of the 35 cases of slice 17 fails, in none of its
+35 runs. At the start of the slice (`2fd4ca91`, the last full run before its first story) 34 of
+the 35 failed, every one with `threw RangeError: frame_depth exceeded` (a recursion of 100,000
+calls on the frame stack); the 35th, `built-ins/Proxy/revocable/tco-fn-realm`, passed then
+already. None of the 85,556 runs of all slices that passed at the start fails now. No case of
+slice 17 needs a later slice: no case moves, `conformance/test262/moves.tsv` and
+`later-parts.tsv` gain no line, and `docs/plan/slice-17/close-later.tsv` stays empty. None of the
+35 case files, nor `harness/tcoHelper.js`, which 34 of them include, holds a token of a slice
+delivered after 17 of `later-parts.tsv`; their features are `tail-call-optimization`, `Proxy`
+(slice 9) and `coalesce-expression`. No case of slice 18 or 19 includes `tcoHelper.js`; the one
+other case that names it is `test/harness/tcoHelper.js`, the helper's own test, in slice 1.
+
+No case comes into slice 17, and `docs/plan/slice-17/close-into-17.tsv` is empty. 251 cases
+did not pass in every run at the start and pass in every run on the base, 5 of slice 13, 31 of
+slice 16, 34 of slice 17, 142 of slice 18 and 39 of slice 19 (the cases that the list of the
+story read, counted in the slice the block gives them). The 34 of slice 17 pass by the story of
+this slice; the 217 others pass by the stories of their own slices. The rule "A case that comes into a slice from one delivered later" takes a case
+that the code of the slice makes pass, and what slice 17 builds is the replacement of the frame:
+the failure of such a case at the start is the message `frame_depth exceeded`. No case of
+another slice has that message at the start, and none fails with it on the base. The one case of
+the 251 with "recursion" in its path, `staging/sm/extensions/recursion.js` (slice 19, `noStrict`,
+`host-gc-required`), failed at the start with `threw TypeError: the value is not a function`. It
+holds two recursions and neither is a tail call: `function eval() { eval(); }`, called from
+`DoWhile_3` inside a `try` whose `catch` is empty, in non-strict code; and `test`, `foopy`,
+`for (var i of f())` and the generator `f`, which calls `test` again, inside a `try` whose
+`catch` calls `$262.gc()` once the depth `RangeError` is caught. The runner did not provide
+`$262.gc` at the start and provides it since the unit of slice 16 that added `WeakRef`, so the
+`catch` threw the `TypeError` at the start and runs now. It stays in slice 19, with no line.
+
+The section of ECMA-262 that slice 17 completes, `sec-tail-position-calls` (15.10), is listed in
+`conformance/test262/sections.txt` with 18 `path` lines, prefixes that name only its 35 cases
+(`call/tco-`, `coalesce/tco-`, `comma/tco-`, `conditional/tco-`, `logical-and/tco-`,
+`logical-or/tco-`, `tagged-template/tco-` and `tco-pos.js` under `language/expressions/`;
+`block/`, `do-while/`, `for/`, `if/`, `switch/`, `try/` and `while/tco-`, `labeled/tco.js` and
+`return/tco.js` under `language/statements/`; `built-ins/Proxy/revocable/tco-fn-realm.js`), and
+with two `decision-3` omissions, like the line of `[[Call]]` (`frame-depth-limit`: a recursion
+not in tail position still ends in the `RangeError`). Each omission is a form for which the
+draft performs `PrepareForTailCall` (15.10.3) and that the engine runs as an ordinary call
+(section 3, "Tail calls"), so that a recursion through it ends in the smaller of `frame_depth`
+and `reentry_depth` and is not eliminated:
+
+- `tail-call-in-construct-frame`, on the sentences "Not replaced ... a frame that [[Construct]]
+  made (its return rule needs it)" and "a derived constructor" in the list of code that has no
+  tail call. A call in tail position of a constructor's body is a call in a `FunctionBody` for
+  which `EvaluateCall` (13.3.6.2) performs `PrepareForTailCall`; the draft's `IsInTailPosition`
+  excludes constructors. The engine decides it by the frame, not by the kind of code: the
+  compiler emits a `TailCall` instruction in every body that is not a derived constructor's, and
+  the interpreter runs it as a `Call` when the running frame is one that [[Construct]] made (a
+  base class, a plain function called with `new`, `Reflect.construct`); the call in a derived
+  constructor is compiled as a `Call`. The same function called without `new` is eliminated. The
+  omission costs one frame per `new`. A recursion that goes through a constructed frame holds a
+  `new` of the constructor, and `new` is never a tail call (15.10.2 returns false for `new
+  MemberExpression Arguments` and for `NewExpression`), so the omission cannot make a recursion
+  overflow that would end otherwise: it grows by one frame per cycle and ends in `frame_depth`
+  either way.
+- `tail-call-through-builtin-callee`, on the sentence "Not replaced ... a builtin, host, bound or
+  Proxy callee (each keeps the re-entry it made)". The draft performs `PrepareForTailCall` for
+  `Function.prototype.apply` (20.2.3.1, when `argArray` is `undefined` or `null`),
+  `Function.prototype.call` (20.2.3.3) and `Reflect.apply` (28.1.1), and in `EvaluateCall`
+  (13.3.6.2) for any callee in tail position, a bound function (10.4.1.1) and a Proxy (10.5.12)
+  among them. The engine calls the function from Rust in each of these, so a recursion through
+  one ends in the smaller of `frame_depth` and `reentry_depth`. A direct `eval` is not in this
+  line: the draft evaluates it through `PerformEval` before it reads `IsInTailPosition`
+  (13.3.6.1), so it is no tail call.
+
+The rest of what section 3 says is no tail call is no omission, because the draft makes it no
+tail call either: the `try` block of a `try` with a `catch` clause, and the `try` and `catch`
+blocks of a `try` with a `finally` block (15.10.2, the `TryStatement` rules: only the `catch`
+block of the first and the `finally` block of the second count); the body of a `for`-`of` (15.10.2
+returns false for its three heads); a script, eval code and module code (15.10.1, step 2: not
+within a function body); a generator, an async function and an async generator (15.10.1, steps 4
+to 6 of the eight the pinned draft numbers, and step 7 for the body of an async arrow function);
+a class field initializer and a static block (not a function body); and the code after a `using`
+declaration in a block (15.10.2, Note 3: no `using` is compiled on this head, and the story that
+compiles it raises the compiler's tail blocker around the rest of the block). A section with an
+omission is `incomplete` in `expected.txt`: the line is `test262-section sec-tail-position-calls
+incomplete 35 35 2`. The `[[Call]]` section
+`sec-ecmascript-function-objects-call-thisargument-argumentslist` holds the 6 cases of `call/tco-`
+as well, and reads `92 92 1`.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21
