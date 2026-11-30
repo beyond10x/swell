@@ -2445,8 +2445,18 @@ first story (`story:resources-symbols-suppressed-error-and-disposal-core`) is on
 - `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]` are plain
   builtins; the second calls `return` with no argument, as the pinned draft says.
 
-`story:disposable-stack`, `story:async-disposable-stack` and `story:using-declarations-run` add
-their own parts to this paragraph.
+`DisposableStack` (`story:disposable-stack`) is the boxed kind of the core with
+`asynchronous` false, its methods in `builtins/disposable_stack.rs`; `adopt` adds the core's
+`ResourceMethod::Adopt`, which calls its callback with the value. The stack records the stack
+`move` gave its list to (`moved_to`, traced), because the draft hands the DisposeCapability
+record itself to the new stack: a `use` whose `[Symbol.dispose]` getter calls `move()` appends
+to the list the new stack holds, and one whose getter calls `dispose()` appends to the emptied
+list, so that the resource is never disposed. A moved stack keeps the stack it moved to
+reachable while it is reachable itself. A termination inside `dispose` runs no further dispose
+method (HOST-281).
+
+`story:async-disposable-stack` and `story:using-declarations-run` add their own parts to this
+paragraph.
 
 ## 4. Values and the heap without unsafe code
 

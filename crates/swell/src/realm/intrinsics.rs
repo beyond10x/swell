@@ -261,6 +261,11 @@ pub(crate) enum Intrinsic {
     Escape,
     /// `%unescape%` (B.2.1.2, `#sec-unescape-string`): the global `unescape`.
     Unescape,
+    /// `%DisposableStack%` (`#sec-disposablestack`), `story:disposable-stack`: the global
+    /// `DisposableStack`.
+    DisposableStack,
+    /// `%DisposableStack.prototype%` (`#sec-properties-of-the-disposablestack-prototype-object`).
+    DisposableStackPrototype,
     /// `%AsyncDisposableStack%` (27.4.1), `story:async-disposable-stack`: the global
     /// `AsyncDisposableStack`.
     AsyncDisposableStack,
@@ -356,6 +361,8 @@ pub(crate) struct Intrinsics {
     data_view_prototype: ObjectRef,
     array_buffer: ObjectRef,
     array_buffer_prototype: ObjectRef,
+    disposable_stack: ObjectRef,
+    disposable_stack_prototype: ObjectRef,
     async_disposable_stack: ObjectRef,
     async_disposable_stack_prototype: ObjectRef,
 }
@@ -446,6 +453,8 @@ impl Intrinsics {
             Intrinsic::ArrayBufferPrototype => self.array_buffer_prototype,
             Intrinsic::Escape => self.uri.escape,
             Intrinsic::Unescape => self.uri.unescape,
+            Intrinsic::DisposableStack => self.disposable_stack,
+            Intrinsic::DisposableStackPrototype => self.disposable_stack_prototype,
             Intrinsic::AsyncDisposableStack => self.async_disposable_stack,
             Intrinsic::AsyncDisposableStackPrototype => self.async_disposable_stack_prototype,
         }
@@ -545,6 +554,8 @@ impl Intrinsics {
             self.array_buffer_prototype,
             self.uri.escape,
             self.uri.unescape,
+            self.disposable_stack,
+            self.disposable_stack_prototype,
             self.async_disposable_stack,
             self.async_disposable_stack_prototype,
         ] {
@@ -762,6 +773,8 @@ impl<H: Host> Agent<H> {
         let (data_view, data_view_prototype) = self.create_data_view_constructor(making)?;
         let (array_buffer, array_buffer_prototype) =
             self.create_array_buffer_constructor(making)?;
+        let (disposable_stack, disposable_stack_prototype) =
+            self.create_disposable_stack_constructor(making)?;
         let (async_disposable_stack, async_disposable_stack_prototype) =
             self.create_async_disposable_stack_constructor(making)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
@@ -837,6 +850,8 @@ impl<H: Host> Agent<H> {
             data_view_prototype,
             array_buffer,
             array_buffer_prototype,
+            disposable_stack,
+            disposable_stack_prototype,
             async_disposable_stack,
             async_disposable_stack_prototype,
         };
