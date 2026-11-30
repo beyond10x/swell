@@ -532,8 +532,12 @@ fn settled(agent: &mut Agent<TestHost>) -> (u64, u64) {
 
 /// Rounds of `filter` and `map` of every ending (taken, rejected, a throw, a termination of the
 /// walk), 60 calls of each kind in the default mode and 30 with a collection at every safe point,
-/// twice, leave the heap where it was after the first pass: nothing stays on the kept stack,
-/// nothing stays charged.
+/// twice, leave `live_bytes()` where it was after the first pass: nothing stays on the kept
+/// stack, nothing stays charged. `heap_bytes()` is printed and not compared: the second pass grew
+/// an arena the first had not (by 57,344 bytes) at 519 places with no host function of `task
+/// test-realm-sizes`, and the arenas keep their capacity; a value kept or a charge left behind is
+/// in the live reading. Then six runs of `filter` and `map` calls of a new agent reuse their slots
+/// (`support::host::assert_the_runs_reuse_their_slots`).
 #[test]
 fn the_heap_after_many_calls_is_where_it_was() {
     let mut limits = limits();
@@ -609,11 +613,42 @@ fn the_heap_after_many_calls_is_where_it_was() {
         }
         if pass == 1 {
             assert_eq!(
-                now, before,
-                "(live, heap) bytes after the calls and the terminations"
+                now.0, before.0,
+                "live bytes after the calls and the terminations: (live, heap) {now:?} against \
+                 {before:?}"
             );
         }
     }
+    // The calls reuse the slots the calls before them freed: six runs of `filter` and `map`
+    // calls, a collection after each, read the same `heap_bytes()` after the third and the
+    // sixth. A heap that frees a slot and never hands it out again grows an arena every few
+    // runs, which the live readings above leave out. A new agent runs them: the arenas the
+    // passes above grew have room for six runs of slots never used. The collect mode makes 4 calls
+    // of each a run: one makes too few records for six runs to pass the room of an arena.
+    let reuse = if cfg!(feature = "collect-every-safe-point") {
+        4
+    } else {
+        20
+    };
+    let mut agent = agent_with(self::limits()).unwrap();
+    let realm = new_realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &realm, "var small = new Uint8Array(64); 1"),
+        Outcome::Normal("1".into())
+    );
+    support::host::assert_the_runs_reuse_their_slots(&mut agent, "filter and map", |agent| {
+        for _ in 0..reuse {
+            assert_eq!(
+                eval_text(
+                    agent,
+                    &realm,
+                    "small.filter(function (v) { return true; }).length + \
+                     small.map(function (v) { return v + 1; }).length"
+                ),
+                Outcome::Normal("128".into())
+            );
+        }
+    });
 }
 
 /// The test of the charge `filter` makes for the room of each value it takes (`reserve_kept`
@@ -621,9 +656,18 @@ fn the_heap_after_many_calls_is_where_it_was() {
 /// elements) under a memory budget of 30,000 bytes above the array ends in `Terminated(
 /// MemoryBudget)`, with the agent alive and the budget given back. With the charge removed the
 /// kept stack grows uncharged and the call answers.
+///
+/// The setup of the probe and of the agent also makes, as garbage, the records of the control
+/// with no `filter` (the source array, a copy of two elements by `slice`, its text and a
+/// function): the control after the termination then takes the slots they freed, where a first
+/// run of it needed a growth of an arena the realm leaves full (at 7, 8 and 9 host functions of
+/// `task test-realm-sizes`) that the room the filter used up no longer held. No `filter` runs
+/// before the measured one, so a charge its first call makes and leaves is in the reading after
+/// it.
 #[test]
 fn filter_charges_the_room_of_the_values_it_takes_to_the_memory_budget() {
-    let array = "var ta = new Uint8Array(1 << 13); 1";
+    let array = "var ta = new Uint8Array(1 << 13); \
+                 Array.prototype.join.call(new Uint8Array([1, 2, 3]).slice(1)); (function (v) { return v > 1; }); 1";
     let (mut probe, probe_realm) = {
         let mut agent = agent_with(limits()).unwrap();
         let realm = new_realm(&mut agent);
@@ -663,10 +707,14 @@ fn filter_charges_the_room_of_the_values_it_takes_to_the_memory_budget() {
     );
 }
 
-/// The same with the elements fresh BigInts, which each charge a record of their own.
+/// The same with the elements fresh BigInts, which each charge a record of their own. The setup
+/// makes the records of the control as garbage with no `filter`, as in the test above (red at 7
+/// and 8 host functions without them), BigInt records of the values the callback reads included.
 #[test]
 fn a_long_bigint_array_filtered_ends_in_the_memory_budget() {
-    let array = "var ta = new BigInt64Array(1 << 9); for (var i = 0; i < ta.length; i++) ta[i] = 1152921504606846976n; 1";
+    let array = "var ta = new BigInt64Array(1 << 9); for (var i = 0; i < ta.length; i++) ta[i] = 1152921504606846976n; \
+                 Array.prototype.join.call(new BigInt64Array([1n, 2n]).slice(1)); [BigInt(1), BigInt(2), BigInt(3)]; \
+                 (function (v) { return v > 1n; }); 1";
     let mut generous = limits();
     generous.steps_per_entry = 1 << 20;
     let mut probe = agent_with(generous).unwrap();

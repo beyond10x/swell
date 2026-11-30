@@ -60,20 +60,22 @@ fn host_11_new_array_buffer_over_the_budget_throws_a_range_error() {
         text("RangeError")
     );
     agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
-
-    assert_eq!(eval_text(&mut agent, &realm, &caught), text("RangeError"));
-    assert_eq!(
-        eval_text(&mut agent, &realm, &resizable),
-        text("RangeError")
-    );
-    assert_eq!(
-        eval_text(&mut agent, &realm, "new ArrayBuffer(1 << 27)"),
-        Outcome::Throw("RangeError".to_string())
-    );
-    assert_eq!(agent.state(), AgentState::Alive);
-    agent.collect().unwrap();
-    assert_eq!(agent.heap_bytes().unwrap(), before, "nothing stays charged");
+    // `live_bytes()`: the uncaught RangeError may take the last free slot of an arena the realm
+    // leaves full and grow it (by 57,344 bytes at 8 host functions of `task test-realm-sizes`),
+    // and the arenas keep their capacity; a block left charged is in the live reading. The
+    // attempts run six times and the runs reuse their slots.
+    let before = agent.live_bytes().unwrap();
+    support::host::assert_the_runs_reuse_their_slots(&mut agent, "the refusals", |agent| {
+        assert_eq!(eval_text(agent, &realm, &caught), text("RangeError"));
+        assert_eq!(eval_text(agent, &realm, &resizable), text("RangeError"));
+        assert_eq!(
+            eval_text(agent, &realm, "new ArrayBuffer(1 << 27)"),
+            Outcome::Throw("RangeError".to_string())
+        );
+        assert_eq!(agent.state(), AgentState::Alive);
+        agent.collect().unwrap();
+        assert_eq!(agent.live_bytes().unwrap(), before, "nothing stays charged");
+    });
 
     assert_eq!(
         eval_text(&mut agent, &realm, "String(new ArrayBuffer(16).byteLength)"),
@@ -1005,21 +1007,24 @@ fn a_resize_cut_by_the_step_budget_leaves_no_capacity_charged() {
         text("ok")
     );
     agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
-    assert_eq!(
-        eval_text(&mut agent, &realm, "b.resize(1 << 20)"),
-        Outcome::Terminated(Termination::StepBudget)
-    );
-    assert_eq!(
-        eval_text(&mut agent, &realm, "'' + b.byteLength"),
-        text("0")
-    );
-    agent.collect().unwrap();
-    assert_eq!(
-        agent.heap_bytes().unwrap(),
-        before,
-        "the room of the cut growth is still charged"
-    );
+    // `live_bytes()`: the records of the attempt may take the last free slot of an arena the
+    // realm leaves full and grow it (by 57,344 bytes at 9 host functions of `task
+    // test-realm-sizes`), and the arenas keep their capacity; room left charged is in the live
+    // reading. The attempt runs six times and the runs reuse their slots.
+    let before = agent.live_bytes().unwrap();
+    support::host::assert_the_runs_reuse_their_slots(&mut agent, "the cut growths", |agent| {
+        assert_eq!(
+            eval_text(agent, &realm, "b.resize(1 << 20)"),
+            Outcome::Terminated(Termination::StepBudget)
+        );
+        assert_eq!(eval_text(agent, &realm, "'' + b.byteLength"), text("0"));
+        agent.collect().unwrap();
+        assert_eq!(
+            agent.live_bytes().unwrap(),
+            before,
+            "the room of the cut growth is still charged"
+        );
+    });
 }
 
 /// `transfer`, `transferToFixedLength` and `slice` cut by the step budget after their new block

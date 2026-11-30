@@ -37,7 +37,7 @@ scope:
   path: docs/plan/slice-18/close-into-18.tsv
 - confidence: inferred
   path: docs/plan/slice-18/close-later.tsv
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:18Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:18Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -103,3 +103,30 @@ Any engine, compiler, parser or runner source file (a failing case of a part of 
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `close18` (`impl/close18`: `c4cc0abf`, on the base
+`6781c115`), read by the coordinator.
+
+- Every case of the slice passes in every run: `test262-slice 18 1201 1571 0 0 1201 1201 0
+  0`. Before the cases that come in the line read `1138 1459 0 0 1138 1138 0 0`.
+- 63 cases (112 runs) of `test/staging/sm/` come in from slice 19, each by a file line of
+  the block; `docs/plan/slice-18/close-into-18.tsv` lists them. By the part of slice 18
+  they use: `__proto__` 26, an Annex B method 17, a block function, `if` or label 14,
+  `IsHTMLDDA` 6. Slice 19 counts 860 cases and 1,592 runs after it.
+- No case moves to a later slice: `moves.tsv`, `later-parts.tsv` and `close-later.tsv` are
+  unchanged. The case of `close-later.tsv` counts in slice 18 and passes since slice 13 is
+  delivered.
+- `sections.txt`: `var-binding-of-block-functions` is removed; one omission is new,
+  `arguments-named-block-function-in-arrow-function` (`decision-3`), under
+  `sec-block-level-function-declarations-web-legacy-compatibility-semantics`.
+- A real `caller` is not built. 12 cases of slice 19 need one and stay there; the
+  thirteenth of the story's list, `regress/regress-586482-5`, passes with `undefined` and
+  came in.
+- 2 more cases of `later-18.cases.txt` fail and stay in slice 19 (a block function named
+  `arguments`): `lexical-environment/block-scoped-functions-annex-b-arguments` and
+  `regress/regress-602621`.
+- `docs/plan/slice-18/lists.sh` counts the close's file as a list (the coordinator's edit
+  after the merge) and prints `slice 1201 lists 1201 incoming 0`.
+- No host requirement is pending for slice 18.

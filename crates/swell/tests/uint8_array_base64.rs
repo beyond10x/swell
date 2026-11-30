@@ -1100,19 +1100,64 @@ fn mem_limits(memory_bytes: u64) -> swell::Limits {
 }
 
 /// The outcome of `call` after `setup`, with a ballast buffer that leaves `extra` bytes of the
-/// memory budget (give or take 2 KiB).
+/// memory budget (give or take 2 KiB). Before the reading the agent runs a ballast of no bytes
+/// and a caught `RangeError` of `new ArrayBuffer`, and lets their values go (the globals
+/// `ballast`, `t` and `r` stay, `undefined`); after the collection the ballast takes the slots
+/// they freed. `call` is not run before the measured call, so a charge its first call makes and
+/// leaves is in the measured band. The ballast and `call` may grow an arena once where the realm
+/// leaves it full (by 57,344 bytes at 4 host functions of `task test-realm-sizes`, more than the
+/// 16 KiB of the bands of a small target). So the agent is left free slots of objects and of
+/// Strings, made by the host and not by `call` (`support::host::leave_free_object_slots`,
+/// `leave_free_string_slots`), and a probe agent prepared the same runs a ballast of no bytes
+/// and `call`: the free room of its arenas after a collection (`heap_bytes()` less
+/// `live_bytes()`) above what it had before, the growth of an arena the slots did not spare, is
+/// left to the agent besides `extra`. A charge `call` leaves is in the live reading, not in that
+/// difference, so the room left is `extra` at every size of the realm.
 fn with_room(setup: &str, extra: u64, call: &str) -> (Outcome, AgentState) {
     const M: u64 = 8 * 1024 * 1024;
-    let mut agent = agent_with(mem_limits(M)).unwrap();
-    let realm = new_realm(&mut agent);
-    assert_eq!(
-        eval_text(&mut agent, &realm, setup),
-        Outcome::Normal("0".to_string())
-    );
-    agent.collect().unwrap();
-    agent.collect().unwrap();
+    const FREE_SLOTS: usize = 64;
+    let prepared = || {
+        let mut agent = agent_with(mem_limits(M)).unwrap();
+        let realm = new_realm(&mut agent);
+        assert_eq!(
+            eval_text(&mut agent, &realm, setup),
+            Outcome::Normal("0".to_string())
+        );
+        assert_eq!(
+            eval_text(
+                &mut agent,
+                &realm,
+                "var ballast = new ArrayBuffer(0); var t, r; t = r = ballast = undefined; \
+                 try { new ArrayBuffer(1e300); } catch (e) {} 0"
+            ),
+            Outcome::Normal("0".to_string())
+        );
+        support::host::leave_free_object_slots(&mut agent, &realm, FREE_SLOTS);
+        support::host::leave_free_string_slots(&mut agent, &realm, FREE_SLOTS);
+        agent.collect().unwrap();
+        agent.collect().unwrap();
+        (agent, realm)
+    };
+    let free = |agent: &Agent<TestHost>| agent.heap_bytes().unwrap() - agent.live_bytes().unwrap();
+    let grown = {
+        let (mut probe, probe_realm) = prepared();
+        let before = free(&probe);
+        assert_eq!(
+            eval_text(
+                &mut probe,
+                &probe_realm,
+                "var ballast = new ArrayBuffer(0); 0"
+            ),
+            Outcome::Normal("0".to_string())
+        );
+        eval_text(&mut probe, &probe_realm, call);
+        probe.collect().unwrap();
+        probe.collect().unwrap();
+        free(&probe).saturating_sub(before)
+    };
+    let (mut agent, realm) = prepared();
     let held = agent.heap_bytes().unwrap();
-    let ballast = M - held - extra - 2048;
+    let ballast = M - held - grown - extra - 2048;
     let made = eval_text(
         &mut agent,
         &realm,

@@ -747,9 +747,9 @@ fn loop_count() -> u32 {
 }
 
 /// Elements made in a loop and kept, under a memory budget one byte under what the run holds:
-/// the run ends in `Terminated(MemoryBudget)` with the agent `Alive`. The readings of the heap
-/// after a collection are `(before the run, after the ended run, after a script that ran on
-/// and a collection)`.
+/// the run ends in `Terminated(MemoryBudget)` with the agent `Alive`. The readings of
+/// `live_bytes()` after a collection are `(before the run, after the ended run, after a script
+/// that ran on and a collection)`.
 fn loop_readings(element: &str) -> (u64, u64, u64) {
     let count = loop_count();
     let source = format!(
@@ -761,32 +761,37 @@ fn loop_readings(element: &str) -> (u64, u64, u64) {
         let mut agent = agent_with(budget).unwrap();
         let realm = realm(&mut agent);
         assert_eq!(
-            eval_text(&mut agent, &realm, "var keep = null; 0;"),
-            ScriptOutcome::Normal("0".to_string())
+            support::host::number_answer(&mut agent, &realm, "var keep = null; 0;"),
+            Ok(0.0)
         );
         agent.collect().unwrap();
         let before = agent.heap_bytes().unwrap();
         let live = agent.live_bytes().unwrap();
-        let outcome = eval_text(&mut agent, &realm, &source);
+        let outcome = support::host::number_answer(&mut agent, &realm, &source);
         (agent, realm, (before, live), outcome)
     };
     let (mut agent, _realm, (before, live_before), outcome) = measure(64 * 1024 * 1024);
-    assert_eq!(outcome, ScriptOutcome::Normal("0".to_string()));
+    assert_eq!(outcome, Ok(0.0));
     agent.collect().unwrap();
     let held = agent.heap_bytes().unwrap();
     let (mut agent, realm, before2, outcome) = measure(held - 1);
     assert_eq!(before2, (before, live_before));
     assert_eq!(
         outcome,
-        ScriptOutcome::Terminated(swell::Termination::MemoryBudget),
+        Err("Terminated(MemoryBudget)".to_string()),
         "{element}"
     );
     assert_eq!(agent.state(), swell::AgentState::Alive);
     agent.collect().unwrap();
     let ended = agent.heap_bytes().unwrap();
+    let live_ended = agent.live_bytes().unwrap();
+    // Every answer is read as a Number with no allocation (`support::host::number_answer`): the
+    // String `describe` makes of it can need a growth of the arena of Strings that the budget
+    // does not hold (at 9 host functions of `task test-realm-sizes`), and the reading after it
+    // is compared with the one before.
     assert_eq!(
-        eval_text(&mut agent, &realm, "0;"),
-        ScriptOutcome::Normal("0".to_string())
+        support::host::number_answer(&mut agent, &realm, "0;"),
+        Ok(0.0)
     );
     agent.collect().unwrap();
     let after = agent.heap_bytes().unwrap();
@@ -796,14 +801,18 @@ fn loop_readings(element: &str) -> (u64, u64, u64) {
     assert_eq!(live_after, live_before, "{element}");
     assert!(after >= before, "{element}: {before} -> {after}");
     assert_eq!(after, ended, "{element}");
-    (before, ended, after)
+    (live_before, live_ended, live_after)
 }
 
 /// Sloppy and strict functions made in a loop under a budget one byte under the need end in the
 /// memory budget with the agent alive, and give back every record (`live_bytes()` reads what it
-/// read before the run, as the loop's own assertion says); the heap they leave behind is the
-/// same for both, so the own `caller` does not make the ended run keep more than a function
-/// without it.
+/// read before the run, as the loop's own assertion says); what they hold after the ended run
+/// and a collection (`live_bytes()`) is the same for both, so the own `caller` does not make the
+/// ended run keep more than a function without it. The capacity the arenas keep
+/// (`heap_bytes()`) is not compared: it moves with the record at which the budget ends each
+/// run, and differed by one doubling of an arena (57,344 bytes) at 9 host functions of
+/// `task test-realm-sizes`. Its claim is that nothing stays charged; the reuse of slots is held
+/// by the tests that run inside `support::host::assert_the_runs_reuse_their_slots`.
 #[test]
 fn functions_in_a_loop_end_in_the_memory_budget_and_give_back() {
     let sloppy = loop_readings("function () {}");

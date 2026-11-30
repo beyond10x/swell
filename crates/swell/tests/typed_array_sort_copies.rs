@@ -1273,10 +1273,11 @@ fn ending_ways() -> Vec<(&'static str, &'static str, bool)> {
 /// throw at the 3rd call, the interrupt and the step budget inside the merge of the default order;
 /// the ways with a comparator that runs to the step budget make some 100 calls each, and a
 /// collection at each safe point costs some 20 ms for each). A leak of the two lists is at least
-/// 4 KiB for each call, 8 KiB over two calls: a second batch of calls must add less than
-/// 4 KiB. The first batch may grow the heap by 600 KiB over what a control that makes the same
-/// arrays and no sort grows: the arenas hold room, once, for the BigInts of a comparator's calls
-/// that are garbage until a collection.
+/// 4 KiB for each call: after the batch and six calls more, `live_bytes()` must read less than
+/// 4 KiB over its reading before them, and the six calls reuse their slots. The first batch may
+/// grow the heap by 600 KiB over what a control that makes the same arrays and no sort grows:
+/// the arenas hold room, once, for the BigInts of a comparator's calls that are garbage until a
+/// collection.
 /// The ways that share a step budget run one after the other in one agent, with one control.
 #[test]
 fn every_way_out_of_a_sort_credits_its_lists() {
@@ -1344,22 +1345,24 @@ fn every_way_out_of_a_sort_credits_its_lists() {
                 text(&(size * 3 / 2).to_string()),
                 "{name}: the agent is usable"
             );
-            // What the arenas hold room for is a growth that happens once: a second batch of
-            // calls adds nothing.
-            for _ in 0..rounds() {
+            // What the arenas hold room for is a growth that happens once: later calls take the
+            // slots the ones before freed (`support::host::assert_the_runs_reuse_their_slots`,
+            // six calls with a collection after each). A second batch read against the first by
+            // `heap_bytes()` and 4 KiB met a doubling of an arena (57,344 bytes) at 5 host
+            // functions of `task test-realm-sizes`, where the first batch left the arena one
+            // record short of full; `live_bytes()` read the same after both batches.
+            support::host::assert_the_runs_reuse_their_slots(&mut agent, name, |agent| {
                 HANDLE.with(|slot| slot.set(Some(agent.interrupt_handle())));
-                eval_text(&mut agent, &realm, call);
-            }
-            HANDLE.with(|slot| slot.set(None));
+                eval_text(agent, &realm, call);
+                HANDLE.with(|slot| slot.set(None));
+            });
             let again = settle(&mut agent);
             report.push(format!(
                 "{name}: ended {ended:?}, heap {} -> {} -> {}, live {} -> {} -> {}",
                 before.0, after.0, again.0, before.1, after.1, again.1
             ));
             assert!(
-                again.0 <= after.0 + 4096
-                    && after.0 <= before.0 + room + allowed
-                    && again.1 <= before.1 + 4096,
+                after.0 <= before.0 + room + allowed && again.1 <= before.1 + 4096,
                 "{name}: heap {} -> {} -> {} (control {room}), live {} -> {} -> {}",
                 before.0,
                 after.0,
@@ -1376,9 +1379,9 @@ fn every_way_out_of_a_sort_credits_its_lists() {
 
 /// A budget that takes the first list and refuses the second: the settled reading of the heap
 /// after the array is made, plus one list and half of another, found from a probe agent of the
-/// same realm and then read again from an agent at that budget (the arenas are sized from the
-/// budget, so the reading moves with it; the loop ends when the budget is the fixed point, in at
-/// most four agents). `refusals()` refusals (4 in the gate, 2 with a collection at every safe
+/// same realm and then read again from an agent at that budget (the loop ends when the budget is
+/// the fixed point, in at most four agents; with the probe's realm kept, the first agent is
+/// one). `refusals()` refusals (4 in the gate, 2 with a collection at every safe
 /// point, 150 under `SWELL_FULL_COUNTS=1`) credit the first list back (a list of an element is 8
 /// bytes, so a list kept would add 256 KiB to the heap for each refusal). The array has 32,768
 /// elements: a smaller one leaves the budget under the peak of the creation of the realm.
@@ -1401,7 +1404,11 @@ fn a_refused_second_list_gives_the_first_back() {
         assert_eq!(made, Outcome::Normal("\"x\"".into()));
         (agent, realm)
     };
-    let (mut probe, _) = build(64 << 20);
+    // The probe's realm is kept while the probe settles: a realm let go here is collected by
+    // `settle`, whose reading then held the arenas' room and no realm, and at 400 host functions
+    // of `task test-realm-sizes` the first budget built on it (11,692 bytes above the heap of
+    // the new realm) refused the array (a RangeError) before the loop could read it again.
+    let (mut probe, _probe_realm) = build(64 << 20);
     let mut budget = settle(&mut probe).0 + 8 * n + 4 * n;
     let mut attempts = 0;
     let (mut agent, realm, settled) = loop {

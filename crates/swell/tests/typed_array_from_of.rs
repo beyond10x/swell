@@ -431,9 +431,23 @@ fn room_for(scripts: &[&str]) -> u64 {
 /// every safe point and the budgets are lower), the run ends in the result, a `RangeError` of an
 /// array buffer the budget refuses, or `Terminated(MemoryBudget)`, never in another outcome; the
 /// agent stays `Alive`, and after a collection the next entry runs, or ends in the memory budget
-/// where the budget is the room the realm needs for it.
+/// where the budget is the room the realm needs for it. The points reach both sides: at least
+/// one refusal (a `RangeError` or the memory budget) and at least one completion.
+///
+/// The probe of the base and every agent of the sweep leave free slots in the arena of Strings
+/// (`support::host::leave_free_string_slots`) for the Strings the reading of an outcome makes
+/// (the key `name` of a thrown RangeError): at 6 host functions of `task test-realm-sizes` the
+/// realm left that arena full, and the key needed a growth of it that the budget the run had
+/// used up did not hold.
 fn sweep(which: &str, script: &str, points: &[u64]) {
-    let base = room_for(&[script, "'' + (1 + 1)"]);
+    const READING_STRINGS: usize = 16;
+    let base = realm_room(|agent, realm| {
+        for script in [script, "'' + (1 + 1)"] {
+            parse(agent, realm, script);
+        }
+        support::host::leave_free_string_slots(agent, realm, READING_STRINGS);
+    })
+    .bytes;
     let mut bad = Vec::new();
     let mut ended = String::new();
     for &kib in points {
@@ -444,6 +458,8 @@ fn sweep(which: &str, script: &str, points: &[u64]) {
             continue;
         };
         let realm = new_realm(&mut agent);
+        support::host::leave_free_string_slots(&mut agent, &realm, READING_STRINGS);
+        agent.collect().unwrap();
         let got = eval_text(&mut agent, &realm, script);
         let tag = match &got {
             Outcome::Normal(_) => 'N',
@@ -466,6 +482,10 @@ fn sweep(which: &str, script: &str, points: &[u64]) {
     }
     println!("sweep {which}: {ended}");
     assert!(bad.is_empty(), "{bad:?}");
+    assert!(
+        ended.contains('N') && (ended.contains('M') || ended.contains('R')),
+        "sweep {which}: {ended} does not reach both a refusal and a completion"
+    );
 }
 
 /// The budgets of a sweep by mode, in KiB over the room of the realm. The default mode's lie
@@ -476,12 +496,17 @@ fn points(default: &[u64], collect: &[u64]) -> Vec<u64> {
     chosen.to_vec()
 }
 
+/// In the default mode the run of `from` holds its garbage (2,500 iterator results) until a
+/// collection, which waits for 1 MiB of garbage or the live bytes, whichever is more: the run
+/// first fits between 1,024 and 1,536 KiB over the room of the realm, and between 1,536 and
+/// 2,048 KiB at 1,024 host functions of `task test-realm-sizes`. The points up to 480 KiB never
+/// reached a completion there; 4,096 KiB reaches one at every size the lane runs.
 #[test]
 fn memory_budgets_end_from_over_an_array_in_the_result_or_the_budget() {
     sweep(
         "array",
         "'' + Int8Array.from(new Array(2500)).length",
-        &points(&[16, 128, 240, 272, 480], &[16, 96]),
+        &points(&[16, 128, 480, 1024, 1536, 2048, 4096], &[16, 96]),
     );
 }
 
