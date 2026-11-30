@@ -337,7 +337,10 @@ impl<H: Host> Agent<H> {
     /// whether any was. Each cell visited costs a step, charged before the visit; a termination
     /// leaves the cells visited so far removed and the others as they were. While a job of the
     /// registry runs, the cells are marked `gone` in place instead, and the job closes the list
-    /// when it ends. When no cell is left the list and its charge go.
+    /// when it ends: a running job keeps the cells removed behind its cursor until it ends, so an
+    /// `unregister` in each of its callbacks also visits those, and the steps of a job with
+    /// such a call in every callback grow with the square of the cells (60 cells cost 4,980 steps,
+    /// 240 cells 63,120), the draft's linear walk of `unregister` repeated for each callback.
     pub(crate) fn finalization_registry_unregister(
         &mut self,
         registry: ObjectRef,

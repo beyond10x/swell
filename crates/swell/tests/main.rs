@@ -43,6 +43,10 @@ mod builtins_bigint;
 mod builtins_bigint_json_and_number;
 #[cfg(any(not(test_modules), test_modules = "builtins_boolean"))]
 mod builtins_boolean;
+#[cfg(any(not(test_modules), test_modules = "builtins_data_view"))]
+mod builtins_data_view;
+#[cfg(any(not(test_modules), test_modules = "builtins_disposable_stack"))]
+mod builtins_disposable_stack;
 #[cfg(any(not(test_modules), test_modules = "builtins_error_is_error"))]
 mod builtins_error_is_error;
 #[cfg(any(not(test_modules), test_modules = "builtins_function"))]
@@ -201,6 +205,8 @@ mod language;
 mod lexical_declarations;
 #[cfg(any(not(test_modules), test_modules = "limits_scripts"))]
 mod limits_scripts;
+#[cfg(any(not(test_modules), test_modules = "list_steps"))]
+mod list_steps;
 #[cfg(any(not(test_modules), test_modules = "math_platform"))]
 mod math_platform;
 #[cfg(any(not(test_modules), test_modules = "math_random"))]
@@ -278,6 +284,10 @@ mod termination;
 mod top_level_await;
 #[cfg(any(not(test_modules), test_modules = "tracing"))]
 mod tracing;
+#[cfg(any(not(test_modules), test_modules = "using_declarations"))]
+mod using_declarations;
+#[cfg(any(not(test_modules), test_modules = "using_scope_exits"))]
+mod using_scope_exits;
 #[cfg(any(not(test_modules), test_modules = "values"))]
 mod values;
 #[cfg(any(not(test_modules), test_modules = "yield_star"))]

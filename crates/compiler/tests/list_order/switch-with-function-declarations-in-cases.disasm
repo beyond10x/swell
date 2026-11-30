@@ -1,0 +1,73 @@
+script locals 4
+  var "out"
+  0000 1:5 ResolveGlobal "out"
+  0001 1:11 NewArray
+  0002 1:5 PutGlobalRef "out"
+  0003 1:5 Pop
+  0004 2:1 Undefined
+  0005 2:1 StoreCompletion
+  0006 2:9 Number 1
+  0007 2:22 Closure 0
+  0008 2:22 SetLocal 0
+  0009 2:22 Pop
+  0010 2:57 Closure 1
+  0011 2:57 SetLocal 1
+  0012 2:57 Pop
+  0013 2:19 Number 0
+  0014 2:14 CaseJump 0019
+  0015 2:54 Number 1
+  0016 2:49 CaseJump 0019
+  0017 2:1 Pop
+  0018 2:1 Jump 0026
+  0019 2:84 GetGlobal "out"
+  0020 2:84 Dup
+  0021 2:84 GetNamed "push"
+  0022 2:100 GetLocal 0
+  0023 2:93 Typeof
+  0024 2:84 Call 1
+  0025 2:84 StoreCompletion
+  0026 2:113 GetGlobal "out"
+  0027 2:113 Dup
+  0028 2:113 GetNamed "push"
+  0029 2:122 Undefined
+  0030 2:122 GetLocal 1
+  0031 2:122 Call 0
+  0032 2:113 Call 1
+  0033 2:113 StoreCompletion
+  0034 3:1 Undefined
+  0035 3:1 StoreCompletion
+  0036 3:9 Number 0
+  0037 3:23 Closure 2
+  0038 3:23 SetLocal 2
+  0039 3:23 Pop
+  0040 3:44 Number 5
+  0041 3:39 CaseJump 0044
+  0042 3:1 Pop
+  0043 3:1 Jump 0044
+  0044 3:49 Closure 3
+  0045 3:49 SetLocal 3
+  0046 3:49 Pop
+  0047 4:1 GetGlobal "out"
+  0048 4:1 StoreCompletion
+  0049 0:0 LoadCompletion
+  0050 0:0 Return
+
+function 0 declaration "f" length 0 locals 0
+  0000 2:44 Number 1
+  0001 2:37 Return
+  0002 2:22 Undefined
+  0003 2:22 Return
+
+function 1 declaration "g" length 0 locals 0
+  0000 2:79 Number 2
+  0001 2:72 Return
+  0002 2:57 Undefined
+  0003 2:57 Return
+
+function 2 declaration "k" length 0 locals 0
+  0000 3:23 Undefined
+  0001 3:23 Return
+
+function 3 declaration "q" length 0 locals 0
+  0000 3:49 Undefined
+  0001 3:49 Return

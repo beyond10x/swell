@@ -476,28 +476,34 @@ fn walk_step(
 /// statement, a `for` with `var` and a for-in with `var`; a `let` or `const` declaration has
 /// none).
 fn collect_stmt(ast: &Ast, id: StmtId, c: &mut Collect, m: &Meter<'_>) {
-    match ast.stmt(id).map(|n| &n.stmt) {
-        Some(
-            Stmt::Var(DeclKind::Var, declarators)
-            | Stmt::For {
-                init: Some(ForInit::Var(DeclKind::Var, declarators)),
-                ..
-            },
-        ) => {
-            for name in declarators.iter().flat_map(|d| d.target.names()) {
-                c.var(m, &name.name);
+    let declarators = match ast.stmt(id).map(|n| &n.stmt) {
+        Some(Stmt::Var(DeclKind::Var, declarators)) => Some(declarators),
+        Some(Stmt::For(f)) => match &f.init {
+            Some(ForInit::Var(DeclKind::Var, declarators)) => Some(declarators),
+            _ => None,
+        },
+        Some(Stmt::ForIn(f)) => {
+            if let ForInTarget::Var(DeclKind::Var, target) | ForInTarget::VarInit(target, _) =
+                &f.target
+            {
+                for name in target.names() {
+                    c.var(m, &name.name);
+                }
             }
+            None
         }
-        Some(Stmt::ForIn {
-            target: ForInTarget::Var(DeclKind::Var, target) | ForInTarget::VarInit(target, _),
-            ..
-        }) => {
-            for name in target.names() {
-                c.var(m, &name.name);
-            }
+        Some(Stmt::With { .. }) => {
+            c.contains_with = true;
+            None
         }
-        Some(Stmt::With { .. }) => c.contains_with = true,
-        _ => {}
+        _ => None,
+    };
+    for name in declarators
+        .iter()
+        .flat_map(|d| d.iter())
+        .flat_map(|d| d.target.names())
+    {
+        c.var(m, &name.name);
     }
 }
 

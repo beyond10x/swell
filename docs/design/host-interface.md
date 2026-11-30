@@ -1204,6 +1204,8 @@ entry and does not count on what the run left.
 
 **HOST-208** (swell:D10) A built-in async function cut by a termination leaves its promise pending for good: the script `var p = Array.fromAsync({ length: 2, 0: 0, get 1() { for (;;) {} } }); p` answers `Normal` with the promise p; the next checkpoint answers `Terminated(StepBudget)`; `promise_state` of p reads `Pending` after it and after a later checkpoint, which answers `Normal` with both counts 0. And the script `var q = Array.fromAsync({ length: 1, 0: new Promise(function (r) { globalThis.res = r; }) }); q`, then the script `for (;;) {}`, which ends in `Terminated(StepBudget)`, then the script `res(3)` and a checkpoint fulfil q with an array whose element 0 is 3. [slice 10]
 
+**HOST-281** (swell:D6) A termination (step budget, memory budget, depth or interrupt) inside `DisposableStack.prototype.dispose`, or inside a dispose method that it calls, ends the call with that termination and runs no further dispose method and no other script; `state()` then reads what any other termination leaves. [slice 15]
+
 ## 11. Jobs and the microtask checkpoint
 
 **Promise jobs stay in the agent, in one FIFO microtask queue that also takes host microtasks,
@@ -1294,6 +1296,20 @@ fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Self>, job
 performs its "host-defined steps for reporting the error" (`ecma262:sec-weakref-host-hooks`).
 A dropped `Job` releases its roots. The test262 runner answers `host_enqueue_timeout_job` by
 running the job when the queue is otherwise empty (`engine.md` decision 11).
+
+Added on 2026-11-30 with slice 16, the cleanup job. `run_job` of a cleanup job runs
+CleanupFinalizationRegistry as one outermost entry in the job's realm, with one step budget:
+the walk over the cells and every callback it calls spend from the same `steps_per_entry`, and
+`last_entry_steps()` after the job reads their sum. A job over more cells than the budget
+allows ends `Terminated(StepBudget)`; the cells not yet called stay (section 18). Each emptied
+cell is removed before its callback is called; a callback that throws ends the job with `Throw`
+and the cells behind it stay for a later job (HOST-87). The callbacks of one job run in
+registration order; a cell that a collection empties behind the walk during the job waits for
+the next job. `run_job` answers `Normal(())`, `Throw`, `Terminated`, `Err(ForeignHandle)` for
+a job of another agent and `Err(StaleHandle)` for a job whose realm was released. `run_job` of
+a cleanup job calls neither `host_prepare_to_run_job` nor `host_clean_up_after_job`: those are
+the host's side of "queue a global task", and the host calls what it needs around `run_job`
+itself.
 
 **A host microtask's realm.** Added on 2026-11-23 for slice 10. A host microtask runs with a
 realm, as every entry does (decision 7): the realm it was queued with is the current realm of
@@ -2285,9 +2301,9 @@ then the mechanism.
 **`collect` runs a full collection at the call. The collector's roots are those of `engine.md`
 decision 4, the host's roots and the agent's [[KeptAlive]] list. When a collection empties a
 cell of a FinalizationRegistry, the engine calls `host_enqueue_finalization_registry_cleanup_job`
-once for that registry in that collection. Collections at other times start only at safe
-points, triggered by bytes allocated, never by time.** The timing of `WeakRef` clearing beyond
-what the draft fixes is completed by slice 16.
+at most once for that registry in that collection, after the sweep. Collections at other
+times start only at safe points, triggered by bytes allocated, never by time.** The timing
+of `WeakRef` clearing beyond what the draft fixes is completed by slice 16.
 
 Why: the draft leaves the choice open: "Let enqueueCleanup be an implementation-defined choice
 of either true or false." (`ecma262:sec-weakref-execution`); choosing true each time keeps
@@ -2295,6 +2311,35 @@ cleanup deterministic. Neither ClearKeptObjects nor cleanup "may interrupt synch
 ECMAScript execution" (`ecma262:sec-weakref-processing-model`), so `collect` runs no code. A
 `deref`ed target is kept: "it adds the target to a list that will point strongly at the target
 until ClearKeptObjects is called" (`ecma262:sec-addtokeptobjects`).
+
+Added on 2026-11-30 with slice 16, the order of a collection: mark; the weak tables; the
+targets of WeakRefs and the cells of FinalizationRegistries cleared when their target is
+unmarked; the sweep; then the hooks. `host_enqueue_finalization_registry_cleanup_job` is called
+after the sweep, never inside the passes, for each reachable registry that has a cell with an
+empty target and that the host holds no job of, in the registries' slot order. The `Job` it
+receives holds a root of the registry, so the registry lives until the job is dropped or run.
+The collection allocates nothing for the calls: the bytes of the one job a registry may have
+are charged with the registry.
+
+A registry has at most one job at a time. While the host holds a job of a registry (neither
+run nor dropped), no collection calls the hook for that registry again, whatever dies
+meanwhile; the job, when run, calls the callback for every cell that is empty by then,
+including cells a later collection emptied. A job that is dropped without being run, a job
+whose callback threw, and a job that ended `Terminated` leave the cells they did not take in
+the registry. The next collection that finds the registry reachable and the host holding no
+job of it hands the host a new job for them, with no further target having to die. A registry
+nothing reaches is swept with its cells and calls nothing.
+
+A cell is removed before its callback is called, which is the order of the draft's
+CleanupFinalizationRegistry (remove, then `? HostCallJobCallback`). So a job cut by the step
+budget or the memory budget between the removal and the callback's first instruction, and a
+callback that cannot be called (a revoked Proxy), lose that one cell: never more than one for a
+job, and no cell is called twice.
+
+`unregister` inside callbacks: a running job keeps the cells removed behind its cursor until
+it ends, so an `unregister` in every callback also visits those, and the steps of such a job
+grow with the square of the cells (60 cells 4,980 steps, 240 cells 63,120). The charge follows
+the work.
 
 Added on 2026-11-30 with slice 16: `Cx::request_collection(&mut self)` asks the agent for a
 collection at its next safe point; if the entry ends first, the collection runs at the end of
@@ -2313,7 +2358,7 @@ impl<H: Host> Agent<H> {
 
 **HOST-129** (ecma262:sec-weakref-processing-model) `collect` runs no ECMAScript code and calls no hook other than `host_enqueue_finalization_registry_cleanup_job`. [slice 1]
 
-**HOST-130** (ecma262:sec-weakref-execution) After `collect` frees a target registered with a FinalizationRegistry, `host_enqueue_finalization_registry_cleanup_job` has been called exactly once for that registry in that collection. [slice 16]
+**HOST-130** (ecma262:sec-weakref-execution) After `collect` frees a target registered with a FinalizationRegistry that is still reachable, `host_enqueue_finalization_registry_cleanup_job` has been called for that registry in that collection at most once, and exactly once when the host holds no job of that registry; a job the host dropped, or one that ended in a throw or a termination, leaves its cells, and the next collection that finds the registry reachable and no job of it held calls the hook once for them, whether or not it freed a target. [slice 16]
 
 **HOST-131** (ecma262:sec-addtokeptobjects) A target returned by `deref()` survives every `collect` until the next checkpoint returns, even when nothing else reaches it. [slice 16]
 

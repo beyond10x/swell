@@ -32,7 +32,9 @@ global.WeakSet
 global.WeakRef
 global.BigInt
 global.Iterator
+global.DataView
 global.ArrayBuffer
+global.DisposableStack
 global.FinalizationRegistry
 global.decodeURI
 global.decodeURIComponent
@@ -279,6 +281,7 @@ global.Symbol.prototype.description get
 global.Symbol.prototype.toString
 global.Symbol.prototype.valueOf
 global.Symbol.prototype[Symbol(Symbol.toPrimitive)]
+global.RegExp.prototype.compile
 global.RegExp.prototype.exec
 global.RegExp.prototype.dotAll get
 global.RegExp.prototype.flags get
@@ -392,6 +395,9 @@ global.Iterator.prototype[Symbol(Symbol.iterator)]
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
 global.Iterator.prototype[Symbol(Symbol.dispose)]
+global.DataView.prototype.buffer get
+global.DataView.prototype.byteLength get
+global.DataView.prototype.byteOffset get
 global.ArrayBuffer.prototype.byteLength get
 global.ArrayBuffer.prototype.detached get
 global.ArrayBuffer.prototype.maxByteLength get
@@ -400,6 +406,12 @@ global.ArrayBuffer.prototype.resize
 global.ArrayBuffer.prototype.slice
 global.ArrayBuffer.prototype.transfer
 global.ArrayBuffer.prototype.transferToFixedLength
+global.DisposableStack.prototype.adopt
+global.DisposableStack.prototype.defer
+global.DisposableStack.prototype.dispose
+global.DisposableStack.prototype.disposed get
+global.DisposableStack.prototype.move
+global.DisposableStack.prototype.use
 global.FinalizationRegistry.prototype.register
 global.FinalizationRegistry.prototype.unregister
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]

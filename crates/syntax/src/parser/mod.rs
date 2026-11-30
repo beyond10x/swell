@@ -76,7 +76,6 @@ pub(crate) struct Parsed {
 /// `rustfmt` would join a short list on one line; it is skipped so each hold keeps its own.
 #[rustfmt::skip]
 pub const HOLDS: &[(&str, u32)] = &[
-    ("using declaration", 15),
     ("await using declaration", 15),
 ];
 

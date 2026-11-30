@@ -639,12 +639,14 @@ mod tests {
     use crate::module::ModuleRecord;
     use crate::object::arguments::ArgumentsObject;
     use crate::object::array::Array;
+    use crate::object::array_buffer::ArrayBuffer;
     use crate::object::async_builtin::AsyncBuiltinActivation;
     use crate::object::async_function::AsyncActivation;
     use crate::object::async_generator::AsyncGenerator;
     use crate::object::bound_function::BoundFunction;
     use crate::object::builtin_function::BuiltinFunction;
     use crate::object::collection::{Collection, CollectionIterator, CollectionKind};
+    use crate::object::data_view::DataView;
     use crate::object::ecmascript_function::EcmascriptFunction;
     use crate::object::finalization_registry::FinalizationRegistry;
     use crate::object::generator::Generator;
@@ -704,8 +706,10 @@ mod tests {
         "object/proxy.rs ProxyObject::trace",
         "object/weak_collection.rs WeakCollection::trace",
         "object/weak_ref.rs WeakRef::trace",
-        "object/module_namespace.rs ModuleNamespace::trace",
         "object/finalization_registry.rs FinalizationRegistry::trace",
+        "object/module_namespace.rs ModuleNamespace::trace",
+        "object/data_view.rs DataView::trace",
+        "object/array_buffer.rs ArrayBuffer::trace",
         "realm/mod.rs RealmRecord::trace",
         "env/global.rs RealmGlobalEnv::trace",
         "env/mod.rs EnvironmentRecord::trace",
@@ -846,6 +850,28 @@ mod tests {
             .allocate(ObjectRecord::new(None, weak_ref), 0)
             .unwrap();
         objects.push(weak_ref);
+        // A DataView names its buffer: the ordinary object stands for it.
+        let data_view = ObjectKind::DataView(Box::new(DataView {
+            buffer: named,
+            byte_offset: 0,
+            byte_length: None,
+        }));
+        objects.push(
+            heap.objects
+                .allocate(ObjectRecord::new(None, data_view), 0)
+                .unwrap(),
+        );
+        // An ArrayBuffer holds its detach key: undefined here.
+        let array_buffer = ObjectKind::ArrayBuffer(Box::new(ArrayBuffer {
+            data: None,
+            max_byte_length: None,
+            detach_key: Value::Undefined,
+        }));
+        objects.push(
+            heap.objects
+                .allocate(ObjectRecord::new(None, array_buffer), 0)
+                .unwrap(),
+        );
         // A FinalizationRegistry names its realm and its callback: the ordinary object stands
         // for the callback and for the target and the held value of its one cell.
         let registry = FinalizationRegistry::new(realm, JobCallback::new(named, None));

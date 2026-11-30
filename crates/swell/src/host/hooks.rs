@@ -488,6 +488,15 @@ pub trait Host: Sized + 'static {
     /// empty target and of which the host holds no job (neither run nor dropped), in slot order;
     /// `Agent::run_job` of the job calls neither `host_prepare_to_run_job` nor
     /// `host_clean_up_after_job`.
+    ///
+    /// For one registry the hook is called at most once in a collection, and exactly once when
+    /// the host holds no job of it: while the host holds a job (kept, or running), a target that
+    /// dies calls nothing, and the job it holds sees every cell emptied by then. A job the host
+    /// dropped, or one that ended in a throw or a termination, leaves its cells in the registry:
+    /// the next collection that finds the registry reachable and no job of it held calls the hook
+    /// once for them, whether or not that collection freed a target. A job cut by a budget, and a
+    /// callback that cannot be called (a revoked Proxy), lose the one cell removed before the
+    /// call, never more than one for a job, and no cell is called twice.
     fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Self>, job: Job);
 
     /// HostPromiseRejectionTracker (`#sec-host-promise-rejection-tracker`): the default does

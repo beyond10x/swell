@@ -28,9 +28,12 @@ use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
 use crate::module::ScriptOrModule;
 use crate::object::property::Key;
+use crate::ops::disposal::trace_resources;
 use crate::ops::iteration::IteratorRecord;
 use crate::script::Compiled;
 use crate::value::{ObjectRef, Value};
+
+use super::using::DisposalScope;
 
 /// An entry of the operand stack: a language value, or one of the five engine entries of the
 /// bytecode (`swell_compiler::bytecode`, "Values on the operand stack").
@@ -51,6 +54,9 @@ pub(crate) enum Entry {
     /// The Iterator Record of a for-of statement (`GetIterator`), boxed so the entry stays as
     /// large as it was (`interp/for_of.rs`).
     Iterator(Box<IteratorRecord>),
+    /// The resource list of a scope that holds `using` declarations (`PushResources`), boxed
+    /// so the entry stays as large as it was (`interp/using.rs`).
+    Resources(Box<DisposalScope>),
     /// The tag of a completion record (`Tag`).
     Tag(u32),
 }
@@ -73,7 +79,11 @@ impl Entry {
             Entry::Reference(true) => Some(NameReference::Global),
             Entry::DeclarativeReference(env) => Some(NameReference::Declarative(env)),
             Entry::ObjectReference(object) => Some(NameReference::Object(object)),
-            Entry::Value(_) | Entry::Enumerator(_) | Entry::Iterator(_) | Entry::Tag(_) => None,
+            Entry::Value(_)
+            | Entry::Enumerator(_)
+            | Entry::Iterator(_)
+            | Entry::Resources(_)
+            | Entry::Tag(_) => None,
         }
     }
 }
@@ -306,6 +316,7 @@ impl Frame {
                     mark.object(record.iterator);
                     mark.value(record.next_method);
                 }
+                Entry::Resources(scope) => trace_resources(&scope.resources, mark),
                 Entry::DeclarativeReference(env) => mark.push(Item::Environment(*env)),
                 Entry::ObjectReference(object) => mark.object(*object),
                 Entry::Reference(_) | Entry::Tag(_) => {}
