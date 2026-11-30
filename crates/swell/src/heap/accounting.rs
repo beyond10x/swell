@@ -129,7 +129,6 @@ impl<T> ChargedVec<T> {
     }
 
     /// The elements it can hold without growing.
-    #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
         self.list.capacity()
     }
