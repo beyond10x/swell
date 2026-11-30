@@ -2189,6 +2189,17 @@ const LEVELS: &str = "class A { #a() { return 1; } static check(o) { return o.#a
      static check(o) { try { o.#b(); o.#c(); o.#d(); o.#e(); o.#f(); return A.check(o); } catch (e) { return 'partial'; } } }\n\
    var keep = null; 0;";
 
+/// The failed constructions [`memory_budget_at_every_8_bytes_across_two_levels`] repeats at its
+/// last budget: 1,000, the full count, in the lane `slow` (`SWELL_FULL_COUNTS=1`); 100 otherwise.
+#[cfg(not(feature = "collect-every-safe-point"))]
+fn repeated_failures() -> usize {
+    if std::env::var("SWELL_FULL_COUNTS").is_ok_and(|value| value == "1") {
+        1_000
+    } else {
+        100
+    }
+}
+
 /// The length of `h` in [`memory_budget_at_every_8_bytes_across_two_levels`], read
 /// by the host function `padLength`, so that the entry that makes it is parsed once.
 #[cfg(not(feature = "collect-every-safe-point"))]
@@ -2214,8 +2225,13 @@ fn pad_length(
 /// in a row answered. Every run answers (and `B.check(keep)` reads every element) or ends in the
 /// memory budget (and `keep` stays `null`); after each, `keep = null` and a collection give
 /// `heap_bytes()` back its reading after the round's pads. At the last `u` whose construction
-/// started and ended in the budget, 1,000 failed constructions, each with a collection, leave
-/// the reading of that round too.
+/// started and ended in the budget, [`repeated_failures`] failed constructions, each with a
+/// collection, leave the reading of that round too: 1,000 in the lane `slow`
+/// (`SWELL_FULL_COUNTS=1`), 100 in the gate. The sweep reads the reading after every one of its
+/// runs, so a charge left over by a failure is seen at its first run; the repetition adds the
+/// failures beyond the sweep's own, for a charge that a count of failures brings (a table that
+/// grows at its n-th entry). At 1,000 the loop took 0.85 CPU seconds of the test's 1.39 alone in
+/// the default mode (measured on 2026-11-30).
 #[cfg(not(feature = "collect-every-safe-point"))]
 #[test]
 fn memory_budget_at_every_8_bytes_across_two_levels() {
@@ -2377,7 +2393,7 @@ fn memory_budget_at_every_8_bytes_across_two_levels() {
         "the last failure was in an earlier round"
     );
     PAD_LENGTH.store(u, Ordering::Relaxed);
-    for _ in 0..1_000 {
+    for _ in 0..repeated_failures() {
         assert_eq!(
             go(&mut agent, run),
             Outcome::Terminated(Termination::MemoryBudget)

@@ -1252,6 +1252,31 @@ fn a_long_result_over_the_limit_is_refused_before_any_charge() {
         "c = a; c++",
     ];
     let source = |form: &str| format!("var c; try {{ {form}; \"none\"; }} catch (e) {{ e.name }}");
+    // The first run of each form in a fresh agent keeps nothing: the loop below runs every form
+    // once before its readings, so a charge made once per agent at the first refusal is in the
+    // readings there, and the 16,000 bytes of its bound would hold it as well. Here each form is
+    // parsed first, and the live reading (which leaves the room of an arena out) after a
+    // collection is the same before and after its run.
+    {
+        let (mut fresh, fresh_realm) = agent_with_operands(with_bits(64), LONG);
+        assert_eq!(eval_text(&mut fresh, &fresh_realm, "var c; 1"), normal("1"));
+        let scripts: Vec<_> = forms
+            .iter()
+            .map(|form| support::script::parse(&mut fresh, &fresh_realm, &source(form)))
+            .collect();
+        for (form, script) in forms.iter().zip(&scripts) {
+            assert!(matches!(fresh.collect(), Ok(swell::Outcome::Normal(_))));
+            let before = fresh.live_bytes().unwrap();
+            let outcome = fresh.evaluate_script(script).unwrap();
+            assert!(matches!(outcome, swell::Outcome::Normal(_)), "{form}");
+            assert!(matches!(fresh.collect(), Ok(swell::Outcome::Normal(_))));
+            assert_eq!(
+                fresh.live_bytes().unwrap(),
+                before,
+                "{form}: the first run keeps bytes"
+            );
+        }
+    }
     // Every form once before the readings, and a collection: a growth of an arena or a table
     // that an entry takes (tens of KiB where the realm's size puts one) is in the readings
     // before the first measured entry, and each measured entry takes slots the collection

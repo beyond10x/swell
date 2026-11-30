@@ -1633,6 +1633,53 @@ fn json_stringify_at_the_memory_budget() {
     }
 }
 
+/// The first `JSON.stringify` entry of a fresh agent. The budget test above runs the entry once
+/// before it reads its base (the first run grows the arenas of a padded realm), so a charge made
+/// once per agent, at the first call, is in that base. Here the agent is fresh: after its own
+/// setup and the parse of the entry, one collection, then the entry, then one collection; the
+/// live reading (which leaves the room of an arena and a table out) is what the first entry
+/// keeps, and it is no more than what the second entry keeps, which is nothing.
+#[test]
+fn the_first_entry_of_a_fresh_agent_keeps_what_the_second_keeps() {
+    for value in ["1n", "Object(1n)"] {
+        let entry = format!(
+            "try {{ JSON.stringify(v); 'no throw'; }} catch (e) {{ e.message === '{BIGINT_MESSAGE}'; }}"
+        );
+        let (mut agent, realm) = agent_and_realm(limits());
+        assert_eq!(
+            eval_text(&mut agent, &realm, &format!("var v = {value}; 1")),
+            normal("1")
+        );
+        let script = support::script::parse(&mut agent, &realm, &entry);
+        let mut readings = Vec::new();
+        for _ in 0..3 {
+            assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+            readings.push((agent.live_bytes().unwrap(), agent.heap_bytes().unwrap()));
+            let outcome = agent.evaluate_script(&script).unwrap();
+            assert!(matches!(outcome, swell::Outcome::Normal(_)), "{outcome:?}");
+        }
+        assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+        readings.push((agent.live_bytes().unwrap(), agent.heap_bytes().unwrap()));
+        println!(
+            "{value}: readings (live, heap) before each entry and after the last: {readings:?}"
+        );
+        let rise = |i: usize| readings[i + 1].0 as i64 - readings[i].0 as i64;
+        let (first, second, third) = (rise(0), rise(1), rise(2));
+        assert_eq!(
+            second, 0,
+            "{value}: the second entry keeps {second} bytes: {readings:?}"
+        );
+        assert_eq!(
+            third, 0,
+            "{value}: the third entry keeps {third} bytes: {readings:?}"
+        );
+        assert!(
+            first <= second,
+            "{value}: the first entry keeps {first} bytes, the second {second}: {readings:?}"
+        );
+    }
+}
+
 /// The wrapper `get_v` makes for each lookup of `toJSON` of a BigInt is not kept and
 /// its bytes come back: after the same entry of many conversions and a collection the live
 /// reading is the reading after one such entry and a collection.
