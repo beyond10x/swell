@@ -1277,15 +1277,18 @@ fn a_long_result_over_the_limit_is_refused_before_any_charge() {
             );
         }
     }
-    // Every form once before the readings, and a collection: a growth of an arena or a table
-    // that an entry takes (tens of KiB where the realm's size puts one) is in the readings
-    // before the first measured entry, and each measured entry takes slots the collection
-    // freed, at most as many as the same entry took in this round.
+    // Every form once before the readings, and a collection before each measured entry: a
+    // growth of an arena or a table that an entry takes (tens of KiB where the realm's size puts
+    // one) is in the readings before the first measured entry, and each measured entry takes
+    // slots the collection freed, at most as many as the same entry took in this round. With
+    // one collection before all of them, the records the fourteen entries left (about 2.5 KB
+    // each) met a doubling of an arena at the last form (59,510 bytes at 517 places, with no
+    // host function of `task test-realm-sizes`).
     for form in &forms {
         eval_text(&mut agent, &realm, &source(form));
     }
-    assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
     for form in forms {
+        assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
         let before = agent.heap_bytes().unwrap();
         let (outcome, steps) = with_steps(&mut agent, &realm, &source(form));
         let after = agent.heap_bytes().unwrap();
