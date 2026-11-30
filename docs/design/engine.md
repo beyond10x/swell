@@ -4479,8 +4479,8 @@ The rule:
 | 15 | `iterator-helpers-and-resources` | 1,093 | 2,168 |
 | 16 | `weak-references` | 82 | 164 |
 | 17 | `tail-calls` | 35 | 35 |
-| 18 | `annex-b` | 1,138 | 1,459 |
-| 19 | `staging` | 923 | 1,704 |
+| 18 | `annex-b` | 1,201 | 1,571 |
+| 19 | `staging` | 860 | 1,592 |
 | | slices 1 to 19 | 44,931 | 85,794 |
 | 20 | `temporal` (excluded at first) | 4,617 | 9,234 |
 | 21 | `intl402` (excluded at first) | 1,662 | 3,324 |
@@ -4635,6 +4635,21 @@ and the order of delivery); 31 of the cases carry `onlyStrict` and 4 `noStrict`,
 case comes into it (the paragraph "Slice 17's cases that need a later slice"). Measured on
 2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
 `test262-slice 17 35 35 0 0 35 35 0 0`, every run passed. No case changes its slice, so slices 1 to
+19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 18 had 1,138 cases and 1,459 runs by its rules (`dir test/annexB/ 18`, its five `feature`
+lines `__proto__`, `__getter__`, `__setter__`, `caller` and `IsHTMLDDA`, the four lines of slice 8's
+close that gave it `private-getter-is-not-a-own-property` and `private-setter-is-not-a-own-property`
+of `expressions/class/elements/` and `statements/class/elements/`, and the order of delivery; the
+closes of slices 5, 7 and 10 had taken 21 cases from the 1,155 of the plan, and the four lines of
+slice 8 gave it 4: 1,155 - 21 + 4). 1,201 cases and 1,571
+runs are what slice 18 counts after its close: no case needs a later slice (the paragraph "Slice
+18's cases that need a later slice"), and 63 cases (112 runs) come into it from slice 19 by the
+lines of the paragraph "Slice 18's cases that come in from later slices" ("A case that comes into a
+slice from one delivered later" above). Measured on 2026-11-30 with the slice line of `task
+test262-expected` on the code of the slice, `test262-slice 18 1201 1571 0 0 1201 1201 0 0`, every
+run passed; the line equals the line of the block after "Its output on this document:", which
+`task test262` compares with the runner's. Every case that comes in leaves slice 19, so slices 1 to
 19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
 
 What each slice builds, and the directories it raises most (paths under `test/`, cases):
@@ -5731,6 +5746,89 @@ omission is `incomplete` in `expected.txt`: the line is `test262-section sec-tai
 incomplete 35 35 2`. The `[[Call]]` section
 `sec-ecmascript-function-objects-call-thisargument-argumentslist` holds the 6 cases of `call/tco-`
 as well, and reads `92 92 1`.
+
+**Slice 18's cases that need a later slice.** Measured at the close of slice 18 (2026-11-30,
+`story:slice-18-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+were merged (`6781c115`, with the files of this close; the run before the close, the base run, was
+made on `4d53363b`, the close of slice 13): none of the 1,138 cases of slice 18 fails, in none of
+its 1,459 runs. At the start of the slice (`2fd4ca91`, the last full run before the first unit of
+slices 13 to 19) 966 of the 1,138 failed, 1,263 of the 1,459 runs; 172 passed. None of the 74,176
+runs of all slices that passed then fails now. No case of slice 18 needs a later slice: no case
+moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line. `docs/plan/slice-18/
+close-later.tsv` keeps its one line, as a list: `annexB/built-ins/TypedArrayConstructors/from/
+iterator-method-emulates-undefined` needs `$262.IsHTMLDDA` (`story:annexb-html-dda`) and the typed
+arrays of slice 13; it counts in slice 18 and passes in both modes since slice 13 is delivered (the
+base run and this run: 2 runs, both `Passed`; at the start both failed on `Float64Array is not
+defined`). Slice 13 is delivered before 18, so no line of `moves.tsv` could move it.
+
+A real `caller` is not built. `f.caller` of a non-strict function is an own property with the value
+`undefined` (`story:annexb-function-caller`): a real value (the nearest non-strict calling
+function, else `null`) is a non-standard extension that hands a callee a reference to its caller,
+ECMA-262 asks for none and test262 asserts none. 13 cases of slice 19 assert another value
+(`staging/sm/extensions/{censor-strict-caller,function-caller-skips-eval-frames,function-properties,
+arguments-property-access-in-function}`, `Function/function-caller-restrictions` and
+`regress/{regress-577648-1,regress-577648-2,regress-584355,regress-586482-1..5}`). 12 of them fail
+on the code of slice 18 (`regress-584355` in both modes, so 13 failed runs) and stay slice 19's,
+which excludes them by name. `regress/regress-586482-5` passes with `undefined` and comes into
+slice 18 by the paragraph below.
+
+`conformance/test262/sections.txt` loses one line and gains one. The omission `omit
+sec-block-level-function-declarations-web-legacy-compatibility-semantics
+var-binding-of-block-functions section-12-slice-18` is removed: slice 18 builds the part (B.3.2 for
+function, script and eval code, the three `path` lines above it stay and the section's cases are
+run, not omitted). The section is still `incomplete`, `test262-section
+sec-block-level-function-declarations-web-legacy-compatibility-semantics incomplete 781 781 1`,
+because of the one omission that slice 18 records,
+`arguments-named-block-function-in-arrow-function`,
+under the same section: in an arrow function, which has no binding `arguments` of its own, a block
+function named `arguments` is not stored when its declaration is evaluated, where SetMutableBinding
+in `sec-web-compat-functiondeclarationinstantiation` (B.3.2.1) would make the binding there; the
+compiler resolves names ahead, so the arrow reads the enclosing function's `arguments`. The test
+`block_function_tables::a_block_function_named_arguments_in_an_arrow_function_is_not_stored` pins it
+and no case of test262 reaches it. It is a standing deviation of decision 3 (the item "The `var`
+binding of B.3.2"), not a part that a later slice delivers, so its decision is `decision-3`. The
+file has no `section` line for `sec-web-compat-functiondeclarationinstantiation`, which would need
+paths of its own, and the three paths of the section of B.3.2 already hold its cases.
+
+**Slice 18's cases that come in from later slices.** 63 cases (112 runs) come into slice 18, by the
+rule "A case that comes into a slice from one delivered later" above, all from slice 19. The base run
+shows 5,588 cases that did not pass in every run at the start and pass in every run now: 3,206 of
+slice 13, 1,007 of slice 15, 82 of slice 16, 34 of slice 17, 966 of slice 18 (the stories of the
+slice) and 293 of slice 19. Of the 293, 211 are on `docs/plan/slice-19/later-15.cases.txt` and 15 on
+`later-16.cases.txt` (the closes of slices 15 and 16 sort them; none of the 226 names a part of
+slice 18), 4 are on the lists of the stories of slice 19, and 63 are on `later-18.cases.txt`, which
+holds the 77 cases of slice 19 that use a token of slice 18 (`.__proto__`, an Annex B method, a
+block function, `IsHTMLDDA`). Each of the 63 is counted by the block in slice 19 (`dir test/staging/
+19`), failed in every run at the start (112 of 112) on a missing part of slice 18, passes in every
+run on the code of the slice, and has no `feature` or `flag` line of a slice delivered after 18: the
+features are `IsHTMLDDA` (slice 18; 6 cases), with `iterator-helpers` (slice 15) in 4 of them, and
+the flag `noStrict` (14 cases, one run each) has no line. The first failure at the start, by case:
+`the value is not a function` 18, an assertion on a missing property or value 16, `Cannot use a
+property of undefined` 9, a counted refusal of the parser or its "not supported before slice 18" 8,
+a `ReferenceError` for `ArrayBuffer` or `Int8Array` 6 (a part of slice 13, which slice 13's close
+left in slice 19 because the case needs a part of slice 18 as well), a `ReferenceError` for another
+name 3, `Cannot convert undefined or null to object` 2 and the `TypeError` "'caller', 'callee' and
+'arguments' may not be accessed" 1. By the part of slice 18 they use: `__proto__` 26 (the accessor of
+`Object.prototype`, the `__proto__` of an object literal and of a destructuring pattern; 7 of the
+26 also name a part of slice 13, `ArrayBuffer` or the typed arrays through
+`sm/non262-TypedArray-shell.js`), a method of B.2 by name 17 (`RegExp.prototype.compile` 9,
+`__defineGetter__` and `__defineSetter__` 6, `substr` 2 and `Date.prototype.setYear` 1), a function
+declaration in a block, an `if` clause or a label 14 (B.3.2 to B.3.5) and `IsHTMLDDA` 6. By
+directory under `test/staging/sm/`: `lexical-environment/` 9, `RegExp/` 8, `regress/` 8, `extensions/` 7,
+`Function/` 5, `Iterator/prototype/{every,filter,find,some}/` 4,
+`expressions/` 3, `TypedArray/` 3, `Date/` 2, `generators/` 2, `object/` 2, `Proxy/` 2, `syntax/` 2,
+and 1 each of `class/`, `misc/`, `statements/`, `strict/`, `String/` and `Symbol/`. No directory
+comes in whole, so each case gets a line `dir <file> 18`: 63 lines. All 63 are listed in
+`docs/plan/slice-18/close-into-18.tsv` with the slice they leave (19), the line that takes them, the
+runner's message of their failed run at the start and the part of slice 18 they failed on; each
+passes in every one of its runs (the close's check (4) over that file), and none has a line of
+`moves.tsv`. The 14 others of the 77 stay in slice 19, failing: the 12 cases of the real `caller`
+above (their 13 runs), and `lexical-environment/block-scoped-functions-annex-b-arguments` and
+`regress/regress-602621`, two cases of a block function named `arguments`, which the reread of the
+Annex B cases of slice 19 takes. `regress/regress-586482-5`, the thirteenth of the `caller` cases,
+is one of the 63 (`noStrict`, one run). Slice 19 passes 901 cases on the base of this close and 838
+after it: the 63 that come in leave it, and the same 22 cases fail before and after.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21
@@ -8148,6 +8246,69 @@ dir test/staging/sm/extensions/typedarray-copyWithin-arguments-detaching.js 13
 dir test/staging/sm/extensions/typedarray-subarray-of-subarray.js 13
 dir test/staging/sm/generators/iterator-next-non-object.js 13
 dir test/staging/sm/object/values-entries-typedarray.js 13
+dir test/staging/sm/Date/prototype-is-not-a-date.js 18
+dir test/staging/sm/Date/setTime-argument-shortcircuiting.js 18
+dir test/staging/sm/Function/function-name-for.js 18
+dir test/staging/sm/Function/function-name-property.js 18
+dir test/staging/sm/Function/function-toString-builtin-name.js 18
+dir test/staging/sm/Function/function-toString-builtin.js 18
+dir test/staging/sm/Function/has-instance-jitted.js 18
+dir test/staging/sm/Iterator/prototype/every/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/filter/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/find/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/some/coerce-result-to-boolean.js 18
+dir test/staging/sm/Proxy/proxy-__proto__.js 18
+dir test/staging/sm/Proxy/regress-bug950407.js 18
+dir test/staging/sm/RegExp/compile-lastIndex.js 18
+dir test/staging/sm/RegExp/constructor-ordering.js 18
+dir test/staging/sm/RegExp/flags-param-handling.js 18
+dir test/staging/sm/RegExp/match-local-tolength-recompilation.js 18
+dir test/staging/sm/RegExp/prototype.js 18
+dir test/staging/sm/RegExp/replace-compile-elembase.js 18
+dir test/staging/sm/RegExp/replace-compile.js 18
+dir test/staging/sm/RegExp/replace-local-tolength-recompilation.js 18
+dir test/staging/sm/String/matchAll.js 18
+dir test/staging/sm/Symbol/toStringTag.js 18
+dir test/staging/sm/TypedArray/from_surfaces.js 18
+dir test/staging/sm/TypedArray/has-property-op.js 18
+dir test/staging/sm/TypedArray/of.js 18
+dir test/staging/sm/class/methodsPrototype.js 18
+dir test/staging/sm/expressions/destructuring-object-__proto__-1.js 18
+dir test/staging/sm/expressions/destructuring-object-__proto__-2.js 18
+dir test/staging/sm/expressions/nullish-coalescing.js 18
+dir test/staging/sm/extensions/__proto__.js 18
+dir test/staging/sm/extensions/array-inherited-__proto__.js 18
+dir test/staging/sm/extensions/destructuring-for-inof-__proto__.js 18
+dir test/staging/sm/extensions/es5ish-defineGetter-defineSetter.js 18
+dir test/staging/sm/extensions/getOwnPropertyNames-__proto__.js 18
+dir test/staging/sm/extensions/mutable-proto-special-form.js 18
+dir test/staging/sm/extensions/regress-469625-01.js 18
+dir test/staging/sm/generators/runtime.js 18
+dir test/staging/sm/generators/yield-star-throw-htmldda.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-eval.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-if.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-label.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-notapplicable.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-parameter.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-same-name.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-with.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-deprecated-redecl.js 18
+dir test/staging/sm/misc/explicit-undefined-optional-argument.js 18
+dir test/staging/sm/object/defineGetter-defineSetter.js 18
+dir test/staging/sm/object/getter-name.js 18
+dir test/staging/sm/regress/regress-428366.js 18
+dir test/staging/sm/regress/regress-452189.js 18
+dir test/staging/sm/regress/regress-503860.js 18
+dir test/staging/sm/regress/regress-554955-5.js 18
+dir test/staging/sm/regress/regress-571014.js 18
+dir test/staging/sm/regress/regress-586482-5.js 18
+dir test/staging/sm/regress/regress-593256.js 18
+dir test/staging/sm/regress/regress-665355.js 18
+dir test/staging/sm/statements/for-in-with-declaration.js 18
+dir test/staging/sm/strict/strict-function-statements.js 18
+dir test/staging/sm/syntax/declaration-forbidden-in-label.js 18
+dir test/staging/sm/syntax/linefeed-at-eof-in-unterminated-string-or-template.js 18
 dir test/built-ins/Number/ 4
 dir test/built-ins/Math/ 4
 dir test/built-ins/Date/ 4
@@ -8630,8 +8791,8 @@ Its output on this document:
 15 1093 2168
 16 82 164
 17 35 35
-18 1138 1459
-19 923 1704
+18 1201 1571
+19 860 1592
 20 4617 9234
 21 1662 3324
 x-stage3 2591 5008
