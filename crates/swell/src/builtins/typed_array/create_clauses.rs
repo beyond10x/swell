@@ -17,6 +17,13 @@ use crate::host::{Abrupt, ErrorKind, Outcome, Parsed, Source, Termination};
 use crate::realm::intrinsics::Intrinsic;
 use crate::value::{ObjectRef, Realm, Value};
 
+/// 2^`exponent` for an exponent of the normal range (-1022 to 1023), built from the bits of its
+/// biased exponent: exact, and no float function (`powi` is of unspecified precision).
+const fn two_to(exponent: i32) -> f64 {
+    assert!(exponent >= -1022 && exponent <= 1023);
+    f64::from_bits(((exponent + 1023) as u64) << 52)
+}
+
 /// The value of the script `source`, kept; the entry is made again afterwards.
 fn js(agent: &mut Agent<NoHooks>, realm: &Realm, source: &str) -> Value {
     let Parsed::Parsed(script) = agent
@@ -493,13 +500,13 @@ fn values_of_the_buffer_in_both_byte_orders() {
         // A tie to even, and a value above the tie by less than a float32 can see.
         (
             ElementType::Float32,
-            1.0 + 2f64.powi(-24),
+            1.0 + two_to(-24),
             &[0, 0, 0x80, 0x3f],
             1.0,
         ),
         (
             ElementType::Float32,
-            1.0 + 2f64.powi(-24) + 2f64.powi(-50),
+            1.0 + two_to(-24) + two_to(-50),
             &[1, 0, 0x80, 0x3f],
             1.000_000_119_209_289_6,
         ),
@@ -546,63 +553,58 @@ fn values_of_the_buffer_in_both_byte_orders() {
         // Subnormals: 2^-24 is the least, 2^-14 the least normal.
         (
             ElementType::Float16,
-            2f64.powi(-24),
+            two_to(-24),
             &[0x01, 0x00],
-            2f64.powi(-24),
+            two_to(-24),
         ),
-        (ElementType::Float16, 2f64.powi(-25), &[0x00, 0x00], 0.0),
+        (ElementType::Float16, two_to(-25), &[0x00, 0x00], 0.0),
         (
             ElementType::Float16,
-            2f64.powi(-25) + 2f64.powi(-60),
+            two_to(-25) + two_to(-60),
             &[0x01, 0x00],
-            2f64.powi(-24),
+            two_to(-24),
         ),
         (
             ElementType::Float16,
-            3.0 * 2f64.powi(-25),
+            3.0 * two_to(-25),
             &[0x02, 0x00],
-            2f64.powi(-23),
+            two_to(-23),
         ),
         (
             ElementType::Float16,
-            1023.0 * 2f64.powi(-24),
+            1023.0 * two_to(-24),
             &[0xff, 0x03],
-            1023.0 * 2f64.powi(-24),
+            1023.0 * two_to(-24),
         ),
         (
             ElementType::Float16,
-            2f64.powi(-14),
+            two_to(-14),
             &[0x00, 0x04],
-            2f64.powi(-14),
+            two_to(-14),
         ),
         (
             ElementType::Float16,
-            1023.5 * 2f64.powi(-24),
+            1023.5 * two_to(-24),
             &[0x00, 0x04],
-            2f64.powi(-14),
+            two_to(-14),
         ),
         // Ties at the half precision: to even, and above a tie by less than a float32 sees.
+        (ElementType::Float16, 1.0 + two_to(-11), &[0x00, 0x3c], 1.0),
         (
             ElementType::Float16,
-            1.0 + 2f64.powi(-11),
-            &[0x00, 0x3c],
-            1.0,
-        ),
-        (
-            ElementType::Float16,
-            1.0 + 3.0 * 2f64.powi(-11),
+            1.0 + 3.0 * two_to(-11),
             &[0x02, 0x3c],
-            1.0 + 2f64.powi(-9),
+            1.0 + two_to(-9),
         ),
         (
             ElementType::Float16,
-            1.0 + 2f64.powi(-11) + 2f64.powi(-40),
+            1.0 + two_to(-11) + two_to(-40),
             &[0x01, 0x3c],
-            1.0 + 2f64.powi(-10),
+            1.0 + two_to(-10),
         ),
         (
             ElementType::Float16,
-            1.0 + 2f64.powi(-11) - 2f64.powi(-40),
+            1.0 + two_to(-11) - two_to(-40),
             &[0x00, 0x3c],
             1.0,
         ),
