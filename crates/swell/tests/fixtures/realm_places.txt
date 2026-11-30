@@ -30,6 +30,7 @@ global.WeakMap
 global.WeakSet
 global.WeakRef
 global.BigInt
+global.ArrayBuffer
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
@@ -149,6 +150,8 @@ global.Reflect.set
 global.Reflect.setPrototypeOf
 global.BigInt.asIntN
 global.BigInt.asUintN
+global.ArrayBuffer.isView
+global.ArrayBuffer[Symbol(Symbol.species)] get
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
@@ -363,4 +366,12 @@ global.WeakRef.prototype.deref
 global.BigInt.prototype.toLocaleString
 global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
+global.ArrayBuffer.prototype.byteLength get
+global.ArrayBuffer.prototype.detached get
+global.ArrayBuffer.prototype.maxByteLength get
+global.ArrayBuffer.prototype.resizable get
+global.ArrayBuffer.prototype.resize
+global.ArrayBuffer.prototype.slice
+global.ArrayBuffer.prototype.transfer
+global.ArrayBuffer.prototype.transferToFixedLength
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
