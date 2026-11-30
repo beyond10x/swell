@@ -206,13 +206,11 @@ impl<H: Host> Agent<H> {
         match outcome {
             // The closure yields: the helper is suspended at the yield, and `next` answers the
             // value with done false.
+            // No safe point lies between the step and the result object, which roots its own
+            // arguments, so `value` needs no keep here.
             Ok(StepOutcome::Yield(value)) => {
-                let mark = self.keep(value);
-                let answered = self
-                    .set_helper_state(helper, HelperState::SuspendedYield)
-                    .and_then(|()| self.create_iter_result_object(value, false));
-                self.release(mark);
-                Ok(Value::Object(answered?))
+                self.set_helper_state(helper, HelperState::SuspendedYield)?;
+                Ok(Value::Object(self.create_iter_result_object(value, false)?))
             }
             // The closure returns: the generator completes, and `next` answers done.
             Ok(StepOutcome::Done) => {
@@ -367,6 +365,26 @@ mod probe {
         /// Read the counter and the object it holds, collect, read both again, and record
         /// whether they are unchanged; then yield the counter.
         Collect,
+        /// Throw a TypeError.
+        Throw,
+        /// Yield a fresh object that nothing else holds.
+        YieldFresh,
+    }
+
+    /// What the `close` of a probe does.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum CloseMode {
+        /// Count the call.
+        Count,
+        /// Count the call, then throw a TypeError.
+        Throw,
+        /// Count the call, then end the run in `Terminated(StepBudget)`.
+        Terminate,
+        /// Count the call, record the state, call `next` and `return` of its own helper and
+        /// record whether each threw a TypeError.
+        Reenter,
+        /// Count the call, collect, and record whether the object the state holds is unchanged.
+        Collect,
     }
 
     /// What a `step` recorded.
@@ -375,6 +393,9 @@ mod probe {
         pub(super) next_type_error: Option<bool>,
         pub(super) return_type_error: Option<bool>,
         pub(super) state_kept_by_a_collection: Option<bool>,
+        pub(super) close_next_type_error: Option<bool>,
+        pub(super) close_return_type_error: Option<bool>,
+        pub(super) state_in_close: Option<super::HelperState>,
     }
 
     /// The state of a probe.
@@ -385,6 +406,7 @@ mod probe {
         /// A value only this state holds, for `Collect`.
         pub(super) held: Value,
         pub(super) observed: Observed,
+        pub(super) close_mode: CloseMode,
     }
 
     impl Probe {
@@ -395,7 +417,13 @@ mod probe {
                 closes: 0,
                 held,
                 observed: Observed::default(),
+                close_mode: CloseMode::Count,
             }
+        }
+
+        pub(super) fn closing(mut self, close_mode: CloseMode) -> Probe {
+            self.close_mode = close_mode;
+            self
         }
 
         pub(super) fn trace(&self, mark: &mut Mark) {
@@ -446,6 +474,21 @@ mod probe {
             (probe.mode, probe.counter, probe.held)
         })?;
         match mode {
+            ProbeMode::Throw => Err(agent.throw_error(ErrorKind::TypeError, "probe step")),
+            ProbeMode::YieldFresh => {
+                let prototype = agent.current_intrinsic(Intrinsic::ObjectPrototype)?;
+                let fresh = agent.ordinary_object_create(
+                    Some(prototype),
+                    crate::object::ordinary::OrdinaryData::Plain,
+                )?;
+                let mark = agent.keep(Value::Object(fresh));
+                let made = agent
+                    .name_key("tag")
+                    .and_then(|key| agent.create_data_property(fresh, key, Value::Number(11.0)));
+                agent.release(mark);
+                made?;
+                Ok(StepOutcome::Yield(Value::Object(fresh)))
+            }
             ProbeMode::Count => {
                 with(agent, helper, |probe| probe.counter += 1)?;
                 Ok(StepOutcome::Yield(Value::Number(f64::from(counter))))
@@ -485,14 +528,51 @@ mod probe {
     }
 
     pub(super) fn close<H: Host>(agent: &mut Agent<H>, helper: ObjectRef) -> Completion<()> {
-        with(agent, helper, |probe| probe.closes += 1)
+        let close_mode = with(agent, helper, |probe| {
+            probe.closes += 1;
+            probe.close_mode
+        })?;
+        match close_mode {
+            CloseMode::Count => Ok(()),
+            CloseMode::Collect => {
+                let held = with(agent, helper, |probe| probe.held)?;
+                let Value::Object(object) = held else {
+                    return Err(agent.fault());
+                };
+                let key = agent.name_key("tag")?;
+                let before = agent.get(object, key)?;
+                if agent.collect().is_err() {
+                    return Err(agent.fault());
+                }
+                let after = agent.get(object, key)?;
+                with(agent, helper, |probe| {
+                    probe.observed.state_kept_by_a_collection =
+                        Some(before == Value::Number(7.0) && after == before);
+                })
+            }
+            CloseMode::Throw => Err(agent.throw_error(ErrorKind::TypeError, "probe close")),
+            CloseMode::Terminate => Err(agent.terminate(Termination::StepBudget)),
+            CloseMode::Reenter => {
+                let state = match &agent.engine_object(helper)?.kind {
+                    ObjectKind::IteratorHelper(slots) => slots.state,
+                    _ => return Err(agent.fault()),
+                };
+                let next = throws_a_type_error(agent, helper, "next")?;
+                let returned = throws_a_type_error(agent, helper, "return")?;
+                with(agent, helper, |probe| {
+                    probe.observed.close_next_type_error = Some(next);
+                    probe.observed.close_return_type_error = Some(returned);
+                    probe.observed.state_in_close = Some(state);
+                })
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::HelperState;
-    use super::probe::{Observed, Probe, ProbeMode};
+    use super::probe::{CloseMode, Observed, Probe, ProbeMode};
     use super::{HelperKind, IteratorHelper};
     use crate::host::Termination;
     use crate::host::agent::Agent;
@@ -647,5 +727,320 @@ mod tests {
         let (state, _, _, observed) = inspect(&mut agent, helper);
         assert_eq!(state, HelperState::SuspendedYield);
         assert_eq!(observed.state_kept_by_a_collection, Some(true));
+    }
+
+    /// A helper of `probe`, kept for the test.
+    fn made_of(agent: &mut Agent<NoHooks>, probe: Probe) -> ObjectRef {
+        let helper = agent
+            .make_iterator_helper(HelperKind::Probe(probe))
+            .unwrap();
+        agent.keep(Value::Object(helper));
+        helper
+    }
+
+    fn done() -> (Value, Value) {
+        (Value::Undefined, Value::Boolean(true))
+    }
+
+    fn is_type_error(agent: &mut Agent<NoHooks>, answer: &Completion<Value>) -> bool {
+        let Err(Abrupt::Throw(Value::Object(error))) = answer else {
+            return false;
+        };
+        let type_error = agent
+            .current_intrinsic(Intrinsic::ErrorPrototype(crate::host::ErrorKind::TypeError))
+            .unwrap();
+        agent.get_prototype_of(*error).unwrap() == Some(type_error)
+    }
+
+    /// `return` at suspended-yield runs the close while the generator is executing: a `next` and
+    /// a `return` from inside the close throw a TypeError; the helper is completed after.
+    #[test]
+    fn close_from_return_at_yield_is_executing() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let probe = Probe::new(ProbeMode::Count, Value::Undefined).closing(CloseMode::Reenter);
+        let helper = made_of(&mut agent, probe);
+        call(&mut agent, helper, "next").unwrap();
+        let answer = call(&mut agent, helper, "return").unwrap();
+        assert_eq!(read(&mut agent, answer), done());
+        let (state, counter, closes, observed) = inspect(&mut agent, helper);
+        assert_eq!((state, counter, closes), (HelperState::Completed, 1, 1));
+        assert_eq!(observed.state_in_close, Some(HelperState::Executing));
+        assert_eq!(observed.close_next_type_error, Some(true));
+        assert_eq!(observed.close_return_type_error, Some(true));
+    }
+
+    /// `return` at suspended-start sets completed before the close: a `next` and a `return` from
+    /// inside the close answer done, call no step and no second close.
+    #[test]
+    fn close_from_return_at_start_is_completed() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let probe = Probe::new(ProbeMode::Count, Value::Undefined).closing(CloseMode::Reenter);
+        let helper = made_of(&mut agent, probe);
+        call(&mut agent, helper, "return").unwrap();
+        let (state, counter, closes, observed) = inspect(&mut agent, helper);
+        assert_eq!((state, counter, closes), (HelperState::Completed, 0, 1));
+        assert_eq!(observed.state_in_close, Some(HelperState::Completed));
+        assert_eq!(observed.close_next_type_error, Some(false));
+        assert_eq!(observed.close_return_type_error, Some(false));
+    }
+
+    /// A throw out of the close: at suspended-start the helper is completed (before the close) and
+    /// the throw passes; a second `return` closes nothing.
+    #[test]
+    fn close_throw_at_start() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let probe = Probe::new(ProbeMode::Count, Value::Undefined).closing(CloseMode::Throw);
+        let helper = made_of(&mut agent, probe);
+        let answer = call(&mut agent, helper, "return");
+        assert!(is_type_error(&mut agent, &answer), "{answer:?}");
+        let (state, counter, closes, _) = inspect(&mut agent, helper);
+        assert_eq!((state, counter, closes), (HelperState::Completed, 0, 1));
+        let answer = call(&mut agent, helper, "return").unwrap();
+        assert_eq!(read(&mut agent, answer), done());
+        let answer = call(&mut agent, helper, "next").unwrap();
+        assert_eq!(read(&mut agent, answer), done());
+        assert_eq!(inspect(&mut agent, helper).2, 1);
+    }
+
+    /// A throw out of the close at suspended-yield: the helper is completed after, the throw
+    /// passes.
+    #[test]
+    fn close_throw_at_yield() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let probe = Probe::new(ProbeMode::Count, Value::Undefined).closing(CloseMode::Throw);
+        let helper = made_of(&mut agent, probe);
+        call(&mut agent, helper, "next").unwrap();
+        let answer = call(&mut agent, helper, "return");
+        assert!(is_type_error(&mut agent, &answer), "{answer:?}");
+        let (state, _, closes, _) = inspect(&mut agent, helper);
+        assert_eq!((state, closes), (HelperState::Completed, 1));
+        let answer = call(&mut agent, helper, "next").unwrap();
+        assert_eq!(read(&mut agent, answer), done());
+    }
+
+    /// A termination out of the close passes as it is and completes the helper, at both places.
+    #[test]
+    fn close_termination() {
+        for yielded in [false, true] {
+            let (mut agent, realm) = agent_with_realm();
+            enter(&mut agent, &realm);
+            let probe =
+                Probe::new(ProbeMode::Count, Value::Undefined).closing(CloseMode::Terminate);
+            let helper = made_of(&mut agent, probe);
+            if yielded {
+                call(&mut agent, helper, "next").unwrap();
+            }
+            let answer = call(&mut agent, helper, "return");
+            assert_eq!(answer, Err(Abrupt::Terminated(Termination::StepBudget)));
+            let (state, _, closes, _) = inspect(&mut agent, helper);
+            assert_eq!((state, closes), (HelperState::Completed, 1), "{yielded}");
+        }
+    }
+
+    /// A step that throws completes the helper before the throw passes; nothing is closed and
+    /// the helper answers done after.
+    #[test]
+    fn step_throw_completes_without_close() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let helper = made(&mut agent, ProbeMode::Throw, Value::Undefined);
+        let answer = call(&mut agent, helper, "next");
+        assert!(is_type_error(&mut agent, &answer), "{answer:?}");
+        let (state, _, closes, _) = inspect(&mut agent, helper);
+        assert_eq!((state, closes), (HelperState::Completed, 0));
+        for _ in 0..3 {
+            let answer = call(&mut agent, helper, "next").unwrap();
+            assert_eq!(read(&mut agent, answer), done());
+            let answer = call(&mut agent, helper, "return").unwrap();
+            assert_eq!(read(&mut agent, answer), done());
+        }
+        assert_eq!(inspect(&mut agent, helper).2, 0);
+    }
+
+    /// The close of `return` at suspended-yield runs with the state traced: the object only the
+    /// state holds survives a collection inside the close.
+    #[test]
+    fn collection_inside_close_keeps_the_state() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let prototype = agent.current_intrinsic(Intrinsic::ObjectPrototype).unwrap();
+        let held = agent
+            .ordinary_object_create(Some(prototype), OrdinaryData::Plain)
+            .unwrap();
+        let mark = agent.keep(Value::Object(held));
+        let key = agent.name_key("tag").unwrap();
+        agent
+            .create_data_property(held, key, Value::Number(7.0))
+            .unwrap();
+        agent.release(mark);
+        let probe = Probe::new(ProbeMode::Count, Value::Object(held)).closing(CloseMode::Collect);
+        let mark = agent.keep(Value::Object(held));
+        let helper = made_of(&mut agent, probe);
+        agent.release(mark);
+        call(&mut agent, helper, "next").unwrap();
+        call(&mut agent, helper, "return").unwrap();
+        assert_eq!(
+            inspect(&mut agent, helper).3.state_kept_by_a_collection,
+            Some(true)
+        );
+    }
+
+    /// A value a step yields that nothing else holds reaches the result object, which is a
+    /// fresh ordinary object each time.
+    #[test]
+    fn yielded_value_reaches_a_fresh_result() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let helper = made(&mut agent, ProbeMode::YieldFresh, Value::Undefined);
+        let first = call(&mut agent, helper, "next").unwrap();
+        agent.keep(first);
+        let second = call(&mut agent, helper, "next").unwrap();
+        agent.keep(second);
+        assert_ne!(first, second);
+        let key = agent.name_key("tag").unwrap();
+        for result in [first, second] {
+            let (value, done) = read(&mut agent, result);
+            assert_eq!(done, Value::Boolean(false));
+            let Value::Object(value) = value else {
+                panic!("{value:?}");
+            };
+            assert_eq!(agent.get(value, key).unwrap(), Value::Number(11.0));
+        }
+        let (Value::Object(a), Value::Object(b)) = (first, second) else {
+            panic!("no results");
+        };
+        let object_prototype = agent.current_intrinsic(Intrinsic::ObjectPrototype).unwrap();
+        assert_eq!(agent.get_prototype_of(a).unwrap(), Some(object_prototype));
+        assert_eq!(agent.get_prototype_of(b).unwrap(), Some(object_prototype));
+    }
+
+    /// `this` that is no helper throws a TypeError from both methods; the prototype of helpers
+    /// has `next`, `return` and a tag, inherits from `%Iterator.prototype%`.
+    #[test]
+    fn this_and_prototype() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let prototype = agent
+            .current_intrinsic(Intrinsic::IteratorHelperPrototype)
+            .unwrap();
+        let iterator_prototype = agent
+            .current_intrinsic(Intrinsic::IteratorPrototype)
+            .unwrap();
+        assert_eq!(
+            agent.get_prototype_of(prototype).unwrap(),
+            Some(iterator_prototype)
+        );
+        let plain = agent
+            .ordinary_object_create(Some(prototype), OrdinaryData::Plain)
+            .unwrap();
+        agent.keep(Value::Object(plain));
+        let array_iterator = agent
+            .ordinary_object_create(Some(iterator_prototype), OrdinaryData::Plain)
+            .unwrap();
+        agent.keep(Value::Object(array_iterator));
+        for name in ["next", "return"] {
+            let key = agent.name_key(name).unwrap();
+            let method = agent.get(prototype, key).unwrap();
+            for this in [
+                Value::Undefined,
+                Value::Null,
+                Value::Number(1.0),
+                Value::Object(prototype),
+                Value::Object(plain),
+                Value::Object(array_iterator),
+            ] {
+                let answer = agent.call_value(method, this, &[]);
+                assert!(is_type_error(&mut agent, &answer), "{name} {this:?}");
+            }
+        }
+        for name in ["next", "return"] {
+            let key = agent.name_key(name).unwrap();
+            assert!(agent.get_own_property(prototype, key).unwrap().is_some());
+        }
+    }
+
+    /// 1,000 helpers made and dropped leave the bytes of the base; a helper made at a memory
+    /// budget that refuses its box ends in `MemoryBudget` and leaks nothing.
+    #[test]
+    fn helper_bytes() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        assert!(agent.collect().is_ok());
+        let base = agent.heap_bytes().unwrap();
+        let base_live = agent.live_bytes().unwrap();
+        for _ in 0..1_000 {
+            let helper = agent
+                .make_iterator_helper(HelperKind::Probe(Probe::new(
+                    ProbeMode::Count,
+                    Value::Undefined,
+                )))
+                .unwrap();
+            let mark = agent.keep(Value::Object(helper));
+            call(&mut agent, helper, "next").unwrap();
+            agent.release(mark);
+        }
+        assert!(agent.collect().is_ok());
+        assert_eq!(agent.live_bytes().unwrap(), base_live);
+
+        let mut limits = crate::host::hooks::test_host::limits();
+        limits.memory_bytes = base + 8;
+        let (mut tight, realm) = crate::host::hooks::test_host::agent_with_realm_and(limits);
+        enter(&mut tight, &realm);
+        assert!(tight.collect().is_ok());
+        assert_eq!(tight.heap_bytes().unwrap(), base);
+        let refused = tight.make_iterator_helper(HelperKind::Probe(Probe::new(
+            ProbeMode::Count,
+            Value::Undefined,
+        )));
+        assert_eq!(refused, Err(Abrupt::Terminated(Termination::MemoryBudget)));
+        assert_eq!(tight.heap_bytes().unwrap(), base);
+    }
+
+    /// "One more step is charged before each `step`": a `next` that runs a step costs one step
+    /// more than a `return` at suspended-start, which runs none.
+    #[test]
+    fn next_charges_one_step_beyond_the_call() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let first = made(&mut agent, ProbeMode::Count, Value::Undefined);
+        let second = made(&mut agent, ProbeMode::Count, Value::Undefined);
+        let before = agent.steps;
+        call(&mut agent, first, "next").unwrap();
+        let next_steps = agent.steps - before;
+        let before = agent.steps;
+        call(&mut agent, second, "return").unwrap();
+        let return_steps = agent.steps - before;
+        assert_eq!(next_steps, return_steps + 1);
+    }
+
+    /// The box of a helper is charged with its object: a helper adds the bytes of a plain
+    /// object and `helper_box_bytes()` beyond.
+    #[test]
+    fn helper_box_is_charged() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let prototype = agent.current_intrinsic(Intrinsic::ObjectPrototype).unwrap();
+        let mut plain = || {
+            let before = agent.heap_bytes().unwrap();
+            let object = agent
+                .ordinary_object_create(Some(prototype), OrdinaryData::Plain)
+                .unwrap();
+            agent.keep(Value::Object(object));
+            agent.heap_bytes().unwrap() - before
+        };
+        let _warm = plain();
+        let plain_bytes = plain();
+        let before = agent.heap_bytes().unwrap();
+        made(&mut agent, ProbeMode::Count, Value::Undefined);
+        let helper_bytes = agent.heap_bytes().unwrap() - before;
+        assert_eq!(
+            helper_bytes,
+            plain_bytes + u64::try_from(size_of::<IteratorHelper>()).unwrap(),
+            "plain {plain_bytes}"
+        );
     }
 }
