@@ -498,4 +498,6 @@ global.Int8Array.prototype.[[Prototype]].indexOf
 global.Int8Array.prototype.[[Prototype]].lastIndexOf
 global.Int8Array.prototype.[[Prototype]].join
 global.Int8Array.prototype.[[Prototype]].toLocaleString
+global.Int8Array.prototype.[[Prototype]].slice
+global.Int8Array.prototype.[[Prototype]].subarray
 global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get
