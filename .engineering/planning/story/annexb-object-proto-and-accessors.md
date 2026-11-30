@@ -20,7 +20,7 @@ scope:
   path: crates/swell/tests/builtins_object.rs
 - confidence: cited
   path: crates/swell/tests/fixtures/realm_places.txt
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:15Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:16Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
@@ -80,3 +80,35 @@ The `__proto__` of object literals (delivered); `Object.setPrototypeOf` and `Ref
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `objproto` (`impl/objproto`, two commits `c97074c3`
+and `7d39d61c` on the base `c4a79e4a`), read by one adversary pass and by the
+coordinator.
+
+- `crates/swell/src/builtins/object/legacy.rs`: the group `legacy` with
+  `LegacyBuiltin::{GetProto, SetProto, DefineGetter, DefineSetter, LookupGetter,
+  LookupSetter}`. Its four methods follow those of `enumeration` on
+  `%Object.prototype%`; it defines nothing on `%Object%`.
+- The accessor `__proto__` is made by `Agent::define_object_proto_accessor` with
+  `create_builtin` and `add_property` (RegExp's helper makes a getter only and is not
+  moved). Its key follows `toString`, before the keys of the groups: the test helper
+  `check_group_keys` compares the whole list of String keys with the base plus the
+  groups.
+- `__lookupGetter__` and `__lookupSetter__` charge a step per object of the walk and
+  hold the current object in one slot of the kept stack, overwritten at each hop
+  (`set_kept` of `builtins/array/iteration.rs` is `pub(crate)` for it).
+- A change of behaviour: `Object.assign` and every other Set of the key `__proto__` on
+  an ordinary object calls the setter (the prototype changes, no own property is made),
+  where the base made an own data property. `JSON.parse`, the spread and a literal's
+  computed key are unchanged.
+- `realm_places.txt` gains six places (`__proto__ get`, `__proto__ set` and the four
+  methods under `global.[[Prototype]]`).
+- Two for-in tests of `crates/swell/tests/proxy_shape_traps.rs` pin 5 more steps each:
+  a for-in spends a step per own key of each object of the chain. A unit that adds a
+  key to `%Object.prototype%` adds its count to the same constants.
+- Tests: 16 more in `crates/swell/tests/builtins_object.rs` (15 from the pass), one
+  unit test of the kept slot and the group's lines in the key-order test of
+  `builtins/object/mod.rs`.
+- The part run of the story: `passed 76 bound 76 B 3 F 73 R 0` (76 cases, 152 runs).
