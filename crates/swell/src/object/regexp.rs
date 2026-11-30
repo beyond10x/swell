@@ -16,13 +16,14 @@
 //! `compile` replaces the three slots of the program in place ([`RegExpObject::replace`]).
 //!
 //! The kind takes every internal method by its ordinary arm (`object/mod.rs`). Its kind site of
-//! the collector traces the two Strings and the realm; the program holds no handle.
+//! the collector traces the two Strings; the realm handle is only compared (see the field), and
+//! the program holds no handle.
 
 use alloc::boxed::Box;
 use swell_regexp::Program;
 
 use crate::heap::arena::Handle;
-use crate::heap::collect::{Item, Mark};
+use crate::heap::collect::Mark;
 use crate::value::{StringRef, Value};
 
 /// The slots of a RegExp object.
@@ -35,7 +36,10 @@ pub(crate) struct RegExpObject {
     /// capturing groups and their names.
     pub(crate) program: Box<Program>,
     /// [[Realm]] of RegExpAlloc: the current realm when the object was made. `None` only in the
-    /// object of the collector's tests.
+    /// object of the collector's tests. It is not traced: the only reader, `compile`, compares
+    /// the handle with the current realm's and never dereferences it, and a handle carries the
+    /// generation of its slot, so the handle of a freed realm equals no live realm's. Tracing
+    /// it would keep a realm alive for as long as one of its RegExp objects lives.
     pub(crate) realm: Option<Handle>,
     /// [[LegacyFeaturesEnabled]]: true when RegExpAlloc's `newTarget` was the `%RegExp%` of
     /// [[Realm]].
@@ -59,9 +63,6 @@ impl RegExpObject {
         mark.count("object/regexp.rs RegExpObject::trace");
         mark.value(Value::String(self.source));
         mark.value(Value::String(self.flags));
-        if let Some(realm) = self.realm {
-            mark.push(Item::Realm(realm));
-        }
     }
 
     /// Store [[OriginalSource]], [[OriginalFlags]] and the program at once, as
