@@ -185,6 +185,8 @@ mod finalization_registry;
 mod for_await;
 #[cfg(any(not(test_modules), test_modules = "for_of"))]
 mod for_of;
+#[cfg(any(not(test_modules), test_modules = "free_slot_helpers"))]
+mod free_slot_helpers;
 #[cfg(any(not(test_modules), test_modules = "frontend_ledger"))]
 mod frontend_ledger;
 #[cfg(any(not(test_modules), test_modules = "fuzz"))]
