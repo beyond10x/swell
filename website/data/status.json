@@ -20,13 +20,13 @@
     ]
   },
   "test262": {
-    "line": "test262 total 53801 8982 7 44812 38765 6046 1",
+    "line": "test262 total 53801 8982 7 44812 38779 6032 1",
     "exist": 53801,
     "excluded": 8982,
     "not_applicable": 7,
     "run": 44812,
-    "passed": 38765,
-    "failed": 6046,
+    "passed": 38779,
+    "failed": 6032,
     "budget": 1,
     "passed_percent": "86.5"
   },
@@ -311,16 +311,16 @@
       "name": "annex-b",
       "delivery": true,
       "delivered": false,
-      "line": "test262-slice 18 1138 1459 0 0 1138 172 966 0",
+      "line": "test262-slice 18 1138 1459 0 0 1138 186 952 0",
       "cases": 1138,
       "runs": 1459,
       "excluded": 0,
       "not_applicable": 0,
       "run": 1138,
-      "passed": 172,
-      "failed": 966,
+      "passed": 186,
+      "failed": 952,
       "budget": 0,
-      "passed_percent": "15.1"
+      "passed_percent": "16.3"
     },
     {
       "slice": "19",

@@ -1,5 +1,5 @@
-test262 annexB/built-ins 241 26 0 215 12 203 0
-test262 annexB/language 845 0 0 845 178 667 0
+test262 annexB/built-ins 241 26 0 215 18 197 0
+test262 annexB/language 845 0 0 845 186 659 0
 test262 built-ins/AbstractModuleSource 8 8 0 0 0 0 0
 test262 built-ins/AggregateError 25 0 0 25 25 0 0
 test262 built-ins/Array 3083 0 0 3083 2995 88 0
@@ -219,7 +219,7 @@ test262 staging/set-methods 3 0 0 3 3 0 0
 test262 staging/sm 1406 2 0 1404 1004 399 1
 test262 staging/source-phase-imports 2 2 0 0 0 0 0
 test262 staging/top-level-await 1 0 0 1 1 0 0
-test262 total 53801 8982 7 44812 38765 6046 1
+test262 total 53801 8982 7 44812 38779 6032 1
 test262-slice 01 31 62 0 0 31 31 0 0
 test262-slice 02 4259 7543 0 0 4259 4259 0 0
 test262-slice 03 7011 13829 0 0 7011 7010 1 0
@@ -237,7 +237,7 @@ test262-slice 14 598 1192 112 7 479 0 479 0
 test262-slice 15 1093 2168 0 0 1093 86 1007 0
 test262-slice 16 82 164 0 0 82 0 82 0
 test262-slice 17 35 35 0 0 35 35 0 0
-test262-slice 18 1138 1459 0 0 1138 172 966 0
+test262-slice 18 1138 1459 0 0 1138 186 952 0
 test262-slice 19 1063 1977 0 0 1063 612 450 1
 test262-slice 20 4617 9234 4617 0 0 0 0 0
 test262-slice 21 1662 3324 1662 0 0 0 0 0
