@@ -1821,8 +1821,9 @@ a call of a script function with an empty body, and what the host charges with
 Rust type that implements `HostData`, and optionally a table of internal-method overrides.
 The engine traces host data through `HostData::trace`. After each override returns, the engine
 checks the result against the invariants of 6.1.7.3, read as facts of the object's own
-earlier answers, and a broken invariant ends the run with `Terminated(EngineFault)`. An
-object may carry [[IsHTMLDDA]].** (`engine.md` decision 9, kept.)
+earlier answers, and a broken invariant ends the run with `Terminated(EngineFault)`. A
+host function may carry [[IsHTMLDDA]] (`Cx::new_html_dda_function`); a host object never
+does.** (`engine.md` decision 9; the slot is on a host function since slice 18.)
 
 Why: "Any implementation provided exotic objects must also maintain these invariants for those
 objects. Violation of these invariants may cause ECMAScript code to have unpredictable
@@ -1936,7 +1937,6 @@ pub struct HostObjectSpec<H: Host> {
     /// `Some(kind)` gives the object an [[ErrorData]] slot of that kind.
     pub error_kind: Option<ErrorKind>,
     pub overrides: Option<&'static Overrides<H>>,
-    pub is_html_dda: bool,
 }
 /// The intrinsics a host can name: the closed list of decision 7.
 #[non_exhaustive]
@@ -2009,7 +2009,17 @@ box is the host's to charge with `charge_host_bytes` (decision 14). Making one s
 
 **HOST-223** (swell:D6) A `host_ensure_can_add_private_element` is called before a private method or accessor is added to a host object with an override table, as before a private field; a `Throw` from it is the add's throw and the element is not added; a `Throw` value that holds a stale handle or a handle of another agent ends the run with `Terminated(EngineFault)`, no element is added, `state()` then reads `Faulted`, every entry point and read but `state()` and `refusals()` answers `Err(HostError::Faulted)`, and nothing panics. The same-kind duty of HOST-119 holds for the adds of methods and accessors: a getter and a setter of one name are one element and call the hook once, for the half that stands first in the source, and an element between the halves that the hook refuses leaves the accessor with its first half only. [slice 8]
 
-**HOST-115** (ecma262:sec-IsHTMLDDA-internal-slot) For a host object with `is_html_dda`, the script `typeof o` answers `"undefined"`, `!o` answers `true` and `o == null` answers `true`. [slice 18]
+`Cx::new_html_dda_function(realm, name, length, steps, data) -> Result<Completion<ObjectRef>,
+HostError>` makes a host function as `new_host_function` does (never a constructor) and gives
+it the [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`). The flag is a field of the
+record every host function carries in its behaviour; the record is inline, so the function's
+byte charge is that of the same function without the slot. `HostObjectSpec` has no field for
+the slot (the field `is_html_dda` is removed in slice 18): a host object made by
+`new_host_object` never has it.
+
+**HOST-115** (ecma262:sec-IsHTMLDDA-internal-slot) A host function made with the [[IsHTMLDDA]] slot is `"undefined"` to `typeof`, `false` to ToBoolean and equal to `null` and `undefined` by `==` in both orders; it is an object to `===`, `Object.is`, `??`, `?.` and a default parameter. [slice 18]
+
+**HOST-320** (ecma262:sec-IsHTMLDDA-internal-slot) A host function made by `new_html_dda_function` answers `typeof` `"undefined"`, ToBoolean `false` and `== null` true, is callable, and is an ordinary function in every other operation. [slice 18]
 
 ## 16. The hook trait
 

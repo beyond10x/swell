@@ -112,7 +112,7 @@ HOST-111 test swell::host_objects::host_111_host_data_is_dropped_with_its_object
 HOST-112 test swell::host_overrides::host_112_a_non_configurable_property_reported_absent_later_faults_the_agent
 HOST-113 test swell::host_overrides::host_113_a_descriptor_that_is_not_fully_populated_faults_the_agent
 HOST-114 test swell::host_overrides::host_114_each_override_runs_and_a_missing_one_runs_the_ordinary_method
-HOST-115 pending slice 18
+HOST-115 test swell::host_objects::host_115_a_host_function_with_is_html_dda_is_undefined_to_typeof_false_to_not_and_equal_to_null
 HOST-116 test swell::eval::host_116_eval_asks_the_host_before_parsing
 HOST-117 test swell::dynamic_function::host_117_function_asks_the_host_with_its_parts
 HOST-118 test swell::eval::host_118_eval_of_an_object_asks_host_get_code_for_eval
@@ -226,3 +226,4 @@ HOST-225 test swell::top_level_await::host_225_a_checkpoint_inside_evaluate_modu
 HOST-226 test swell::tail_calls::host_226_a_tail_recursion_past_frame_depth_ends_normally
 HOST-227 test swell::tail_calls::host_227_a_tail_recursion_that_never_ends_ends_in_the_step_budget
 HOST-228 test swell::tail_calls::host_228_an_interrupt_ends_a_loop_of_tail_calls
+HOST-320 test swell::host_objects::host_320_a_host_function_made_as_html_dda_is_callable_and_undefined_to_typeof

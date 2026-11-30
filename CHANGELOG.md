@@ -774,6 +774,10 @@ Every number below comes from the gate, `task check`, on the released commit.
 - `WeakRef` with `deref()` (`story:weak-ref-and-kept-objects`): a target that `deref()` returns
   or the constructor receives is kept until the next microtask checkpoint that returns normally
   with no synchronous execution under way. The test262 runner gains `$262.gc`.
+- The [[IsHTMLDDA]] internal slot (B.3.6, `story:annexb-html-dda`): a host function made by
+  `Cx::new_html_dda_function` is `"undefined"` to `typeof`, `false` to ToBoolean and equal to
+  `null` and `undefined` by `==`; every other operation sees an ordinary function. The test262
+  runner gains `$262.IsHTMLDDA`.
 
 ### Changed
 
@@ -1165,6 +1169,11 @@ Every number below comes from the gate, `task check`, on the released commit.
   computed key are unchanged.
 - The own keys of an ordinary non-strict function are `length`, `name`, `prototype`, `caller`;
   a for-in over such a function visits one more key and spends one more step.
+- `a ?? b`, `a ??= b` and each `?.` test their value with the new instruction
+  `JumpIfNullish` (strict, for `undefined` and `null`) where they compiled `== null` before.
+  The answer is the same for every value without the [[IsHTMLDDA]] slot; a loop spends fewer
+  steps (`o ?? 0` 22 per turn where it spent 24, `o?.a?.b` 25 where it spent 31,
+  `o?.a?.b ?? 0` 27 where it spent 35).
 
 ### Fixed
 
@@ -1419,6 +1428,11 @@ Every number below comes from the gate, `task check`, on the released commit.
   `HOST-89` and `HOST-131` have tests (`swell::builtins_weak_ref::host_<n>_*`). A microtask
   checkpoint that a host function makes inside a running script, call or job does not perform
   ClearKeptObjects.
+
+- `new_html_dda_function` (new, slice 18, a method of `Cx`) makes a host function with the
+  [[IsHTMLDDA]] internal slot. `HostObjectSpec` loses its field `is_html_dda`: a host object
+  never has the slot. `HOST-115` (changed, slice 18) is worded for a host function and has a
+  test; `HOST-320` (new, slice 18) has a test (`swell::host_objects::host_<n>_*`).
 
 ## [0.12.0] - 2026-11-25
 
