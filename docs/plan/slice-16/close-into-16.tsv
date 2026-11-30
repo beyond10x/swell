@@ -1,0 +1,15 @@
+test/staging/sm/extensions/ArrayBuffer-slice-arguments-detaching.js	19	dir test/staging/sm/extensions/ArrayBuffer-slice-arguments-detaching.js 16	threw ReferenceError: ArrayBuffer is not defined	$262.gc (the first failure is a part of slice 13)
+test/staging/sm/extensions/DataView-construct-arguments-detaching.js	19	dir test/staging/sm/extensions/DataView-construct-arguments-detaching.js 16	threw ReferenceError: ArrayBuffer is not defined	$262.gc (the first failure is a part of slice 13)
+test/staging/sm/extensions/DataView-set-arguments-detaching.js	19	dir test/staging/sm/extensions/DataView-set-arguments-detaching.js 16	threw ReferenceError: ArrayBuffer is not defined	$262.gc (the first failure is a part of slice 13)
+test/staging/sm/extensions/dataview.js	19	dir test/staging/sm/extensions/dataview.js 16	threw ReferenceError: Uint8Array is not defined	$262.gc (the first failure is a part of slice 13)
+test/staging/sm/extensions/recursion.js	19	dir test/staging/sm/extensions/recursion.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/extensions/regress-650753.js	19	dir test/staging/sm/extensions/regress-650753.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/extensions/typedarray-set-detach.js	19	dir test/staging/sm/extensions/typedarray-set-detach.js 16	threw ReferenceError: ArrayBuffer is not defined	$262.gc (the first failure is a part of slice 13)
+test/staging/sm/extensions/weakmap.js	19	dir test/staging/sm/extensions/weakmap.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/generators/gen-with-call-obj.js	19	dir test/staging/sm/generators/gen-with-call-obj.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/generators/iteration.js	19	dir test/staging/sm/generators/iteration.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/object/clear-dictionary-accessor-getset.js	19	dir test/staging/sm/object/clear-dictionary-accessor-getset.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/regress/regress-1507322-deep-weakmap.js	19	dir test/staging/sm/regress/regress-1507322-deep-weakmap.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/regress/regress-592556-c35.js	19	dir test/staging/sm/regress/regress-592556-c35.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/regress/regress-596103.js	19	dir test/staging/sm/regress/regress-596103.js 16	threw TypeError: the value is not a function	$262.gc
+test/staging/sm/statements/for-in-with-gc-and-unvisited-deletion.js	19	dir test/staging/sm/statements/for-in-with-gc-and-unvisited-deletion.js 16	threw TypeError: the value is not a function	$262.gc

@@ -4477,10 +4477,10 @@ The rule:
 | 13 | `binary-data` | 3,206 | 6,361 |
 | 14 | `shared-memory` | 598 | 1,192 |
 | 15 | `iterator-helpers-and-resources` | 1,093 | 2,168 |
-| 16 | `weak-references` | 82 | 164 |
+| 16 | `weak-references` | 97 | 192 |
 | 17 | `tail-calls` | 35 | 35 |
 | 18 | `annex-b` | 1,201 | 1,571 |
-| 19 | `staging` | 860 | 1,592 |
+| 19 | `staging` | 845 | 1,564 |
 | | slices 1 to 19 | 44,931 | 85,794 |
 | 20 | `temporal` (excluded at first) | 4,617 | 9,234 |
 | 21 | `intl402` (excluded at first) | 1,662 | 3,324 |
@@ -4628,6 +4628,20 @@ the code of the slice, `test262-slice 13 3206 6361 0 0 3206 3206 0 0`, every run
 the same check (`awk -f slices.awk` over this block and the inventory's `meta.tsv`, counting
 slice `13`): `13 3206 6361`. Every case that comes in leaves slice 19, so slices 1 to 19 still
 hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 16 had 82 cases and 164 runs by its rules (`dir test/built-ins/WeakRef/ 16`, `dir
+test/built-ins/FinalizationRegistry/ 16`, `feature WeakRef 16`, `feature FinalizationRegistry 16`,
+`feature host-gc-required 16`, and the order of delivery; the 15 cases with `host-gc-required` are
+all under `test/staging/`, which `dir test/staging/ 19` counts in the slice delivered last among
+the slices of their lines, 19). 97 cases and 192 runs are what slice 16 counts after its close: no
+case needs a later slice (the paragraph "Slice 16's cases that need a later slice"), and 15 cases
+(28 runs) come into it from slice 19 by the lines of the paragraph "Slice 16's cases that come in
+from later slices" ("A case that comes into a slice from one delivered later" above). Measured on
+2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
+`test262-slice 16 97 192 0 0 97 97 0 0`, every run passed; the line equals the line of the block
+after "Its output on this document:", which `task test262` compares with the runner's. Every case
+that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22
+lines still sum to 53,801 and 103,360.
 
 Slice 17 had 35 cases and 35 runs by its rules (its one line, `feature tail-call-optimization 17`,
 and the order of delivery); 31 of the cases carry `onlyStrict` and 4 `noStrict`, so each runs once.
@@ -5662,6 +5676,67 @@ The features of the cases of slice 13 that have no `feature` line of the block a
 `cross-realm` (22 cases), `change-array-by-copy` (11), `Array.prototype.values` (3),
 `Array.prototype.flatMap` (2) and `array-find-from-last` (2); each such case also carries a
 feature or a directory of slice 13, so none is in the slice by one of them.
+
+**Slice 16's cases that need a later slice.** Measured at the close of slice 16 (2026-11-30,
+`story:slice-16-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the closes of slices 13 and 18
+and the other stories of the slice were merged (`32234d50`, with the files of this close; the run
+before the close was made on `dd56a2c9`, the close of slice 13): none of the 82 cases of slice 16
+fails, in none of its 164 runs. At the start of the slice (`2fd4ca91`, the last full run before the
+first unit of slices 13 to 19) all 82 failed in every run, 164 of 164, since the runner had neither
+`WeakRef` nor `FinalizationRegistry`, and none of the 74,176 runs of all slices that passed then
+fails now. The two story lists (`story-weak-ref.cases.txt` 31 cases, `story-registry.cases.txt` 45)
+and the two guard lists (`guard-collector.cases.txt` 227, `guard-jobs.cases.txt` 643, cases of other
+slices that a collection or a job can change) pass with no failed run; the 4 cases of
+`story-close.cases.txt` (a method of one global called with an instance of the other as `this`, or
+a registry made with a callback that is not callable) and the 2 of `close-slice-13.cases.txt`
+(`built-ins/Map/valid-keys` and `built-ins/Set/valid-values`, which build the four typed arrays of
+slice 13 and then a `WeakRef` as a key) pass in all 12 of their runs. No case of slice 16 needs a
+later slice: no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line (the
+two lines of slice 16, `WeakRef` and `FinalizationRegistry`, stay), and
+`docs/plan/slice-16/close-later.tsv` stays empty.
+
+`conformance/test262/sections.txt` gains no line. The two sections of the slice,
+`sec-weak-ref-objects` and `sec-finalization-registry-objects`, read `complete 29 29 0` and
+`complete 47 47 0`, and no `omit` line names either. The outcomes that the stories deliver and a
+clause of ECMA-262 does not give are the engine's own, not a part a later slice builds: a
+`WeakRef` target stays alive until a checkpoint that returns normally with no code running
+(ClearKeptObjects, `html:perform-a-microtask-checkpoint`), a cleanup job is one entry with one step
+budget, and a collection runs only at the safe points the budgets give (decision 4). No case of
+test262 reaches a limit of them, since every case passes.
+
+**Slice 16's cases that come in from later slices.** 15 cases (28 runs) come into slice 16, by the
+rule "A case that comes into a slice from one delivered later" above, all from slice 19. The run
+before the close shows 5,588 cases that did not pass in every run at the start and pass in every
+run now (3,206 of slice 13, 1,007 of slice 15, 82 of slice 16, 34 of slice 17, 966 of slice 18 and
+293 of slice 19); on the code of this close, 215 cases of slices 14 and 19 pass in every run and
+failed at the start, and none of slice 14. Of the 215, 211 are on `docs/plan/slice-19/
+later-15.cases.txt` (slice 15's close sorts them), 4 are on the lists of the stories of slice 19,
+and 15 are on `later-16.cases.txt`, which holds the 15 cases with the feature `host-gc-required`.
+(The 63 cases of the same 293 that the close of slice 18 took are counted in slice 18 by the block
+of this branch.) Each of the 15 is counted by the block in slice 19 (`dir test/staging/ 19`: the
+feature line `host-gc-required 16` names an earlier slice, so the longer `dir` line of 19 is the
+slice delivered last among their lines), failed at the start (28 of 28 runs) on a missing part of
+slice 16 or of slice 13, passes in every run on the code of the slice, and has no `feature` or
+`flag` line of a slice delivered after 16: the feature is `host-gc-required` (slice 16), the flag
+`noStrict` of 2 of them has no line, and 4 name the include `detachArrayBuffer.js`, a harness file.
+All 15 call `gc()`, the runner's `$262.gc` (`Cx::request_collection`); 3 also name a `WeakMap`, and
+5 failed at the start first on a name of slice 13, `ArrayBuffer` 4 (the three
+`*-arguments-detaching` cases and `typedarray-set-detach`) and `Uint8Array` 1 (`dataview`),
+which slice 13 delivers. The first failure at the start, by case: `the value is not a function`
+10 (`gc` was no function), `ArrayBuffer is not defined` 4 and `Uint8Array is not defined` 1. By
+directory under `test/staging/sm/`: `extensions/` 8, `regress/` 3, `generators/` 2, `object/` 1
+and `statements/` 1. No directory comes in whole, so each case gets a line `dir <file> 16`: 15
+lines, after the lines of slice 18 in the block. All 15 are listed in `docs/plan/slice-16/
+close-into-16.tsv` with the slice they leave (19), the line that takes them, the runner's message
+of their failed run at the start and the part of slice 16 they failed on, and on
+`docs/plan/slice-16/story-close.cases.txt`; each passes in every one of its runs (the close's
+check (4) over that file), and none has a line of `moves.tsv`. The case
+`staging/sm/extensions/recursion.js`, which the paragraph of slice 17 says stays in slice 19, is
+one of the 15: it needs `$262.gc` and nothing of slice 17, and it comes into slice 16 here. No
+case of slice 19 that still fails (22 cases, the same 22 before and after) calls `gc()` or names
+`WeakRef`, `FinalizationRegistry` or `host-gc-required`, so none of them waits for slice 16. Slice
+19 passes 838 cases on the base of this close and 823 after it: the 15 that come in leave it.
 
 **Slice 17's cases that need a later slice.** Measured at the close of slice 17 (2026-11-30,
 `story:slice-17-conformance-close`), with the run lines of the runner on the code of the slice
@@ -8309,6 +8384,21 @@ dir test/staging/sm/statements/for-in-with-declaration.js 18
 dir test/staging/sm/strict/strict-function-statements.js 18
 dir test/staging/sm/syntax/declaration-forbidden-in-label.js 18
 dir test/staging/sm/syntax/linefeed-at-eof-in-unterminated-string-or-template.js 18
+dir test/staging/sm/extensions/ArrayBuffer-slice-arguments-detaching.js 16
+dir test/staging/sm/extensions/DataView-construct-arguments-detaching.js 16
+dir test/staging/sm/extensions/DataView-set-arguments-detaching.js 16
+dir test/staging/sm/extensions/dataview.js 16
+dir test/staging/sm/extensions/recursion.js 16
+dir test/staging/sm/extensions/regress-650753.js 16
+dir test/staging/sm/extensions/typedarray-set-detach.js 16
+dir test/staging/sm/extensions/weakmap.js 16
+dir test/staging/sm/generators/gen-with-call-obj.js 16
+dir test/staging/sm/generators/iteration.js 16
+dir test/staging/sm/object/clear-dictionary-accessor-getset.js 16
+dir test/staging/sm/regress/regress-1507322-deep-weakmap.js 16
+dir test/staging/sm/regress/regress-592556-c35.js 16
+dir test/staging/sm/regress/regress-596103.js 16
+dir test/staging/sm/statements/for-in-with-gc-and-unvisited-deletion.js 16
 dir test/built-ins/Number/ 4
 dir test/built-ins/Math/ 4
 dir test/built-ins/Date/ 4
@@ -8789,10 +8879,10 @@ Its output on this document:
 13 3206 6361
 14 598 1192
 15 1093 2168
-16 82 164
+16 97 192
 17 35 35
 18 1201 1571
-19 860 1592
+19 845 1564
 20 4617 9234
 21 1662 3324
 x-stage3 2591 5008
