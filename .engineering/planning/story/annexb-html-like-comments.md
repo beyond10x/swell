@@ -34,7 +34,7 @@ scope:
   path: crates/test262/tests/fixtures/refused
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:14Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:14Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
@@ -99,3 +99,36 @@ The other refusals and the machinery they leave (`story:annexb-for-in-initialize
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `htmlcomm` (`impl/htmlcomm`, two commits `ce904924`
+and `a618e4d9` on the base `c4a79e4a`), read by one adversary pass and by the
+coordinator.
+
+- `crates/syntax/src/lexer.rs`: in the Script goal `<!--` and, where only white space
+  and comments precede it on its line, `-->` start a comment that ends before the line
+  terminator; each code unit of it is polled. The flag `at_start` is true for the first
+  call of `skip_trivia` on the input, so a `-->` after white space or comments on the
+  first line is a comment. `Lexer::refused` is gone.
+- The Module goal lexes both as punctuators: `parse_module` of `a <!-- x` is the
+  expression `a < !--x`, no SyntaxError (the story's text said it is one).
+- `crates/swell/src/builtins/function.rs` is unchanged: the six cases of
+  CreateDynamicFunction pass on the lexer change alone.
+- The tests and fixtures that used `<!--` as their refused construct use a function
+  declaration as an `if` clause: `conformance/ess/src/target.rs`, the fixtures under
+  `crates/test262/tests/fixtures/` (`dynamic-refusal`, `eval-script`, `refused`), and
+  tests of `crates/swell/tests/` (`dynamic_function.rs`, `eval.rs`,
+  `frontend_ledger.rs`). That construct is refused in non-strict code only, so the
+  three cases of the refused tree carry `noStrict` and run once each (`test262-refused
+  3`). The position of the refusal for `evalScript("if (a) function f() {}")` is
+  `(1:8)`.
+- Tests: `crates/syntax/tests/html_comments.rs` (11 tests) and
+  `crates/swell/tests/html_comments.rs` (4 tests) from the pass, two tests in
+  `sources.rs`, one in `dynamic_function.rs`, two sources under `valid/`, the language
+  scripts `html_comment_values.js` and `html_comment_dynamic.js`. `swell-syntax` runs
+  162 tests.
+- The part run of the story: `passed 16 bound 16 B 2 F 14 R 0`.
+- For the story that removes the last refusal (the function declaration as an `if`
+  clause): it replaces the `noStrict` fixtures, the refusal tests of
+  `crates/test262/tests/run.rs` and the source of the target's test.
