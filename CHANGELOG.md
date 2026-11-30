@@ -837,10 +837,15 @@ Every number below comes from the gate, `task check`, on the released commit.
   pinned draft: `windows(windowSize [, undersized])` takes `"only-full"` or `"allow-partial"`.
 - Block functions of non-strict function code get the `var` binding of Annex B, B.3.2.1
   (`story:annexb-function-code-hoisting`), assigned when the declaration is evaluated, and a
-  block of non-strict code may declare a function twice (B.3.2.4). Script code and eval code
-  follow in later stories of the slice. A block function named `arguments` in an arrow function
+  block of non-strict code may declare a function twice (B.3.2.4). Script code
+  (`story:annexb-global-code-hoisting`, B.3.2.2) and eval code
+  (`story:annexb-eval-code-hoisting`, B.3.2.3) get the binding in their declaration
+  instantiation, after the checks of the global environment or of the walk to the
+  VariableEnvironment; the walk of an eval passes over the record of a Catch clause whatever the
+  form of its parameter. A block function named `arguments` in an arrow function
   is not stored. The compiler gains `Instruction::AnnexBStore`, `Code::annex_b` and
-  `AnnexBEntry`; the syntax crate gains `Scope::annex_b` and `AnnexBFunction`.
+  `AnnexBEntry`, and `SlotName::catch_parameter` with `is_catch_parameter`; the syntax crate
+  gains `Scope::annex_b` and `AnnexBFunction`.
 
 
 - `bench/`: the measurement harness of K2 to K5 and its first result

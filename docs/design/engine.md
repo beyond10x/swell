@@ -661,15 +661,16 @@ Non-strict code, with slice 18. Annex B, B.3.2
 (`sec-block-level-function-declarations-web-legacy-compatibility-semantics`), which a web browser
 host implements, gives a block function of non-strict code also a `var` binding of the enclosing
 function, script or eval code, assigned when the declaration is evaluated, and lets one block
-declare a function twice. Item 4 below has the mechanism. Function code is built
-(`story:annexb-function-code-hoisting`); script code and eval code follow in the two other
-stories of the slice, and until they are merged the line `omit
+declare a function twice. Item 4 below has the mechanism. Function code, script code and eval
+code are built (`story:annexb-function-code-hoisting`, `story:annexb-global-code-hoisting`,
+`story:annexb-eval-code-hoisting`). The line `omit
 sec-block-level-function-declarations-web-legacy-compatibility-semantics
-var-binding-of-block-functions section-12-slice-18` of `conformance/test262/sections.txt` stays.
-The close of the slice removes it and records one omission of its own: a block function named
-`arguments` in an arrow function (`sec-web-compat-functiondeclarationinstantiation`), where the
-draft's SetMutableBinding would make the binding when the declaration is evaluated and a compiler
-that resolves names ahead reads the enclosing function's `arguments`.
+var-binding-of-block-functions section-12-slice-18` of `conformance/test262/sections.txt` stays
+until the close of the slice, which removes it and records one omission of its own: a block
+function named `arguments` in an arrow function
+(`sec-web-compat-functiondeclarationinstantiation`), where the draft's SetMutableBinding would
+make the binding when the declaration is evaluated and a compiler that resolves names ahead reads
+the enclosing function's `arguments`.
 
 The mechanism, in the terms of "Lexical bindings":
 
@@ -686,7 +687,8 @@ The mechanism, in the terms of "Lexical bindings":
 3. In eval code a function of a Block belongs to that Block's scope, never to the record of
    PerformEval (item 5 of "Lexical bindings"), whose lexical slots are the eval code's top-level
    lexical declarations only; a top-level function of eval code stays a `var` declaration of
-   EvalDeclarationInstantiation.
+   EvalDeclarationInstantiation. Non-strict eval code also gives it a `var` of the eval code's
+   VariableEnvironment (item 4).
 4. The `var` binding of B.3.2 (slice 18), decided statically and made by the three
    instantiations as a `var` is. The early-error walk (`syntax/src/early.rs`) finds each function
    declaration that satisfies the static half of the test of B.3.2.1, B.3.2.2 and B.3.2.3: the
@@ -729,6 +731,41 @@ The mechanism, in the terms of "Lexical bindings":
    and the same binding is initialized by each). A `var`, a `let`, a class, a generator or an
    `async` function of the name, and strict code, keep the `SyntaxError`.
    The block binding stays as it is: a later assignment to it is not copied.
+   Script code (`story:annexb-global-code-hoisting`, B.3.2.2). GlobalDeclarationInstantiation of
+   a non-strict script has one block after step 10 and before step 15 (step 12;
+   `Agent::global_block_functions` in `script.rs`). It reads `Code::annex_b` in source order and
+   spends one step for each entry. For entry `i` named F: when the realm's [[DeclarativeRecord]]
+   has no F (HasLexicalDeclaration) and CanDeclareGlobalVar(F) answers true, F gets
+   CreateGlobalVarBinding(F, false) unless F is a name of a top-level function or `var` of the
+   script or of an earlier entry, and `Agent::enable_annex_b(i)` sets bit `i` of the script's
+   frame. The set of those names is a `KeyedMap<Key, ()>`, seeded with one step for each name,
+   charged by the growth of its table and credited when the function returns, on every exit. An
+   entry whose checks fail changes nothing and throws nothing; it keeps its block binding. Both
+   checks read the global environment before step 15 binds the script's own lexical names (the
+   static half already excluded a conflict with them), so a throw of a trap of the global object
+   in this block leaves no lexical name of the script bound.
+   Eval code (`story:annexb-eval-code-hoisting`, B.3.2.3). EvalDeclarationInstantiation of
+   non-strict eval code, direct or indirect, has one block after steps 8 and 10 and before the
+   functions and variables of steps 17 and 18 (step 13; `Agent::eval_block_functions` in
+   `dynamic_code.rs`). It reads `Code::annex_b` in source order and spends one step for each
+   entry. `bindingExists` is the answer of a walk from the eval code's LexicalEnvironment out to,
+   not including, its VariableEnvironment, one step per record: the Object Environment Record of
+   a `with` statement is passed over, and so is the record of a Catch clause, whatever the form
+   of its parameter, a name or a pattern (B.3.4); any other record that binds the name (a `let`
+   or `const`, a block function, the parameters of a function while its parameter initializers
+   run) makes it true. The record of a Catch clause is told by a mark the compiler puts on the
+   names of its table (`SlotName::catch_parameter`, bit 29 of the name's four bytes, the index in
+   the 29 bits below), read by `SlotNames::is_catch_parameter`; a record carries no byte for it,
+   and the check of step 3 (`eval_var_conflicts`) reads the same mark. `fnDefinable` on the
+   global environment is false when its [[DeclarativeRecord]] has the name, else
+   CanDeclareGlobalVar; on a declarative record it is true. When `bindingExists` is false and
+   `fnDefinable` is true, the binding is made unless the name is a function or `var` of the eval
+   code's top level or an earlier entry: CreateGlobalVarBinding(F, true) on the global
+   environment, otherwise a mutable, deletable binding of `undefined` unless the record has the
+   name; then `Agent::enable_annex_b(i)` sets the bit that `AnnexBStore { index: i }` reads. An
+   entry that a check refuses keeps its block binding and nothing is thrown. The set of declared
+   names is a `ChargedVec<Key>`, charged by its capacity and credited when the step ends; an
+   entry is compared with it at one step per name past the first few.
 5. Budgets. Each function object is the closure instruction's allocation and step; a record is
    charged by item 6 of "Lexical bindings".
 
