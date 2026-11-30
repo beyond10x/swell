@@ -2467,6 +2467,22 @@ iterator and keeps the callback's error over an error of `return`; a termination
 a loop in script that calls `next` and the callback by hand
 (`crates/swell/tests/builtins_iterator_lazy_draft.rs`).
 
+The consuming methods `every`, `find`, `forEach`, `includes`, `reduce`, `some` and `toArray`
+(`story:iterator-consumers`, `builtins/iterator/consumers.rs`) make no helper object: each reads
+the iterator with GetIteratorDirect and loops in native code. [[NextMethod]] of the record is kept
+until the call returns; [[Iterator]] is the this value, which the activation of the call holds.
+The value `find` answers is kept while `return` runs, since only the kept stack holds it then.
+Each round charges one step beside the steps of the calls of `next` and of the callback, and
+`reduce` with no initial value charges one for its first read. `toArray` defines each element
+with CreateDataPropertyOrThrow while it reads, so an endless iterator ends in
+`Terminated(MemoryBudget)` and no List of the values exists beside the Array. `includes` with
+`+Infinity` skipped elements reads the iterator to its end and calls no `return`. A termination
+out of `next` or of a callback closes nothing, as for the helpers. A loop's charge is pinned as
+the steps of the method minus those of the Array method of the same name over the same elements
+(`crates/swell/tests/builtins_iterator_consumers.rs`), and the order of reads and calls against
+a reference written in script from the pinned draft
+(`crates/swell/tests/builtins_iterator_consumers_draft.rs`).
+
 The helpers of `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `chunks` and `windows`
 (`story:iterator-concat-zip-chunks-and-windows`) keep their state in the helper's record
 (`StaticsState`), which the collector traces at every safe point. A list of it (the iterables of
