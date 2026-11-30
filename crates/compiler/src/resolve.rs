@@ -106,7 +106,7 @@ use swell_syntax::Script;
 use swell_syntax::ast::{
     Ast, BindingTarget, ClassElement, ClassKey, DeclKind, Expr, ExprId, ForInTarget, ForInit,
     FunctionId, FunctionKind, LexicalName, PatternTarget, PropertyKey, PropertyValue, Stmt, StmtId,
-    SuperKey,
+    SuperKey, TryStmt, VarDeclarator,
 };
 use swell_syntax::ledger::{HeapBytes, Meter, Stop, map_entry_bytes};
 use swell_syntax::{
@@ -471,6 +471,10 @@ enum Walk {
     /// Enters the body of a function, after the initializers of its parameters.
     Body(FunctionId),
     Catch(StmtId),
+    /// Walks the next statement of the list on top of [`Resolver::lists`], and leaves itself
+    /// on the stack when the list has more: a list of statements is walked in place, one entry
+    /// at a time, and not pushed whole.
+    List,
     /// Enters the body of the `with` statement.
     With,
     /// Enters the lexical scope of the node, when it declares a name; a [`Walk::Leave`] follows
@@ -518,6 +522,9 @@ struct Resolver<'a, 'm> {
     /// Whether the script's own code is non-strict and contains a direct `eval` call.
     script_adds_bindings: bool,
     work: Vec<Walk>,
+    /// The statement lists being walked, each with the index of its next statement: one entry
+    /// for each [`Walk::List`] on the work stack, the innermost on top.
+    lists: Vec<(&'a [StmtId], usize)>,
     /// The `let` and `const` bindings in local slots that an access checks, by binding index.
     checked_locals: BTreeSet<usize>,
     /// [`Resolution::instance_elements`].
@@ -602,6 +609,7 @@ pub(crate) fn resolve(
         eval_code,
         script_adds_bindings: !script.strict && script.scope.contains_direct_eval,
         work: Vec::new(),
+        lists: Vec::new(),
         checked_locals: BTreeSet::new(),
         instance_elements: BTreeSet::new(),
         named_by_key: BTreeSet::new(),
@@ -629,9 +637,9 @@ pub(crate) fn resolve(
 
 /// The steps of [`resolve`] with the resolver made, over the statements `body` of the tree, and
 /// of eval code its top-level lexical names `lexical`.
-fn resolve_with(
-    r: &mut Resolver<'_, '_>,
-    body: &[StmtId],
+fn resolve_with<'a>(
+    r: &mut Resolver<'a, '_>,
+    body: &'a [StmtId],
     lexical: &[LexicalName],
     eval_code: bool,
 ) -> Result<Resolution, CompileError> {
@@ -786,6 +794,7 @@ pub(crate) fn resolve_module(
         eval_code: false,
         script_adds_bindings: false,
         work: Vec::new(),
+        lists: Vec::new(),
         checked_locals: BTreeSet::new(),
         instance_elements: BTreeSet::new(),
         named_by_key: BTreeSet::new(),
@@ -812,9 +821,9 @@ pub(crate) fn resolve_module(
 /// The steps of [`resolve_module`] with the resolver made: the module environment's slots
 /// declared in its order, then the walk of [`resolve_with`] over `Module::body`, then the slot
 /// of each entry and function.
-fn resolve_module_with(
-    r: &mut Resolver<'_, '_>,
-    module: &Module,
+fn resolve_module_with<'a>(
+    r: &mut Resolver<'a, '_>,
+    module: &'a Module,
 ) -> Result<(Resolution, ModuleLayout), CompileError> {
     let ast = r.ast;
     let m = r.m;
@@ -1147,6 +1156,7 @@ impl<'a, 'm> Resolver<'a, 'm> {
             .len()
             .saturating_mul(map_entry_bytes::<&str, (u32, u32)>());
         capacity(&self.work)
+            .saturating_add(capacity(&self.lists))
             .saturating_add(this_arrows)
             .saturating_add(caller_private)
             .saturating_add(occurrences)
@@ -1159,22 +1169,42 @@ impl<'a, 'm> Resolver<'a, 'm> {
             .saturating_add(checked)
     }
 
-    fn push_list(&mut self, list: &[StmtId]) {
-        if self.m.grow_by(&mut self.work, list.len()).is_err() {
+    /// Walks the statement list `list` in place: one [`Walk::List`] entry on the work stack and
+    /// one cursor in [`Resolver::lists`], whatever the length of the list. An empty list pushes
+    /// nothing.
+    fn push_list(&mut self, list: &'a [StmtId]) {
+        if list.is_empty() {
             return;
         }
-        for s in list.iter().rev() {
-            self.work.push(Walk::Stmt(*s));
+        if self.m.grow(&mut self.lists).is_err() || self.m.grow_by(&mut self.work, 1).is_err() {
+            return;
         }
+        self.lists.push((list, 0));
+        self.work.push(Walk::List);
+    }
+
+    /// Walks the next statement of the list on top of [`Resolver::lists`] (a [`Walk::List`]
+    /// entry), keeping the entry on the stack when the list has more.
+    fn next_in_list(&mut self) -> Result<(), CompileError> {
+        let Some((list, next)) = self.lists.last_mut() else {
+            return Err(malformed("a statement list left twice"));
+        };
+        let Some(statement) = list.get(*next).copied() else {
+            return Err(malformed("a statement list past its end"));
+        };
+        *next = next.saturating_add(1);
+        if *next >= list.len() {
+            self.lists.pop();
+        } else {
+            self.work.push(Walk::List);
+        }
+        self.work.push(Walk::Stmt(statement));
+        Ok(())
     }
 
     /// Pushes the statement list `list` inside the lexical scope of `key`.
-    fn push_lexical_list(&mut self, key: ScopeKey, list: &[StmtId]) {
-        if self
-            .m
-            .grow_by(&mut self.work, list.len().saturating_add(2))
-            .is_err()
-        {
+    fn push_lexical_list(&mut self, key: ScopeKey, list: &'a [StmtId]) {
+        if self.m.grow_by(&mut self.work, 3).is_err() {
             return;
         }
         self.work.push(Walk::LeaveLexical(key));
@@ -1292,24 +1322,26 @@ impl<'a, 'm> Resolver<'a, 'm> {
                 _ => (Vec::new(), false),
             },
             ScopeKey::Head(id) => match stmt(id) {
-                Some(Stmt::For {
-                    init: Some(ForInit::Var(kind, declarators)),
-                    ..
-                }) if kind.is_lexical() => (
-                    head(
-                        id,
-                        *kind,
-                        declarators.iter().flat_map(|d| d.target.names()).collect(),
+                Some(Stmt::For(f)) => match &f.init {
+                    Some(ForInit::Var(kind, declarators)) if kind.is_lexical() => (
+                        head(
+                            id,
+                            *kind,
+                            declarators.iter().flat_map(|d| d.target.names()).collect(),
+                        ),
+                        false,
                     ),
-                    false,
-                ),
+                    _ => (Vec::new(), false),
+                },
                 _ => (Vec::new(), false),
             },
             ScopeKey::Tdz(id) | ScopeKey::Iteration(id) => match stmt(id) {
-                Some(Stmt::ForIn {
-                    target: ForInTarget::Var(kind, target),
-                    ..
-                }) if kind.is_lexical() => (head(id, *kind, target.names().collect()), false),
+                Some(Stmt::ForIn(f)) => match &f.target {
+                    ForInTarget::Var(kind, target) if kind.is_lexical() => {
+                        (head(id, *kind, target.names().collect()), false)
+                    }
+                    _ => (Vec::new(), false),
+                },
                 _ => (Vec::new(), false),
             },
             // Entered by `Resolver::catch`, with the end of the pattern as each name's end.
@@ -1320,19 +1352,11 @@ impl<'a, 'm> Resolver<'a, 'm> {
             ScopeKey::Private(_) => (Vec::new(), true),
             ScopeKey::Try(id) | ScopeKey::Catch(id) | ScopeKey::Finally(id) => {
                 let list = match (key, stmt(id)) {
-                    (ScopeKey::Try(_), Some(Stmt::Try { block, .. })) => Some(block.as_slice()),
-                    (
-                        ScopeKey::Catch(_),
-                        Some(Stmt::Try {
-                            handler: Some(h), ..
-                        }),
-                    ) => Some(h.body.as_slice()),
-                    (
-                        ScopeKey::Finally(_),
-                        Some(Stmt::Try {
-                            finalizer: Some(f), ..
-                        }),
-                    ) => Some(f.as_slice()),
+                    (ScopeKey::Try(_), Some(Stmt::Try(t))) => Some(t.block.as_slice()),
+                    (ScopeKey::Catch(_), Some(Stmt::Try(t))) => {
+                        t.handler.as_ref().map(|h| h.body.as_slice())
+                    }
+                    (ScopeKey::Finally(_), Some(Stmt::Try(t))) => t.finalizer.as_deref(),
                     _ => None,
                 };
                 (list.map(|l| ast.lexical_names(l)).unwrap_or_default(), true)
@@ -1385,10 +1409,11 @@ impl<'a, 'm> Resolver<'a, 'm> {
     fn for_in_identifier(&self, id: StmtId) -> bool {
         matches!(
             self.ast.stmt(id).map(|n| &n.stmt),
-            Some(Stmt::ForIn {
-                target: ForInTarget::Var(_, BindingTarget::Identifier(_)),
-                ..
-            })
+            Some(Stmt::ForIn(f))
+                if matches!(
+                    f.target,
+                    ForInTarget::Var(_, BindingTarget::Identifier(_))
+                )
         )
     }
 
@@ -1409,6 +1434,7 @@ impl<'a, 'm> Resolver<'a, 'm> {
             Walk::Function(id) => self.function(id),
             Walk::Body(id) => self.function_body(id),
             Walk::Catch(id) => self.catch(id),
+            Walk::List => self.next_in_list(),
             Walk::With => {
                 let owner = self.scopes.get(self.current).and_then(|s| s.owner);
                 self.new_scope(Kind::With, owner);
@@ -1465,60 +1491,11 @@ impl<'a, 'm> Resolver<'a, 'm> {
                 self.push_list(list);
                 self.work.push(Walk::Lexical(ScopeKey::Block(id)));
             }
-            Stmt::Var(_, declarators)
-            | Stmt::For {
-                init: Some(ForInit::Var(_, declarators)),
-                ..
-            } => {
-                // The head of a `for` with `let` or `const` is a scope around the whole loop.
-                let head = matches!(
-                    &node.stmt,
-                    Stmt::For {
-                        init: Some(ForInit::Var(kind, _)),
-                        ..
-                    } if kind.is_lexical()
-                );
-                if head {
-                    self.enter_lexical(ScopeKey::Head(id));
+            Stmt::Var(_, declarators) => self.declaration(id, &node.stmt, declarators)?,
+            Stmt::For(f) if matches!(f.init, Some(ForInit::Var(..))) => {
+                if let Some(ForInit::Var(_, declarators)) = &f.init {
+                    self.declaration(id, &node.stmt, declarators)?;
                 }
-                // Room for every child pushed below, charged first: an initializer and a
-                // pattern per declarator, and four more.
-                let mut children = self
-                    .m
-                    .with_capacity(declarators.len().saturating_mul(2).saturating_add(4))?;
-                for (i, d) in declarators.iter().enumerate() {
-                    let n = u32::try_from(i).map_err(|_| CompileError::TooMany("declarators"))?;
-                    let name = d.target.identifier();
-                    if let Some(name) = name {
-                        self.occur(Site::VarDecl(id, n), &name.name);
-                    }
-                    if let Some(init) = d.init {
-                        if let Some(name) = name
-                            && let Some(f) = self.anonymous_function(init)
-                        {
-                            let name = self.m.utf16(&name.name)?;
-                            self.m.charge(map_entry_bytes::<FunctionId, Vec<u16>>())?;
-                            self.given_names.insert(f, name);
-                        }
-                        children.push(Walk::Expr(init));
-                    }
-                    // A pattern's names are bound after the initializer is evaluated.
-                    children.extend(d.target.pattern().map(Walk::Expr));
-                }
-                if let Stmt::For {
-                    test, update, body, ..
-                } = &node.stmt
-                {
-                    children.extend(test.map(Walk::Expr));
-                    children.extend(update.map(Walk::Expr));
-                    children.push(Walk::Stmt(*body));
-                }
-                if head {
-                    children.push(Walk::LeaveLexical(ScopeKey::Head(id)));
-                }
-                self.m.grow_by(&mut self.work, children.len())?;
-                self.work.extend(children.drain(..).rev());
-                self.m.release(children);
             }
             Stmt::Empty | Stmt::Continue(_) | Stmt::Break(_) | Stmt::Debugger => {}
             // A label binds nothing (`#sec-labelled-statements`).
@@ -1542,55 +1519,42 @@ impl<'a, 'm> Resolver<'a, 'm> {
                 self.work.push(Walk::Stmt(*body));
                 self.work.push(Walk::Expr(*test));
             }
-            Stmt::For {
-                init,
-                test,
-                update,
-                body,
-            } => {
-                self.work.push(Walk::Stmt(*body));
-                self.work.extend(update.map(Walk::Expr));
-                self.work.extend(test.map(Walk::Expr));
-                if let Some(ForInit::Expression(e)) = init {
+            Stmt::For(f) => {
+                self.work.push(Walk::Stmt(f.body));
+                self.work.extend(f.update.map(Walk::Expr));
+                self.work.extend(f.test.map(Walk::Expr));
+                if let Some(ForInit::Expression(e)) = &f.init {
                     self.work.push(Walk::Expr(*e));
                 }
             }
             // With `let` or `const`: the expression in a scope of the head's names, then each
             // iteration in a scope of its own (`#sec-runtime-semantics-forinofheadevaluation`,
             // `#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset`).
-            Stmt::ForIn {
-                target: ForInTarget::Var(kind, target),
-                object,
-                body,
-                ..
-            } if kind.is_lexical() => {
-                self.work.push(Walk::LeaveLexical(ScopeKey::Iteration(id)));
-                self.work.push(Walk::Stmt(*body));
-                // A pattern binds the iteration's names, inside its scope.
-                self.work.extend(target.pattern().map(Walk::Expr));
-                self.work.push(Walk::Lexical(ScopeKey::Iteration(id)));
-                self.work.push(Walk::LeaveLexical(ScopeKey::Tdz(id)));
-                self.work.push(Walk::Expr(*object));
-                self.work.push(Walk::Lexical(ScopeKey::Tdz(id)));
-            }
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                ..
-            } => {
-                self.work.push(Walk::Stmt(*body));
-                self.work.push(Walk::Expr(*object));
-                match target {
-                    ForInTarget::Var(_, BindingTarget::Identifier(name)) => {
-                        self.occur(Site::ForInVar(id), &name.name)
-                    }
-                    ForInTarget::Var(_, BindingTarget::Pattern(p)) => {
-                        self.work.push(Walk::Expr(p.pattern))
-                    }
-                    ForInTarget::Expression(e) => self.work.push(Walk::Expr(*e)),
+            Stmt::ForIn(f) => match &f.target {
+                ForInTarget::Var(kind, target) if kind.is_lexical() => {
+                    self.work.push(Walk::LeaveLexical(ScopeKey::Iteration(id)));
+                    self.work.push(Walk::Stmt(f.body));
+                    // A pattern binds the iteration's names, inside its scope.
+                    self.work.extend(target.pattern().map(Walk::Expr));
+                    self.work.push(Walk::Lexical(ScopeKey::Iteration(id)));
+                    self.work.push(Walk::LeaveLexical(ScopeKey::Tdz(id)));
+                    self.work.push(Walk::Expr(f.object));
+                    self.work.push(Walk::Lexical(ScopeKey::Tdz(id)));
                 }
-            }
+                target => {
+                    self.work.push(Walk::Stmt(f.body));
+                    self.work.push(Walk::Expr(f.object));
+                    match target {
+                        ForInTarget::Var(_, BindingTarget::Identifier(name)) => {
+                            self.occur(Site::ForInVar(id), &name.name)
+                        }
+                        ForInTarget::Var(_, BindingTarget::Pattern(p)) => {
+                            self.work.push(Walk::Expr(p.pattern))
+                        }
+                        ForInTarget::Expression(e) => self.work.push(Walk::Expr(*e)),
+                    }
+                }
+            },
             // The case block is a scope entered after the discriminant.
             Stmt::Switch {
                 discriminant,
@@ -1604,11 +1568,12 @@ impl<'a, 'm> Resolver<'a, 'm> {
                 self.work.push(Walk::Lexical(ScopeKey::Case(id)));
                 self.work.push(Walk::Expr(*discriminant));
             }
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-            } => {
+            Stmt::Try(t) => {
+                let TryStmt {
+                    block,
+                    handler,
+                    finalizer,
+                } = &**t;
                 if let Some(list) = finalizer {
                     self.push_lexical_list(ScopeKey::Finally(id), list);
                 }
@@ -1652,6 +1617,61 @@ impl<'a, 'm> Resolver<'a, 'm> {
                 self.work.push(Walk::Expr(*object));
             }
         }
+        Ok(())
+    }
+
+    /// A declaration statement, or a `for` whose head is one (`stmt`, the node `id`) with the
+    /// declarators `declarators`: the names it declares are sites, and its initializers, patterns
+    /// and, for a `for`, its tests and body are walked.
+    fn declaration(
+        &mut self,
+        id: StmtId,
+        stmt: &Stmt,
+        declarators: &[VarDeclarator],
+    ) -> Result<(), CompileError> {
+        // The head of a `for` with `let` or `const` is a scope around the whole loop.
+        let head = matches!(
+            stmt,
+            Stmt::For(f) if matches!(&f.init, Some(ForInit::Var(kind, _)) if kind.is_lexical())
+        );
+        if head {
+            self.enter_lexical(ScopeKey::Head(id));
+        }
+        // Room for every child pushed below, charged first: an initializer and a
+        // pattern per declarator, and four more.
+        let mut children = self
+            .m
+            .with_capacity(declarators.len().saturating_mul(2).saturating_add(4))?;
+        for (i, d) in declarators.iter().enumerate() {
+            let n = u32::try_from(i).map_err(|_| CompileError::TooMany("declarators"))?;
+            let name = d.target.identifier();
+            if let Some(name) = name {
+                self.occur(Site::VarDecl(id, n), &name.name);
+            }
+            if let Some(init) = d.init {
+                if let Some(name) = name
+                    && let Some(f) = self.anonymous_function(init)
+                {
+                    let name = self.m.utf16(&name.name)?;
+                    self.m.charge(map_entry_bytes::<FunctionId, Vec<u16>>())?;
+                    self.given_names.insert(f, name);
+                }
+                children.push(Walk::Expr(init));
+            }
+            // A pattern's names are bound after the initializer is evaluated.
+            children.extend(d.target.pattern().map(Walk::Expr));
+        }
+        if let Stmt::For(f) = stmt {
+            children.extend(f.test.map(Walk::Expr));
+            children.extend(f.update.map(Walk::Expr));
+            children.push(Walk::Stmt(f.body));
+        }
+        if head {
+            children.push(Walk::LeaveLexical(ScopeKey::Head(id)));
+        }
+        self.m.grow_by(&mut self.work, children.len())?;
+        self.work.extend(children.drain(..).rev());
+        self.m.release(children);
         Ok(())
     }
 
@@ -2041,10 +2061,10 @@ impl<'a, 'm> Resolver<'a, 'm> {
 
     /// Enters the scope of the `catch` clause of the try statement `id`.
     fn catch(&mut self, id: StmtId) -> Result<(), CompileError> {
-        let Some(Stmt::Try {
-            handler: Some(h), ..
-        }) = self.ast.stmt(id).map(|n| &n.stmt)
-        else {
+        let Some(Stmt::Try(t)) = self.ast.stmt(id).map(|n| &n.stmt) else {
+            return Err(malformed("a catch clause"));
+        };
+        let Some(h) = &t.handler else {
             return Err(malformed("a catch clause"));
         };
         let param = h

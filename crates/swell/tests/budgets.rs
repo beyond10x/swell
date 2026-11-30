@@ -1125,3 +1125,35 @@ fn host_215_a_buffer_held_across_a_call_into_script_is_charged() {
         Outcome::Normal("1".to_string())
     );
 }
+
+/// The source of the case `test/staging/sm/regress/regress-610026.js` is a flat list of 2^22 - 1
+/// empty blocks; this test has 2^16 - 1 of them, so that the arena of statements has grown to
+/// the capacity just above the count, as it has in the case.
+const FLAT_BLOCKS: usize = (1 << 16) - 1;
+
+/// The bytes beyond the realm that a script of [`FLAT_BLOCKS`] empty blocks needs to parse,
+/// resolve and compile, as measured on 2026-11-30 by running the script in agents of a room
+/// bisected to 1,024 bytes: 9,438,208 bytes, 144 per block, after the statement node went from
+/// 144 to 56 bytes (the records of `for`, for-in and `try` and the labels are boxed) and the
+/// resolver walks a statement list in place. Before: 15,205,376 bytes, 232 per block. The room
+/// is that figure and 1,024 bytes (one step of the bisection). The walk of the early errors
+/// and the compile step still hold one entry of 80 and of 56 bytes for each statement of the
+/// list, and the peak is in the first; with both walking the list one statement at a time the
+/// floor measured was 5,242,880 bytes, 80 per block.
+const FLAT_BLOCKS_ROOM: u64 = 9_439_232;
+
+/// A script of millions of empty blocks fits the memory budget (`engine.md`, decision 4: the
+/// frontend's vectors are charged by capacity): the bytes charged for each block of a flat
+/// list are bounded, so that `test/staging/sm/regress/regress-610026.js`, a list of 4,194,303
+/// of them under 512 MiB, ends normally. The agent has the bytes of its realm and
+/// [`FLAT_BLOCKS_ROOM`], and the script answers normally, not `Terminated(MemoryBudget)`.
+#[test]
+fn a_flat_script_of_empty_blocks_is_charged_a_bounded_number_of_bytes_per_block() {
+    let source = "{}".repeat(FLAT_BLOCKS);
+    let mut limits = limits();
+    limits.memory_bytes = realm_bytes() + FLAT_BLOCKS_ROOM;
+    assert_eq!(
+        run(limits, &source),
+        Outcome::Normal("undefined".to_string())
+    );
+}

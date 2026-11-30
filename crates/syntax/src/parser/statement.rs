@@ -35,8 +35,8 @@
 
 use super::{Parser, R};
 use crate::ast::{
-    BindingTarget, CatchClause, DeclKind, Expr, ExprId, ForInTarget, ForInit, IterationKind, Name,
-    PatternKind, Span, Stmt, StmtId, SwitchCase, VarDeclarator,
+    BindingTarget, CatchClause, DeclKind, Expr, ExprId, ForInStmt, ForInTarget, ForInit, ForStmt,
+    IterationKind, Name, PatternKind, Span, Stmt, StmtId, SwitchCase, TryStmt, VarDeclarator,
 };
 use crate::early;
 use crate::error;
@@ -332,7 +332,8 @@ impl<'a, 'm> Parser<'a, 'm> {
         let is_break = self.is_keyword(Keyword::Break);
         self.advance()?;
         let label = if matches!(self.tok.kind, TokenKind::Name(_)) && !self.ends_statement_here() {
-            Some(self.binding_identifier()?)
+            let name = self.binding_identifier()?;
+            Some(self.charged(self.m.boxed(name))?)
         } else {
             None
         };
@@ -373,6 +374,7 @@ impl<'a, 'm> Parser<'a, 'm> {
     #[inline(never)]
     fn label_head(&mut self) -> R<StmtId> {
         let label = self.binding_identifier()?;
+        let label = self.charged(self.m.boxed(label))?;
         self.expect(Punct::Colon)?;
         Ok(self.reserve_stmt(Stmt::Labelled {
             label,
@@ -427,19 +429,15 @@ impl<'a, 'm> Parser<'a, 'm> {
         let m = self.m;
         let target = match (self.stmt_mut(id), list) {
             (Some(Stmt::Block(body)), List::Block) => body,
-            (Some(Stmt::Try { block, .. }), List::Try) => block,
-            (
-                Some(Stmt::Try {
-                    handler: Some(h), ..
-                }),
-                List::Catch,
-            ) => &mut h.body,
-            (
-                Some(Stmt::Try {
-                    finalizer: Some(f), ..
-                }),
-                List::Finally,
-            ) => f,
+            (Some(Stmt::Try(t)), List::Try) => &mut t.block,
+            (Some(Stmt::Try(t)), List::Catch) => match &mut t.handler {
+                Some(h) => &mut h.body,
+                None => return Ok(()),
+            },
+            (Some(Stmt::Try(t)), List::Finally) => match &mut t.finalizer {
+                Some(f) => f,
+                None => return Ok(()),
+            },
             (Some(Stmt::Switch { cases, .. }), List::Case) => match cases.last_mut() {
                 Some(c) => &mut c.body,
                 None => return Ok(()),
@@ -550,10 +548,10 @@ impl<'a, 'm> Parser<'a, 'm> {
     fn declarators(&mut self, id: StmtId) -> Option<&mut Vec<VarDeclarator>> {
         match self.stmt_mut(id) {
             Some(Stmt::Var(_, list)) => Some(list),
-            Some(Stmt::For {
-                init: Some(ForInit::Var(_, list)),
-                ..
-            }) => Some(list),
+            Some(Stmt::For(f)) => match &mut f.init {
+                Some(ForInit::Var(_, list)) => Some(list),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -582,13 +580,11 @@ impl<'a, 'm> Parser<'a, 'm> {
     #[inline(never)]
     fn push_declarator(&mut self, id: StmtId, pattern: Option<ExprId>) -> R<()> {
         let kind = match self.ast.stmt(id).map(|n| &n.stmt) {
-            Some(
-                Stmt::Var(kind, _)
-                | Stmt::For {
-                    init: Some(ForInit::Var(kind, _)),
-                    ..
-                },
-            ) => *kind,
+            Some(Stmt::Var(kind, _)) => *kind,
+            Some(Stmt::For(f)) => match &f.init {
+                Some(ForInit::Var(kind, _)) => *kind,
+                _ => DeclKind::Var,
+            },
             _ => DeclKind::Var,
         };
         let target = self.binding_target(pattern, pattern_kind(kind))?;
@@ -713,18 +709,25 @@ impl<'a, 'm> Parser<'a, 'm> {
         Ok(s)
     }
 
+    /// Reserves the node of a `for` statement, its record boxed and charged first.
+    #[inline(never)]
+    fn reserve_for(&mut self) -> R<StmtId> {
+        let record = self.charged(self.m.boxed(ForStmt {
+            init: None,
+            test: None,
+            update: None,
+            body: StmtId(u32::MAX),
+        }))?;
+        Ok(self.reserve_stmt(Stmt::For(record)))
+    }
+
     /// `for (;;)`, `for-in`, `for-of` and, where [Await] is set, `for await` of a for-of head
     /// (`#sec-for-statement`, `#sec-for-in-and-for-of-statements`); the head declares with
     /// `var`, `let` or `const`. Outside [Await] `for await` is no `for` statement.
     fn for_statement(&mut self) -> R<StmtId> {
         self.enter()?;
         let start = self.start();
-        let id = self.reserve_stmt(Stmt::For {
-            init: None,
-            test: None,
-            update: None,
-            body: StmtId(u32::MAX),
-        });
+        let id = self.reserve_for()?;
         let awaits = self.for_head(id)?;
         match self.for_iteration(id, awaits)? {
             Some(iteration) => {
@@ -818,15 +821,15 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// Sets the `init` of the `for` statement `id`: an expression, or an empty declaration list.
     #[inline(never)]
     fn set_for_init(&mut self, id: StmtId, head: ForInit) {
-        if let Some(Stmt::For { init, .. }) = self.stmt_mut(id) {
-            *init = Some(head);
+        if let Some(Stmt::For(f)) = self.stmt_mut(id) {
+            f.init = Some(head);
         }
     }
 
     fn has_for_init(&self, id: StmtId) -> bool {
         matches!(
             self.ast.stmt(id).map(|n| &n.stmt),
-            Some(Stmt::For { init: Some(_), .. })
+            Some(Stmt::For(f)) if f.init.is_some()
         )
     }
 
@@ -849,12 +852,11 @@ impl<'a, 'm> Parser<'a, 'm> {
     #[inline(never)]
     fn set_loop_part(&mut self, id: StmtId, part: LoopPart) {
         match (self.stmt_mut(id), part) {
-            (Some(Stmt::For { test, .. }), LoopPart::Test(e)) => *test = e,
-            (Some(Stmt::For { update, .. }), LoopPart::Update(e)) => *update = e,
-            (Some(Stmt::ForIn { object, .. }), LoopPart::Object(e)) => *object = e,
-            (Some(Stmt::For { body, .. } | Stmt::ForIn { body, .. }), LoopPart::Body(s)) => {
-                *body = s;
-            }
+            (Some(Stmt::For(f)), LoopPart::Test(e)) => f.test = e,
+            (Some(Stmt::For(f)), LoopPart::Update(e)) => f.update = e,
+            (Some(Stmt::ForIn(f)), LoopPart::Object(e)) => f.object = e,
+            (Some(Stmt::For(f)), LoopPart::Body(s)) => f.body = s,
+            (Some(Stmt::ForIn(f)), LoopPart::Body(s)) => f.body = s,
             _ => {}
         }
     }
@@ -889,7 +891,7 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// (`#sec-for-in-and-for-of-statements`; Annex B's is a for-in's).
     fn for_in_head(&mut self, id: StmtId, start: Span, iteration: IterationKind) -> R<()> {
         let init = match self.stmt_mut(id) {
-            Some(Stmt::For { init, .. }) => init.take(),
+            Some(Stmt::For(f)) => f.init.take(),
             _ => None,
         };
         let target = match init {
@@ -922,13 +924,18 @@ impl<'a, 'm> Parser<'a, 'm> {
             }
             _ => return self.unexpected(),
         };
+        // The record of the for-in is boxed and charged first; the record of the `for` it
+        // replaces is freed and credited.
+        let record = self.m.boxed(ForInStmt {
+            target,
+            object: ExprId(u32::MAX),
+            body: StmtId(u32::MAX),
+            iteration,
+        });
+        let record = self.charged(record)?;
         if let Some(s) = self.stmt_mut(id) {
-            *s = Stmt::ForIn {
-                target,
-                object: ExprId(u32::MAX),
-                body: StmtId(u32::MAX),
-                iteration,
-            };
+            *s = Stmt::ForIn(record);
+            self.m.credit(size_of::<ForStmt>());
         }
         Ok(())
     }
@@ -1103,11 +1110,12 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// Reserves the node of the `try` at the current token and consumes the keyword.
     #[inline(never)]
     fn reserve_try(&mut self) -> R<StmtId> {
-        let id = self.reserve_stmt(Stmt::Try {
+        let record = self.charged(self.m.boxed(TryStmt {
             block: Vec::new(),
             handler: None,
             finalizer: None,
-        });
+        }))?;
+        let id = self.reserve_stmt(Stmt::Try(record));
         self.advance()?;
         Ok(id)
     }
@@ -1120,8 +1128,8 @@ impl<'a, 'm> Parser<'a, 'm> {
             return Ok(false);
         }
         self.advance()?;
-        if let Some(Stmt::Try { finalizer, .. }) = self.stmt_mut(id) {
-            *finalizer = Some(Vec::new());
+        if let Some(Stmt::Try(t)) = self.stmt_mut(id) {
+            t.finalizer = Some(Vec::new());
         }
         Ok(true)
     }
@@ -1131,15 +1139,7 @@ impl<'a, 'm> Parser<'a, 'm> {
     fn complete_try(&mut self, id: StmtId, start: Span) -> R<StmtId> {
         let complete = matches!(
             self.ast.stmt(id).map(|n| &n.stmt),
-            Some(
-                Stmt::Try {
-                    handler: Some(_),
-                    ..
-                } | Stmt::Try {
-                    finalizer: Some(_),
-                    ..
-                }
-            )
+            Some(Stmt::Try(t)) if t.handler.is_some() || t.finalizer.is_some()
         );
         if !complete {
             return self.unexpected();
@@ -1177,8 +1177,8 @@ impl<'a, 'm> Parser<'a, 'm> {
     #[inline(never)]
     fn set_catch(&mut self, id: StmtId, param: Option<BindingTarget>) -> R<()> {
         match self.stmt_mut(id) {
-            Some(Stmt::Try { handler, .. }) => {
-                *handler = Some(CatchClause {
+            Some(Stmt::Try(t)) => {
+                t.handler = Some(CatchClause {
                     param,
                     body: Vec::new(),
                 });

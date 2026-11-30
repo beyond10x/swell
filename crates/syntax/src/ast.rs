@@ -607,6 +607,32 @@ pub struct CatchClause {
     pub body: Vec<StmtId>,
 }
 
+/// The parts of a [`Stmt::For`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForStmt {
+    pub init: Option<ForInit>,
+    pub test: Option<ExprId>,
+    pub update: Option<ExprId>,
+    pub body: StmtId,
+}
+
+/// The parts of a [`Stmt::ForIn`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForInStmt {
+    pub target: ForInTarget,
+    pub object: ExprId,
+    pub body: StmtId,
+    pub iteration: IterationKind,
+}
+
+/// The parts of a [`Stmt::Try`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct TryStmt {
+    pub block: Vec<StmtId>,
+    pub handler: Option<CatchClause>,
+    pub finalizer: Option<Vec<StmtId>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
     Block(Vec<StmtId>),
@@ -627,36 +653,25 @@ pub enum Stmt {
         test: ExprId,
         body: StmtId,
     },
-    For {
-        init: Option<ForInit>,
-        test: Option<ExprId>,
-        update: Option<ExprId>,
-        body: StmtId,
-    },
+    /// A `for ( ; ; )` statement, its record boxed so that the node of a `Block` or an `Empty`
+    /// stays small (`docs/design/engine.md`, decision 4).
+    For(Box<ForStmt>),
     /// `for (target in object) body` or `for (target of object) body`: one statement with its
     /// `iteration` kind, whose head declares, binds and assigns alike
-    /// (`#sec-for-in-and-for-of-statements`).
-    ForIn {
-        target: ForInTarget,
-        object: ExprId,
-        body: StmtId,
-        iteration: IterationKind,
-    },
-    /// `continue` with its `LabelIdentifier`, if any.
-    Continue(Option<Name>),
-    /// `break` with its `LabelIdentifier`, if any.
-    Break(Option<Name>),
+    /// (`#sec-for-in-and-for-of-statements`); its record boxed like a `for`'s.
+    ForIn(Box<ForInStmt>),
+    /// `continue` with its `LabelIdentifier`, if any, boxed like the label of a `Labelled`.
+    Continue(Option<Box<Name>>),
+    /// `break` with its `LabelIdentifier`, if any, boxed like the label of a `Labelled`.
+    Break(Option<Box<Name>>),
     Return(Option<ExprId>),
     Switch {
         discriminant: ExprId,
         cases: Vec<SwitchCase>,
     },
     Throw(ExprId),
-    Try {
-        block: Vec<StmtId>,
-        handler: Option<CatchClause>,
-        finalizer: Option<Vec<StmtId>>,
-    },
+    /// A `try` statement, its record boxed like a `for`'s.
+    Try(Box<TryStmt>),
     Debugger,
     FunctionDeclaration(FunctionId),
     /// A ClassDeclaration (`#sec-class-definitions`), its [`Class`] record boxed. It binds its
@@ -666,7 +681,7 @@ pub enum Stmt {
     Class(Box<Class>),
     /// `LabelIdentifier : LabelledItem` (`#sec-labelled-statements`); the item is a statement.
     Labelled {
-        label: Name,
+        label: Box<Name>,
         body: StmtId,
     },
     /// `with ( Expression ) Statement` (`#sec-with-statement`), in non-strict code only.
@@ -1597,19 +1612,17 @@ impl HeapBytes for Stmt {
             Stmt::Class(class) => size_of::<Class>().saturating_add(class.heap_bytes()),
             Stmt::Block(body) => body.heap_bytes(),
             Stmt::Var(_, declarators) => declarators.heap_bytes(),
-            Stmt::For { init, .. } => init.heap_bytes(),
-            Stmt::ForIn { target, .. } => target.heap_bytes(),
-            Stmt::Continue(label) | Stmt::Break(label) => label.heap_bytes(),
+            Stmt::For(f) => size_of::<ForStmt>().saturating_add(f.init.heap_bytes()),
+            Stmt::ForIn(f) => size_of::<ForInStmt>().saturating_add(f.target.heap_bytes()),
+            Stmt::Continue(label) | Stmt::Break(label) => label
+                .as_ref()
+                .map_or(0, |l| size_of::<Name>().saturating_add(l.heap_bytes())),
             Stmt::Switch { cases, .. } => cases.heap_bytes(),
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-            } => block
-                .heap_bytes()
-                .saturating_add(handler.heap_bytes())
-                .saturating_add(finalizer.heap_bytes()),
-            Stmt::Labelled { label, .. } => label.heap_bytes(),
+            Stmt::Try(t) => size_of::<TryStmt>()
+                .saturating_add(t.block.heap_bytes())
+                .saturating_add(t.handler.heap_bytes())
+                .saturating_add(t.finalizer.heap_bytes()),
+            Stmt::Labelled { label, .. } => size_of::<Name>().saturating_add(label.heap_bytes()),
         }
     }
 }
@@ -2000,12 +2013,13 @@ impl Stmt {
                 f(Child::Expr(*test));
                 f(Child::Stmt(*body));
             }
-            Stmt::For {
-                init,
-                test,
-                update,
-                body,
-            } => {
+            Stmt::For(for_stmt) => {
+                let ForStmt {
+                    init,
+                    test,
+                    update,
+                    body,
+                } = &**for_stmt;
                 match init {
                     Some(ForInit::Var(_, declarators)) => {
                         for d in declarators {
@@ -2028,12 +2042,13 @@ impl Stmt {
                 }
                 f(Child::Stmt(*body));
             }
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                ..
-            } => {
+            Stmt::ForIn(for_in) => {
+                let ForInStmt {
+                    target,
+                    object,
+                    body,
+                    ..
+                } = &**for_in;
                 match target {
                     ForInTarget::Expression(e) => f(Child::Expr(*e)),
                     ForInTarget::Var(_, t) => {
@@ -2062,11 +2077,12 @@ impl Stmt {
                     list(&case.body, &mut f);
                 }
             }
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-            } => {
+            Stmt::Try(try_stmt) => {
+                let TryStmt {
+                    block,
+                    handler,
+                    finalizer,
+                } = &**try_stmt;
                 list(block, &mut f);
                 if let Some(h) = handler {
                     if let Some(e) = h.param.as_ref().and_then(BindingTarget::pattern) {
