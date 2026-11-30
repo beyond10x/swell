@@ -248,6 +248,24 @@ pub(crate) enum Intrinsic {
     /// `%WrapForValidIteratorPrototype%` (27.1.3.2.2.1), the [[Prototype]] of the wrapper
     /// `Iterator.from` makes.
     WrapForValidIteratorPrototype,
+    /// `%DataView%` (25.3.2), `story:data-view-ground`: the global `DataView`.
+    DataView,
+    /// `%DataView.prototype%` (25.3.4).
+    DataViewPrototype,
+    /// `%ArrayBuffer%` (25.1.4), `story:array-buffer`: the global `ArrayBuffer`.
+    ArrayBuffer,
+    /// `%ArrayBuffer.prototype%` (25.1.6).
+    ArrayBufferPrototype,
+    /// `%escape%` (B.2.1.1, `#sec-escape-string`),
+    /// `story:annexb-string-and-escape-functions`: the global `escape`.
+    Escape,
+    /// `%unescape%` (B.2.1.2, `#sec-unescape-string`): the global `unescape`.
+    Unescape,
+    /// `%DisposableStack%` (`#sec-disposablestack`), `story:disposable-stack`: the global
+    /// `DisposableStack`.
+    DisposableStack,
+    /// `%DisposableStack.prototype%` (`#sec-properties-of-the-disposablestack-prototype-object`).
+    DisposableStackPrototype,
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -281,6 +299,9 @@ pub(crate) struct Intrinsics {
     errors: [ErrorIntrinsics; 7],
     /// `%AggregateError%` and `%AggregateError.prototype%`, which `ErrorKind::ALL` does not hold.
     aggregate_error: ErrorIntrinsics,
+    /// `%SuppressedError%` and `%SuppressedError.prototype%`, which `ErrorKind::ALL` does not
+    /// hold.
+    suppressed_error: ErrorIntrinsics,
     object: ObjectRef,
     array: ObjectRef,
     string: ObjectRef,
@@ -331,6 +352,12 @@ pub(crate) struct Intrinsics {
     iterator: ObjectRef,
     iterator_helper_prototype: ObjectRef,
     wrap_for_valid_iterator_prototype: ObjectRef,
+    data_view: ObjectRef,
+    data_view_prototype: ObjectRef,
+    array_buffer: ObjectRef,
+    array_buffer_prototype: ObjectRef,
+    disposable_stack: ObjectRef,
+    disposable_stack_prototype: ObjectRef,
 }
 
 impl Intrinsics {
@@ -413,6 +440,14 @@ impl Intrinsics {
             Intrinsic::Iterator => self.iterator,
             Intrinsic::IteratorHelperPrototype => self.iterator_helper_prototype,
             Intrinsic::WrapForValidIteratorPrototype => self.wrap_for_valid_iterator_prototype,
+            Intrinsic::DataView => self.data_view,
+            Intrinsic::DataViewPrototype => self.data_view_prototype,
+            Intrinsic::ArrayBuffer => self.array_buffer,
+            Intrinsic::ArrayBufferPrototype => self.array_buffer_prototype,
+            Intrinsic::Escape => self.uri.escape,
+            Intrinsic::Unescape => self.uri.unescape,
+            Intrinsic::DisposableStack => self.disposable_stack,
+            Intrinsic::DisposableStackPrototype => self.disposable_stack_prototype,
         }
     }
 
@@ -427,6 +462,7 @@ impl Intrinsics {
             ErrorKind::TypeError => type_error,
             ErrorKind::UriError => uri,
             ErrorKind::AggregateError => self.aggregate_error,
+            ErrorKind::SuppressedError => self.suppressed_error,
         }
     }
 
@@ -503,10 +539,22 @@ impl Intrinsics {
             self.iterator,
             self.iterator_helper_prototype,
             self.wrap_for_valid_iterator_prototype,
+            self.data_view,
+            self.data_view_prototype,
+            self.array_buffer,
+            self.array_buffer_prototype,
+            self.uri.escape,
+            self.uri.unescape,
+            self.disposable_stack,
+            self.disposable_stack_prototype,
         ] {
             mark.object(object);
         }
-        for error in self.errors.iter().chain([&self.aggregate_error]) {
+        for error in self
+            .errors
+            .iter()
+            .chain([&self.aggregate_error, &self.suppressed_error])
+        {
             mark.object(error.constructor);
             mark.object(error.prototype);
         }
@@ -644,6 +692,7 @@ impl<H: Host> Agent<H> {
         let errors = self.create_error_intrinsics(realm, object_prototype, function_prototype)?;
         let [error, ..] = errors;
         let aggregate_error = self.create_aggregate_error_intrinsics(realm, error)?;
+        let suppressed_error = self.create_suppressed_error_intrinsics(realm, error)?;
         // Every realm record holds the well-known symbols from its creation (`realm/mod.rs`).
         let Some(symbols) = self.realm_record(realm)?.symbols else {
             return Err(self.fault());
@@ -710,6 +759,11 @@ impl<H: Host> Agent<H> {
         let (bigint, bigint_prototype) = self.create_bigint_constructor(making)?;
         let (iterator, iterator_helper_prototype, wrap_for_valid_iterator_prototype) =
             self.create_iterator_constructor(making, iterator_prototypes.iterator)?;
+        let (data_view, data_view_prototype) = self.create_data_view_constructor(making)?;
+        let (array_buffer, array_buffer_prototype) =
+            self.create_array_buffer_constructor(making)?;
+        let (disposable_stack, disposable_stack_prototype) =
+            self.create_disposable_stack_constructor(making)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
         // methods `create_array_constructor` has defined on %Array.prototype%, read before any
@@ -728,6 +782,7 @@ impl<H: Host> Agent<H> {
             throw_type_error,
             errors,
             aggregate_error,
+            suppressed_error,
             object,
             array,
             string,
@@ -778,6 +833,12 @@ impl<H: Host> Agent<H> {
             iterator,
             iterator_helper_prototype,
             wrap_for_valid_iterator_prototype,
+            data_view,
+            data_view_prototype,
+            array_buffer,
+            array_buffer_prototype,
+            disposable_stack,
+            disposable_stack_prototype,
         };
         match self.heap.realms.get_mut(realm) {
             Ok(record) => {

@@ -797,8 +797,8 @@ fn async_function_constructor_parses_await_in_its_body_only() {
 /// `host_ensure_can_compile_strings` once, before it parses, with the compilation type
 /// `Function`, the parts, the whole source text and the current realm. A throw of the hook is
 /// thrown by `AF`, called or constructed, before anything is parsed: a source that would not
-/// parse throws the hook's value, not a `SyntaxError`. A refusal of the parse (a construct of a
-/// later slice in the body) is a `SyntaxError` counted by `refusals()`.
+/// parse throws the hook's value, not a `SyntaxError`. A body that holds a function declaration
+/// as an if clause (Annex B.3.3) parses: `AF` makes the function and `refusals()` is unchanged.
 #[test]
 fn async_function_constructor_is_refused_by_the_hook_of_compile_strings() {
     let (answer, calls) = run_on_compile_host(
@@ -843,23 +843,13 @@ fn async_function_constructor_is_refused_by_the_hook_of_compile_strings() {
     let mut agent = agent_with(limits()).unwrap();
     let realm = realm(&mut agent);
     let before = agent.refusals();
-    let caught = eval_text(
+    let made = eval_text(
         &mut agent,
         &realm,
-        &format!(
-            "{ASYNC_FUNCTION}try {{ AF(\"if (a) function f() {{}}\"); }} catch (e) {{ e.name + \": \" + e.message; }}"
-        ),
+        &format!("{ASYNC_FUNCTION}typeof AF(\"if (a) function f() {{}}\");"),
     );
-    let Outcome::Normal(caught) = caught else {
-        panic!("the script did not complete normally: {caught:?}");
-    };
-    assert!(
-        caught.starts_with(
-            "\"SyntaxError: function declaration as an if clause is not supported before slice 18"
-        ),
-        "{caught}"
-    );
-    assert_eq!(agent.refusals(), before + 1);
+    assert_eq!(made, Outcome::Normal("\"function\"".to_string()));
+    assert_eq!(agent.refusals(), before);
 }
 
 /// `#sec-createdynamicfunction`, steps 15 and 28: the [[SourceText]] of the function is the
@@ -1226,8 +1216,8 @@ fn async_generator_function_constructor_parses_yield_and_await_in_its_body_only(
 /// `host_ensure_can_compile_strings` once, before it parses, with the compilation type
 /// `Function`, the parts, the whole source text and the current realm. A throw of the hook is
 /// thrown by `AGF`, called or constructed, before anything is parsed: a source that would not
-/// parse throws the hook's value, not a `SyntaxError`. A refusal of the parse (a construct of a
-/// later slice in the body) is a `SyntaxError` counted by `refusals()`.
+/// parse throws the hook's value, not a `SyntaxError`. A body that holds a function declaration
+/// as an if clause (Annex B.3.3) parses: `AGF` makes the function and `refusals()` is unchanged.
 #[test]
 fn async_generator_function_constructor_is_refused_by_the_hook_of_compile_strings() {
     let (answer, calls) = run_on_compile_host(
@@ -1272,23 +1262,13 @@ fn async_generator_function_constructor_is_refused_by_the_hook_of_compile_string
     let mut agent = agent_with(limits()).unwrap();
     let realm = realm(&mut agent);
     let before = agent.refusals();
-    let caught = eval_text(
+    let made = eval_text(
         &mut agent,
         &realm,
-        &format!(
-            "{ASYNC_GENERATOR_FUNCTION}try {{ AGF(\"if (a) function f() {{}}\"); }} catch (e) {{ e.name + \": \" + e.message; }}"
-        ),
+        &format!("{ASYNC_GENERATOR_FUNCTION}typeof AGF(\"if (a) function f() {{}}\");"),
     );
-    let Outcome::Normal(caught) = caught else {
-        panic!("the script did not complete normally: {caught:?}");
-    };
-    assert!(
-        caught.starts_with(
-            "\"SyntaxError: function declaration as an if clause is not supported before slice 18"
-        ),
-        "{caught}"
-    );
-    assert_eq!(agent.refusals(), before + 1);
+    assert_eq!(made, Outcome::Normal("\"function\"".to_string()));
+    assert_eq!(agent.refusals(), before);
 }
 
 /// `#sec-createdynamicfunction`, steps 15 and 28: the [[SourceText]] of the async generator

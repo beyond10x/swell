@@ -1,0 +1,41 @@
+script locals 1
+  0000 1:1 Number 1
+  0001 1:1 StoreCompletion
+  0002 1:4 Undefined
+  0003 1:4 StoreCompletion
+  0004 1:10 Number 2
+  0005 1:10 StoreCompletion
+  0006 1:4 Undefined
+  0007 1:4 Tag 0
+  0008 1:4 LoadCompletion
+  0009 1:4 Undefined
+  0010 1:4 StoreCompletion
+  0011 1:25 Number 3
+  0012 1:25 StoreCompletion
+  0013 1:4 StoreCompletion
+  0014 1:4 EndFinally
+  0015 1:34 Undefined
+  0016 1:34 StoreCompletion
+  0017 1:46 Number 1
+  0018 1:40 Throw
+  0019 1:34 Jump 0026
+  0020 1:58 SetLocal 0
+  0021 1:58 Pop
+  0022 1:34 Undefined
+  0023 1:34 StoreCompletion
+  0024 1:63 Number 4
+  0025 1:63 StoreCompletion
+  0026 1:34 Undefined
+  0027 1:34 Tag 0
+  0028 1:34 LoadCompletion
+  0029 1:34 Undefined
+  0030 1:34 StoreCompletion
+  0031 1:78 Number 5
+  0032 1:78 StoreCompletion
+  0033 1:34 StoreCompletion
+  0034 1:34 EndFinally
+  0035 0:0 LoadCompletion
+  0036 0:0 Return
+  finally 0004..0006 -> 0008 items 0 envs 0
+  catch 0017..0020 -> 0020 items 0 envs 0
+  finally 0017..0026 -> 0028 items 0 envs 0

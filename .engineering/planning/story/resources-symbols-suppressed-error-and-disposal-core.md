@@ -38,7 +38,7 @@ scope:
   path: crates/swell/src/realm/mod.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_resources_core.rs
-revision: 19
+revision: 20
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:56Z", actor: "human:operator", revision: 18, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:57Z", actor: "human:operator", revision: 19, executor: "agent:coordinator"}
@@ -101,3 +101,45 @@ test262, with the list as committed (43 cases, 86 runs, 41 cases failing on the 
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `dispcore` (`impl/dispcore`, two commits `3d729192`
+and `e0a63b20` on the base `45981326`), read by one adversary pass and by the
+coordinator.
+
+- `crates/swell/src/ops/disposal.rs` (new): the record of a resource
+  (`DisposableResource`, `DisposeHint`, `ResourceMethod`), `Agent::call_resource_method`,
+  `dispose_resources_sync`, the resumable async disposal (`DisposalProgress`,
+  `dispose_async_begin`, `dispose_async_next`, `dispose_async_resume`) and the bodies of
+  the stack methods (`stack_construct`, `stack_use`, `stack_adopt`, `stack_defer`,
+  `stack_move`, `stack_disposed`, `stack_begin_dispose`).
+- `ResourceList` is a `ChargedVec<DisposableResource>`, where the story writes a `Vec`:
+  the list is reserved and charged to the memory budget before it grows.
+- `ObjectKind::DisposableStack` serves both stack kinds, told apart by the flag
+  `asynchronous`. `DisposableStack` has a fourth field, `default_prototype`, the
+  prototype `move` gives the new stack.
+- `Agent::create_disposable_resource` answers `Completion<Option<DisposableResource>>`;
+  `stack_begin_dispose` answers `Completion<Option<ResourceList>>` and takes the list out
+  of the stack, so its caller keeps the list reachable.
+- Both disposal forms reserve a kept room of `5n + 3` entries for a list of `n` before
+  the first method runs. The async form holds the list values, the pending completion and
+  each error it makes during a call; the owner of a `DisposalProgress` traces it while
+  the disposal waits.
+- A termination out of a dispose method, or handed in as the completion, calls no
+  further method. Every round charges one step and every call of a method one more.
+- `crates/swell/src/builtins/symbol.rs`, `realm/mod.rs`: `Symbol.dispose` and
+  `Symbol.asyncDispose`, the 14th and 15th well-known symbols.
+- `crates/swell/src/builtins/error.rs`: `SuppressedError`, with no `options` and no
+  cause, as the pinned draft says. `ErrorKind::SuppressedError` is a line of
+  `conformance/host/surface.txt`.
+- `crates/swell/src/builtins/iterator.rs`: `%Iterator.prototype%[@@dispose]`.
+  `builtins/async_iteration.rs`: `%AsyncIteratorPrototype%[@@asyncDispose]`, which calls
+  `return` with no argument, as the pinned draft says (the story says "with undefined").
+- The realm gains 2 places: `global.SuppressedError` and one `[Symbol.asyncDispose]`.
+- Tests: 25 library tests of `ops/disposal.rs` (the story counts 3) and 6 cases of
+  `crates/swell/tests/builtins_resources_core.rs` (the story counts 2). The termination
+  test is a library test, because no script reaches the core before the stacks.
+- `ops/disposal.rs` carries `expect(dead_code)` until the first story that calls it.
+- The part run of the story, on `3d729192`: `test262-slice 15 43 86 0 0 43 43 0 0`,
+  `passed 546 bound 546 B 505 F 41 R 0`. It was not run again on `e0a63b20`.

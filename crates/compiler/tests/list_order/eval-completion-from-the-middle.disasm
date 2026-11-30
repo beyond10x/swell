@@ -1,0 +1,20 @@
+script locals 0
+  var "b"
+  0000 1:1 Number 1
+  0001 1:1 StoreCompletion
+  0002 1:4 Number 2
+  0003 1:4 StoreCompletion
+  0004 1:9 Number 3
+  0005 1:9 StoreCompletion
+  0006 1:20 Number 4
+  0007 1:20 StoreCompletion
+  0008 1:27 Undefined
+  0009 1:27 StoreCompletion
+  0010 1:32 Number 5
+  0011 1:32 StoreCompletion
+  0012 1:35 Jump 0016
+  0013 1:51 Number 0
+  0014 1:27 JumpIfFalse 0016
+  0015 1:27 LoopJump 0010
+  0016 0:0 LoadCompletion
+  0017 0:0 Return

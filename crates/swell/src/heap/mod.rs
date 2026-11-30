@@ -60,6 +60,7 @@ pub(crate) struct SymbolRecord {
 
 impl SymbolRecord {
     /// Kind site of the collector: the description.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("heap/mod.rs SymbolRecord::trace");
         if let Some(description) = self.description {
@@ -95,6 +96,7 @@ pub(crate) struct PrivateNameRecord {
 
 impl PrivateNameRecord {
     /// Kind site of the collector: the description.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("heap/mod.rs PrivateNameRecord::trace");
         mark.value(Value::String(self.description));
@@ -337,6 +339,10 @@ pub(crate) struct Heap {
     /// The counting build: the most entries the last collection's worklists held at once.
     #[cfg(test)]
     pub(crate) collect_peak_work: usize,
+    /// The counting build: the records the pass after marking of the last collection served
+    /// (`collect::AfterMark`), 0 when the pass did not run.
+    #[cfg(test)]
+    pub(crate) after_mark_served: u64,
     /// The counting build: the collections run, counted in [`Heap::collected`]; a test resets
     /// it before it reads it.
     #[cfg(test)]
@@ -373,6 +379,8 @@ impl Heap {
             collect_allocations: 0,
             #[cfg(test)]
             collect_peak_work: 0,
+            #[cfg(test)]
+            after_mark_served: 0,
             #[cfg(test)]
             collections: 0,
             #[cfg(test)]

@@ -81,15 +81,22 @@ pub(crate) enum GlobalBuiltin {
     EncodeUri,
     /// `encodeURIComponent ( uriComponent )` (19.2.6.4).
     EncodeUriComponent,
+    /// `escape ( string )` (B.2.1.1).
+    Escape,
+    /// `unescape ( string )` (B.2.1.2).
+    Unescape,
 }
 
-/// `%decodeURI%`, `%decodeURIComponent%`, `%encodeURI%` and `%encodeURIComponent%`.
+/// `%decodeURI%`, `%decodeURIComponent%`, `%encodeURI%` and `%encodeURIComponent%`, and the
+/// functions of Annex B.2.1 that are made with them: `%escape%` and `%unescape%`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct UriFunctions {
     pub(crate) decode_uri: ObjectRef,
     pub(crate) decode_uri_component: ObjectRef,
     pub(crate) encode_uri: ObjectRef,
     pub(crate) encode_uri_component: ObjectRef,
+    pub(crate) escape: ObjectRef,
+    pub(crate) unescape: ObjectRef,
 }
 
 /// The reserved set of `encodeURI` and `decodeURI`: extraUnescaped of `#sec-encodeuri-uri`,
@@ -128,6 +135,75 @@ fn hex_digit_value(unit: u16) -> Option<u8> {
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
     }
+}
+
+/// Whether `code_unit` is in the unescapedSet of `escape` (`#sec-escape-string`, step 4): the
+/// ASCII word characters (`#ASCII-word-characters`) and "@*+-./".
+fn is_escape_unescaped(code_unit: u16) -> bool {
+    let Ok(byte) = u8::try_from(code_unit) else {
+        return false;
+    };
+    byte.is_ascii_alphanumeric() || byte == b'_' || b"@*+-./".contains(&byte)
+}
+
+/// The uppercase hexadecimal digit of the low four bits of `value`, as a code unit.
+fn hex_unit(value: u16) -> u16 {
+    HEX_DIGITS
+        .get(usize::from(value & 0xF))
+        .map_or(0, |&digit| u16::from(digit))
+}
+
+/// The escape sequence of `escape` for a code unit that is not in its unescapedSet
+/// (`#sec-escape-string`, step 6.d): "%" and two uppercase hex digits for a code unit below 256,
+/// "%u" and four for the others (StringPad pads each to its width with "0"), with the number of
+/// code units of the sequence, 3 or 6.
+fn escape_sequence(code_unit: u16) -> ([u16; 6], usize) {
+    if code_unit < 256 {
+        (
+            [
+                PERCENT,
+                hex_unit(code_unit >> 4),
+                hex_unit(code_unit),
+                0,
+                0,
+                0,
+            ],
+            3,
+        )
+    } else {
+        (
+            [
+                PERCENT,
+                u16::from(b'u'),
+                hex_unit(code_unit >> 12),
+                hex_unit(code_unit >> 8),
+                hex_unit(code_unit >> 4),
+                hex_unit(code_unit),
+            ],
+            6,
+        )
+    }
+}
+
+/// The escape sequence `unescape` reads at the "%" at index `k` of `string`
+/// (`#sec-unescape-string`, step 6.b): the code unit it stands for and the number of code units
+/// after the "%" that it takes. With six code units from `k` and a "u" after the "%", four
+/// HexDigits follow (and no other form is tried when they do not parse); otherwise, with three
+/// from `k`, two do. `None` where the digits are not HexDigits or there is no room: the "%"
+/// stays as it is.
+fn unescape_sequence(string: &[u16], k: usize) -> Option<(u16, usize)> {
+    let digit = |index: usize| string.get(index).and_then(|&unit| hex_digit_value(unit));
+    if k.checked_add(6)? <= string.len() && string.get(k + 1) == Some(&u16::from(b'u')) {
+        let value = (k + 2..k + 6).try_fold(0_u16, |value, index| {
+            Some((value << 4) | u16::from(digit(index)?))
+        })?;
+        return Some((value, 5));
+    }
+    if k.checked_add(3)? <= string.len() {
+        let value = (u16::from(digit(k + 1)?) << 4) | u16::from(digit(k + 2)?);
+        return Some((value, 2));
+    }
+    None
 }
 
 /// `parseFloat` of the code units `text` when `radix` is `None`, otherwise `parseInt` with that
@@ -225,11 +301,26 @@ impl<H: Host> Agent<H> {
             1,
             BuiltinId::Global(GlobalBuiltin::EncodeUriComponent),
         )?;
+        // `%escape%` and `%unescape%` (B.2.1.1 and B.2.1.2): length 1, not constructors.
+        let escape = self.create_builtin(
+            making,
+            "escape",
+            1,
+            BuiltinId::Global(GlobalBuiltin::Escape),
+        )?;
+        let unescape = self.create_builtin(
+            making,
+            "unescape",
+            1,
+            BuiltinId::Global(GlobalBuiltin::Unescape),
+        )?;
         Ok(UriFunctions {
             decode_uri,
             decode_uri_component,
             encode_uri,
             encode_uri_component,
+            escape,
+            unescape,
         })
     }
 
@@ -260,6 +351,8 @@ impl<H: Host> Agent<H> {
             // `#sec-encodeuricomponent-uricomponent`: 2. Let extraUnescaped be the empty
             // String.
             GlobalBuiltin::EncodeUriComponent => self.uri_function(true, b"", args),
+            GlobalBuiltin::Escape => self.escape(args),
+            GlobalBuiltin::Unescape => self.unescape(args),
         }
     }
 
@@ -505,6 +598,78 @@ impl<H: Host> Agent<H> {
         }
         // 5. Return result.
         self.finish_string(result)
+    }
+}
+
+/// `escape` and `unescape` (Annex B.2.1, `#sec-additional-properties-of-the-global-object`).
+/// Both read the String once, a step per code unit charged before the units are copied
+/// ([`Agent::charged_units`]); the result is made by a [`StringBuilder`], a step per code unit
+/// written, and for `escape` its length, known from the units, is asked of `string_length` and
+/// of the memory budget before a unit is written ([`Agent::exact_builder`]). The loops call no
+/// code: only ToString of the argument does, before them.
+impl<H: Host> Agent<H> {
+    /// `escape ( string )` (`#sec-escape-string`).
+    #[inline(never)]
+    fn escape(&mut self, args: &[Value]) -> Completion<Value> {
+        // 1. Set string to ? ToString(string). 2. Let length be the length of string.
+        let string = self.to_string(argument(args, 0))?;
+        let units = self.charged_units(string)?;
+        // The length of the result, from the units already read and charged: one code unit for
+        // each in the unescapedSet, 3 for a code unit below 256 and 6 for the others.
+        let mut length: u64 = 0;
+        for &unit in units.iter() {
+            let written = if is_escape_unescaped(unit) {
+                1
+            } else {
+                u64::try_from(escape_sequence(unit).1).unwrap_or(u64::MAX)
+            };
+            length = length.saturating_add(written);
+        }
+        // 3. Let result be the empty String.
+        let mut result = self.exact_builder(length)?;
+        // 5. Let k be 0. 6. Repeat, while k < length: a code unit in the unescapedSet stays as it
+        // is, and the run of them up to the next that is not is appended at once.
+        let mut run = 0;
+        for (k, &unit) in units.iter().enumerate() {
+            if is_escape_unescaped(unit) {
+                continue;
+            }
+            self.append_units(&mut result, units.get(run..k).unwrap_or(&[]))?;
+            let (sequence, count) = escape_sequence(unit);
+            self.append_units(&mut result, sequence.get(..count).unwrap_or(&[]))?;
+            run = k + 1;
+        }
+        self.append_units(&mut result, units.get(run..).unwrap_or(&[]))?;
+        // 7. Return result.
+        Ok(Value::String(self.finish_string(result)?))
+    }
+
+    /// `unescape ( string )` (`#sec-unescape-string`).
+    #[inline(never)]
+    fn unescape(&mut self, args: &[Value]) -> Completion<Value> {
+        // 1. Set string to ? ToString(string). 2. Let length be the length of string.
+        let string = self.to_string(argument(args, 0))?;
+        let units = self.charged_units(string)?;
+        // 3. Let result be the empty String.
+        let mut result = StringBuilder::new();
+        // 4. Let k be 0. 5. Repeat, while k < length: a code unit that is no escape sequence
+        // stays, and the run of them up to the next sequence is appended at once.
+        let mut run = 0;
+        let mut k = 0;
+        while k < units.len() {
+            if units.get(k) == Some(&PERCENT)
+                && let Some((code_unit, advance)) = unescape_sequence(&units, k)
+            {
+                self.append_units(&mut result, units.get(run..k).unwrap_or(&[]))?;
+                self.append_units(&mut result, &[code_unit])?;
+                k += advance;
+                run = k + 1;
+            }
+            k += 1;
+        }
+        self.append_units(&mut result, units.get(run..).unwrap_or(&[]))?;
+        // 6. Return result.
+        Ok(Value::String(self.finish_string(result)?))
     }
 }
 

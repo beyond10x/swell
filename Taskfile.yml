@@ -100,6 +100,10 @@ includes:
     taskfile: taskfiles/shell.yml
     flatten: true
     optional: true
+  bench:
+    taskfile: taskfiles/bench.yml
+    flatten: true
+    optional: true
 
 tasks:
   check:
@@ -150,6 +154,7 @@ tasks:
       - task: host-requirements-check
       - task: host-surface-check
       - task: site-data-check
+      - task: bench-schema-check
       - task: build
       - task: test-binaries-check
       - task: build-tests
@@ -178,16 +183,16 @@ tasks:
       - task: test262-moves-check
       - task: gate-time
         vars: {STEP: test262-moves-check}
-      - task: gate-selftest
+      - task: gate-selftest-check
       - task: gate-time
-        vars: {STEP: gate-selftest}
+        vars: {STEP: gate-selftest-check}
       - task: gate-time-sum
 
   slow:
     desc: The lane slow. The full runs the gate does not make; the forge runs it when a source of the expected file changed.
     summary: |
       The lane slow: the full runs the gate does not make, each compared with the committed file
-      the gate reads in their place, or the full counts of tests the gate runs a part of. Four:
+      the gate reads in their place, or the full counts of tests the gate runs a part of. Five:
       slow-test262, the full test262 run compared byte for byte with
       conformance/test262/expected.txt, and the digest of its sources checked against
       conformance/test262/expected.digest; slow-tests, the tests with a gate count at their
@@ -198,10 +203,15 @@ tasks:
       test-stack-profiles, which builds first (build-stack-profiles), the stack tests in the
       release profile and in stack-debug, the dev profile with full debug information (the
       gate runs them in the dev profile without it), built with the modules of swell's tests
-      that hold them only (taskfiles/stack-profiles.yml, STACK_MODULES). The workflow
+      that hold them only (taskfiles/stack-profiles.yml, STACK_MODULES); and gate-selftest
+      (slow-gate-selftest), the planted scripts of tests/gate/, whose sources
+      tests/gate/sources.txt names and whose digest tests/gate/selftest.digest holds, run on
+      the forge when the change touches a source or is a push, the digest compared in any case
+      (the gate compares only the digest, gate-selftest-check). The workflow
       .github/workflows/slow.yml runs it on a push to main and on a pull request, each only
       when it changes a path of the workflow's list (a source of the digest, the expected file
-      or the digest file among them), and on a run started by hand on a branch.
+      or the digest file among them, and each line of tests/gate/sources.txt, which
+      gate-selftest-check holds), and on a run started by hand on a branch.
       Prints "slow-time <part> <seconds>" after each part. Last, slow-time-sum
       (taskfiles/gate-time.yml) prints "slow-time lane <sum> of 900, longest part <part>
       <seconds> of 600" and fails the lane when a part ran over 600 s, or the sum of the parts
@@ -265,6 +275,9 @@ tasks:
       - task: test-stack-profiles
       - task: gate-time
         vars: {STEP: stack-profiles, LABEL: slow-time}
+      - task: slow-gate-selftest
+      - task: gate-time
+        vars: {STEP: gate-selftest, LABEL: slow-time}
       - task: slow-time-sum
 
   slow-runner:
@@ -1042,7 +1055,7 @@ tasks:
         HOST_SURFACE_ROOT HOST_SURFACE_OUT HOST_SURFACE_SNAPSHOT HOST_SURFACE_CHANGELOG HOST_SURFACE_VERSION
         TEST262_DESIGN TEST262_FEATURES TEST262_SECTIONS TEST262_EXPECTED TEST262_DIGEST TEST262_OUT TEST262_WORKERS TEST262_RUN TEST262_PART TEST262_FROM_PARTS TEST262_YARDSTICK
         TEST262_MOVES TEST262_LATER_PARTS
-        GATE_NEXTEST_STEPS GATE_TIME_BUDGET GATE_CPU_BOUNDS GATE_SELFTEST_DIR GATE_SELFTEST_JOBS GATE_SELFTEST_TREE
+        GATE_NEXTEST_STEPS GATE_TIME_BUDGET GATE_CPU_BOUNDS GATE_SELFTEST_DIR GATE_SELFTEST_JOBS GATE_SELFTEST_TREE GATE_SELFTEST_LIST GATE_SELFTEST_DIGEST GATE_SELFTEST_OUT GATE_SELFTEST_WORKFLOW SLOW_EVENT SLOW_BASE SLOW_CHANGED
         GATE_RUNNER_ENV GATE_TEST_BUILD_JSON
         TEST_RUSTFLAGS TEST_NEXTEST_ARGS
         PERF_BIN PERF_BASE_BIN
@@ -1053,6 +1066,7 @@ tasks:
         SPLIT_RUN SPLIT_FILTER SPLIT_ARGS SPLIT_OPT1_TARGETS SPLIT_EXCLUDE SPLIT_FULL_COUNTS SPLIT_BUILT_BY
         REALM_SIZES REALM_COLLECT SLOW_LANE_BUDGET SLOW_PART_BUDGET SLOW_YARDSTICK_BOUND SLOW_YARDSTICK_MODEL YARDSTICK_FILE YARDSTICK_CPUINFO STACK_MODULES STACK_TESTS STACK_TESTS_DIR
         SITE_DATA_FILE SITE_DATA_OUT SITE_DATA_EXPECTED SITE_DATA_DELIVERED SITE_DATA_REQUIREMENTS SITE_DATA_MOVES SITE_DATA_DESIGN SITE_DATA_MANIFEST SITE_DATA_LOCK SITE_DATA_CRATES SITE_DATA_ENGINES SITE_DATA_CATALOG SITE_DATA_PUBLISHED SITE_DATA_RESULTS SITE_DATA_PIN SITE_DATA_LIMITS SITE_DATA_INTERRUPT
+        BENCH_RESULTS BENCH_SCHEMA
     silent: true
     cmds:
       - |
@@ -1419,8 +1433,11 @@ tasks:
         - the step test-faults: task build-faults (taskfiles/fault-injection.yml);
         - the step conform-engine, its test run and its cargo run: task build-conform-engine
           (taskfiles/conform-engine.yml);
-        - the step gate-selftest, the release runner of test262 its planted scripts run: task
-          build-test262-runner (without RUSTFLAGS, as the task test262 runs it).
+        - the release runner of test262 that the planted scripts of gate-selftest run: task
+          build-test262-runner (without RUSTFLAGS, as the task test262 runs it). The gate runs
+          those scripts no more (gate-selftest-check in their place); the build stays here so
+          that task gate-selftest run after the gate, by hand or by gate-selftest-digest, finds
+          the runner fresh.
       The doc tests themselves are not built here: rustdoc compiles each when it runs it, and
       cargo refuses --no-run with --doc. test262-check and test262-moves-check build nothing.
       gate-time-sum fails a run whose test steps wrote into a cargo target directory.
@@ -1455,7 +1472,7 @@ tasks:
       - task: build-test262-runner
 
   build-test262-runner:
-    desc: Build the release runner of test262 as the task test262 runs it; in the gate before gate-time-start, for the planted scripts of gate-selftest, and in the lane slow inside the clock of slow-test262, before the background builds.
+    desc: Build the release runner of test262 as the task test262 runs it; in the gate before gate-time-start, for the planted scripts of gate-selftest run after it, and in the lane slow inside the clock of slow-test262, before the background builds.
     summary: |
       Build the release runner of test262, "cargo build --locked --release -p swell-test262",
       into .out/build-test262-runner.log, and print "build-test262-runner: <cargo's Finished
@@ -1463,7 +1480,8 @@ tasks:
       gate-time-start (story gate-test-steps-fit-four-cores): the planted scripts of
       gate-selftest that count a small checkout of their own run "cargo run --locked --release
       -q -p swell-test262" through the task test262 (taskfiles/test262.yml), and without this
-      task the first of them built the runner inside the timed step gate-selftest. On the
+      task the first of them built the runner inside the timed step gate-selftest, when that
+      was a step of the gate (it is the lane slow's part slow-gate-selftest now). On the
       forge's runner that build has no compile cache and no target directory built before;
       here both hide it. It sets no RUSTFLAGS, as the task test262 sets none, so that the
       cargo run of those scripts finds the same build fresh; gate-time-sum fails a run whose
@@ -1519,8 +1537,8 @@ tasks:
           run::eval_script_cases_declare_throw_answer_and_fail_on_a_refusal_and_the_nesting_limit
           and swell-test262::main run::runs_file_names_the_refusal_and_the_thrown_error: a
           sample, one for each fixture tree that holds a case at the parser's nesting limit
-          (eval-script and refused), so that the gate still runs the runner's worker thread at
-          that limit with unoptimized frames. The other tests that read those trees move; what
+          (eval-script and parse-errors), so that the gate still runs the runner's worker thread
+          at that limit with unoptimized frames. The other tests that read those trees move; what
           they hold is what the runner prints. The bound of the stack itself is held at
           opt-level 0 by the parser's tests and by the stack tests of swell::main.
       The task test-split writes the two nextest configurations, copies of .config/nextest.toml
@@ -1990,10 +2008,18 @@ tasks:
         vars: {STEP: test-doc collect-every-safe-point, LOG: .out/test-doc-collect.log, BUILT_BY: build-collect}
 
   gate-selftest:
-    desc: Run every planted-defect script of tests/gate/ in the environment of the forge's runner and fail when one does not refuse its defect or writes colour.
+    desc: Run every planted-defect script of tests/gate/ in the environment of the forge's runner and fail when one does not refuse its defect or writes colour; the lane slow runs it, the gate checks the digest of its sources.
     summary: |
       Run every planted-defect script of tests/gate/ in the environment of the forge's runner
       and fail when one does not refuse its defect or writes colour.
+
+      Where it runs (story the-gate-test-steps-keep-room-under-their-budget-on-the-forge): not
+      in the gate. What the scripts prove depends on the gate's own files, the sources
+      tests/gate/sources.txt names, so it runs where one of them changed: in the lane slow
+      (part slow-gate-selftest: on the forge for a change of a source and on a push to main),
+      by hand (task gate-selftest), and inside task gate-selftest-digest, which writes the
+      digest of those sources to tests/gate/selftest.digest when every script passed. The gate
+      runs gate-selftest-check in its place, which compares that digest.
 
       Each GATE_SELFTEST_DIR/<name>.sh (default tests/gate) runs with sh from the root and
       works under .out/gate-tests/<name>/. They run GATE_SELFTEST_JOBS at a time (default 4: most
@@ -2145,3 +2171,169 @@ tasks:
         fi
         echo "gate-selftest: $passed passed, $failed failed" | tee .out/gate-selftest.log
         test "$((passed + failed))" -gt 0 && test "$failed" -eq 0 && test -z "$written"
+
+  gate-selftest-check:
+    desc: The gate's check of the planted scripts; compare the digest of their sources with tests/gate/selftest.digest and the list of those sources with the paths of the lane slow's workflow.
+    summary: |
+      The gate's step in place of gate-selftest (story
+      the-gate-test-steps-keep-room-under-their-budget-on-the-forge): what the planted scripts of
+      tests/gate/ prove depends on the gate's own files, not on the engine, so they run where a
+      source of theirs changed, in the lane slow (slow-gate-selftest) and by hand (task
+      gate-selftest), and the gate compares a digest of those sources with the committed one, as
+      test262-check does for the full test262 run.
+
+      The sources are the files GATE_SELFTEST_LIST (default tests/gate/sources.txt) names, as
+      taskfiles/gate-selftest-sources.sh reads it (the one reader of that list; its head gives
+      the form) under GATE_ROOT (default .), the digest file left out. It writes their lines to
+      GATE_SELFTEST_OUT/sources.txt (default .out/gate-selftest) and compares the digest with the
+      line of GATE_SELFTEST_DIGEST (default tests/gate/selftest.digest), which only the task
+      gate-selftest-digest writes. When they differ it fails with one line, "gate-selftest-check:
+      the sources digest <computed> differs from <committed> in <digest file>; a source of the
+      planted scripts changed (listed in <out>/sources.txt): run task gate-selftest-digest", and
+      when the digest file is missing or holds no such line it fails naming the file and the same
+      task. Then it checks that each line of the list is a path of each paths block of
+      GATE_SELFTEST_WORKFLOW (default .github/workflows/slow.yml), so that the lane starts on the
+      forge for every change of a source (taskfiles/gate-selftest-sources.sh workflow), and
+      fails printing the lines missing. It prints "gate-selftest-check: <n> sources of the
+      planted scripts (<list>); digest <sha256> equals <digest file>" and the workflow's line.
+      tests/gate/gate-selftest-check-refuses-a-changed-source.sh holds it.
+    silent: true
+    vars:
+      GATE_ROOT: '{{.GATE_ROOT | default "."}}'
+      GATE_SELFTEST_LIST: '{{.GATE_SELFTEST_LIST | default "tests/gate/sources.txt"}}'
+      GATE_SELFTEST_DIGEST: '{{.GATE_SELFTEST_DIGEST | default "tests/gate/selftest.digest"}}'
+      GATE_SELFTEST_OUT: '{{.GATE_SELFTEST_OUT | default ".out/gate-selftest"}}'
+      GATE_SELFTEST_WORKFLOW: '{{.GATE_SELFTEST_WORKFLOW | default ".github/workflows/slow.yml"}}'
+    cmds:
+      - |
+        root={{shellQuote .GATE_ROOT}}
+        list={{shellQuote .GATE_SELFTEST_LIST}}
+        file={{shellQuote .GATE_SELFTEST_DIGEST}}
+        out={{shellQuote .GATE_SELFTEST_OUT}}
+        workflow={{shellQuote .GATE_SELFTEST_WORKFLOW}}
+        line=$(sh taskfiles/gate-selftest-sources.sh -C "$root" -l "$list" -x "$file" digest "$out") || { echo "$line"; exit 1; }
+        computed=${line##* }
+        [ -f "$root/$file" ] || { echo "gate-selftest-check: no digest file $file: run task gate-selftest-digest"; exit 1; }
+        committed=$(awk -v list="$list" '$1 == list && NF == 2 { print $2 }' "$root/$file")
+        [ -n "$committed" ] || { echo "gate-selftest-check: $file holds no line \"$list <sha256>\": run task gate-selftest-digest"; exit 1; }
+        if [ "$computed" != "$committed" ]; then
+          echo "gate-selftest-check: the sources digest $computed differs from $committed in $file; a source of the planted scripts changed (listed in $out/sources.txt): run task gate-selftest-digest"
+          exit 1
+        fi
+        echo "gate-selftest-check: $(awk 'END { print NR }' "$out/sources.txt") sources of the planted scripts ($list); digest $computed equals $file"
+        sh taskfiles/gate-selftest-sources.sh -C "$root" -l "$list" workflow "$root/$workflow"
+
+  gate-selftest-digest:
+    desc: Run gate-selftest as it is and, when every planted script passed, write the digest of their sources to tests/gate/selftest.digest; the one task that writes that file.
+    summary: |
+      Run after a change of a source of the planted scripts (a file tests/gate/sources.txt
+      names: the task files, tests/gate/, the workflows, the cargo and nextest configuration
+      ...), before the commit; gate-selftest-check in the gate refuses the change until then.
+
+      Computes the digest of the sources (taskfiles/gate-selftest-sources.sh, with
+      GATE_SELFTEST_LIST and GATE_SELFTEST_OUT as gate-selftest-check reads them), runs task
+      gate-selftest with GATE_SELFTEST_DIR (default tests/gate), computes the digest again, and
+      writes the line "<list> <sha256>" to GATE_SELFTEST_DIGEST (default
+      tests/gate/selftest.digest) only when gate-selftest exited 0, its last line (its output
+      is kept in GATE_SELFTEST_OUT/gate-selftest.out and printed when it ends: a planted script
+      that runs gate-selftest on scripts of its own writes .out/gate-selftest.log as well) is
+      "gate-selftest: <p> passed, 0 failed" with p over 0, and the
+      two digests are equal (a script changed no source). Otherwise it writes nothing and fails,
+      "gate-selftest-digest: <reason>; <digest file> is left as it was". It prints
+      "gate-selftest-digest: <list> <sha256> written to <digest file>".
+      tests/gate/gate-selftest-digest-writes-nothing-when-a-script-fails.sh holds it.
+    silent: true
+    vars:
+      GATE_SELFTEST_LIST: '{{.GATE_SELFTEST_LIST | default "tests/gate/sources.txt"}}'
+      GATE_SELFTEST_DIGEST: '{{.GATE_SELFTEST_DIGEST | default "tests/gate/selftest.digest"}}'
+      GATE_SELFTEST_OUT: '{{.GATE_SELFTEST_OUT | default ".out/gate-selftest"}}'
+      GATE_SELFTEST_DIR: '{{.GATE_SELFTEST_DIR | default "tests/gate"}}'
+    cmds:
+      - |
+        list={{shellQuote .GATE_SELFTEST_LIST}}
+        file={{shellQuote .GATE_SELFTEST_DIGEST}}
+        out={{shellQuote .GATE_SELFTEST_OUT}}
+        left="$file is left as it was"
+        before=$(sh taskfiles/gate-selftest-sources.sh -l "$list" -x "$file" digest "$out/before") || { echo "$before"; echo "gate-selftest-digest: the digest cannot be made; $left"; exit 1; }
+        exe={{shellQuote .TASK_EXE}}
+        case $exe in /*) ;; */*) exe={{shellQuote .USER_WORKING_DIR}}/$exe ;; esac
+        mkdir -p "$out"
+        status=0
+        "$exe" gate-selftest GATE_SELFTEST_DIR={{shellQuote .GATE_SELFTEST_DIR}} > "$out/gate-selftest.out" 2>&1 || status=$?
+        cat "$out/gate-selftest.out"
+        last=$(tail -n 1 "$out/gate-selftest.out")
+        [ "$status" -eq 0 ] || { echo "gate-selftest-digest: gate-selftest exited $status; $left"; exit 1; }
+        echo "$last" | grep -qE '^gate-selftest: [1-9][0-9]* passed, 0 failed$' || { echo "gate-selftest-digest: the last line of gate-selftest is \"$last\", not \"<p> passed, 0 failed\"; $left"; exit 1; }
+        after=$(sh taskfiles/gate-selftest-sources.sh -l "$list" -x "$file" digest "$out/after") || { echo "$after"; echo "gate-selftest-digest: the digest cannot be made; $left"; exit 1; }
+        [ "$before" = "$after" ] || { echo "gate-selftest-digest: a source changed while the scripts ran (${before##* } before, ${after##* } after); $left"; exit 1; }
+        printf '%s\n' "$after" > "$file" || { echo "gate-selftest-digest: cannot write $file"; exit 1; }
+        echo "gate-selftest-digest: $after written to $file"
+
+  slow-gate-selftest:
+    desc: The part gate-selftest of the lane slow; on the forge it runs the planted scripts when the change touches one of their sources or is a push to main, and compares the digest of their sources in any case.
+    summary: |
+      The lane slow's part for the planted scripts of tests/gate/ (story
+      the-gate-test-steps-keep-room-under-their-budget-on-the-forge), which the gate does not
+      run: it checks their digest (gate-selftest-check, with the same variables) and then runs
+      task gate-selftest, or prints why it does not.
+
+      On the forge (.github/workflows/slow.yml passes SLOW_EVENT, the event, and SLOW_BASE, the
+      revision a pull request is compared with) it runs the scripts on a push and on a run
+      started by hand; on a pull request it runs them when a path the change touches, "git diff
+      --name-only --no-renames <SLOW_BASE> HEAD" as taskfiles/classify-changes.sh reads it, is
+      a source (taskfiles/gate-selftest-sources.sh touches), and otherwise prints
+      "slow-gate-selftest: not run: none of the <n> changed path(s) is a source of the planted
+      scripts (<list>)". A base it cannot read runs them. SLOW_CHANGED names a file of changed
+      paths, one per line, read in place of git's (a planted script sets it). Without SLOW_EVENT
+      (a run by hand, task slow on a developer's machine) it runs them. Before the decision it
+      prints "slow-gate-selftest: <reason>" and the touched path where there is one.
+      GATE_SELFTEST_DIR (default tests/gate) is passed on to gate-selftest.
+      tests/gate/slow-gate-selftest-runs-for-a-change-of-its-sources.sh holds it.
+    silent: true
+    vars:
+      GATE_SELFTEST_LIST: '{{.GATE_SELFTEST_LIST | default "tests/gate/sources.txt"}}'
+      GATE_SELFTEST_DIGEST: '{{.GATE_SELFTEST_DIGEST | default "tests/gate/selftest.digest"}}'
+      GATE_SELFTEST_OUT: '{{.GATE_SELFTEST_OUT | default ".out/gate-selftest"}}'
+      GATE_SELFTEST_DIR: '{{.GATE_SELFTEST_DIR | default "tests/gate"}}'
+      SLOW_EVENT: '{{.SLOW_EVENT | default ""}}'
+      SLOW_BASE: '{{.SLOW_BASE | default ""}}'
+      SLOW_CHANGED: '{{.SLOW_CHANGED | default ""}}'
+    cmds:
+      - task: gate-selftest-check
+        vars:
+          GATE_SELFTEST_LIST: '{{.GATE_SELFTEST_LIST}}'
+          GATE_SELFTEST_DIGEST: '{{.GATE_SELFTEST_DIGEST}}'
+          GATE_SELFTEST_OUT: '{{.GATE_SELFTEST_OUT}}'
+      - |
+        list={{shellQuote .GATE_SELFTEST_LIST}}
+        out={{shellQuote .GATE_SELFTEST_OUT}}
+        event={{shellQuote .SLOW_EVENT}}
+        base={{shellQuote .SLOW_BASE}}
+        changed={{shellQuote .SLOW_CHANGED}}
+        run=1
+        if [ -n "$changed" ]; then
+          from="the paths of $changed"
+        elif [ "$event" = pull_request ]; then
+          changed=$out/changed.txt
+          from="the change against $base"
+          if ! git diff --name-only --no-renames "$base" HEAD > "$changed" 2>/dev/null; then
+            echo "slow-gate-selftest: the base $base cannot be read; the scripts run"
+            changed=
+          fi
+        else
+          changed=
+          if [ -n "$event" ]; then echo "slow-gate-selftest: a $event run; the scripts run"; else echo "slow-gate-selftest: no forge event (SLOW_EVENT); the scripts run"; fi
+        fi
+        if [ -n "$changed" ]; then
+          n=$(grep -c . "$changed" || true)
+          if touched=$(sh taskfiles/gate-selftest-sources.sh -l "$list" touches "$changed"); then
+            echo "slow-gate-selftest: in $from, the source $(echo "$touched" | sed 's/^touches //') changed; the scripts run"
+          else
+            echo "slow-gate-selftest: not run: none of the $n changed path(s) is a source of the planted scripts ($list)"
+            run=0
+          fi
+        fi
+        [ "$run" = 1 ] || exit 0
+        exe={{shellQuote .TASK_EXE}}
+        case $exe in /*) ;; */*) exe={{shellQuote .USER_WORKING_DIR}}/$exe ;; esac
+        "$exe" gate-selftest GATE_SELFTEST_DIR={{shellQuote .GATE_SELFTEST_DIR}}

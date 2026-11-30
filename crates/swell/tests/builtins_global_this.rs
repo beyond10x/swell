@@ -192,8 +192,16 @@ fn the_five_new_properties_are_defined_on_a_host_made_global() {
         })
         .unwrap();
     let names: Vec<&str> = names.split(',').collect();
-    let first = names.len() - NEW_NAMES.len();
-    assert_eq!(names[first..], NEW_NAMES, "{names:?}");
+    let first = names
+        .iter()
+        .position(|name| *name == NEW_NAMES[0])
+        .unwrap_or_else(|| panic!("{} is not in {names:?}", NEW_NAMES[0]));
+    assert!(first + NEW_NAMES.len() <= names.len(), "{names:?}");
+    assert_eq!(
+        names[first..first + NEW_NAMES.len()],
+        NEW_NAMES,
+        "{names:?}"
+    );
     for before in [
         "Infinity",
         "NaN",

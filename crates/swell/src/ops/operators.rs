@@ -179,7 +179,11 @@ impl<H: Host> Agent<H> {
             Value::Symbol(_) => "symbol",
             Value::BigInt(_) => "bigint",
             Value::Object(object) => {
-                if self.has_call(object)? {
+                // B.3.6.1 (`#sec-IsHTMLDDA-internal-slot`): "undefined" for an Object with
+                // [[IsHTMLDDA]].
+                if self.is_html_dda(object)? {
+                    "undefined"
+                } else if self.has_call(object)? {
                     "function"
                 } else {
                     "object"

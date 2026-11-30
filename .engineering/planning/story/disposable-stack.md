@@ -21,7 +21,7 @@ scope:
   path: crates/swell/src/realm/intrinsics.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_disposable_stack.rs
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:53Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:54Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
@@ -77,3 +77,29 @@ test262, with the list as committed (88 cases, 176 runs, all 88 cases failing on
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `dispstack` (`impl/dispstack`: `06ea22ab`, the
+correction `7894dd06` and the wave branch taken in `429829ea`, on the base `5c5f393c`),
+read by one adversary pass and by the coordinator.
+
+- Part e of `run_builtin` took the group; no new part. It holds six groups.
+- The story's "step_budget" and "memory_budget" are the `Limits` fields `steps_per_entry`
+  and `memory_bytes`.
+- The story's "`state()` is `Terminated`": `AgentState` has `Alive` and `Faulted` only; a
+  termination leaves `Alive`, and the test asserts `Alive`.
+- The memory-budget test reads `heap_bytes()` after the refusal and runs no script then:
+  the room left is too small to parse one.
+- `DisposableStack::moved_to: Option<ObjectRef>` (traced) records the stack `move` gave
+  the list to, and `push_resource` follows it: a `use` whose `[Symbol.dispose]` getter
+  calls `move()` appends to the list the new stack holds. A getter that calls `dispose()`
+  appends to the emptied list and the resource is never disposed, as in the draft. A moved
+  stack keeps the stack it moved to reachable while it is reachable itself.
+- HOST-281: a termination inside `dispose`, or inside a dispose method it calls, ends the
+  call and runs no further dispose method; tested with a step budget and a memory budget.
+- Tests: 17 in `crates/swell/tests/builtins_disposable_stack.rs` (the story's four and
+  the adversary's cases, adopted in the correction). The give-back test runs 200
+  resources, 20 with a collection at every safe point.
+- The realm gains 7 places.
+- The part run of the story, on `429829ea`: `passed 591 bound 591 B 503 F 88 R 0`.

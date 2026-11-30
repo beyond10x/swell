@@ -48,6 +48,16 @@ impl<H: Host> Agent<H> {
         Ok(())
     }
 
+    /// `JumpIfNullish(t)`: the run continues at `t` when the value on top is `undefined` or
+    /// `null`; the value stays either way. Strict: it reads no [[IsHTMLDDA]] slot.
+    #[inline(never)]
+    pub(crate) fn jump_if_nullish(&mut self, target: u32) -> Completion<()> {
+        if matches!(self.peek_value(0)?, Value::Undefined | Value::Null) {
+            self.top_frame()?.pc = usize::try_from(target).unwrap_or(usize::MAX);
+        }
+        Ok(())
+    }
+
     /// `RestArguments(n)`: an Array of the arguments the call kept from local slot `n` on. The
     /// list of their values is charged while it lives; CreateArrayFromList charges a step per
     /// element and the Array.
