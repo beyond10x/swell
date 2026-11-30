@@ -55,6 +55,8 @@ mod builtins_function_source;
 mod builtins_global;
 #[cfg(any(not(test_modules), test_modules = "builtins_global_this"))]
 mod builtins_global_this;
+#[cfg(any(not(test_modules), test_modules = "builtins_iterator_ground"))]
+mod builtins_iterator_ground;
 #[cfg(any(not(test_modules), test_modules = "builtins_iterators"))]
 mod builtins_iterators;
 #[cfg(any(not(test_modules), test_modules = "builtins_json"))]
@@ -83,6 +85,8 @@ mod builtins_object_from_entries;
 mod builtins_object_integrity;
 #[cfg(any(not(test_modules), test_modules = "builtins_reflect"))]
 mod builtins_reflect;
+#[cfg(any(not(test_modules), test_modules = "builtins_resources_core"))]
+mod builtins_resources_core;
 #[cfg(any(not(test_modules), test_modules = "builtins_scripts"))]
 mod builtins_scripts;
 #[cfg(any(not(test_modules), test_modules = "builtins_set_methods"))]

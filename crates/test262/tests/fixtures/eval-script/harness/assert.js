@@ -12,7 +12,7 @@ assert.sameValue = function (actual, expected, message) {
   }
 };
 
-// The copy of the refused tree's assert.js, with assert.throws: a case of this tree that throws
+// The copy of the parse-errors tree's assert.js, with assert.throws: a case of this tree that throws
 // the error it names would pass but for the mark of evalScript.
 assert.throws = function (expected, func, message) {
   try {

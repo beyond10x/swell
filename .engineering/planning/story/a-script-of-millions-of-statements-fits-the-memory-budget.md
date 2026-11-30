@@ -14,7 +14,7 @@ scope:
   path: crates/swell/tests/budgets.rs
 - confidence: inferred
   path: crates/syntax/src/ast.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:20:48Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:20:48Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -69,3 +69,35 @@ test262, the part run (never the full run): with `CHECKOUT` the directory `.cach
 ## Out of scope
 
 A raise of `memory_bytes` or of any other limit of the runner's table; the nesting limits (`parser_nesting`, `frame_depth`); the `string_length` ordering (`story:string-length-limit-before-the-memory-budget`); an optimisation of code that the case does not reach; any other case of slice 19.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `millions` (`impl/millions`, three commits `1c9335d2`,
+`05505e15` and `04e5f0f3`, with two merges of the wave branch), read by one adversary pass
+and by the coordinator.
+
+- The fixes the story names (the boxed statement variants, the resolver's walk in place)
+  did not bring the case under the budget. The peak was in two more walks that pushed one
+  entry per statement of a list at once: `Checker::walk` of `crates/syntax/src/early.rs`
+  and `Compiler::run` of `crates/compiler/src/lib.rs`. An extension added both files to
+  the unit's writes; each now walks a flat list one statement at a time.
+- The payloads of `Var` and `Switch` are not boxed: `Stmt` is 32 bytes with both inline,
+  so boxing them makes the node no smaller than its 56 bytes.
+- `crates/syntax/src/ast.rs` gains the public records `ForStmt`, `ForInStmt` and
+  `TryStmt`; the variants `For`, `ForIn` and `Try` hold a box of them, `Continue` and
+  `Break` hold an optional boxed name, `Labelled` a boxed name. The order of the variants
+  is kept.
+- `resolve_with` and `resolve_module_with` borrow the body for the resolver's lifetime
+  (the cursors keep a slice of the tree). `Resolver::declaration` and the checker's
+  `check_declarators` are new functions holding former match arms.
+- `crates/swell/tests/proxy_shape_traps.rs`: the constant `THREE` has 40 keys per proxy.
+- No golden file of the compiler changed.
+- The floor of a flat list of empty blocks: 232 bytes per block before, 80 after
+  (5,242,880 bytes for 65,535 blocks).
+- A list of the same length nested in a block, a function body, an arrow body, a `case`
+  clause, a static block or a `try` block still ends in the memory budget, as before the
+  unit. It is the backlog draft
+  `a-nested-statement-list-of-millions-of-statements-fits-the-memory-budget`.
+- Tests: the flat-list case in `budgets::`, and 13 cases from the adversary pass in three
+  `list_order` and `list_steps` files.
+- The part run of the story, on `04e5f0f3`: `passed 251 bound 251 B 250 F 1 R 0`.

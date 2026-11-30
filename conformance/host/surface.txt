@@ -57,6 +57,7 @@ ErrorKind::Error Error
 ErrorKind::EvalError EvalError
 ErrorKind::RangeError RangeError
 ErrorKind::ReferenceError ReferenceError
+ErrorKind::SuppressedError SuppressedError
 ErrorKind::SyntaxError SyntaxError
 ErrorKind::TypeError TypeError
 ErrorKind::UriError UriError

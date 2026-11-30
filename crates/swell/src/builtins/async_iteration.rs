@@ -23,15 +23,12 @@
 //! capability of a method and the one of PromiseResolve are made without the call of an
 //! executor, and settled without a call ([`Agent::intrinsic_capability`]), so a depth bound
 //! refuses no step the standard marks with `!`.
-//!
-//! `[%Symbol.asyncDispose%]` of `%AsyncIteratorPrototype%`
-//! (`#sec-%asynciteratorprototype%-%symbol.asyncdispose%`) is slice 15.
 
 use crate::heap::collect::Mark;
 use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion};
 use crate::host::{ErrorKind, Host, PromiseCapability, Termination};
-use crate::object::builtin_function::{BuiltinId, Slots};
+use crate::object::builtin_function::{Behaviour, BuiltinId, Slots};
 use crate::object::ordinary::OrdinaryData;
 use crate::object::property::{Key, Property};
 use crate::object::{ObjectKind, ObjectRecord};
@@ -45,6 +42,11 @@ use alloc::boxed::Box;
 pub(crate) enum AsyncIterationBuiltin {
     /// `%AsyncIteratorPrototype% [ %Symbol.asyncIterator% ] ( )` (27.1.4.2).
     AsyncIterator,
+    /// `%AsyncIteratorPrototype% [ %Symbol.asyncDispose% ] ( )` (27.1.4.1).
+    AsyncDispose,
+    /// The `unwrap` function of `%AsyncIteratorPrototype% [ %Symbol.asyncDispose% ] ( )`
+    /// (27.1.4.1, step 6.f): a built-in function of "length" 1 that answers undefined.
+    DisposeUnwrap,
     /// `%AsyncFromSyncIteratorPrototype%.next ( [ value ] )` (27.1.5.2.1).
     Next,
     /// `%AsyncFromSyncIteratorPrototype%.return ( [ value ] )` (27.1.5.2.2).
@@ -142,6 +144,18 @@ impl<H: Host> Agent<H> {
             Key::Symbol(making.symbols.async_iterator),
             Property::data(Value::Object(answer_this), true, false, true),
         )?;
+        // 27.1.4.1: "length" 0, "name" "[Symbol.asyncDispose]".
+        let dispose = self.create_builtin(
+            making,
+            "[Symbol.asyncDispose]",
+            0,
+            BuiltinId::AsyncIteration(AsyncIterationBuiltin::AsyncDispose),
+        )?;
+        self.add_property(
+            async_iterator,
+            Key::Symbol(making.symbols.async_dispose),
+            Property::data(Value::Object(dispose), true, false, true),
+        )?;
         let async_from_sync_iterator =
             self.ordinary_object_create(Some(async_iterator), OrdinaryData::Plain)?;
         for (name, id) in [
@@ -234,6 +248,9 @@ impl<H: Host> Agent<H> {
         match id {
             // 27.1.4.2: 1. Return the this value.
             AsyncIterationBuiltin::AsyncIterator => Ok(this),
+            AsyncIterationBuiltin::AsyncDispose => self.async_iterator_async_dispose(this),
+            // 27.1.4.1, the closure unwrap: 1. Return undefined.
+            AsyncIterationBuiltin::DisposeUnwrap => Ok(Value::Undefined),
             AsyncIterationBuiltin::Next
             | AsyncIterationBuiltin::Return
             | AsyncIterationBuiltin::Throw => {
@@ -253,6 +270,91 @@ impl<H: Host> Agent<H> {
                 self.async_from_sync_close(function, argument)
             }
         }
+    }
+
+    /// `%AsyncIteratorPrototype% [ %Symbol.asyncDispose% ] ( )` (`#sec-%asynciteratorprototype%-
+    /// %symbol.asyncdispose%`): the capability of step 2 kept while the rest runs.
+    fn async_iterator_async_dispose(&mut self, this: Value) -> Completion<Value> {
+        // 2. Let promiseCapability be ! NewPromiseCapability(%Promise%).
+        let capability = self.intrinsic_capability()?;
+        let mark = self.keep_capability(&capability);
+        let answered = self.async_dispose_steps(this, capability);
+        self.release(mark);
+        answered
+    }
+
+    /// Steps 3 to 7 of `%AsyncIteratorPrototype% [ %Symbol.asyncDispose% ] ( )`.
+    fn async_dispose_steps(
+        &mut self,
+        this: Value,
+        capability: PromiseCapability,
+    ) -> Completion<Value> {
+        // 3. Let return be Completion(GetMethod(obj, "return")). 4. IfAbruptRejectPromise(return,
+        // promiseCapability).
+        let method = self
+            .name_key("return")
+            .and_then(|key| self.get_method(this, key));
+        let method = match method {
+            Ok(method) => method,
+            Err(abrupt) => return self.reject_capability(capability, abrupt),
+        };
+        // 5. If return is undefined, then a. Perform ! Call(promiseCapability.[[Resolve]],
+        // undefined, « undefined »).
+        let Some(method) = method else {
+            return self.resolve_capability(capability, Value::Undefined);
+        };
+        // 6.a. Let result be Completion(Call(return, obj, « »)). b. IfAbruptRejectPromise(result,
+        // promiseCapability).
+        let result = match self.call_value(method, this, &[]) {
+            Ok(result) => result,
+            Err(abrupt) => return self.reject_capability(capability, abrupt),
+        };
+        // c. Let resultWrapper be Completion(PromiseResolve(%Promise%, result)). d.
+        // IfAbruptRejectPromise(resultWrapper, promiseCapability).
+        let mark = self.keep(result);
+        let wrapper = self.intrinsic_promise_resolve(result);
+        self.release(mark);
+        let wrapper = match wrapper {
+            Ok(Value::Object(wrapper)) => wrapper,
+            Ok(_) => return Err(self.fault()),
+            Err(abrupt) => return self.reject_capability(capability, abrupt),
+        };
+        let mark = self.keep(Value::Object(wrapper));
+        let then = self.async_dispose_then(wrapper, capability);
+        self.release(mark);
+        then?;
+        // 7. Return promiseCapability.[[Promise]].
+        Ok(Value::Object(capability.promise))
+    }
+
+    /// Steps 6.e to 6.g of `%AsyncIteratorPrototype% [ %Symbol.asyncDispose% ] ( )`: onFulfilled,
+    /// CreateBuiltinFunction(unwrap, 1, "", « »), then PerformPromiseThen(resultWrapper,
+    /// onFulfilled, undefined, promiseCapability). The caller keeps `wrapper` and the capability.
+    fn async_dispose_then(
+        &mut self,
+        wrapper: ObjectRef,
+        capability: PromiseCapability,
+    ) -> Completion<()> {
+        let realm = self.current_realm()?;
+        let on_fulfilled = self.create_builtin_function(
+            Behaviour::Builtin(BuiltinId::AsyncIteration(
+                AsyncIterationBuiltin::DisposeUnwrap,
+            )),
+            1,
+            "",
+            realm,
+            None,
+            false,
+        )?;
+        let mark = self.keep(Value::Object(on_fulfilled));
+        let then = self.perform_promise_then(
+            wrapper,
+            Value::Object(on_fulfilled),
+            Value::Undefined,
+            Some(capability),
+        );
+        self.release(mark);
+        then.map(|_| ())
     }
 
     /// `next`, `return` or `throw` of `%AsyncFromSyncIteratorPrototype%` from step 4 on, with
@@ -291,6 +393,8 @@ impl<H: Host> Agent<H> {
                 Answer::Reject(abrupt) => return self.reject_capability(capability, abrupt),
             },
             AsyncIterationBuiltin::AsyncIterator
+            | AsyncIterationBuiltin::AsyncDispose
+            | AsyncIterationBuiltin::DisposeUnwrap
             | AsyncIterationBuiltin::Unwrap
             | AsyncIterationBuiltin::Close => return Err(self.fault()),
         };
@@ -538,7 +642,7 @@ impl<H: Host> Agent<H> {
     /// makes them. No call is made, so no depth bound refuses it: the `!` of the steps holds. With
     /// the resolving functions settled at once, the calls of the sync iterator's methods are the
     /// only calls of the method that a depth bound counts.
-    fn intrinsic_capability(&mut self) -> Completion<PromiseCapability> {
+    pub(crate) fn intrinsic_capability(&mut self) -> Completion<PromiseCapability> {
         let prototype = self.current_intrinsic(Intrinsic::PromisePrototype)?;
         let promise = self.new_promise_object(prototype)?;
         let mark = self.keep(Value::Object(promise));
@@ -582,7 +686,7 @@ impl<H: Host> Agent<H> {
     /// IfAbruptRejectPromise (`#sec-ifabruptrejectpromise`) of `abrupt`: for a throw, the call
     /// of [[Reject]] of `capability` with its value, its steps run at once
     /// (`call_settling_function`), then its promise; a termination passes up.
-    fn reject_capability(
+    pub(crate) fn reject_capability(
         &mut self,
         capability: PromiseCapability,
         abrupt: Abrupt,
@@ -598,7 +702,7 @@ impl<H: Host> Agent<H> {
 
     /// The call of [[Resolve]] of `capability` with `value`, its steps run at once
     /// (`call_settling_function`), then its promise.
-    fn resolve_capability(
+    pub(crate) fn resolve_capability(
         &mut self,
         capability: PromiseCapability,
         value: Value,

@@ -96,6 +96,8 @@ pub(crate) enum RegExpBuiltin {
     ToString,
     /// `%RegExpStringIteratorPrototype%.next ( )` (22.2.9.2.1).
     StringIteratorNext,
+    /// `RegExp.prototype.compile ( pattern, flags )` (B.2.4.1).
+    Compile,
 }
 
 /// A getter of one flag: the property it is and the code unit RegExpHasFlag looks for.
@@ -152,7 +154,8 @@ enum PrototypeProperty {
     SymbolMethod(&'static str, u32, RegExpBuiltin),
 }
 
-const PROTOTYPE_PROPERTIES: [PrototypeProperty; 18] = [
+const PROTOTYPE_PROPERTIES: [PrototypeProperty; 19] = [
+    PrototypeProperty::Method("compile", 2, RegExpBuiltin::Compile),
     PrototypeProperty::Method("exec", 1, RegExpBuiltin::Exec),
     PrototypeProperty::Getter("dotAll", RegExpBuiltin::HasFlag(FlagGetter::DotAll)),
     PrototypeProperty::Getter("flags", RegExpBuiltin::Flags),
@@ -358,6 +361,7 @@ impl<H: Host> Agent<H> {
             // `#sec-get-regexp-%symbol.species%`: 1. Return the this value.
             RegExpBuiltin::Species => Ok(this),
             RegExpBuiltin::Exec => self.regexp_prototype_exec(this, args),
+            RegExpBuiltin::Compile => self.regexp_prototype_compile(this, args),
             RegExpBuiltin::Flags => self.regexp_prototype_flags(this),
             RegExpBuiltin::HasFlag(flag) => self.regexp_has_flag(this, flag),
             RegExpBuiltin::Match => self.regexp_symbol_match(this, args),
@@ -474,8 +478,12 @@ impl<H: Host> Agent<H> {
         // OrdinaryCreateFromConstructor.
         let prototype =
             self.get_prototype_from_constructor(new_target, Intrinsic::RegExpPrototype)?;
+        // RegExpAlloc, legacy RegExp features: [[LegacyFeaturesEnabled]] is true when
+        // SameValue(newTarget, thisRealm.[[Intrinsics]].[[%RegExp%]]) is true, else false.
+        let regexp = self.current_intrinsic(Intrinsic::RegExp)?;
+        let legacy_features = new_target == regexp;
         // 8. Return ? RegExpInitialize(O, P, F).
-        self.regexp_initialize(prototype, source, flags)
+        self.regexp_initialize(prototype, source, flags, legacy_features)
     }
 
     /// RegExpCreate ( P, F ) (`#sec-regexpcreate`): 1. Let obj be ! RegExpAlloc(%RegExp%), whose
@@ -483,20 +491,22 @@ impl<H: Host> Agent<H> {
     /// neither writable nor configurable). 2. Return ? RegExpInitialize(obj, P, F).
     pub(crate) fn regexp_create(&mut self, pattern: Value, flags: Value) -> Completion<ObjectRef> {
         let prototype = self.current_intrinsic(Intrinsic::RegExpPrototype)?;
-        self.regexp_initialize(prototype, pattern, flags)
+        self.regexp_initialize(prototype, pattern, flags, true)
     }
 
     /// RegExpAlloc (`#sec-regexpalloc`) with the prototype `prototype`, read already, and then
     /// RegExpInitialize (`#sec-regexpinitialize`) of `pattern` and `flags`; the object is made
     /// once the program is. Every value it holds across a conversion is kept.
+    /// `legacy_features` is [[LegacyFeaturesEnabled]] of the object.
     fn regexp_initialize(
         &mut self,
         prototype: ObjectRef,
         pattern: Value,
         flags: Value,
+        legacy_features: bool,
     ) -> Completion<ObjectRef> {
         let mark = self.keep(Value::Object(prototype));
-        let made = self.regexp_initialize_kept(prototype, pattern, flags);
+        let made = self.regexp_initialize_kept(prototype, pattern, flags, legacy_features);
         self.release(mark);
         made
     }
@@ -507,7 +517,60 @@ impl<H: Host> Agent<H> {
         prototype: ObjectRef,
         pattern: Value,
         flags: Value,
+        legacy_features: bool,
     ) -> Completion<ObjectRef> {
+        let (pattern, flags, program) = self.regexp_initialize_parts(pattern, flags)?;
+        // RegExpAlloc: OrdinaryCreateFromConstructor with the slots set by steps 17 to 22; the
+        // program's charge and its box become the bytes the record owns. [[Realm]] is the
+        // current realm, and [[LegacyFeaturesEnabled]] is true when `newTarget` was its
+        // `%RegExp%`.
+        let realm = self.current_realm()?;
+        let owned = regexp_owned_bytes(&program);
+        if self.heap.accounting.charge(program_box_bytes()).is_err() {
+            let mut budget = self.regexp_budget();
+            program.release(&mut budget);
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        let record = ObjectRecord::new(
+            Some(prototype),
+            ObjectKind::RegExp(RegExpObject {
+                source: pattern,
+                flags,
+                program: Box::new(program),
+                realm: Some(realm),
+                legacy_features,
+            }),
+        );
+        let object = match self.heap.new_object_charged(record, owned) {
+            Ok(object) => object,
+            Err(_) => {
+                self.heap.accounting.credit(owned);
+                return Err(self.terminate(Termination::MemoryBudget));
+            }
+        };
+        // RegExpAlloc, step 2: ! DefinePropertyOrThrow(obj, "lastIndex", PropertyDescriptor {
+        // [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: false }) of a new
+        // object, with no safe point since it was stored.
+        let key = self.name_key("lastIndex")?;
+        self.add_property(
+            object,
+            key,
+            Property::data(Value::Undefined, true, false, false),
+        )?;
+        // 23. Perform ? Set(obj, "lastIndex", +0𝔽, true).
+        self.set(object, key, Value::Number(0.0), true)?;
+        // 24. Return obj.
+        Ok(object)
+    }
+
+    /// Steps 1 to 22 of RegExpInitialize (`#sec-regexpinitialize`) that read nothing of the
+    /// object: the pattern and the flags as Strings, kept, and the program ParsePattern and
+    /// CompilePattern make of them, charged to the budget as it grew.
+    fn regexp_initialize_parts(
+        &mut self,
+        pattern: Value,
+        flags: Value,
+    ) -> Completion<(StringRef, StringRef, Program)> {
         // 1. If pattern is undefined, let P be the empty String. 2. Else, let P be ?
         // ToString(pattern).
         let pattern = match pattern {
@@ -544,42 +607,86 @@ impl<H: Host> Agent<H> {
         // 7 to 16, 19 to 22. ParsePattern, then CompilePattern of the tree with the flags' RegExp
         // Record.
         let program = self.compile_regexp(pattern, parsed)?;
-        // RegExpAlloc: OrdinaryCreateFromConstructor with the slots set by steps 17 to 22; the
-        // program's charge and its box become the bytes the record owns.
-        let owned = regexp_owned_bytes(&program);
-        if self.heap.accounting.charge(program_box_bytes()).is_err() {
-            let mut budget = self.regexp_budget();
-            program.release(&mut budget);
-            return Err(self.terminate(Termination::MemoryBudget));
-        }
-        let record = ObjectRecord::new(
-            Some(prototype),
-            ObjectKind::RegExp(RegExpObject {
-                source: pattern,
-                flags,
-                program: Box::new(program),
-            }),
-        );
-        let object = match self.heap.new_object_charged(record, owned) {
-            Ok(object) => object,
-            Err(_) => {
-                self.heap.accounting.credit(owned);
-                return Err(self.terminate(Termination::MemoryBudget));
+        Ok((pattern, flags, program))
+    }
+
+    /// `RegExp.prototype.compile ( pattern, flags )` (`#sec-regexp.prototype.compile`) with
+    /// steps 3 and 4 of the legacy RegExp features: [[Realm]] must be the current realm and
+    /// [[LegacyFeaturesEnabled]] must be true.
+    fn regexp_prototype_compile(&mut self, this: Value, args: &[Value]) -> Completion<Value> {
+        // 1. Let O be the this value. 2. Perform ? RequireInternalSlot(O, [[RegExpMatcher]]).
+        let Value::Object(object) = this else {
+            return Err(self.regexp_this_not_object("RegExp.prototype.compile"));
+        };
+        let (realm, legacy_features) = match &self.engine_object(object)?.kind {
+            ObjectKind::RegExp(regexp) => (regexp.realm, regexp.legacy_features),
+            _ => {
+                return Err(self.throw_error(
+                    ErrorKind::TypeError,
+                    "RegExp.prototype.compile requires that 'this' be a RegExp object",
+                ));
             }
         };
-        // RegExpAlloc, step 2: ! DefinePropertyOrThrow(obj, "lastIndex", PropertyDescriptor {
-        // [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: false }) of a new
-        // object, with no safe point since it was stored.
-        let key = self.name_key("lastIndex")?;
-        self.add_property(
-            object,
-            key,
-            Property::data(Value::Undefined, true, false, false),
-        )?;
+        // 3. If SameValue(thisRealm, O.[[Realm]]) is false, throw a TypeError exception. 4. If
+        // O.[[LegacyFeaturesEnabled]] is false, throw a TypeError exception.
+        if realm != Some(self.current_realm()?) || !legacy_features {
+            return Err(self.throw_error(
+                ErrorKind::TypeError,
+                "RegExp.prototype.compile cannot be called on this RegExp object",
+            ));
+        }
+        let mark = self.kept.len();
+        let compiled = self.regexp_compile_kept(object, argument(args, 0), argument(args, 1));
+        self.release(mark);
+        compiled.map(|()| this)
+    }
+
+    /// Steps 5 to 8 of `RegExp.prototype.compile`, with the Strings kept.
+    fn regexp_compile_kept(
+        &mut self,
+        object: ObjectRef,
+        pattern: Value,
+        flags: Value,
+    ) -> Completion<()> {
+        // 5. If pattern is an Object and pattern has a [[RegExpMatcher]] internal slot, then a.
+        // If flags is not undefined, throw a TypeError exception. b. Let P be
+        // pattern.[[OriginalSource]]. c. Let F be pattern.[[OriginalFlags]]. 6. Else, let P be
+        // pattern and F be flags.
+        let slots = match pattern {
+            Value::Object(other) => self.regexp_slots(other)?,
+            _ => None,
+        };
+        let (pattern, flags) = match slots {
+            Some((source, original_flags, _)) => {
+                if !matches!(flags, Value::Undefined) {
+                    return Err(self.throw_error(
+                        ErrorKind::TypeError,
+                        "RegExp.prototype.compile takes no flags when its pattern is a RegExp",
+                    ));
+                }
+                self.keep(Value::String(source));
+                self.keep(Value::String(original_flags));
+                (Value::String(source), Value::String(original_flags))
+            }
+            None => (pattern, flags),
+        };
+        // 7. Return ? RegExpInitialize(O, P, F): the program is made and charged before
+        // anything of the object is replaced, so a refusal leaves it as it was.
+        let (source, flags, program) = self.regexp_initialize_parts(pattern, flags)?;
+        let owned = regexp_owned_bytes(&program);
+        let old = match &mut self.engine_object_mut(object)?.kind {
+            ObjectKind::RegExp(regexp) => regexp.replace(source, flags, program),
+            _ => return Err(self.fault()),
+        };
+        // The record owns the new program and the same box; the replaced program is credited.
+        if self.heap.objects.set_owned(object.handle, owned).is_err() {
+            return Err(self.fault());
+        }
+        self.heap.accounting.credit(old);
         // 23. Perform ? Set(obj, "lastIndex", +0𝔽, true).
+        let key = self.name_key("lastIndex")?;
         self.set(object, key, Value::Number(0.0), true)?;
-        // 24. Return obj.
-        Ok(object)
+        Ok(())
     }
 
     /// ParsePattern (`#sec-parsepattern`) of the code units of `pattern` with `flags` and the
