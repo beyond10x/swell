@@ -310,6 +310,8 @@ mod typed_array_callbacks;
 mod typed_array_find;
 #[cfg(any(not(test_modules), test_modules = "typed_array_limits"))]
 mod typed_array_limits;
+#[cfg(any(not(test_modules), test_modules = "typed_array_map_filter"))]
+mod typed_array_map_filter;
 #[cfg(any(not(test_modules), test_modules = "typed_array_memory_budgets"))]
 mod typed_array_memory_budgets;
 #[cfg(any(not(test_modules), test_modules = "typed_array_scripts"))]
