@@ -32,6 +32,7 @@ pub(crate) struct DataView {
 impl DataView {
     /// Mark what the record keeps alive: the buffer.
     pub(crate) fn trace(&self, mark: &mut Mark) {
+        mark.count("object/data_view.rs DataView::trace");
         mark.object(self.buffer);
     }
 
@@ -111,5 +112,256 @@ impl<H: Host> Agent<H> {
         // viewRecord.[[CachedBufferByteLength]]. 8. Return byteLength - byteOffset. In bounds
         // means byteOffset is at most byteLength, so the subtraction cannot underflow.
         cached?.checked_sub(record.byte_offset)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DataView, ObjectKind};
+    use crate::host::agent::Agent;
+    use crate::host::hooks::test_host::{self, NoHooks};
+    use crate::object::ObjectRecord;
+    use crate::object::array_buffer::ArrayBuffer;
+    use crate::object::ordinary::Ordinary;
+    use crate::value::{ObjectRef, Value};
+    use crate::{Outcome, Parsed, Source};
+    use alloc::boxed::Box;
+
+    /// An agent in an entry of its realm, as the library's tests that call operations directly.
+    fn setup() -> (Agent<NoHooks>, crate::Realm) {
+        let (mut agent, realm) = test_host::agent_with_realm();
+        test_host::enter(&mut agent, &realm);
+        (agent, realm)
+    }
+
+    /// An ArrayBuffer of `length` zero bytes, made as the record is made, with no script.
+    fn buffer(agent: &mut Agent<NoHooks>, length: u64) -> ObjectRef {
+        let Ok(Some(block)) = agent.create_byte_data_block(length, length) else {
+            panic!("a block of {length} bytes");
+        };
+        let record = ObjectRecord::new(
+            None,
+            ObjectKind::ArrayBuffer(Box::new(ArrayBuffer {
+                data: Some(block),
+                max_byte_length: None,
+                detach_key: Value::Undefined,
+            })),
+        );
+        agent
+            .heap
+            .new_object(record, ArrayBuffer::box_bytes())
+            .unwrap()
+    }
+
+    /// A DataView record over `buffer`, made with no script.
+    fn view(
+        agent: &mut Agent<NoHooks>,
+        buffer: ObjectRef,
+        byte_offset: usize,
+        byte_length: Option<usize>,
+    ) -> ObjectRef {
+        let record = ObjectRecord::new(
+            None,
+            ObjectKind::DataView(Box::new(DataView {
+                buffer,
+                byte_offset,
+                byte_length,
+            })),
+        );
+        agent
+            .heap
+            .new_object(record, DataView::box_bytes())
+            .unwrap()
+    }
+
+    /// An ordinary object, which is no view and no buffer.
+    fn ordinary(agent: &mut Agent<NoHooks>) -> ObjectRef {
+        let record = ObjectRecord::new(None, ObjectKind::Ordinary(Ordinary::for_test()));
+        agent.heap.new_object(record, 0).unwrap()
+    }
+
+    /// Shorten the data block of `buffer` to `to` bytes (what `resize` does to the length).
+    fn shrink(agent: &mut Agent<NoHooks>, buffer: ObjectRef, to: usize) {
+        match &mut agent.heap.objects.get_mut(buffer.handle).unwrap().kind {
+            ObjectKind::ArrayBuffer(record) => record.data.as_mut().unwrap().truncate(to),
+            _ => panic!("not a buffer"),
+        }
+    }
+
+    /// Detach `buffer`.
+    fn detach(agent: &mut Agent<NoHooks>, buffer: ObjectRef) {
+        match &mut agent.heap.objects.get_mut(buffer.handle).unwrap().kind {
+            ObjectKind::ArrayBuffer(record) => record.data = None,
+            _ => panic!("not a buffer"),
+        }
+    }
+
+    /// A record whose `byte_offset + byte_length` passes `usize::MAX`, or whose offset does, is
+    /// out of bounds: no panic in a debug build, no wrap that makes it small.
+    #[test]
+    fn a_sum_past_usize_max_is_out_of_bounds() {
+        let (mut agent, _realm) = setup();
+        let b = buffer(&mut agent, 8);
+        for (offset, length) in [
+            (4, Some(usize::MAX)),
+            (usize::MAX, Some(1)),
+            (usize::MAX, Some(0)),
+            (usize::MAX, None),
+            (usize::MAX - 3, Some(8)),
+            (9, None),
+            (9, Some(0)),
+        ] {
+            let v = view(&mut agent, b, offset, length);
+            assert!(agent.is_view_out_of_bounds(v), "{offset} {length:?}");
+            assert_eq!(agent.view_byte_length(v), None, "{offset} {length:?}");
+        }
+    }
+
+    /// The edges of the clause on a buffer of 8 bytes and one of 0 bytes: `auto` at its offset
+    /// is in bounds with length 0 (the NOTE of `IsViewOutOfBounds`) and one byte past it is out;
+    /// a fixed length reads as stored while the end is inside.
+    #[test]
+    fn views_at_the_edges_of_the_buffer() {
+        let (mut agent, _realm) = setup();
+        let eight = buffer(&mut agent, 8);
+        let none = buffer(&mut agent, 0);
+        for (buffer, offset, length, expected) in [
+            (eight, 8, None, Some(0)),
+            (eight, 3, None, Some(5)),
+            (eight, 0, None, Some(8)),
+            (eight, 9, None, None),
+            (eight, 8, Some(0), Some(0)),
+            (eight, 8, Some(1), None),
+            (eight, 7, Some(1), Some(1)),
+            (eight, 0, Some(8), Some(8)),
+            (eight, 0, Some(9), None),
+            (eight, 1, Some(8), None),
+            (none, 0, None, Some(0)),
+            (none, 0, Some(0), Some(0)),
+            (none, 1, None, None),
+            (none, 0, Some(1), None),
+        ] {
+            let v = view(&mut agent, buffer, offset, length);
+            assert_eq!(agent.view_byte_length(v), expected, "{offset} {length:?}");
+            assert_eq!(
+                agent.is_view_out_of_bounds(v),
+                expected.is_none(),
+                "{offset} {length:?}"
+            );
+        }
+    }
+
+    /// A buffer that shrinks by one byte puts a 0-length view at its end out of bounds, and an
+    /// `auto` view at its end too; a buffer that is detached puts every view out.
+    #[test]
+    fn a_shrunk_or_detached_buffer_puts_views_out() {
+        let (mut agent, _realm) = setup();
+        let b = buffer(&mut agent, 8);
+        let zero = view(&mut agent, b, 8, Some(0));
+        let auto = view(&mut agent, b, 8, None);
+        let inner = view(&mut agent, b, 4, None);
+        let fixed = view(&mut agent, b, 0, Some(8));
+        assert_eq!(agent.view_byte_length(zero), Some(0));
+        assert_eq!(agent.view_byte_length(auto), Some(0));
+        assert_eq!(agent.view_byte_length(inner), Some(4));
+        assert_eq!(agent.view_byte_length(fixed), Some(8));
+        shrink(&mut agent, b, 7);
+        assert_eq!(agent.view_byte_length(zero), None);
+        assert_eq!(agent.view_byte_length(auto), None);
+        assert_eq!(agent.view_byte_length(inner), Some(3));
+        assert_eq!(agent.view_byte_length(fixed), None);
+        shrink(&mut agent, b, 3);
+        assert_eq!(agent.view_byte_length(inner), None);
+        detach(&mut agent, b);
+        for v in [zero, auto, inner, fixed] {
+            assert!(agent.is_view_out_of_bounds(v));
+            assert_eq!(agent.view_byte_length(v), None);
+        }
+    }
+
+    /// A handle that is not a DataView is out of bounds and has no length; a view whose buffer
+    /// handle is no ArrayBuffer (no script makes one) reads as a detached buffer: out of bounds,
+    /// no length, no panic.
+    #[test]
+    fn a_handle_that_is_no_view_or_no_buffer() {
+        let (mut agent, _realm) = setup();
+        let b = buffer(&mut agent, 8);
+        let plain = ordinary(&mut agent);
+        for handle in [plain, b] {
+            assert!(agent.data_view_ref(handle).is_none());
+            assert!(agent.is_view_out_of_bounds(handle));
+            assert_eq!(agent.view_byte_length(handle), None);
+        }
+        let over_plain = view(&mut agent, plain, 0, Some(0));
+        let over_view = view(&mut agent, over_plain, 0, None);
+        for v in [over_plain, over_view] {
+            assert!(agent.is_view_out_of_bounds(v));
+            assert_eq!(agent.view_byte_length(v), None);
+        }
+    }
+
+    /// The DataView that `source` answers, as a record.
+    fn made(
+        agent: &mut Agent<NoHooks>,
+        realm: &crate::Realm,
+        source: &str,
+    ) -> (usize, Option<usize>) {
+        let Ok(Parsed::Parsed(script)) = agent.parse_script(realm, Source::Utf8(source), None)
+        else {
+            panic!("{source} did not parse");
+        };
+        let Ok(Outcome::Normal(root)) = agent.evaluate_script(&script) else {
+            panic!("{source} did not complete");
+        };
+        let Ok(Value::Object(object)) = agent.heap.roots.get(&root) else {
+            panic!("{source} did not answer an object");
+        };
+        let Some(record) = agent.data_view_ref(object) else {
+            panic!("{source} did not answer a DataView");
+        };
+        (record.byte_offset, record.byte_length)
+    }
+
+    /// Step 8 of the constructor: [[ByteLength]] is `auto` for a resizable buffer given no
+    /// length and the length less the offset for a fixed-length one, which no script can tell
+    /// apart (neither length changes, and a detached buffer puts both out of bounds): the stored
+    /// forms are read here.
+    #[test]
+    fn the_constructor_stores_auto_only_for_a_resizable_buffer() {
+        let (mut agent, realm) = setup();
+        for (source, expected) in [
+            ("new DataView(new ArrayBuffer(8), 2)", (2, Some(6))),
+            ("new DataView(new ArrayBuffer(8))", (0, Some(8))),
+            ("new DataView(new ArrayBuffer(8), 8)", (8, Some(0))),
+            (
+                "new DataView(new ArrayBuffer(8), 2, undefined)",
+                (2, Some(6)),
+            ),
+            ("new DataView(new ArrayBuffer(8), 2, 3)", (2, Some(3))),
+            (
+                "new DataView(new ArrayBuffer(8, { maxByteLength: 16 }), 2)",
+                (2, None),
+            ),
+            (
+                "new DataView(new ArrayBuffer(8, { maxByteLength: 16 }), 2, undefined)",
+                (2, None),
+            ),
+            (
+                "new DataView(new ArrayBuffer(8, { maxByteLength: 16 }), 2, 3)",
+                (2, Some(3)),
+            ),
+        ] {
+            assert_eq!(made(&mut agent, &realm, source), expected, "{source}");
+        }
+    }
+
+    /// The record lies in a box in the kind, so the record of every object keeps its size (the
+    /// pin of `object/generator.rs` is 208): `ObjectRecord` and `DataView` in bytes.
+    #[test]
+    fn a_data_view_keeps_the_object_record_at_its_size() {
+        assert_eq!(
+            (size_of::<ObjectRecord>(), size_of::<DataView>()),
+            (208, 40)
+        );
     }
 }

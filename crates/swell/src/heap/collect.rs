@@ -477,6 +477,7 @@ mod tests {
     use crate::object::bound_function::BoundFunction;
     use crate::object::builtin_function::BuiltinFunction;
     use crate::object::collection::{Collection, CollectionIterator};
+    use crate::object::data_view::DataView;
     use crate::object::ecmascript_function::EcmascriptFunction;
     use crate::object::generator::Generator;
     use crate::object::module_namespace::ModuleNamespace;
@@ -536,6 +537,7 @@ mod tests {
         "object/weak_collection.rs WeakCollection::trace",
         "object/weak_ref.rs WeakRef::trace",
         "object/module_namespace.rs ModuleNamespace::trace",
+        "object/data_view.rs DataView::trace",
         "realm/mod.rs RealmRecord::trace",
         "env/global.rs RealmGlobalEnv::trace",
         "env/mod.rs EnvironmentRecord::trace",
@@ -674,6 +676,17 @@ mod tests {
             .allocate(ObjectRecord::new(None, weak_ref), 0)
             .unwrap();
         objects.push(weak_ref);
+        // A DataView names its buffer: the ordinary object stands for it.
+        let data_view = ObjectKind::DataView(Box::new(DataView {
+            buffer: named,
+            byte_offset: 0,
+            byte_length: None,
+        }));
+        objects.push(
+            heap.objects
+                .allocate(ObjectRecord::new(None, data_view), 0)
+                .unwrap(),
+        );
         let array = heap.objects.get_mut(objects[1]).unwrap();
         let element = Property::data(
             Value::String(StringRef { handle: sparse }),
