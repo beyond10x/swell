@@ -1,0 +1,43 @@
+script locals 0
+  declare 0 1
+  0000 8:1 Undefined
+  0001 8:1 GetGlobal "f"
+  0002 8:3 Number 3
+  0003 8:1 Call 1
+  0004 8:1 StoreCompletion
+  0005 0:0 LoadCompletion
+  0006 0:0 Return
+
+function 0 declaration "f" length 1 locals 1
+  params local 0
+  0000 4:6 GetLocal 0
+  0001 4:2 JumpIfFalse 0009
+  0002 4:16 Undefined
+  0003 4:16 GetGlobal "g"
+  0004 4:18 GetLocal 0
+  0005 4:22 Number 1
+  0006 4:18 Sub
+  0007 4:16 Call 1
+  0008 4:9 Return
+  0009 6:9 Number 0
+  0010 6:2 Return
+  0011 1:1 Undefined
+  0012 1:1 Return
+
+function 1 declaration "g" length 1 locals 1
+  params local 0
+  0000 7:30 Undefined
+  0001 7:30 GetGlobal "f"
+  0002 7:32 GetLocal 0
+  0003 7:30 Call 1
+  0004 7:23 Tag 2
+  0005 7:23 Jump 0008
+  0006 7:17 Undefined
+  0007 7:17 Tag 0
+  0008 7:17 JumpIfTag 2 0011
+  0009 7:17 EndFinally
+  0010 7:17 Jump 0012
+  0011 7:17 Return
+  0012 7:1 Undefined
+  0013 7:1 Return
+  finally 0000..0006 -> 0008 items 0 envs 0

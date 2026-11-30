@@ -164,7 +164,7 @@ use crate::ast::{
     ExportDeclaration, Expr, ExprId, ForInTarget, ForInit, FromClause, Function, FunctionId,
     FunctionKind, ModuleExportName, ModuleItem, Name, NumberForm, NumberLiteral, PatternKind,
     PatternTarget, PropertyKey, PropertyValue, RegExpLiteral, Span, Stmt, StmtId, StringLiteral,
-    SwitchCase, UnaryOp, VarDeclarator,
+    SwitchCase, TryStmt, UnaryOp, VarDeclarator,
 };
 use crate::error::{MessageKind, SyntaxError, message_kind};
 use crate::ledger::{HeapBytes, Meter, map_entry_bytes};
@@ -1111,19 +1111,22 @@ impl<'a, 'm> Checker<'a, 'm> {
         let names = match &node.stmt {
             Stmt::Block(body) => Names::Block(body),
             Stmt::Switch { cases, .. } => Names::Cases(cases),
-            Stmt::For {
-                init: Some(ForInit::Var(kind, declarators)),
-                ..
-            } if kind.is_lexical() => Names::Declarators(declarators),
-            Stmt::ForIn {
-                target: ForInTarget::Var(kind, target),
-                ..
-            } if kind.is_lexical() => Names::One(target),
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-            } => {
+            Stmt::For(f) => match &f.init {
+                Some(ForInit::Var(kind, declarators)) if kind.is_lexical() => {
+                    Names::Declarators(declarators)
+                }
+                _ => return false,
+            },
+            Stmt::ForIn(f) => match &f.target {
+                ForInTarget::Var(kind, target) if kind.is_lexical() => Names::One(target),
+                _ => return false,
+            },
+            Stmt::Try(t) => {
+                let TryStmt {
+                    block,
+                    handler,
+                    finalizer,
+                } = &**t;
                 let block_frame = self.frame(Names::Block(block), &[], "");
                 if let Some(list) = finalizer {
                     let frame = self.frame(Names::Block(list), &[], "");
@@ -1320,10 +1323,27 @@ impl<'a, 'm> Checker<'a, 'm> {
     /// children in source order, so the errors come in source order.
     fn walk(&mut self, body: &[StmtId]) {
         let m = self.m;
-        let Ok(mut stack) = m.with_capacity::<Step>(body.len()) else {
+        let Ok(mut stack) = m.with_capacity::<Step>(1) else {
             return;
         };
-        stack.extend(body.iter().rev().map(|s| Step::Node(Child::Stmt(*s))));
+        for s in body {
+            if m.grow(&mut stack).is_err() {
+                break;
+            }
+            stack.push(Step::Node(Child::Stmt(*s)));
+            self.walk_stack(&mut stack);
+            if m.stopped().is_some() {
+                break;
+            }
+        }
+        m.release(stack);
+    }
+
+    /// Walks the nodes on `stack` and what they push, until the stack is empty. [`Self::walk`]
+    /// puts one statement of a list on it at a time, so a flat list of millions of statements
+    /// holds one entry, not one for each.
+    fn walk_stack(&mut self, stack: &mut Vec<Step>) {
+        let m = self.m;
         while let Some(step) = stack.pop() {
             let node = match step {
                 Step::Node(node) => node,
@@ -1401,22 +1421,22 @@ impl<'a, 'm> Checker<'a, 'm> {
             let class = self.class_early_errors(node);
             if class {
                 let back = self.restore_step();
-                self.push_step(&mut stack, back);
-                self.push_step(&mut stack, Step::LeavePrivate(node));
+                self.push_step(stack, back);
+                self.push_step(stack, Step::LeavePrivate(node));
                 self.strict = true;
             }
             match node {
                 Child::Stmt(id) => {
                     let (loops, breakables) = self.check_stmt(id);
                     if loops + breakables > 0 {
-                        self.push_step(&mut stack, restore);
+                        self.push_step(stack, restore);
                         self.loops += loops;
                         self.breakables += breakables;
                     }
                     if self.label(id) {
-                        self.push_step(&mut stack, Step::PopLabel);
+                        self.push_step(stack, Step::PopLabel);
                     }
-                    if self.lexical_scope(id, &mut stack) {
+                    if self.lexical_scope(id, stack) {
                         continue;
                     }
                 }
@@ -1429,7 +1449,7 @@ impl<'a, 'm> Checker<'a, 'm> {
                     let Some(f) = ast.function(id) else {
                         continue;
                     };
-                    self.push_step(&mut stack, restore);
+                    self.push_step(stack, restore);
                     let outer = (self.yields, self.awaits);
                     self.strict = f.strict;
                     self.owner = Some(id);
@@ -1455,9 +1475,9 @@ impl<'a, 'm> Checker<'a, 'm> {
                     };
                     self.lexical_base = self.lexical.len();
                     let frame = self.frame(Names::List(&f.body), &f.params, "a parameter");
-                    self.push_step(&mut stack, Step::PopLexical);
+                    self.push_step(stack, Step::PopLexical);
                     self.push_frame(frame);
-                    if self.push_function(f, outer, &mut stack).is_err() {
+                    if self.push_function(f, outer, stack).is_err() {
                         break;
                     }
                     continue;
@@ -1465,16 +1485,15 @@ impl<'a, 'm> Checker<'a, 'm> {
             }
             if self
                 .ast
-                .push_children_charged(node, &mut stack, Step::Node, m)
+                .push_children_charged(node, stack, Step::Node, m)
                 .is_err()
             {
                 break;
             }
             if class {
-                self.enter_private_after_heritage(node, &mut stack);
+                self.enter_private_after_heritage(node, stack);
             }
         }
-        m.release(stack);
     }
 
     /// Pushes the parameters and the body of the function `f`, inside code whose [Yield] and
@@ -1558,39 +1577,13 @@ impl<'a, 'm> Checker<'a, 'm> {
             return (0, 0);
         };
         match &node.stmt {
-            Stmt::Var(kind, declarators)
-            | Stmt::For {
-                init: Some(ForInit::Var(kind, declarators)),
-                ..
-            } => {
-                for d in declarators {
-                    for name in d.target.names() {
-                        self.declared(*kind, name);
-                    }
-                    if d.init.is_some() {
-                        continue;
-                    }
-                    // `#sec-destructuring-binding-patterns`: a `BindingPattern` in a
-                    // declaration has an `Initializer` (the grammar of `LexicalBinding` and
-                    // `VariableDeclaration`), but in the head of a for-in or a for-of.
-                    if d.target.pattern().is_some() {
-                        self.error(
-                            "missing initializer in a destructuring declaration",
-                            d.target.span(),
-                        );
-                    } else if kind.is_constant() {
-                        let message = match kind {
-                            DeclKind::Using => "missing initializer in a using declaration",
-                            DeclKind::AwaitUsing => {
-                                "missing initializer in an await using declaration"
-                            }
-                            _ => "missing initializer in a const declaration",
-                        };
-                        self.error(message, d.target.span());
-                    }
+            Stmt::Var(kind, declarators) => self.check_declarators(*kind, declarators),
+            Stmt::For(f) => {
+                if let Some(ForInit::Var(kind, declarators)) = &f.init {
+                    self.check_declarators(*kind, declarators);
                 }
             }
-            Stmt::ForIn { target, .. } => match target {
+            Stmt::ForIn(f) => match &f.target {
                 ForInTarget::Var(kind, target) => {
                     for name in target.names() {
                         self.declared(*kind, name);
@@ -1652,19 +1645,17 @@ impl<'a, 'm> Checker<'a, 'm> {
                     );
                 }
             }
-            Stmt::Try {
-                handler: Some(h), ..
-            } => {
-                for name in h.param.iter().flat_map(BindingTarget::names) {
-                    self.binding(name);
+            Stmt::Try(t) => {
+                if let Some(h) = &t.handler {
+                    for name in h.param.iter().flat_map(BindingTarget::names) {
+                        self.binding(name);
+                    }
                 }
             }
             _ => {}
         }
         match node.stmt {
-            Stmt::DoWhile { .. } | Stmt::While { .. } | Stmt::For { .. } | Stmt::ForIn { .. } => {
-                (1, 1)
-            }
+            Stmt::DoWhile { .. } | Stmt::While { .. } | Stmt::For(_) | Stmt::ForIn(_) => (1, 1),
             Stmt::Switch { .. } => (0, 1),
             _ => (0, 0),
         }
@@ -1713,6 +1704,35 @@ impl<'a, 'm> Checker<'a, 'm> {
         let _ = self.m.push(&mut self.annex_b, (owner, entry));
     }
 
+    /// The names of the declarators of a declaration or of the head of a `for`, declared as
+    /// `kind` says, and the declarators that need an initializer and have none.
+    fn check_declarators(&mut self, kind: DeclKind, declarators: &[VarDeclarator]) {
+        for d in declarators {
+            for name in d.target.names() {
+                self.declared(kind, name);
+            }
+            if d.init.is_some() {
+                continue;
+            }
+            // `#sec-destructuring-binding-patterns`: a `BindingPattern` in a
+            // declaration has an `Initializer` (the grammar of `LexicalBinding` and
+            // `VariableDeclaration`), but in the head of a for-in or a for-of.
+            if d.target.pattern().is_some() {
+                self.error(
+                    "missing initializer in a destructuring declaration",
+                    d.target.span(),
+                );
+            } else if kind.is_constant() {
+                let message = match kind {
+                    DeclKind::Using => "missing initializer in a using declaration",
+                    DeclKind::AwaitUsing => "missing initializer in an await using declaration",
+                    _ => "missing initializer in a const declaration",
+                };
+                self.error(message, d.target.span());
+            }
+        }
+    }
+
     /// Whether the label `name` is around the current position in the current function, and if
     /// so whether it labels an iteration statement.
     fn find_label(&self, name: &str) -> Option<bool> {
@@ -1749,7 +1769,7 @@ impl<'a, 'm> Checker<'a, 'm> {
         }
         let is_loop = matches!(
             self.ast.stmt(item).map(|n| &n.stmt),
-            Some(Stmt::DoWhile { .. } | Stmt::While { .. } | Stmt::For { .. } | Stmt::ForIn { .. })
+            Some(Stmt::DoWhile { .. } | Stmt::While { .. } | Stmt::For(_) | Stmt::ForIn(_))
         );
         // A refusal stops the meter and the walk ends at its next node; the label is pushed or
         // nothing is, and true still names the step that pops it.

@@ -750,7 +750,8 @@ Every number below comes from the gate, `task check`, on the released commit.
   `story:using-declarations-syntax-and-early-errors`): the statement-list item, the head of a
   `for` and of a for-of or for-await-of, each early error with a message of its own. The
   construct is held (`using declaration is not supported before slice 15`, `await using
-  declaration is not supported before slice 15`) until the run stories lift it. `DeclKind` gains
+  declaration is not supported before slice 15`) until the run stories lift it (the first is
+  lifted, see `story:using-declarations-run` below). `DeclKind` gains
   `Using` and `AwaitUsing`. No public name of the host interface changes.
 - `swell-num` gains `float16` (`f64_to_f16_bits`, `f16_bits_to_f64`, `f16round`: binary16 with
   one rounding, ties to even, the canonical quiet NaN `0x7e00`) and `element` (`ElementType` and
@@ -777,12 +778,20 @@ Every number below comes from the gate, `task check`, on the released commit.
   `trimStart`) and `trimRight` (the function of `trimEnd`), and the global functions `escape`
   and `unescape` (ECMA-262 Annex B.2.1 and B.2.2,
   `story:annexb-string-and-escape-functions`).
+- `RegExp.prototype.compile` (ECMA-262 Annex B.2.4.1): a `TypeError` for a RegExp of another
+  realm or of a subclass; a pattern that is refused leaves the object as it was
+  (`story:annexb-regexp-compile`).
 - An ordinary non-strict function has an own data property `caller` whose value is `undefined`
   (not writable, not enumerable, configurable); the real caller is not built
   (`story:annexb-function-caller`).
 - `WeakRef` with `deref()` (`story:weak-ref-and-kept-objects`): a target that `deref()` returns
   or the constructor receives is kept until the next microtask checkpoint that returns normally
   with no synchronous execution under way. The test262 runner gains `$262.gc`.
+- `FinalizationRegistry` (`story:finalization-registry-and-cleanup-jobs`): the constructor,
+  `register`, `unregister` and `@@toStringTag`. A collection empties the cells whose target
+  died and hands the host one cleanup job for each such registry; the host runs it when it
+  chooses. A cleanup job is one entry with one step budget, and the cells that a dropped job,
+  a throw or a budget left are offered again by a later collection.
 - The [[IsHTMLDDA]] internal slot (B.3.6, `story:annexb-html-dda`): a host function made by
   `Cx::new_html_dda_function` is `"undefined"` to `typeof`, `false` to ToBoolean and equal to
   `null` and `undefined` by `==`; every other operation sees an ordinary function. The test262
@@ -794,6 +803,10 @@ Every number below comes from the gate, `task check`, on the released commit.
   agent `Alive`; a zero-fill and a copy of bytes charge one step per 64 bytes. A resizable
   buffer charges its length, not its `maxByteLength`. The test262 runner gains
   `$262.detachArrayBuffer`.
+- `DataView` (`story:data-view-ground`): the constructor with the out-of-bounds and
+  length-tracking rules of `GetViewByteLength` and `IsViewOutOfBounds`, the accessors `buffer`,
+  `byteLength` and `byteOffset`, `@@toStringTag`, and `ArrayBuffer.isView` for a DataView. The
+  `get` and `set` methods follow in `story:data-view-get-and-set`.
 - `Iterator` (`story:iterator-constructor-helper-objects-and-from`): the constructor (a call
   and `new Iterator()` throw a `TypeError`; a subclass constructs), the accessors `constructor`
   and `@@toStringTag` of `%Iterator.prototype%`, and `Iterator.from` with its wrapper objects.
@@ -801,9 +814,69 @@ Every number below comes from the gate, `task check`, on the released commit.
 - `Symbol.dispose`, `Symbol.asyncDispose` and `SuppressedError`
   (`story:resources-symbols-suppressed-error-and-disposal-core`), with
   `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]`.
-  `DisposableStack`, `AsyncDisposableStack`, `using` and `await using` follow in later stories
-  of the slice.
+  `await using` follows in a later story of the slice.
+- `DisposableStack` (`story:disposable-stack`): the constructor and the methods `use`,
+  `adopt`, `defer`, `move` and `dispose`, the accessor `disposed`, `@@dispose` (the function
+  object of `dispose`) and `@@toStringTag`. A `use` whose `[Symbol.dispose]` getter moves the
+  stack appends to the list the new stack holds, as the draft's record does.
+- `using` declarations run (`story:using-declarations-run`): in a block, a function body, a
+  `for` head, a for-of body, the blocks of a `try` statement and a module body. The resources
+  are disposed in reverse order at every exit of the scope, and a throw of a dispose method
+  over a pending throw makes a `SuppressedError`. The hold `using declaration is not supported
+  before slice 15` is lifted; `await using` is still held. A scope with a `using` declaration
+  has no tail call inside it.
+- `AsyncDisposableStack` (`story:async-disposable-stack`): the constructor and the methods `use`,
+  `adopt`, `defer`, `move` and `disposeAsync`, the accessor `disposed`, `@@asyncDispose` (the
+  function object of `disposeAsync`) and `@@toStringTag`. `disposeAsync` is a built-in async
+  function: the methods run in reverse order and each result is awaited.
+- `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `Iterator.prototype.chunks` and
+  `Iterator.prototype.windows` (`story:iterator-concat-zip-chunks-and-windows`), built to the
+  pinned draft: `windows(windowSize [, undersized])` takes `"only-full"` or `"allow-partial"`.
+- Block functions of non-strict function code get the `var` binding of Annex B, B.3.2.1
+  (`story:annexb-function-code-hoisting`), assigned when the declaration is evaluated, and a
+  block of non-strict code may declare a function twice (B.3.2.4). Script code and eval code
+  follow in later stories of the slice. A block function named `arguments` in an arrow function
+  is not stored. The compiler gains `Instruction::AnnexBStore`, `Code::annex_b` and
+  `AnnexBEntry`; the syntax crate gains `Scope::annex_b` and `AnnexBFunction`.
 
+
+- `bench/`: the measurement harness of K2 to K5 and its first result
+  (`story:bench-image-and-first-measurements`).
+  - `bench/run.sh` (POSIX sh, jq and awk) runs one pool job per (configuration, suite) on the
+    build node, one at a time: 11 configurations of 8 engines (`bench/image/configs.tsv`) times
+    bench-v8 version 7, are-we-fast-yet and the start workloads. `bench/tool` times one process
+    and reads its peak RSS (`ru_maxrss` of `getrusage(RUSAGE_CHILDREN)`); it is the one crate
+    of the repository that takes a crate from outside (`nix`), and no engine crate depends on
+    it. The engines and suite files are pinned by sha256 and downloaded into one directory on
+    the node; no container is used. Each measured process runs without network
+    (`unshare -rn`), on two named CPUs (`taskset -c`) and under a data limit of 4 GiB
+    (`prlimit --data`). No measurement runs on the machine that starts the run.
+  - A job and `prepare` refuse an inner iteration count the suite does not verify, and a
+    failed benchmark's row is `not-measured` with the engine's own message as its reason.
+  - The run waits before each job until the build node runs no pool job (at most 600 s),
+    needs `BENCH_NODE_STATE` (a command that prints the node's job list) or
+    `BENCH_ALLOW_UNWATCHED=1`, and records the pool jobs that ran beside each job. Every row
+    measured beside another job, under a load over 1.0 per CPU, or without a record of the
+    node is `loaded: true` with `loaded_reason` (`neighbour`, `load`, `unwatched`, or a list).
+  - The result format `swell-bench/1` (`bench/schema/swell-bench-1.json`).
+    `task bench-schema-check`, a step of `task check`, refuses a result file with a row
+    without `version` or `runs`, a loaded row without its reason and a reason on a row that
+    is not loaded. `task bench-run` (manual) makes a run through the pool.
+  - The first result: `bench/results/2026-11-27-1d9989f.json`, 33 jobs, 314 rows. 214 rows
+    are `loaded: true` (`neighbour`: 23 of the 33 jobs had another pool job on the node), 94
+    are measured alone. 12 rows are `not-measured` with a reason: swell's 6 (swell gets its
+    configuration with `story:swell-in-the-benchmarks`), `are-we-fast-yet/DeltaBlue` of boa
+    0.20 and of hermes, `bench-v8/Crypto` of quickjs-ng, and the geomean of each of those
+    three suites.
+  - The compare page marks a figure measured while another job ran on the build node:
+    `site-data` copies a result row's `loaded` (and `loaded_reason`) into the figure's cell of
+    `website/data/engines.json`, and a geomean's cell is loaded when it or any row it is made
+    of is. A loaded figure does not rank: every figure of a result file carries `ranks`, and
+    the page marks no figure of a comparison "best of the picked" when one of its figures has
+    `ranks: false`. A geomean reads as "geometric mean of the benchmark medians, n
+    benchmarks, each the median of r runs", without runs, min and max of its own.
+  - The KPI page says where the result files are, what `loaded` means, that no container is
+    used, and that K4 reads `ru_maxrss`.
 
 ### Changed
 
@@ -1207,6 +1280,11 @@ Every number below comes from the gate, `task check`, on the released commit.
   part `gate-selftest` when a change touches one of those sources, and on every push to `main`.
   The collector's pass after marking reads one list of the kinds it serves (`AfterMark`), so a
   collection skips the pass in a heap with no Map, Set, WeakMap, WeakSet or WeakRef.
+- A flat script of millions of statements fits the memory budget: the frontend holds 80 bytes
+  per empty block of a flat list where it held 232 (the statement node is 56 bytes where it was
+  144; the early errors, the resolver and the compile step walk a flat list one statement at a
+  time). `test/staging/sm/regress/regress-610026.js` (4,194,303 blocks) passes under the 512 MiB
+  of the test262 runner (`story:a-script-of-millions-of-statements-fits-the-memory-budget`).
 
 
 ### Fixed
@@ -1478,6 +1556,31 @@ Every number below comes from the gate, `task check`, on the released commit.
   this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
   message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is
   `#[non_exhaustive]`, so the variant is no break.
+- `run_job` (new, slice 16, a method of `Agent`) runs a `Job` the host was handed and answers
+  `Outcome<()>`: `Throw` when the callback of a cleanup job threw.
+  It also runs a `Job` that the engine handed to `host_enqueue_generic_job` or
+  `host_enqueue_timeout_job` (slice 14), in the job's realm with the whole step budget, from one
+  step. A generic job fulfils its promise with "ok" or "timed-out"; a job whose realm was
+  released answers `Err(HostError::StaleHandle)` and runs nothing. `Cx` and `HookCx` have no
+  such method: no job runs while code runs.
+- `Job` (changed, slice 16): a job carries its work, so `Debug` is written by hand and
+  prints no value; `kind` of a cleanup job answers `FinalizationRegistryCleanup`.
+- `HOST-87`, `HOST-130` and `HOST-134` (slice 16) have tests
+  (`swell::finalization_registry::host_<n>_*`). `HOST-130` (changed, slice 16) says "at most
+  once, and exactly once when the host holds no job of that registry", and that the cells a
+  dropped or cut job left are offered again by the next collection.
+- `HOST-281` (new, slice 15): a termination inside `DisposableStack.prototype.dispose`, or
+  inside a dispose method it calls, runs no further dispose method. It has a test
+  (`swell::builtins_disposable_stack::host_281_*`). No public name changes.
+- `HOST-283` (new, slice 15): a termination while a `using` scope is exited runs no further
+  dispose method and enters no handler. It has a test (`swell::using_declarations::host_283_*`).
+  No public name changes.
+- `HOST-282` (new, slice 15): a termination while `AsyncDisposableStack.prototype.disposeAsync`
+  runs runs no further dispose method and leaves the promise of the call pending. It has a test
+  (`swell::builtins_async_disposable_stack::host_282_*`). No public name changes.
+- `HOST-88`, `HOST-151` and `HOST-154` (slice 14) have tests (two `compile_fail` blocks and
+  `swell::finalization_registry::run_job_of_a_job_of_another_agent_answers_foreign_handle`).
+  The design says what a generic job cut by a budget leaves. No public name changes.
 
 
 ## [0.12.0] - 2026-11-25

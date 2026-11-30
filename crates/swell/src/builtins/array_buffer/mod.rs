@@ -71,7 +71,7 @@ fn is_view(kind: &ObjectKind) -> bool {
     // typed arrays
     let typed = false;
     // DataView
-    let data = false;
+    let data = matches!(kind, ObjectKind::DataView(_));
     typed || data
 }
 

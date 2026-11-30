@@ -397,6 +397,24 @@ impl<T> Arena<T> {
             .ok_or(Access::Stale)
     }
 
+    /// Set what the record `handle` names owns beside its slot to `bytes`, and answer what it
+    /// owned before. The caller has charged the growth or credits the shrink; the sweep that
+    /// frees the record credits `bytes` (`story:annexb-regexp-compile`: a RegExp object whose
+    /// program `compile` replaces).
+    pub(crate) fn set_owned(&mut self, handle: Handle, bytes: u64) -> Result<u64, Access> {
+        self.slot(handle)?;
+        let slot = usize::try_from(handle.index)
+            .ok()
+            .and_then(|i| self.slots.get_mut(i))
+            .ok_or(Access::Stale)?;
+        let before = core::mem::replace(&mut slot.bytes, bytes);
+        #[cfg(test)]
+        {
+            self.owned = self.owned.saturating_sub(before).saturating_add(bytes);
+        }
+        Ok(before)
+    }
+
     /// Free the record `handle` names: drop it and move its slot's generation. Answers the bytes
     /// it owned, or `None` when the handle names no record.
     #[cfg(test)]
@@ -524,6 +542,54 @@ impl<T> Arena<T> {
             }
         }
         answered
+    }
+
+    /// For the collector, after the mark phase and before the pass that changes records: call
+    /// `check` on every marked record, in slot order, with a test whether a handle of this arena
+    /// names a record that is alive (marked or not), and stop at the first call that answers
+    /// `false`; answers whether every call answered `true`. Reads only; allocates nothing
+    /// (`story:finalization-registry-and-cleanup-jobs`: the cells of a registry hold no handle
+    /// of a record freed before this collection).
+    pub(crate) fn all_marked_ok(
+        &self,
+        mut check: impl FnMut(&T, &dyn Fn(Handle) -> bool) -> bool,
+    ) -> bool {
+        let is_alive = |handle: Handle| self.slot(handle).is_ok();
+        for (index, slot) in self.slots.iter().enumerate() {
+            if !self
+                .workspace
+                .marks
+                .get(index)
+                .is_some_and(|&word| word != 0)
+            {
+                continue;
+            }
+            if let Some(record) = slot.value.as_ref()
+                && !check(record, &is_alive)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The handle of the first record at a slot index of `from` or more that `wanted` answers
+    /// `true` for, in slot order; `None` when there is none. Reads only; allocates nothing
+    /// (`story:finalization-registry-and-cleanup-jobs`: after a collection the marks are
+    /// cleared, and the registries with emptied cells are found by walking the live records).
+    pub(crate) fn next_from(&self, from: usize, wanted: impl Fn(&T) -> bool) -> Option<Handle> {
+        for (index, slot) in self.slots.iter().enumerate().skip(from) {
+            if let Some(record) = slot.value.as_ref()
+                && wanted(record)
+            {
+                return Some(Handle {
+                    key: self.key,
+                    index: u32::try_from(index).ok()?,
+                    generation: slot.generation,
+                });
+            }
+        }
+        None
     }
 
     /// For the collector, after the mark phase and before the sweep: whether `handle` names a

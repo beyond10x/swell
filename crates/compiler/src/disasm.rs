@@ -503,6 +503,12 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::IteratorStep(t) => format!("IteratorStep {t:04}"),
         I::AsyncIteratorStep(t) => format!("AsyncIteratorStep {t:04}"),
         I::AsyncIteratorClose(t) => format!("AsyncIteratorClose {t:04}"),
+        I::AddDisposable(asynchronous) => {
+            format!(
+                "AddDisposable {}",
+                if asynchronous { "async" } else { "sync" }
+            )
+        }
         I::ThrowSyntaxError(k) => format!("ThrowSyntaxError {}", s(k)),
         I::ThrowReferenceError(k) => format!("ThrowReferenceError {}", s(k)),
         I::NewRegExp { body, flags } => format!("NewRegExp {} {}", s(body), s(flags)),

@@ -42,6 +42,7 @@ pub mod disasm;
 mod expression;
 mod function;
 mod resolve;
+mod resources;
 mod statement;
 mod tail;
 
@@ -782,6 +783,11 @@ pub(crate) enum Task {
         items: u32,
         envs: u32,
     },
+    /// A scope that holds `using` declarations starts here ([`Compiler::resources_open`],
+    /// `resources.rs`): the resource list is pushed and the region whose exits dispose it opens.
+    ResourcesOpen(Span),
+    /// The scope [`Task::ResourcesOpen`] opened ends here ([`Compiler::resources_close`]).
+    ResourcesClose(Span),
 }
 
 /// What a short-circuited optional chain leaves on the stack
@@ -845,6 +851,8 @@ pub(crate) struct Compiler<'a, 'm> {
     pub(crate) tail_allowed: bool,
     /// The regions open in which no call is in tail position ([`Compiler::tail_blocked`]).
     pub(crate) tail_blockers: u32,
+    /// The scopes with `using` declarations that are open, innermost last (`resources.rs`).
+    resources: Vec<resources::ResourceScope>,
     /// The names of the slots of each environment `PushNamedEnv` and `PushLexicalEnv` make.
     pub(crate) scopes: Vec<Vec<SlotName>>,
     /// Of a generator template: the local slot of its generator object. Its `return` ends in
@@ -1026,6 +1034,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             chains: Vec::new(),
             tail_allowed: false,
             tail_blockers: 0,
+            resources: Vec::new(),
             scopes: Vec::new(),
             generator: None,
             asynchronous: None,
@@ -1150,10 +1159,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// Runs the statements `body` and every task they expand to, in order: a task per statement
     /// goes on the task stack, whose growth is charged first, with no list of its own.
     pub(crate) fn run(&mut self, body: &[StmtId]) -> Result<(), CompileError> {
-        let base = self.tasks.len();
-        self.m.grow_by(&mut self.tasks, body.len())?;
-        self.tasks.extend(body.iter().rev().map(|s| Task::Stmt(*s)));
-        self.run_from(base)
+        for statement in body {
+            let base = self.tasks.len();
+            self.m.grow_by(&mut self.tasks, 1)?;
+            self.tasks.push(Task::Stmt(*statement));
+            self.run_from(base)?;
+        }
+        Ok(())
     }
 
     /// Runs the tasks `tasks`, in order, and every task they expand to, as [`Compiler::run`]
@@ -1236,19 +1248,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     continue;
                 }
                 Task::PopControl(key) => {
-                    match (self.control.pop(), key) {
-                        (Some(Control::Finally { returns, jumps, .. }), Some(key)) => {
-                            self.m.charge(map_entry_bytes::<u32, Exits>())?;
-                            self.finished.insert(key, Exits { returns, jumps });
-                        }
-                        (Some(Control::Finally { jumps, .. }), None) => {
-                            release_jumps(self.m, jumps)
-                        }
-                        (Some(Control::Loop { labels, .. } | Control::Label { labels, .. }), _) => {
-                            self.m.release(labels)
-                        }
-                        (Some(Control::Switch { .. }) | None, _) => {}
-                    }
+                    self.pop_control(key)?;
                     continue;
                 }
                 Task::Jump(kind, label, span) => {
@@ -1301,11 +1301,36 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     })?;
                     continue;
                 }
+                Task::ResourcesOpen(span) => {
+                    self.resources_open(span)?;
+                    continue;
+                }
+                Task::ResourcesClose(span) => {
+                    self.resources_close(span)?;
+                    continue;
+                }
             };
             self.m.grow_by(&mut self.tasks, expanded.len())?;
             self.tasks.extend(expanded.drain().rev());
             drop(expanded);
             self.m.check()?;
+        }
+        Ok(())
+    }
+
+    /// [`Task::PopControl`]: the innermost control entry ends; the exits of a `finally` block are
+    /// kept under `key` for its dispatch ([`Compiler::finally_dispatch`]).
+    pub(crate) fn pop_control(&mut self, key: Option<u32>) -> Result<(), CompileError> {
+        match (self.control.pop(), key) {
+            (Some(Control::Finally { returns, jumps, .. }), Some(key)) => {
+                self.m.charge(map_entry_bytes::<u32, Exits>())?;
+                self.finished.insert(key, Exits { returns, jumps });
+            }
+            (Some(Control::Finally { jumps, .. }), None) => release_jumps(self.m, jumps),
+            (Some(Control::Loop { labels, .. } | Control::Label { labels, .. }), _) => {
+                self.m.release(labels)
+            }
+            (Some(Control::Switch { .. }) | None, _) => {}
         }
         Ok(())
     }

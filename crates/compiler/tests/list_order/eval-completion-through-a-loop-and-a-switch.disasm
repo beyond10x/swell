@@ -1,0 +1,49 @@
+script locals 0
+  var "i"
+  0000 1:1 Number 1
+  0001 1:1 StoreCompletion
+  0002 1:4 Undefined
+  0003 1:4 StoreCompletion
+  0004 1:13 ResolveName "i"
+  0005 1:17 Number 0
+  0006 1:13 PutNameRef "i"
+  0007 1:13 Pop
+  0008 1:20 GetName "i"
+  0009 1:24 Number 3
+  0010 1:20 Lt
+  0011 1:4 JumpIfFalse 0031
+  0012 1:34 GetName "i"
+  0013 1:34 StoreCompletion
+  0014 1:37 Undefined
+  0015 1:37 StoreCompletion
+  0016 1:41 GetName "i"
+  0017 1:46 Number 1
+  0018 1:41 Eq
+  0019 1:37 JumpIfFalse 0021
+  0020 1:49 Jump 0021
+  0021 1:27 ResolveName "i"
+  0022 1:27 GetNameRef "i"
+  0023 1:27 ToNumeric
+  0024 1:27 Dup
+  0025 1:27 Bury 2
+  0026 1:27 Increment
+  0027 1:27 PutNameRef "i"
+  0028 1:27 Pop
+  0029 1:4 Pop
+  0030 1:4 LoopJump 0008
+  0031 1:65 Undefined
+  0032 1:65 StoreCompletion
+  0033 1:73 Number 2
+  0034 1:83 Number 2
+  0035 1:78 CaseJump 0040
+  0036 1:103 Number 3
+  0037 1:98 CaseJump 0043
+  0038 1:65 Pop
+  0039 1:65 Jump 0045
+  0040 1:86 Number 9
+  0041 1:86 StoreCompletion
+  0042 1:91 Jump 0045
+  0043 1:106 Number 8
+  0044 1:106 StoreCompletion
+  0045 0:0 LoadCompletion
+  0046 0:0 Return

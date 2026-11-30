@@ -248,6 +248,10 @@ pub(crate) enum Intrinsic {
     /// `%WrapForValidIteratorPrototype%` (27.1.3.2.2.1), the [[Prototype]] of the wrapper
     /// `Iterator.from` makes.
     WrapForValidIteratorPrototype,
+    /// `%DataView%` (25.3.2), `story:data-view-ground`: the global `DataView`.
+    DataView,
+    /// `%DataView.prototype%` (25.3.4).
+    DataViewPrototype,
     /// `%ArrayBuffer%` (25.1.4), `story:array-buffer`: the global `ArrayBuffer`.
     ArrayBuffer,
     /// `%ArrayBuffer.prototype%` (25.1.6).
@@ -257,6 +261,21 @@ pub(crate) enum Intrinsic {
     Escape,
     /// `%unescape%` (B.2.1.2, `#sec-unescape-string`): the global `unescape`.
     Unescape,
+    /// `%DisposableStack%` (`#sec-disposablestack`), `story:disposable-stack`: the global
+    /// `DisposableStack`.
+    DisposableStack,
+    /// `%DisposableStack.prototype%` (`#sec-properties-of-the-disposablestack-prototype-object`).
+    DisposableStackPrototype,
+    /// `%FinalizationRegistry%` (26.2.1), `story:finalization-registry-and-cleanup-jobs`: the
+    /// global `FinalizationRegistry`.
+    FinalizationRegistry,
+    /// `%FinalizationRegistry.prototype%` (26.2.3).
+    FinalizationRegistryPrototype,
+    /// `%AsyncDisposableStack%` (27.4.1), `story:async-disposable-stack`: the global
+    /// `AsyncDisposableStack`.
+    AsyncDisposableStack,
+    /// `%AsyncDisposableStack.prototype%` (27.4.3).
+    AsyncDisposableStackPrototype,
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -343,8 +362,16 @@ pub(crate) struct Intrinsics {
     iterator: ObjectRef,
     iterator_helper_prototype: ObjectRef,
     wrap_for_valid_iterator_prototype: ObjectRef,
+    data_view: ObjectRef,
+    data_view_prototype: ObjectRef,
     array_buffer: ObjectRef,
     array_buffer_prototype: ObjectRef,
+    disposable_stack: ObjectRef,
+    disposable_stack_prototype: ObjectRef,
+    finalization_registry: ObjectRef,
+    finalization_registry_prototype: ObjectRef,
+    async_disposable_stack: ObjectRef,
+    async_disposable_stack_prototype: ObjectRef,
 }
 
 impl Intrinsics {
@@ -427,10 +454,18 @@ impl Intrinsics {
             Intrinsic::Iterator => self.iterator,
             Intrinsic::IteratorHelperPrototype => self.iterator_helper_prototype,
             Intrinsic::WrapForValidIteratorPrototype => self.wrap_for_valid_iterator_prototype,
+            Intrinsic::DataView => self.data_view,
+            Intrinsic::DataViewPrototype => self.data_view_prototype,
             Intrinsic::ArrayBuffer => self.array_buffer,
             Intrinsic::ArrayBufferPrototype => self.array_buffer_prototype,
             Intrinsic::Escape => self.uri.escape,
             Intrinsic::Unescape => self.uri.unescape,
+            Intrinsic::DisposableStack => self.disposable_stack,
+            Intrinsic::DisposableStackPrototype => self.disposable_stack_prototype,
+            Intrinsic::FinalizationRegistry => self.finalization_registry,
+            Intrinsic::FinalizationRegistryPrototype => self.finalization_registry_prototype,
+            Intrinsic::AsyncDisposableStack => self.async_disposable_stack,
+            Intrinsic::AsyncDisposableStackPrototype => self.async_disposable_stack_prototype,
         }
     }
 
@@ -522,10 +557,18 @@ impl Intrinsics {
             self.iterator,
             self.iterator_helper_prototype,
             self.wrap_for_valid_iterator_prototype,
+            self.data_view,
+            self.data_view_prototype,
             self.array_buffer,
             self.array_buffer_prototype,
             self.uri.escape,
             self.uri.unescape,
+            self.disposable_stack,
+            self.disposable_stack_prototype,
+            self.finalization_registry,
+            self.finalization_registry_prototype,
+            self.async_disposable_stack,
+            self.async_disposable_stack_prototype,
         ] {
             mark.object(object);
         }
@@ -738,8 +781,15 @@ impl<H: Host> Agent<H> {
         let (bigint, bigint_prototype) = self.create_bigint_constructor(making)?;
         let (iterator, iterator_helper_prototype, wrap_for_valid_iterator_prototype) =
             self.create_iterator_constructor(making, iterator_prototypes.iterator)?;
+        let (data_view, data_view_prototype) = self.create_data_view_constructor(making)?;
         let (array_buffer, array_buffer_prototype) =
             self.create_array_buffer_constructor(making)?;
+        let (disposable_stack, disposable_stack_prototype) =
+            self.create_disposable_stack_constructor(making)?;
+        let (finalization_registry, finalization_registry_prototype) =
+            self.create_finalization_registry_constructor(making)?;
+        let (async_disposable_stack, async_disposable_stack_prototype) =
+            self.create_async_disposable_stack_constructor(making)?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
         // methods `create_array_constructor` has defined on %Array.prototype%, read before any
@@ -809,8 +859,16 @@ impl<H: Host> Agent<H> {
             iterator,
             iterator_helper_prototype,
             wrap_for_valid_iterator_prototype,
+            data_view,
+            data_view_prototype,
             array_buffer,
             array_buffer_prototype,
+            disposable_stack,
+            disposable_stack_prototype,
+            finalization_registry,
+            finalization_registry_prototype,
+            async_disposable_stack,
+            async_disposable_stack_prototype,
         };
         match self.heap.realms.get_mut(realm) {
             Ok(record) => {
