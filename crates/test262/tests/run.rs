@@ -1379,3 +1379,23 @@ fn a_script_with_262_gc_prints_the_same_bytes_in_two_runs() -> TestResult {
     }
     Ok(())
 }
+
+/// A collection asked for inside a promise job leaves the targets the job read
+/// or made, in both runs: the case `gc-inside-a-job.js` of the fixture tree `gc`.
+#[test]
+fn a_collection_asked_for_inside_a_job_keeps_its_targets() -> TestResult {
+    let (_, lines) = counted_runs("gc", "gc-in-job", &[])?;
+    let runs: Vec<(String, String, String)> =
+        runs_of(&lines, "test/language/gc/gc-inside-a-job.js")
+            .iter()
+            .map(|l| {
+                (
+                    field(l, 4).to_string(),
+                    field(l, 5).to_string(),
+                    field(l, 6).to_string(),
+                )
+            })
+            .collect();
+    assert_eq!(runs, both_runs("Passed", ""));
+    Ok(())
+}

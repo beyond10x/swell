@@ -276,6 +276,28 @@ mod tests {
         agent.evaluate_script(&script).unwrap()
     }
 
+    /// One request for a collection makes one collection: the safe point that serves it clears
+    /// the flag, so the later safe points of the same entry (one at every instruction of the
+    /// loop) collect nothing. Counted with the counting build's `Heap::collections`; with a
+    /// collection at every safe point the count is the number of safe points, so it is not
+    /// asked there.
+    #[cfg(not(feature = "collect-every-safe-point"))]
+    #[test]
+    fn one_request_for_a_collection_makes_one_collection() {
+        let (mut agent, realm) = test_host::agent_with_realm();
+        evaluate(&mut agent, &realm, "var s = 0; 0");
+        agent.heap.collections = 0;
+        agent.collect_requested = true;
+        let done = evaluate(
+            &mut agent,
+            &realm,
+            "for (var i = 0; i < 50; i++) { s += i; } s",
+        );
+        assert!(matches!(done, Outcome::Normal(_)));
+        assert!(!agent.collect_requested, "the request was served");
+        assert_eq!(agent.heap.collections, 1, "one request, many safe points");
+    }
+
     /// The test of the handle check: a WeakRef whose target nothing else reaches, with the
     /// planted fault that the collector leaves the target in place, holds the handle of a
     /// record the sweep freed; `deref()` of it answers `Terminated(EngineFault)`, never another

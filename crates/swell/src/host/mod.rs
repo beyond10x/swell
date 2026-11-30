@@ -1360,7 +1360,9 @@ impl<H: Host> Cx<'_, H> {
     /// (HOST-193), each entry's scope inside the host function's, which keeps what it was handed
     /// before. A termination is the run's, sticky until the outermost entry ends; an entry that
     /// calls into code re-enters above the caller's frames, counted against `reentry_depth` as
-    /// every call from a host function is.
+    /// every call from a host function is. Only a checkpoint made from `with_cx`, with no host
+    /// function running, performs ClearKeptObjects at its end; one made from a host function
+    /// inside a running entry runs its jobs and leaves the list of kept objects.
     pub fn perform_microtask_checkpoint(&mut self) -> Completion<CheckpointReport> {
         let agent = &mut *self.agent;
         agent.running()?;
