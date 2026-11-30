@@ -904,6 +904,23 @@ Every number below comes from the gate, `task check`, on the released commit.
 
 ### Changed
 
+- The gate's test steps end far under their budget on a loaded build node
+  (story the-gate-test-steps-end-within-their-budget-on-a-loaded-node): 145.4 s of 120
+  before at a load of 39 on 32 cores; 27.6, 40.4 and 31.0 s at loads of 22 to 35; 17.5,
+  16.2 and 16.0 s on a node that was not loaded. What changed:
+  - `test-collect` runs the tests the rule `COLLECT_GATE_FILTER` keeps
+    (`taskfiles/collect-mode.yml`; 651 of the tests of `swell`) and fails when fewer than
+    `COLLECT_GATE_COUNT` pass; `task collect-gate-count` writes the count. Nine of ten
+    planted collector faults fail a test the rule keeps.
+  - The lane `slow` has a new part, `slow-test-collect`: every test of `swell::main` in the
+    collect mode that `slow-tests` does not run, each bounded at 20 s, and the doc tests of
+    `swell` in that mode. The lane's parts together run every test of the mode.
+  - `build-tests` takes the three lists of the step `test` before the clock starts;
+    `test-split-check` refuses a list whose binary differs in size or time of change.
+  - Inside the clock a step calls cargo in three named forms only
+    (`tests/gate/fixtures/clock.awk`).
+  - `builtins_object::a_lookup_through_fresh_proxies_survives_collections` walks 10 Proxy
+    levels in the gate and 50 under `SWELL_FULL_COUNTS=1` in the lane.
 - The test262 count spends about a third fewer CPU seconds
   (story slow-test262-keeps-room-under-its-bound-on-the-slower-runner): the whole count with
   4 workers, base and head at the same time on the build node, 1,479.2 CPU seconds against
