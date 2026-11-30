@@ -39,6 +39,8 @@ mod builtins_array_iteration;
 mod builtins_array_mutation;
 #[cfg(any(not(test_modules), test_modules = "builtins_array_search"))]
 mod builtins_array_search;
+#[cfg(any(not(test_modules), test_modules = "builtins_async_disposable_stack"))]
+mod builtins_async_disposable_stack;
 #[cfg(any(not(test_modules), test_modules = "builtins_bigint"))]
 mod builtins_bigint;
 #[cfg(any(not(test_modules), test_modules = "builtins_bigint_json_and_number"))]
