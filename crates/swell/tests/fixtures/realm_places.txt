@@ -30,6 +30,7 @@ global.WeakMap
 global.WeakSet
 global.WeakRef
 global.BigInt
+global.DataView
 global.ArrayBuffer
 global.decodeURI
 global.decodeURIComponent
@@ -366,6 +367,9 @@ global.WeakRef.prototype.deref
 global.BigInt.prototype.toLocaleString
 global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
+global.DataView.prototype.buffer get
+global.DataView.prototype.byteLength get
+global.DataView.prototype.byteOffset get
 global.ArrayBuffer.prototype.byteLength get
 global.ArrayBuffer.prototype.detached get
 global.ArrayBuffer.prototype.maxByteLength get

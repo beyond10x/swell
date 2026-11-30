@@ -46,6 +46,7 @@ pub(crate) mod bound_function;
 pub(crate) mod builtin_function;
 pub(crate) mod class_constructor;
 pub(crate) mod collection;
+pub(crate) mod data_view;
 pub(crate) mod ecmascript_function;
 pub(crate) mod generator;
 pub(crate) mod host_overrides;
@@ -78,6 +79,7 @@ use async_function::AsyncActivation;
 use async_generator::AsyncGenerator;
 use bound_function::BoundFunction;
 use builtin_function::BuiltinFunction;
+use data_view::DataView;
 use ecmascript_function::EcmascriptFunction;
 use generator::Generator;
 use module_namespace::ModuleNamespace;
@@ -251,6 +253,9 @@ pub(crate) enum ObjectKind {
     /// A module namespace exotic object (10.4.6), with [[Module]] and [[Exports]] in a box,
     /// `story:module-namespace-objects` (`object/module_namespace.rs`).
     ModuleNamespace(ModuleNamespace),
+    /// A DataView instance (25.3.4), with [[ViewedArrayBuffer]], [[ByteLength]] and [[ByteOffset]]
+    /// in a box of its kind, `story:data-view-ground` (`object/data_view.rs`).
+    DataView(alloc::boxed::Box<DataView>),
     /// An ArrayBuffer instance (25.1.5), with [[ArrayBufferData]] and the rest in a box of its
     /// kind, `story:array-buffer` (`object/array_buffer.rs`).
     ArrayBuffer(alloc::boxed::Box<ArrayBuffer>),
@@ -281,6 +286,7 @@ pub(crate) enum KindTag {
     WeakCollection,
     WeakRef,
     ModuleNamespace,
+    DataView,
     ArrayBuffer,
 }
 
@@ -330,6 +336,7 @@ impl ObjectRecord {
             ObjectKind::WeakCollection(table) => table.trace(mark),
             ObjectKind::WeakRef(data) => data.trace(mark),
             ObjectKind::ModuleNamespace(namespace) => namespace.trace(mark),
+            ObjectKind::DataView(view) => view.trace(mark),
             ObjectKind::ArrayBuffer(buffer) => buffer.trace(mark),
         }
     }
@@ -361,6 +368,7 @@ impl ObjectRecord {
             ObjectKind::WeakCollection(_) => KindTag::WeakCollection,
             ObjectKind::WeakRef(_) => KindTag::WeakRef,
             ObjectKind::ModuleNamespace(_) => KindTag::ModuleNamespace,
+            ObjectKind::DataView(_) => KindTag::DataView,
             ObjectKind::ArrayBuffer(_) => KindTag::ArrayBuffer,
         }
     }
