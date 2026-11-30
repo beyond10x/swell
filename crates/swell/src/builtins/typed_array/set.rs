@@ -7,11 +7,9 @@
 //! script (a `valueOf`, a getter of the source): each element is charged one step before it is
 //! read, and the target is checked again by TypedArraySetElement after the conversion, so a
 //! buffer that was detached, shrunk or grown is never read past its end. The loop has no safe
-//! point, and on this base a String or a Boolean element of a `BigInt64Array` or
-//! `BigUint64Array` target makes one BigInt an element (`ToBigInt` in the element write) that
-//! nothing frees until the walk ends (2.36 MB at 65,536 elements, so a long source ends in the
-//! memory budget); the correction of the element write that makes no BigInt for them removes
-//! this cost, and a typed array source or an Array of BigInts makes no object an element.
+//! point, so the element write makes no BigInt record for a String or a Boolean element of a
+//! `BigInt64Array` or `BigUint64Array` target (`to_bigint_value`), and a typed array source or
+//! an Array of BigInts makes no object an element.
 //!
 //! What holds the handles across the script a conversion runs: the object `ToObject` makes of
 //! a primitive source is held by its own keep alone, and a test holds it (script runs on

@@ -558,12 +558,10 @@ fn bigint_case(label: &str, setup: &str, op: &str) -> (Outcome, i64) {
     (out, rise)
 }
 
-/// A source of BigInts, or of bytes that are read as BigInts, makes no value for each element
-/// (the safe-point-free loop would hold them all until it ends): over 16,384 elements the heap
-/// rises by under 64 KiB for a byte-moving pair, a source in the target's own buffer and an
-/// Array of one BigInt. On this base a String or a Boolean into a BigInt target makes a BigInt
-/// for each element (`ToBigInt`) and ends in the memory budget; this test does not hold them,
-/// and the correction of the element write that removes the cost brings its own test. Default
+/// A source of BigInts, of bytes that are read as BigInts, of Strings or of Booleans makes no
+/// BigInt record for each element (the loop has no safe point, so each would stay until it
+/// ends): over 16,384 elements the heap rises by under 64 KiB for a byte-moving pair, a source
+/// in the target's own buffer and an Array of one BigInt, of Strings or of Booleans. Default
 /// mode only: with a collection at every safe point the setup alone takes minutes.
 #[test]
 fn set_from_a_bigint_source_allocates_nothing_an_element() {
@@ -594,6 +592,16 @@ fn set_from_a_bigint_source_allocates_nothing_an_element() {
         (
             "plain Array of one BigInt repeated",
             "var a = new BigInt64Array(16384), arr = new Array(16384).fill(5n); 'ok'",
+            "a.set(arr); 'ok'",
+        ),
+        (
+            "plain Array of Strings",
+            "var a = new BigInt64Array(16384), arr = new Array(16384).fill('7'); 'ok'",
+            "a.set(arr); 'ok'",
+        ),
+        (
+            "plain Array of Booleans",
+            "var a = new BigInt64Array(16384), arr = new Array(16384).fill(true); 'ok'",
             "a.set(arr); 'ok'",
         ),
     ] {
