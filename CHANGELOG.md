@@ -806,8 +806,40 @@ Every number below comes from the gate, `task check`, on the released commit.
   `$262.detachArrayBuffer`.
 - `DataView` (`story:data-view-ground`): the constructor with the out-of-bounds and
   length-tracking rules of `GetViewByteLength` and `IsViewOutOfBounds`, the accessors `buffer`,
-  `byteLength` and `byteOffset`, `@@toStringTag`, and `ArrayBuffer.isView` for a DataView. The
-  `get` and `set` methods follow in `story:data-view-get-and-set`.
+  `byteLength` and `byteOffset`, `@@toStringTag`, and `ArrayBuffer.isView` for a DataView.
+- The `get` and `set` methods of `DataView` (`story:data-view-get-and-set`): `getInt8` to
+  `getBigUint64` and `setInt8` to `setBigUint64`, eleven of each, with `getFloat16` and
+  `setFloat16`. Each call charges one step.
+- The typed arrays (`story:typed-array-ground`): `%TypedArray%`, the twelve constructors
+  (`Int8Array` to `Float64Array`, with `Float16Array`, `BigInt64Array` and `BigUint64Array`)
+  and their prototypes, the internal methods of an integer-indexed object (ECMA-262 10.4.5)
+  over a fixed, a length-tracking and a resizable buffer, the accessors `buffer`,
+  `byteLength`, `byteOffset`, `length` and `@@toStringTag`, `@@species`, and `entries`,
+  `keys` and `values`. A typed array whose buffer the memory budget or the allocator refuses
+  throws a `RangeError` the script can catch, with the agent `Alive` (HOST-232).
+- `%TypedArray%.from` and `of` (`story:typed-array-from-and-of`).
+- The methods of `%TypedArray%.prototype`, each walk charging a step per element:
+  `at`, `includes`, `indexOf`, `lastIndexOf`, `join`, `toLocaleString` and `toString`
+  (`story:typed-array-search-and-join`; on `BigInt64Array` and `BigUint64Array` the four
+  searching and joining methods make no BigInt per element);
+  `every`, `some`, `forEach`, `reduce` and `reduceRight`
+  (`story:typed-array-callback-methods`);
+  `find`, `findIndex`, `findLast` and `findLastIndex` (`story:typed-array-find-methods`);
+  `filter` and `map` (`story:typed-array-map-and-filter`);
+  `slice` and `subarray` (`story:typed-array-slice-and-subarray`);
+  `set` (`story:typed-array-set`);
+  `copyWithin`, `fill` and `reverse` (`story:typed-array-fill-copywithin-reverse`; a copy of
+  bytes charges a step per 64 bytes);
+  `sort`, `toReversed`, `toSorted` and `with` (`story:typed-array-sort-and-copies`; the sort
+  is stable).
+  A method reads the length again after the conversions of its arguments and throws a
+  `TypeError` for an array that went out of bounds or was detached, where the clause says so.
+- `Uint8Array.fromBase64` and `fromHex`, and `setFromBase64`, `setFromHex`, `toBase64` and
+  `toHex` of `Uint8Array.prototype` (`story:uint8-array-base64-and-hex`), built to the pinned
+  draft. A result longer than `Limits.string_length` is a `RangeError`.
+- The generic built-ins take a typed array with no change (`story:typed-arrays-in-other-builtins`):
+  the methods of `Array.prototype`, `for`-`of`, a class that extends a typed array,
+  `Object.seal`, `defineProperty` and `freeze`, the Array Iterator, `with` and `for`-`in`.
 - `Iterator` (`story:iterator-constructor-helper-objects-and-from`): the constructor (a call
   and `new Iterator()` throw a `TypeError`; a subclass constructs), the accessors `constructor`
   and `@@toStringTag` of `%Iterator.prototype%`, and `Iterator.from` with its wrapper objects.
