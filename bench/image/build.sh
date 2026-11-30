@@ -6,6 +6,9 @@
 # ROOT defaults to $HOME/.cache/swell-bench. The image is ROOT/image-<digest of the pin files>;
 # an image that exists is kept. Prints the image's directory as its last line. The image's
 # manifest.tsv lists every file with its sha256; its own sha256 is the image digest.
+# BENCH_ENGINES, a list of engine names (blank or comma separated), builds the image of those
+# engines only (the suite files are always in it): its directory and its digest name the list,
+# so that it is another image than the one of every engine.
 #
 # Downloads happen here and nowhere else: a measurement runs in a network namespace without a
 # network (bench/run.sh). A container runtime is not used: on the build node the docker daemon
@@ -16,7 +19,8 @@ pins="bench/image/engines.tsv bench/suites/suites.tsv bench/suites/files.tsv"
 for pin in $pins; do
   [ -f "$pin" ] || { echo "image: $pin is missing; run from the repository root" >&2; exit 1; }
 done
-digest=$(cat $pins | sha256sum | cut -c1-16)
+only=$(echo "${BENCH_ENGINES:-}" | tr "," " ")
+digest=$({ cat $pins; [ -z "$only" ] || echo "engines $only"; } | sha256sum | cut -c1-16)
 root=${1:-$HOME/.cache/swell-bench}
 dest=$root/image-$digest
 if [ -f "$dest/manifest.tsv" ]; then
@@ -39,7 +43,8 @@ check() {
   fi
 }
 
-tail -n +2 bench/image/engines.tsv > "$tmp/engines.list"
+tail -n +2 bench/image/engines.tsv \
+  | awk -v only="$only" 'only == "" || index(" " only " ", " " $1 " ") { print }' > "$tmp/engines.list"
 while read -r engine version archive sha binary loads url; do
   [ -n "$engine" ] || continue
   curl -fsSL --retry 3 -o "$tmp/dl/$engine" "$url"

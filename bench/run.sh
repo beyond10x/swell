@@ -9,7 +9,9 @@
 #                                           at the first job the pool refuses. Needs
 #                                           BENCH_NODE_STATE, a shell command that prints the
 #                                           JSON of `slot state` of the build node; refuses to
-#                                           start without it unless BENCH_ALLOW_UNWATCHED=1
+#                                           start without it unless BENCH_ALLOW_UNWATCHED=1.
+#                                           BENCH_CONFIGS, blank-separated, runs only those
+#                                           configurations, on an image of their engines only
 #   sh bench/run.sh prepare                 in a pool job: the image and the tool
 #   sh bench/run.sh job CONFIG SUITE WORKER ORIGIN [RUNS] [ITERATIONS_FILE]
 #                                           in a pool job: SUITE is bench-v8, are-we-fast-yet or
@@ -17,6 +19,11 @@
 #                                           (CPU 0 and 1 are left to the system); ORIGIN is the
 #                                           digest of the starting machine's machine-id: a job
 #                                           that finds itself there refuses to measure
+#   sh bench/run.sh functional CONFIG [DIR] in a pool job, not a measurement: one process of the
+#                                           configuration for each benchmark, one iteration each,
+#                                           and one on the empty script; DIR/functional.tsv names
+#                                           per benchmark the exit status and the engine's first
+#                                           line (no time is written)
 #   sh bench/run.sh assemble DIR RESULT     on the workstation: the job logs of DIR into RESULT
 #
 # Every measurement is one process, started by swell-bench-exec inside
@@ -36,6 +43,7 @@ set -eu
 RUNS_K2=5
 RUNS_START=10
 PROCESS_TIMEOUT_S=600
+FUNCTIONAL_TIMEOUT_S=40
 MEMORY_LIMIT_BYTES=4294967296
 LOADED_PER_CPU=1.0
 IDLE_WAIT_S=${BENCH_IDLE_WAIT_S:-600}
@@ -292,7 +300,7 @@ k2() {
       row K2 "$1/$name" ms measured "" "$values" "$extra"
       geo_medians="$geo_medians $(echo "$values" | median)"
     else
-      row K2 "$1/$name" ms not-measured "$reason" "" "$extra"
+      row K2 "$1/$name" ms "$fail_status" "$reason" "" "$extra"
       geo_missing="$geo_missing $name"
     fi
     geo_names="$geo_names $name"
@@ -319,7 +327,7 @@ k2() {
   else
     jq -n -c --arg engine "$engine" --arg config "$config" --arg version "$version" --arg mode "$mode" \
       --arg flags "$cfg_flags" --arg env "$cfg_env" --arg verified "$verified" \
-      --arg suite "$1" --arg suite_commit "$suite_commit" --arg missing "$geo_missing" \
+      --arg suite "$1" --arg suite_commit "$suite_commit" --arg missing "$geo_missing" --arg status "$fail_status" \
       --argjson names "$names_json" --argjson runs "$runs" \
       --arg sha256 "$sha" --arg binary_sha256 "$binary_sha" --arg cpus "$cpus" \
       --arg image_digest "$image_digest" --arg measured_at "$started_at" '
@@ -327,7 +335,7 @@ k2() {
       {engine: $engine, config: $config, version: $version, mode: $mode, flags: ($flags | list),
        env: ($env | list), flags_verified: ($verified == "yes"),
        kpi: "K2", measurement: ($suite + "/geomean"), unit: "ms", runs: $runs,
-       values: [], median: null, status: "not-measured",
+       values: [], median: null, status: $status,
        reason: ("not every benchmark measured; failed:" + $missing),
        aggregate: "geometric mean of the benchmark medians", of: $names,
        suite: $suite, suite_commit: $suite_commit,
@@ -359,8 +367,8 @@ start() {
     row K3 empty-script µs measured "" "$walls" "$empty"
     row K4 empty-script bytes measured "" "$rss" "$empty"
   else
-    row K3 empty-script µs not-measured "$reason" "" "$empty"
-    row K4 empty-script bytes not-measured "$reason" "" "$empty"
+    row K3 empty-script µs "$fail_status" "$reason" "" "$empty"
+    row K4 empty-script bytes "$fail_status" "$reason" "" "$empty"
   fi
 
   splay_iterations=$(awk 'NR > 1 && $1 == "bench-v8" && $2 == "Splay" { print $4 }' "$iterations_file")
@@ -383,7 +391,7 @@ start() {
   if [ -z "$reason" ]; then
     row K4 bench-v8/Splay bytes measured "" "$rss" "$splay"
   else
-    row K4 bench-v8/Splay bytes not-measured "$reason" "" "$splay"
+    row K4 bench-v8/Splay bytes "$fail_status" "$reason" "" "$splay"
   fi
 
   dir=$image/engines/$engine
@@ -396,6 +404,8 @@ start() {
   done
   bytes=0
   stripped=yes
+  toolchain=
+  profile="as distributed"
   while read -r file; do
     bytes=$((bytes + $(stat -c %s "$dir/$file")))
     kind=$(file -b "$dir/$file")
@@ -403,12 +413,19 @@ start() {
       *ELF*"not stripped"*) stripped=no ;;
       *ELF*) ;;
     esac
+    if [ -z "$toolchain" ]; then
+      toolchain=$(readelf -p .comment "$dir/$file" 2> /dev/null | sed -n 's/^.*\] *\(rustc version .*\)$/\1/p' | head -n 1 || true)
+    fi
   done < "$work/k5.files"
-  k5=$(jq -n -c --arg stripped "$stripped" \
+  if [ "$engine" = swell ]; then
+    profile="release: cargo build --release --locked -p swell-cli --target x86_64-unknown-linux-gnu (the release workflow's command), overflow-checks on"
+  fi
+  k5=$(jq -n -c --arg stripped "$stripped" --arg toolchain "$toolchain" --arg profile "$profile" \
     --argjson list "$(jq -R . "$work/k5.files" | jq -s -c .)" '
     {workload: "the shell as distributed: its binary and the files it loads from its own directory",
      files: $list, stripped: (if $stripped == "yes" then "every ELF file stripped" else "not stripped" end),
-     target: "x86_64-unknown-linux-gnu", profile: "as distributed", strip_command: "none"}')
+     target: "x86_64-unknown-linux-gnu", profile: $profile, strip_command: "none"}
+    + (if $toolchain == "" then {} else {toolchain: $toolchain} end)')
   row K5 shell-as-distributed bytes measured "" "$bytes" "$k5"
 }
 
@@ -437,6 +454,90 @@ cpuset() {
   echo "$((2 + 2 * pair)),$((3 + 2 * pair))"
 }
 
+# config_fields CONFIG: the fields of CONFIG in configs.tsv and of its engine in engines.tsv, and
+# the status of a benchmark the engine fails: swell's failures are refusals (its shell ends with
+# its own message when a construct of a later slice is not there yet), the others' are
+# not-measured.
+config_fields() {
+  config=$1
+  engine=$(field bench/image/configs.tsv "$config" 2)
+  [ -n "$engine" ] || die "unknown config $config"
+  mode=$(field bench/image/configs.tsv "$config" 3)
+  cfg_flags=$(field bench/image/configs.tsv "$config" 4)
+  cfg_env=$(field bench/image/configs.tsv "$config" 5)
+  verified=$(field bench/image/configs.tsv "$config" 6)
+  version=$(field bench/image/engines.tsv "$engine" 2)
+  sha=$(field bench/image/engines.tsv "$engine" 4)
+  binary=$(field bench/image/engines.tsv "$engine" 5)
+  loads=$(field bench/image/engines.tsv "$engine" 6)
+  fail_status=not-measured
+  if [ "$engine" = swell ]; then
+    fail_status=refused
+  fi
+}
+
+# functional CONFIG [DIR]: not a measurement. One process of CONFIG's engine for each benchmark
+# of the iterations file (one iteration of each, its inner count as the file has it) and one on
+# the empty script, each at most FUNCTIONAL_TIMEOUT_S; writes DIR/functional.tsv (default
+# .out/bench), a header and per benchmark: its name, the engine's exit status (a signal as
+# "signal N", a run over the bound as "timeout") and, when it did not run to its "done" line, the
+# engine's first line that is not a stack line ("-" when it ran). No time and no memory figure is
+# written: the tool's line is read for the exit status only.
+functional() {
+  [ $# -ge 1 ] || die "functional CONFIG [DIR]"
+  config_fields "$1"
+  out=${2:-.out/bench}
+  cpus=$(cpuset 0)
+  PROCESS_TIMEOUT_S=$FUNCTIONAL_TIMEOUT_S
+  iterations_file=bench/suites/iterations.tsv
+  work=.out/bench/functional/$config
+  rm -rf "$work"
+  mkdir -p "$work" "$out"
+  image=$(image_build "$work/image.log") || exit 1
+  check_counts "$image" "$iterations_file"
+  tool=$(build_tool 2> "$work/tool.log") || die "no swell-bench-exec; see $work/tool.log: $(tail -n 1 "$work/tool.log")"
+  [ -x "$tool" ] || die "no swell-bench-exec; see $work/tool.log"
+  bin=$image/engines/$engine/$binary
+  run_flags=$(echo "$cfg_flags" | sed 's/^-$//' | tr ',' ' ')
+  run_env="LD_LIBRARY_PATH=$image/engines/$engine $(echo "$cfg_env" | sed 's/^-$//' | tr ',' ' ')"
+  printf 'benchmark\texit\tfirst_line\n' > "$out/functional.tsv"
+  awk 'NR > 1 { print $1, $2, $3, $5 }' "$iterations_file" > "$work/benchmarks"
+  : > "$work/empty.js"
+  {
+    cat "$work/benchmarks"
+    echo "start empty-script empty -"
+  } > "$work/list"
+  while read -r suite name file inner; do
+    script=$work/$name.js
+    case $suite in
+      bench-v8) compose_bench_v8 "$file" 1 "$script" ;;
+      are-we-fast-yet) compose_awfy "$file" 1 "$inner" "$script" ;;
+      start) script=$work/empty.js ;;
+    esac
+    line=$(measure "$script" "$work/$name" || true)
+    exit_code=$(tool_field "$line" exit)
+    signal=$(tool_field "$line" signal)
+    timed_out=$(tool_field "$line" timed_out)
+    first=-
+    if [ "$timed_out" = 1 ]; then
+      status=timeout
+    elif [ "$exit_code" = - ]; then
+      status="signal $signal"
+    else
+      status=$exit_code
+    fi
+    if [ "$exit_code" != 0 ]; then
+      first=$(message "$work/$name.err")
+      [ -n "$first" ] || first=$(message "$work/$name.out" harness)
+      [ -n "$first" ] || first="no output"
+    elif [ "$suite" != start ] && ! grep -q '^done ' "$work/$name.out"; then
+      first="no done line"
+    fi
+    printf '%s/%s\t%s\t%s\n' "$suite" "$name" "$status" "$(echo "$first" | tr '\t' ' ')" >> "$out/functional.tsv"
+  done < "$work/list"
+  cat "$out/functional.tsv"
+}
+
 job() {
   [ $# -ge 4 ] || die "job CONFIG SUITE WORKER ORIGIN [RUNS] [ITERATIONS_FILE]"
   config=$1
@@ -449,16 +550,7 @@ job() {
     start) runs=${5:-$RUNS_START} ;;
     *) die "unknown suite $suite" ;;
   esac
-  engine=$(field bench/image/configs.tsv "$config" 2)
-  [ -n "$engine" ] || die "unknown config $config"
-  mode=$(field bench/image/configs.tsv "$config" 3)
-  cfg_flags=$(field bench/image/configs.tsv "$config" 4)
-  cfg_env=$(field bench/image/configs.tsv "$config" 5)
-  verified=$(field bench/image/configs.tsv "$config" 6)
-  version=$(field bench/image/engines.tsv "$engine" 2)
-  sha=$(field bench/image/engines.tsv "$engine" 4)
-  binary=$(field bench/image/engines.tsv "$engine" 5)
-  loads=$(field bench/image/engines.tsv "$engine" 6)
+  config_fields "$config"
 
   work=.out/bench/job/$config.$suite
   rm -rf "$work"
@@ -578,9 +670,23 @@ all() {
   mkdir -p "$out/logs"
   rm -f "$out/stop"
   here=$(origin)
-  slot --timeout 30m sh bench/run.sh prepare > "$out/logs/prepare.log" 2>&1 \
+  # BENCH_CONFIGS, blank-separated: only these configurations, with an image of their engines
+  # only (BENCH_ENGINES of bench/image/build.sh, given to each pool job through env, since the
+  # command line is what reaches the node).
+  only_configs=${BENCH_CONFIGS:-}
+  only_engines=
+  for c in $only_configs; do
+    e=$(field bench/image/configs.tsv "$c" 2)
+    [ -n "$e" ] || die "BENCH_CONFIGS names $c, which bench/image/configs.tsv does not list"
+    case ",$only_engines," in *",$e,"*) ;; *) only_engines=${only_engines:+$only_engines,}$e ;; esac
+  done
+  with_engines=
+  [ -z "$only_engines" ] || with_engines="env BENCH_ENGINES=$only_engines"
+  # shellcheck disable=SC2086
+  slot --timeout 30m $with_engines sh bench/run.sh prepare > "$out/logs/prepare.log" 2>&1 \
     || die "prepare failed; see $out/logs/prepare.log"
-  awk 'NR > 1 { print $1, "bench-v8"; print $1, "are-we-fast-yet"; print $1, "start" }' \
+  awk -v only="$only_configs" 'NR > 1 && (only == "" || index(" " only " ", " " $1 " ")) {
+    print $1, "bench-v8"; print $1, "are-we-fast-yet"; print $1, "start" }' \
     bench/image/configs.tsv > "$out/jobs.list"
   w=0
   while [ "$w" -lt "$workers" ]; do
@@ -592,7 +698,8 @@ all() {
           rm -f "$out/logs/$config.$suite.neighbours.json"
           since=0
           [ -z "${BENCH_NODE_STATE:-}" ] || wait_idle "$config" "$suite"
-          if ! slot --timeout 30m --tokens 2 sh bench/run.sh job "$config" "$suite" "$w" "$here" < /dev/null > "$log" 2>&1; then
+          # shellcheck disable=SC2086
+          if ! slot --timeout 30m --tokens 2 $with_engines sh bench/run.sh job "$config" "$suite" "$w" "$here" < /dev/null > "$log" 2>&1; then
             if grep -q '^slot: .*did not run' "$log"; then
               grep 'slot:' "$log" | tail -n 3 > "$out/stop"
               echo "bench: the pool refused job $config $suite; stopping: $(cat "$out/stop")" >&2
@@ -692,13 +799,14 @@ assemble() {
               jobs_with_neighbour: ([$jobs[] | select(.neighbours > 0)] | length),
               rows_loaded: ([$rows[] | select(.loaded == true)] | length)},
      engines: $engines, suites: $suites,
-     rows: ($rows + [
+     rows: ($rows + ([
        swell("K2"; "bench-v8/geomean"; "ms"),
        swell("K2"; "are-we-fast-yet/geomean"; "ms"),
        swell("K3"; "empty-script"; "µs"),
        swell("K4"; "empty-script"; "bytes"),
        swell("K4"; "bench-v8/Splay"; "bytes"),
-       swell("K5"; "shell-as-distributed"; "bytes")])}' > "$result.part"
+       swell("K5"; "shell-as-distributed"; "bytes")]
+       | map(. as $p | select(any($rows[]; .engine == "swell" and .kpi == $p.kpi and .measurement == $p.measurement) | not))))}' > "$result.part"
   mv "$result.part" "$result"
   echo "bench: wrote $result, $(jq '.rows | length' "$result") row(s)"
 }
@@ -707,8 +815,9 @@ command=${1:-}
 [ $# -gt 0 ] && shift
 case $command in
   prepare) prepare ;;
+  functional) functional "$@" ;;
   job) job "$@" ;;
   all) all "$@" ;;
   assemble) assemble "$@" ;;
-  *) die "usage: sh bench/run.sh all|prepare|job|assemble (see the head of bench/run.sh)" ;;
+  *) die "usage: sh bench/run.sh all|prepare|job|functional|assemble (see the head of bench/run.sh)" ;;
 esac

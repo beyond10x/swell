@@ -89,6 +89,42 @@ Run from the repository root of a managed worktree, in this order:
    task site-data
    ```
 
+## swell
+
+The configuration `swell` is the released Linux binary of `engines.tsv` (its archive unpacks into
+a directory of its own, so the binary column names `<directory>/swell`), run as an interpreter
+with `--steps max --memory 4294967296`: the largest step budget, and the 4 GiB of the harness's
+own `prlimit --data` as the heap budget. The shell's `print` writes the harness's lines and
+`Date.now()` is its only clock (`bench/suites/clock.js` falls back to it), so no shim is added.
+
+A benchmark swell fails is a row with status `refused` and the shell's own first line as the
+reason (for example "SyntaxError: class is not supported before slice 8"), not `not-measured`:
+the other engines' failures stay `not-measured`. The suite's geomean of a suite with a refusal
+is `refused` too.
+
+What a configuration runs, without a time: one process per benchmark with one iteration, each
+bounded by 40 s, in one pool job on an image of that engine alone (`BENCH_ENGINES`):
+
+```sh
+slot --timeout 30m --fetch .out/functional env BENCH_ENGINES=swell \
+  sh bench/run.sh functional swell .out/functional
+```
+
+It writes `.out/functional/functional.tsv`: the benchmark, the exit status and the engine's
+first line.
+
+One configuration alone (the other configurations' rows stay in their result file; the compare
+page takes the newest row of each configuration):
+
+```sh
+BENCH_CONFIGS=swell BENCH_ALLOW_UNWATCHED=1 sh bench/run.sh all 1
+```
+
+runs the prepare step and the three jobs of `swell` on an image of swell's engine alone, and
+assembles `bench/results/<date>-<commit>.json` with swell's rows. The release's binary is not
+stripped (`file` says so; the K5 row says "not stripped" and names the rustc that built it, read
+from the binary's `.comment` section).
+
 ## The counts
 
 `bench/suites/iterations.tsv` names, per benchmark, the iterations of one process (`iterations`)
