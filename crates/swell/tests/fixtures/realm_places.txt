@@ -32,6 +32,7 @@ global.WeakSet
 global.WeakRef
 global.BigInt
 global.Iterator
+global.DataView
 global.ArrayBuffer
 global.decodeURI
 global.decodeURIComponent
@@ -392,6 +393,9 @@ global.Iterator.prototype[Symbol(Symbol.iterator)]
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
 global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
 global.Iterator.prototype[Symbol(Symbol.dispose)]
+global.DataView.prototype.buffer get
+global.DataView.prototype.byteLength get
+global.DataView.prototype.byteOffset get
 global.ArrayBuffer.prototype.byteLength get
 global.ArrayBuffer.prototype.detached get
 global.ArrayBuffer.prototype.maxByteLength get
