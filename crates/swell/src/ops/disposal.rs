@@ -860,6 +860,7 @@ mod tests {
     };
     use crate::host::limits::Limits;
     use crate::host::outcome::{Abrupt, Completion};
+    use crate::host::{Cx, HostCall};
     use crate::realm::intrinsics::Intrinsic;
     use crate::value::{ObjectRef, Realm, Value};
     use crate::{AgentState, Outcome, Parsed, Source, Termination};
@@ -1262,20 +1263,48 @@ mod tests {
         assert_eq!(text_of(&mut agent, &realm, "log.join();"), "s");
     }
 
+    /// A host function that sets the interrupt flag of its agent: the form of
+    /// `crates/swell/tests/interrupt.rs` (HOST-96, `interrupt_now`), which sets the flag from
+    /// inside the run, with no second thread and no wait.
+    fn interrupt_now(cx: &mut Cx<'_, NoHooks>, _call: HostCall<'_>) -> Completion<Value> {
+        cx.agent.interrupt_handle().interrupt();
+        Ok(Value::Undefined)
+    }
+
+    /// Make the global `name` of `realm` the host function [`interrupt_now`].
+    fn publish_interrupt_now(
+        agent: &mut Agent<NoHooks>,
+        realm: &Realm,
+        global: ObjectRef,
+        name: &str,
+    ) {
+        let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+        let function = agent
+            .create_host_function(handle, "interruptNow", 0, interrupt_now, false, None)
+            .unwrap();
+        publish(agent, global, name, Value::Object(function));
+    }
+
     /// `dispose_resources_sync` over `[second, first]` where `first` loops for ever and `second`
     /// bumps a counter: the termination it answers, with the counter of `second` and the count
-    /// of starts of `first` read in the next entry. With `interrupt` a thread interrupts the loop
-    /// after a pause; otherwise `limits` end it.
+    /// of starts of `first` read in the next entry. `first` calls the global `kick` before its
+    /// loop; with `interrupt` that is the host function [`interrupt_now`] (so the interrupt is
+    /// set inside the first method, after it started), else a function that does nothing and
+    /// `limits` end the loop.
     fn dispose_with_endless_first(limits: Limits, interrupt: bool) -> (Abrupt, String, String) {
         let (mut agent, realm) = agent_with_realm_and(limits);
         run(
             &mut agent,
             &realm,
             "var counter = 0, started = 0;\n\
+             var kick = function () {};\n\
              var second = { [Symbol.dispose]() { counter++; } };\n\
-             var first = { [Symbol.dispose]() { started++; for (;;) {} } };",
+             var first = { [Symbol.dispose]() { started++; kick(); for (;;) {} } };",
         );
         let global = enter_realm(&mut agent, &realm);
+        if interrupt {
+            publish_interrupt_now(&mut agent, &realm, global, "kick");
+        }
         let mut list: ResourceList = ChargedVec::new();
         for name in ["second", "first"] {
             let value = read(&mut agent, global, name);
@@ -1283,17 +1312,7 @@ mod tests {
                 .add_disposable_resource(&mut list, value, DisposeHint::Sync, None)
                 .unwrap();
         }
-        let handle = agent.interrupt_handle();
-        let interrupter = interrupt.then(|| {
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(30));
-                handle.interrupt();
-            })
-        });
         let result = agent.dispose_resources_sync(&list, Ok(Value::Undefined));
-        if let Some(interrupter) = interrupter {
-            interrupter.join().unwrap();
-        }
         assert_eq!(agent.state(), AgentState::Alive);
         let Err(abrupt) = result else {
             panic!("{result:?}");
@@ -1306,14 +1325,11 @@ mod tests {
     /// A termination in a dispose method ends the disposal at once and calls no further method
     /// (`docs/design/engine.md`, "A termination closes nothing"): with `steps_per_entry` small
     /// enough for the endless loop of the first method to exhaust it, `dispose_resources_sync`
-    /// answers `Terminated(StepBudget)`; with the loop interrupted from another thread (an
-    /// interrupt ends only the step it meets, so a later method could run) it answers
+    /// answers `Terminated(StepBudget)`; with the interrupt set by a host function that the first
+    /// method calls before its loop (an interrupt ends only the step it meets, so a later method
+    /// could run, and the step budget cannot tell a return at once from a go-on) it answers
     /// `Terminated(Interrupted)`. Either way the first method started once, the counter the
-    /// second method would bump reads 0 in the next entry, and the agent stays alive. An
-    /// interrupt is taken at the first step charged after it is sent, so one sent before the
-    /// first method started would end the disposal before any method ran (the loop below would
-    /// not tell a return at once from a go-on): the interrupt case runs again, up to 5 times,
-    /// until the first method has started, and asserts that it did.
+    /// second method would bump reads 0 in the next entry, and the agent stays alive.
     #[test]
     fn a_termination_in_a_dispose_method_runs_no_further_method() {
         let mut small = limits();
@@ -1325,20 +1341,9 @@ mod tests {
         let (abrupt, counter, started) = dispose_with_endless_first(small, false);
         assert_eq!(abrupt, Abrupt::Terminated(Termination::StepBudget));
         assert_eq!((counter.as_str(), started.as_str()), ("0", "1"));
-        let mut outcome = None;
-        for _ in 0..5 {
-            let mut endless = limits();
-            endless.steps_per_entry = u64::MAX;
-            let (abrupt, counter, started) = dispose_with_endless_first(endless, true);
-            assert_eq!(abrupt, Abrupt::Terminated(Termination::Interrupted));
-            assert_eq!(counter, "0");
-            if started == "1" {
-                outcome = Some(started);
-                break;
-            }
-            assert_eq!(started, "0");
-        }
-        assert_eq!(outcome.as_deref(), Some("1"));
+        let (abrupt, counter, started) = dispose_with_endless_first(limits(), true);
+        assert_eq!(abrupt, Abrupt::Terminated(Termination::Interrupted));
+        assert_eq!((counter.as_str(), started.as_str()), ("0", "1"));
     }
 
     /// Further cases of the disposal core.
@@ -1957,9 +1962,13 @@ mod tests {
             run(
                 &mut agent,
                 &realm,
-                "var forever = { [Symbol.dispose]() { for (;;) {} } };",
+                "var kick = function () {};\n\
+                 var forever = { [Symbol.dispose]() { kick(); for (;;) {} } };",
             );
             let global = enter_realm(&mut agent, &realm);
+            if interrupt {
+                publish_interrupt_now(&mut agent, &realm, global, "kick");
+            }
             let value = read(&mut agent, global, "forever");
             let mut list: ResourceList = ChargedVec::new();
             agent
@@ -1967,21 +1976,13 @@ mod tests {
                 .unwrap();
             let mut progress = agent.dispose_async_begin(list, Ok(Value::Undefined));
             keep_progress(&mut agent, &progress);
-            let handle = agent.interrupt_handle();
-            let interrupter = interrupt.then(|| {
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(30));
-                    handle.interrupt();
-                })
-            });
             let result = agent.dispose_async_next(&mut progress).map(|_| ());
-            if let Some(interrupter) = interrupter {
-                interrupter.join().unwrap();
-            }
             (result, agent.state())
         }
 
-        /// A termination out of a SyncToAsync method is not turned into a rejection.
+        /// A termination out of a SyncToAsync method is not turned into a rejection: ended by the
+        /// step budget, and ended by an interrupt that the method sets (as the host function
+        /// `interruptNow` of `crates/swell/tests/interrupt.rs` does) before its loop.
         #[test]
         fn sync_to_async_termination_passes_up() {
             let mut small = limits();
@@ -1997,10 +1998,8 @@ mod tests {
                     AgentState::Alive
                 )
             );
-            let mut endless = limits();
-            endless.steps_per_entry = u64::MAX;
             assert_eq!(
-                endless_sync_to_async(endless, true),
+                endless_sync_to_async(limits(), true),
                 (
                     Err(Abrupt::Terminated(Termination::Interrupted)),
                     AgentState::Alive

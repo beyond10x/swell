@@ -163,7 +163,6 @@ pub(crate) enum BuiltinId {
     TypedArray(crate::builtins::typed_array::TypedArrayBuiltin),
     /// `%DataView%` and the functions of `%DataView.prototype%` (stub of `story:array-buffer`,
     /// filled by `story:data-view-ground`).
-    #[expect(dead_code, reason = "filled by story:data-view-ground")]
     DataView(crate::builtins::data_view::DataViewBuiltin),
     /// `%AsyncDisposableStack%` and the functions of `%AsyncDisposableStack.prototype%`
     /// (`story:async-disposable-stack`).

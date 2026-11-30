@@ -1,0 +1,33 @@
+script locals 0 strict
+  var "o"
+  declare 0
+  0000 1:1 String "a"
+  0001 1:1 StoreCompletion
+  0002 1:6 String "use strict"
+  0003 1:6 StoreCompletion
+  0004 1:20 String "b"
+  0005 1:20 StoreCompletion
+  0006 3:1 Undefined
+  0007 3:1 GetGlobal "f"
+  0008 3:1 Call 0
+  0009 3:1 StoreCompletion
+  0010 4:5 ResolveGlobal "o"
+  0011 4:9 NewObject
+  0012 4:11 Closure 1
+  0013 4:11 DefineMethod "m"
+  0014 4:5 PutGlobalRef "o"
+  0015 4:5 Pop
+  0016 0:0 LoadCompletion
+  0017 0:0 Return
+
+function 0 declaration "f" length 0 locals 0 strict
+  0000 2:23 This
+  0001 2:16 Return
+  0002 2:1 Undefined
+  0003 2:1 Return
+
+function 1 method "m" length 0 locals 0 strict
+  0000 4:24 This
+  0001 4:17 Return
+  0002 4:11 Undefined
+  0003 4:11 Return
