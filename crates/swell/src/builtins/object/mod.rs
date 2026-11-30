@@ -29,6 +29,7 @@ use alloc::vec::Vec;
 pub(crate) mod enumeration;
 pub(crate) mod from_entries;
 pub(crate) mod integrity;
+pub(crate) mod legacy;
 
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
@@ -69,6 +70,8 @@ pub(crate) enum ObjectBuiltin {
     Integrity(integrity::IntegrityBuiltin),
     /// A builtin of the group `enumeration.rs`.
     Enumeration(enumeration::EnumerationBuiltin),
+    /// A builtin of the group `legacy.rs`.
+    Legacy(legacy::LegacyBuiltin),
 }
 
 /// The argument at `index`, undefined when it is not present (clause 18: "If a built-in
@@ -123,6 +126,9 @@ impl<H: Host> Agent<H> {
                 BuiltinId::Object(id),
             )?;
         }
+        // 20.1.3.8: the accessor `__proto__` of Annex B (`legacy.rs`), after the methods above and
+        // before those of the groups.
+        self.define_object_proto_accessor(making, making.object_prototype)?;
         for (object, on_prototype) in [(constructor, false), (making.object_prototype, true)] {
             self.define_group_methods(
                 making,
@@ -144,10 +150,21 @@ impl<H: Host> Agent<H> {
                 },
                 |id| BuiltinId::Object(ObjectBuiltin::Enumeration(id)),
             )?;
+            self.define_group_methods(
+                making,
+                object,
+                if on_prototype {
+                    legacy::PROTOTYPE_METHODS
+                } else {
+                    legacy::CONSTRUCTOR_METHODS
+                },
+                |id| BuiltinId::Object(ObjectBuiltin::Legacy(id)),
+            )?;
         }
         let prototype = making.object_prototype;
         self.define_symbol_data(making, prototype, &integrity::prototype_symbol_data())?;
         self.define_symbol_data(making, prototype, &enumeration::prototype_symbol_data())?;
+        self.define_symbol_data(making, prototype, &legacy::prototype_symbol_data())?;
         Ok(constructor)
     }
 
@@ -179,6 +196,9 @@ impl<H: Host> Agent<H> {
             }
             ObjectBuiltin::Enumeration(id) => {
                 self.run_object_enumeration_builtin(id, function, this, args, new_target)
+            }
+            ObjectBuiltin::Legacy(id) => {
+                self.run_object_legacy_builtin(id, function, this, args, new_target)
             }
         }
     }
@@ -584,21 +604,23 @@ impl<H: Host> Agent<H> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ObjectBuiltin, enumeration, integrity};
+    use super::{ObjectBuiltin, enumeration, integrity, legacy};
     use crate::builtins::group_testing::{GroupMethod, check_group_keys, group_methods};
     use crate::host::agent::Agent;
     use crate::host::hooks::test_host::{NoHooks, agent_with_realm, enter};
-    use crate::object::builtin_function::BuiltinId;
+    use crate::object::ObjectKind;
+    use crate::object::builtin_function::{Behaviour, BuiltinId};
     use crate::object::ordinary::OrdinaryData;
-    use crate::object::property::Key;
+    use crate::object::property::{Key, Slot};
     use crate::realm::intrinsics::Intrinsic;
     use crate::value::{ObjectRef, Value};
     use alloc::string::String;
     use alloc::vec::Vec;
 
     /// The order of keys of `Object` and `Object.prototype` (`story:builtin-group-modules`):
-    /// the keys of the base in the base's order, then the keys of the groups `integrity` and
-    /// `enumeration`, and nothing else, each a method of its group that runs through its
+    /// the keys of the base in the base's order (on `Object.prototype`, with the accessor
+    /// `__proto__` last), then the keys of the groups `integrity`, `enumeration` and `legacy`,
+    /// and nothing else, each a method of its group that runs through its
     /// function object; `Object.prototype` has no Symbol key on the base.
     #[test]
     fn every_group_module_installs_and_runs_through_its_constructor() {
@@ -614,6 +636,9 @@ mod tests {
             group_methods(enumeration::CONSTRUCTOR_METHODS, |i| {
                 BuiltinId::Object(ObjectBuiltin::Enumeration(i))
             }),
+            group_methods(legacy::CONSTRUCTOR_METHODS, |i| {
+                BuiltinId::Object(ObjectBuiltin::Legacy(i))
+            }),
         ]
         .concat();
         let prototype_groups: Vec<GroupMethod> = [
@@ -622,6 +647,9 @@ mod tests {
             }),
             group_methods(enumeration::PROTOTYPE_METHODS, |i| {
                 BuiltinId::Object(ObjectBuiltin::Enumeration(i))
+            }),
+            group_methods(legacy::PROTOTYPE_METHODS, |i| {
+                BuiltinId::Object(ObjectBuiltin::Legacy(i))
             }),
         ]
         .concat();
@@ -651,10 +679,60 @@ mod tests {
                 "hasOwnProperty",
                 "propertyIsEnumerable",
                 "toString",
+                "__proto__",
             ],
             &prototype_groups,
             &[],
         );
+        // `__proto__` is an accessor, not a method: { [[Enumerable]]: false, [[Configurable]]:
+        // true } with a getter named "get __proto__" of "length" 0 and a setter named "set
+        // __proto__" of "length" 1, each running its group's steps.
+        let key = agent.name_key("__proto__").unwrap();
+        let property = agent.get_own_property(prototype, key).unwrap().unwrap();
+        assert!(!property.enumerable && property.configurable);
+        let Slot::Accessor {
+            get: Some(getter),
+            set: Some(setter),
+        } = property.slot
+        else {
+            panic!("{property:?}");
+        };
+        for (function, name, length, id) in [
+            (
+                getter,
+                "get __proto__",
+                0.0,
+                legacy::LegacyBuiltin::GetProto,
+            ),
+            (
+                setter,
+                "set __proto__",
+                1.0,
+                legacy::LegacyBuiltin::SetProto,
+            ),
+        ] {
+            let ObjectKind::BuiltinFunction(builtin) = &agent.engine_object(function).unwrap().kind
+            else {
+                panic!("{name} is not a built-in function");
+            };
+            assert!(
+                matches!(
+                    builtin.behaviour,
+                    Behaviour::Builtin(steps)
+                        if steps == BuiltinId::Object(ObjectBuiltin::Legacy(id))
+                ),
+                "{name}"
+            );
+            agent.keep(Value::Object(function));
+            let length_key = agent.name_key("length").unwrap();
+            assert_eq!(agent.get(function, length_key), Ok(Value::Number(length)));
+            let name_key = agent.name_key("name").unwrap();
+            let Ok(Value::String(own_name)) = agent.get(function, name_key) else {
+                panic!("{name} has no name");
+            };
+            let units = agent.string_units_for_tests(own_name).unwrap();
+            assert_eq!(String::from_utf16_lossy(&units), name);
+        }
     }
 
     /// `#sec-object.prototype.tostring`, steps 15 and 16: an own @@toStringTag that is a String

@@ -13,10 +13,13 @@
 use crate::support;
 
 use support::host::{
-    TestHost, agent, data, get, get_object, global, is_error_of, key, object, realm, string, text,
-    thrown,
+    TestHost, agent, agent_with, data, get, get_object, global, is_error_of, key, limits, object,
+    realm, string, text, thrown,
 };
-use swell::{Completion, Cx, ErrorKind, HostCall, ObjectRef, PropertyDescriptor, Value};
+use swell::{
+    Abrupt, Agent, Completion, Cx, ErrorKind, HostCall, ObjectRef, PropertyDescriptor, Realm, Root,
+    Termination, Value,
+};
 
 /// `object[name](args)`, the method read from `object`.
 fn invoke(
@@ -871,4 +874,100 @@ fn has_own_and_property_is_enumerable() {
         })
         .unwrap();
     assert_eq!(calls, ["toString", "toString", "toString"]);
+}
+
+/// The steps one entry may spend in the chain test below, and the links one entry makes of the
+/// chain: each link is an `Object.create` call, a few steps, so an entry stays far under the
+/// limit while the chain, made over several entries, is longer than one entry may walk.
+const CHAIN_LIMIT: u64 = 500;
+const LINKS_PER_ENTRY: u64 = 100;
+
+/// `links` more objects on top of `head` (`Object.create(head)` each; the end of a new chain is
+/// null), in one entry; the root of the last one made.
+fn extend_chain(
+    agent: &mut Agent<TestHost>,
+    realm: &Realm,
+    global_root: &Root,
+    head: Option<&Root>,
+    links: u64,
+) -> Root {
+    agent
+        .with_cx(realm, |cx| {
+            let global = object(cx, global_root);
+            let constructor = get_object(cx, global, "Object");
+            let mut prototype = match head {
+                Some(head) => Value::Object(object(cx, head)),
+                None => Value::Null,
+            };
+            for _ in 0..links {
+                prototype = invoke(cx, constructor, "create", &[prototype]).unwrap();
+            }
+            cx.root(prototype).unwrap()
+        })
+        .unwrap()
+}
+
+/// `Object.prototype[method]` called with `chain`'s object as the this value and the key
+/// "absent".
+fn lookup_absent(
+    agent: &mut Agent<TestHost>,
+    realm: &Realm,
+    global_root: &Root,
+    chain: &Root,
+    method: &str,
+) -> Completion<Value> {
+    agent
+        .with_cx(realm, |cx| {
+            let global = object(cx, global_root);
+            let object_constructor = get_object(cx, global, "Object");
+            let prototype = get_object(cx, object_constructor, "prototype");
+            let this = Value::Object(object(cx, chain));
+            let absent = string(cx, "absent");
+            call_with(cx, prototype, method, this, &[absent])
+        })
+        .unwrap()
+}
+
+/// `#sec-object.prototype.__lookupgetter__` and `__lookupSetter__` walk the prototype chain with
+/// [[GetPrototypeOf]] and charge a step per object they pass, as every walk of a chain does
+/// (decision 2): a lookup of an absent key through 100 objects answers undefined, one through
+/// more objects than an entry has steps ends in `Terminated(StepBudget)`, not in a fault or a
+/// hang, and the next entry runs afresh.
+#[test]
+fn a_lookup_of_a_long_prototype_chain_charges_a_step_per_hop() {
+    let mut limits = limits();
+    limits.steps_per_entry = CHAIN_LIMIT;
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    let global_root = global(&mut agent, &realm);
+    let short = extend_chain(&mut agent, &realm, &global_root, None, LINKS_PER_ENTRY);
+    let mut long = agent.duplicate(&short).unwrap();
+    let mut links = LINKS_PER_ENTRY;
+    while links < CHAIN_LIMIT + LINKS_PER_ENTRY {
+        long = extend_chain(
+            &mut agent,
+            &realm,
+            &global_root,
+            Some(&long),
+            LINKS_PER_ENTRY,
+        );
+        links += LINKS_PER_ENTRY;
+    }
+    for method in ["__lookupGetter__", "__lookupSetter__"] {
+        assert_eq!(
+            lookup_absent(&mut agent, &realm, &global_root, &short, method),
+            Ok(Value::Undefined),
+            "{method}: a chain of {LINKS_PER_ENTRY} objects"
+        );
+        assert_eq!(
+            lookup_absent(&mut agent, &realm, &global_root, &long, method),
+            Err(Abrupt::Terminated(Termination::StepBudget)),
+            "{method}: a chain of {links} objects, past the {CHAIN_LIMIT} steps of an entry"
+        );
+        assert_eq!(
+            lookup_absent(&mut agent, &realm, &global_root, &short, method),
+            Ok(Value::Undefined),
+            "{method}: the next entry runs afresh"
+        );
+    }
 }

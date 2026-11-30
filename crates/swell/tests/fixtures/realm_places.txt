@@ -150,9 +150,15 @@ global.BigInt.asUintN
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
+global.[[Prototype]].__proto__ get
+global.[[Prototype]].__proto__ set
 global.[[Prototype]].isPrototypeOf
 global.[[Prototype]].toLocaleString
 global.[[Prototype]].valueOf
+global.[[Prototype]].__defineGetter__
+global.[[Prototype]].__defineSetter__
+global.[[Prototype]].__lookupGetter__
+global.[[Prototype]].__lookupSetter__
 %AsyncFunction.prototype%.[[Prototype]].caller get
 %AsyncFunction.prototype%.[[Prototype]].bind
 %AsyncFunction.prototype%.[[Prototype]].call
