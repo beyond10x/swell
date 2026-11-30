@@ -334,11 +334,14 @@ impl<H: Host> Agent<H> {
 
     /// Whether a walk of the chain hands over to `parent`'s own [[HasProperty]], [[Get]] or
     /// [[Set]] instead of going on: a Proxy, a module namespace exotic object
-    /// (`object/module_namespace.rs`), and a host object whose override table has the override
+    /// (`object/module_namespace.rs`), a TypedArray (10.4.5: a canonical numeric key is answered
+    /// without a walk, `object/typed_array.rs`), and a host object whose override table has the override
     /// of the method `walk` makes (`object/host_overrides.rs`).
     fn walk_hands_over_to(&mut self, parent: ObjectRef, walk: Walk) -> Completion<bool> {
         match self.kind_of(parent)? {
-            super::KindTag::Proxy | super::KindTag::ModuleNamespace => Ok(true),
+            super::KindTag::Proxy
+            | super::KindTag::ModuleNamespace
+            | super::KindTag::TypedArray => Ok(true),
             super::KindTag::Host => self.host_overrides_walk(parent, walk),
             _ => Ok(false),
         }

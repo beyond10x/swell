@@ -153,9 +153,8 @@ pub(crate) enum BuiltinId {
     BigInt(crate::builtins::bigint::BigIntBuiltin),
     /// `%ArrayBuffer%` and the functions of `%ArrayBuffer.prototype%` (`story:array-buffer`).
     ArrayBuffer(crate::builtins::array_buffer::ArrayBufferBuiltin),
-    /// The functions of the typed arrays (stub of `story:array-buffer`, filled by the stories of
-    /// `%TypedArray%`).
-    #[expect(dead_code, reason = "filled by story:typed-array-ground")]
+    /// The functions of the typed arrays: `%TypedArray%`, the twelve constructors and the
+    /// functions of `%TypedArray.prototype%` (`story:typed-array-ground`).
     TypedArray(crate::builtins::typed_array::TypedArrayBuiltin),
     /// `%DataView%` and the functions of `%DataView.prototype%` (stub of `story:array-buffer`,
     /// filled by `story:data-view-ground`).

@@ -228,3 +228,4 @@ HOST-227 test swell::tail_calls::host_227_a_tail_recursion_that_never_ends_ends_
 HOST-228 test swell::tail_calls::host_228_an_interrupt_ends_a_loop_of_tail_calls
 HOST-230 test swell::array_buffer_limits::host_230_a_host_function_detaches_a_buffer
 HOST-231 test swell::array_buffer_limits::host_231_resize_and_transfer_over_the_budget_throw_a_range_error
+HOST-232 test swell::typed_array_limits::host_232_a_typed_array_over_the_budget_throws_a_range_error
