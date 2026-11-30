@@ -37,6 +37,18 @@ global.ArrayBuffer
 global.DisposableStack
 global.FinalizationRegistry
 global.AsyncDisposableStack
+global.Int8Array
+global.Uint8Array
+global.Uint8ClampedArray
+global.Int16Array
+global.Uint16Array
+global.Int32Array
+global.Uint32Array
+global.Float16Array
+global.Float32Array
+global.Float64Array
+global.BigInt64Array
+global.BigUint64Array
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
@@ -164,6 +176,9 @@ global.Iterator.zip
 global.Iterator.zipKeyed
 global.ArrayBuffer.isView
 global.ArrayBuffer[Symbol(Symbol.species)] get
+global.Int8Array.[[Prototype]]
+global.Uint8Array.fromBase64
+global.Uint8Array.fromHex
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
@@ -416,6 +431,28 @@ global.Iterator.prototype[Symbol(Symbol.dispose)]
 global.DataView.prototype.buffer get
 global.DataView.prototype.byteLength get
 global.DataView.prototype.byteOffset get
+global.DataView.prototype.getBigInt64
+global.DataView.prototype.getBigUint64
+global.DataView.prototype.getFloat16
+global.DataView.prototype.getFloat32
+global.DataView.prototype.getFloat64
+global.DataView.prototype.getInt8
+global.DataView.prototype.getInt16
+global.DataView.prototype.getInt32
+global.DataView.prototype.getUint8
+global.DataView.prototype.getUint16
+global.DataView.prototype.getUint32
+global.DataView.prototype.setBigInt64
+global.DataView.prototype.setBigUint64
+global.DataView.prototype.setFloat16
+global.DataView.prototype.setFloat32
+global.DataView.prototype.setFloat64
+global.DataView.prototype.setInt8
+global.DataView.prototype.setInt16
+global.DataView.prototype.setInt32
+global.DataView.prototype.setUint8
+global.DataView.prototype.setUint16
+global.DataView.prototype.setUint32
 global.ArrayBuffer.prototype.byteLength get
 global.ArrayBuffer.prototype.detached get
 global.ArrayBuffer.prototype.maxByteLength get
@@ -438,5 +475,41 @@ global.AsyncDisposableStack.prototype.disposeAsync
 global.AsyncDisposableStack.prototype.disposed get
 global.AsyncDisposableStack.prototype.move
 global.AsyncDisposableStack.prototype.use
+global.Int8Array.[[Prototype]][Symbol(Symbol.species)] get
+global.Uint8Array.prototype.setFromBase64
+global.Uint8Array.prototype.setFromHex
+global.Uint8Array.prototype.toBase64
+global.Uint8Array.prototype.toHex
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]
+global.Int8Array.prototype.[[Prototype]].buffer get
+global.Int8Array.prototype.[[Prototype]].byteLength get
+global.Int8Array.prototype.[[Prototype]].byteOffset get
+global.Int8Array.prototype.[[Prototype]].length get
+global.Int8Array.prototype.[[Prototype]].entries
+global.Int8Array.prototype.[[Prototype]].keys
+global.Int8Array.prototype.[[Prototype]].values
+global.Int8Array.prototype.[[Prototype]].at
+global.Int8Array.prototype.[[Prototype]].includes
+global.Int8Array.prototype.[[Prototype]].indexOf
+global.Int8Array.prototype.[[Prototype]].lastIndexOf
+global.Int8Array.prototype.[[Prototype]].join
+global.Int8Array.prototype.[[Prototype]].toLocaleString
+global.Int8Array.prototype.[[Prototype]].every
+global.Int8Array.prototype.[[Prototype]].some
+global.Int8Array.prototype.[[Prototype]].forEach
+global.Int8Array.prototype.[[Prototype]].reduce
+global.Int8Array.prototype.[[Prototype]].reduceRight
+global.Int8Array.prototype.[[Prototype]].find
+global.Int8Array.prototype.[[Prototype]].findIndex
+global.Int8Array.prototype.[[Prototype]].findLast
+global.Int8Array.prototype.[[Prototype]].findLastIndex
+global.Int8Array.prototype.[[Prototype]].filter
+global.Int8Array.prototype.[[Prototype]].map
+global.Int8Array.prototype.[[Prototype]].slice
+global.Int8Array.prototype.[[Prototype]].subarray
+global.Int8Array.prototype.[[Prototype]].set
+global.Int8Array.prototype.[[Prototype]].copyWithin
+global.Int8Array.prototype.[[Prototype]].fill
+global.Int8Array.prototype.[[Prototype]].reverse
+global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get

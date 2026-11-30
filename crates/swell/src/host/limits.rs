@@ -92,10 +92,33 @@ pub const HOST_OBJECT_LIVE_BYTES: u64 = 256;
 pub const PROPERTY_LIVE_BYTES: u64 = 448;
 
 /// The most a realm of 300 host functions and 40 host objects with 600 definitions raises
-/// `heap_bytes()` by from its reading after `create_realm`, the growth of the arenas included
-/// (decision 14; HOST-187): the size of a browser's generated bindings. Measured and rounded as
-/// [`HOST_FUNCTION_LIVE_BYTES`].
-pub const BINDINGS_REALM_HEAP_BYTES: u64 = 506_112;
+/// `live_bytes()` by from its reading after `create_realm`, both readings after two collections
+/// with every binding rooted (decision 14; HOST-187): the size of a browser's generated
+/// bindings, 287 members spread over 13 interface prototype objects (at most 24 definitions on
+/// one), 273 properties spread over 27 other host objects, and 14 definitions on the global.
+/// Measured and rounded as [`HOST_FUNCTION_LIVE_BYTES`]: the largest rise read was 293,504 bytes,
+/// at the realm `create_realm` makes and at every padding of it up to 1,024 host functions.
+///
+/// What the value holds, by the rule of the doubling: a property list and its index map grow by
+/// doubling, so an object that takes definitions past 64, 128, 256 or 512 own properties adds
+/// 6,272, 12,544, 25,088 or 50,176 bytes, each step twice the one before (100,352 at 1,024). The
+/// 14 definitions on the global pass 64 in the 293,504 (the realm's global has 51 own properties
+/// when the padding binds one; 50 without it, and then the rise is 287,232). The eighth the
+/// value adds covers the steps up to 256; the global's step at 512 is over it. The ceiling holds
+/// while the global has fewer than 499 own properties at the first reading, and is of this
+/// spread of the definitions: an object that takes more than 24 follows
+/// [`PROPERTY_LIVE_BYTES`] and the doubling of its list (the 287 members on one object and the
+/// 273 properties on one other raise `live_bytes()` by 337,540 to 343,812).
+///
+/// It does not bound the rise of `heap_bytes()`, which has no constant: an arena doubles when it
+/// is full, so that rise is these bytes plus the free room the arenas hold after their last
+/// doublings, and the realm `create_realm` made sets it (read on 2026-11-30 at a realm of 440
+/// places: 398,621 with no padding, 534,941 with 200 host functions of padding, 618,909 with
+/// 400; each is a record of that day, not a claim about a later engine). No bound of the rise
+/// of `heap_bytes()` can be computed from two readings: `heap_bytes()` less `live_bytes()` plus
+/// this value is not one. A host that sets `memory_bytes` for its bindings reads `heap_bytes()`
+/// after it built them once, in an agent without that budget.
+pub const BINDINGS_REALM_LIVE_BYTES: u64 = 330_240;
 
 /// The two seeds of an agent (decision 3), and the only randomness the engine has.
 /// `Agent::new` is the only function of the interface that takes them (HOST-146).

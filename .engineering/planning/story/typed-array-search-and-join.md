@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/search.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_search.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:25Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:25Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -58,3 +58,45 @@ The runner passes every run, in every mode, of the 231 cases of the list, with `
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tasearch` (`impl/tasearch`: `c9910d20`, the correction
+`c6aada28` and the corrected ground taken in `b55a80d4`, on the base `faebee43`), read by
+one adversary pass with an addendum and by the coordinator.
+
+- `at`, `includes`, `indexOf`, `lastIndexOf`, `join` and `toLocaleString` of
+  `%TypedArray%.prototype`, in `builtins/typed_array/search.rs`, and `toString` as the
+  function object of `Array.prototype.toString`. The realm gains 6 places.
+- `install` has the form of the ground's stub: `install<H: Host>(agent, making, target)`,
+  and defines six functions. `toString` is defined by a second function,
+  `install_to_string(agent, array_prototype, target)`, called from `realm/intrinsics.rs`
+  right after `create_typed_array_constructors` (7 lines there): the walk of the realm has
+  no intrinsics table until it ends. `toString` is therefore the last own property of the
+  prototype that this group adds. `SearchBuiltin` has six variants.
+- The story says the length is read again after the conversion of `fromIndex`. The pinned
+  draft (23.2.3.16, 23.2.3.17, 23.2.3.20) reads it once, at the start: the loop runs to
+  that length, an index the buffer lost reads as `undefined`, and `indexOf` and
+  `lastIndexOf` skip it. The code follows the draft.
+- Each element a walk visits charges one step. `at` charges none.
+- On a `BigInt64Array` and a `BigUint64Array` the three searches and `join` make no
+  BigInt: a search compares the 64 bits of each element with the 64 bits of the search
+  value, worked out once after a range check; `join` writes the decimal text from the 64
+  bits. 65,536 elements answer under a memory budget of 4 MiB above the array.
+- `toLocaleString` makes each element and calls its method, looked up on the prototype of
+  the element's type without a wrapper object. Over 65,536 elements it needs about
+  3.8 MiB (`Uint8Array`) and 5.9 MiB (`BigInt64Array`) above the array, what the script
+  loop that does the same work needs: the collector's trigger counts bytes charged and
+  sees small garbage late.
+- The story names one test at 2^22 elements under 2^20 steps. Delivered: 2^20 elements
+  under a budget of 2^14 + 2^11 (the story's size ran 21 s with a collection at every
+  safe point), for `indexOf`, `lastIndexOf`, `includes`, `join` and `toLocaleString`.
+- The unit has 18 tests in `crates/swell/tests/typed_array_search.rs`; the rule of the
+  gate's collect step keeps two of them (653 tests on the unit's branch). With a
+  collection at every safe point the tables run on samples.
+- Five keeps of the walks are held by no test (the typed array, the separator, the
+  element, the answer of its method, the String made of the answer): another root holds
+  each value today, and the module's doc comment names it. They stay for the day a safe
+  point moves.
+- `typed_array_element_get` in `create.rs` loses its mark `expect(dead_code)`.
+- The part run of the story reads `passed 3243 bound 3243 B 3012 F 231 R 0`.

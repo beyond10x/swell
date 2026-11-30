@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The bindings-realm ceiling counts records and holds at every size of the realm
 summary: HOST-187's ceiling bounds the rise of heap_bytes(), arena growth included, and reads 534,941 of 506,112 once the global object has 200 properties more; the ceiling bounds live_bytes() under a name that says so, and the test holds at every size the lane slow runs.
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T09:48:35Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-30T09:48:36Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -94,3 +94,41 @@ changelog's Host interface heading.
   the report names the bytes that differ and the records that own them.
 - The test that compares the design text with the constants reads the new name and value.
 - The lane `slow` has no red test of `host_objects` on the unit's head.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `host187` (`impl/host187`: `0b8588db` and the
+correction `9a400b80`, on the wave branch at `097447dd`), read by one adversary pass and
+by the coordinator.
+
+- The public constant `BINDINGS_REALM_HEAP_BYTES` (506,112) is removed.
+  `BINDINGS_REALM_LIVE_BYTES` (330,240) takes its place: the most the bindings of HOST-187
+  raise `live_bytes()` by, from the reading after `create_realm` and two collections to
+  the reading after the last definition and two collections, with every host function,
+  every host object and the global rooted.
+- The title says "at every size of the realm". Delivered is narrower. The rise reads
+  287,232 at the realm `create_realm` makes and 293,504 at every padding read (to 1,024
+  host functions), and the ceiling is of one spread of the definitions (287 members over
+  13 prototype objects, at most 24 on one; 273 properties over 27 other host objects; 14
+  on the global) and of a window: the global has fewer than 499 own properties at the
+  first reading.
+- The rule behind the window: a property list and its index map grow by doubling, so a
+  list that passes 64, 128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or
+  50,176 bytes. The ceiling covers the steps up to 256. A global at 499 to 512 own
+  properties reads 337,408; 287 members on one prototype read 337,540.
+- The story says "k properties more on the global object". The padding of the lane
+  (`support::host::pad_realm`) binds one object with k host functions on the global under
+  one Symbol: the global has one property more at every k above 0.
+- The rise of `heap_bytes()` has no constant and no bound from two readings. A host that
+  sets `memory_bytes` for its bindings reads `heap_bytes()` once after it built them, in
+  an agent without that budget.
+- Three tests in `crates/swell/tests/host_objects.rs`:
+  `host_187_a_realm_of_300_host_functions_and_40_host_objects`,
+  `host_187_the_ceiling_covers_the_global_up_to_512_own_properties` and
+  `host_187_the_ceiling_is_of_the_spread_of_the_definitions_over_the_objects`. A third
+  reading after one more collection equals the second, and every binding is used through
+  its root after the readings.
+- `task test-realm-sizes` reads `realm-sizes: 0 run(s) red` on the unit's head.
+- `conformance/host/requirements.txt` is unchanged: the test of HOST-187 keeps its name.
+  `conformance/host/surface.txt` is the snapshot of the last release and is written at
+  the next one.

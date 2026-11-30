@@ -13,7 +13,7 @@ relations:
 scope:
 - confidence: cited
   path: crates/swell/src/builtins/data_view/get_set.rs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:18Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:18Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
@@ -56,3 +56,26 @@ The runner passes every run, in every mode, of the 458 cases of the list, with `
 ## Out of scope
 
 The constructor and the three accessors (`story:data-view-ground`); typed arrays (their stories); `Atomics` (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `dvgetset` (`impl/dvgetset`: `bc6a3357`, the
+correction `87b629ec` and the corrected ground taken in `ff16133f`, on the base `faebee43`),
+read by one adversary pass and by the coordinator.
+
+- The story's order "ToIndex, ToBoolean, then the value" holds for `get` only: the pinned
+  clause of SetViewValue converts the value before `ToBoolean(isLittleEndian)`. The code
+  follows the clause; the difference cannot be seen from script.
+- `GetSetBuiltin` has the variants `Get(ElementType)` and `Set(ElementType)`; `METHODS`
+  holds the 22 entries in the clause's order. `get_view_value` and `set_view_value` take
+  the view and `littleEndian` as values and do RequireInternalSlot and ToBoolean inside.
+- A call that succeeds allocates nothing but the BigInt of a BigInt `get`: the method's
+  name is built where an error is thrown. The `RangeError` of an index past the end names
+  the method.
+- Each call charges one step.
+- The story adds no test. The unit has 14 library tests in `get_set.rs` (two of its own,
+  the adversary's twelve adopted in the correction); the collect rule keeps five of them.
+- Two orders no test holds, since no script can see them: the bounds of `get` read before
+  or after `ToBoolean`; `littleEndian` of a one-byte type.
+- The realm gains 22 places.
+- The part run of the story: all 458 cases of the list pass.

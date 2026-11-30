@@ -51,6 +51,9 @@
 //! No step is charged and no safe point is passed while they are made, so the objects made
 //! first need no root until the realm record holds them all.
 
+use swell_num::element::ElementType;
+
+use crate::builtins::typed_array::element_index;
 use crate::heap::arena::Handle;
 use crate::heap::collect::Mark;
 use crate::host::agent::Agent;
@@ -276,6 +279,16 @@ pub(crate) enum Intrinsic {
     AsyncDisposableStack,
     /// `%AsyncDisposableStack.prototype%` (27.4.3).
     AsyncDisposableStackPrototype,
+    /// `%TypedArray%` (23.2.1), `story:typed-array-ground`: no global property.
+    #[expect(dead_code, reason = "read by the method stories of slice 13")]
+    TypedArray,
+    /// `%TypedArray.prototype%` (23.2.3).
+    #[expect(dead_code, reason = "read by the method stories of slice 13")]
+    TypedArrayPrototype,
+    /// The constructor of one of the twelve typed arrays (23.2.5, `Int8Array` and the rest).
+    TypedArrayConstructor(ElementType),
+    /// The prototype of one of the twelve typed array constructors (23.2.7).
+    TypedArrayConstructorPrototype(ElementType),
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -372,6 +385,10 @@ pub(crate) struct Intrinsics {
     finalization_registry_prototype: ObjectRef,
     async_disposable_stack: ObjectRef,
     async_disposable_stack_prototype: ObjectRef,
+    typed_array: ObjectRef,
+    typed_array_prototype: ObjectRef,
+    typed_array_constructors: [ObjectRef; 12],
+    typed_array_prototypes: [ObjectRef; 12],
 }
 
 impl Intrinsics {
@@ -466,6 +483,18 @@ impl Intrinsics {
             Intrinsic::FinalizationRegistryPrototype => self.finalization_registry_prototype,
             Intrinsic::AsyncDisposableStack => self.async_disposable_stack,
             Intrinsic::AsyncDisposableStackPrototype => self.async_disposable_stack_prototype,
+            Intrinsic::TypedArray => self.typed_array,
+            Intrinsic::TypedArrayPrototype => self.typed_array_prototype,
+            Intrinsic::TypedArrayConstructor(element) => (self
+                .typed_array_constructors
+                .get(element_index(element))
+                .copied())
+            .unwrap_or(self.typed_array),
+            Intrinsic::TypedArrayConstructorPrototype(element) => (self
+                .typed_array_prototypes
+                .get(element_index(element))
+                .copied())
+            .unwrap_or(self.typed_array_prototype),
         }
     }
 
@@ -569,7 +598,16 @@ impl Intrinsics {
             self.finalization_registry_prototype,
             self.async_disposable_stack,
             self.async_disposable_stack_prototype,
+            self.typed_array,
+            self.typed_array_prototype,
         ] {
+            mark.object(object);
+        }
+        for &object in self
+            .typed_array_constructors
+            .iter()
+            .chain(&self.typed_array_prototypes)
+        {
             mark.object(object);
         }
         for error in self
@@ -790,6 +828,14 @@ impl<H: Host> Agent<H> {
             self.create_finalization_registry_constructor(making)?;
         let (async_disposable_stack, async_disposable_stack_prototype) =
             self.create_async_disposable_stack_constructor(making)?;
+        let typed_arrays = self.create_typed_array_constructors(making)?;
+        // %TypedArray.prototype.toString% (23.2.3.34) is %Array.prototype.toString%: the walk
+        // above has no table of intrinsics yet, so the two prototypes are handed over here.
+        crate::builtins::typed_array::search::install_to_string(
+            self,
+            array_prototype,
+            typed_arrays.typed_array_prototype,
+        )?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
         // methods `create_array_constructor` has defined on %Array.prototype%, read before any
@@ -869,6 +915,10 @@ impl<H: Host> Agent<H> {
             finalization_registry_prototype,
             async_disposable_stack,
             async_disposable_stack_prototype,
+            typed_array: typed_arrays.typed_array,
+            typed_array_prototype: typed_arrays.typed_array_prototype,
+            typed_array_constructors: typed_arrays.constructors,
+            typed_array_prototypes: typed_arrays.prototypes,
         };
         match self.heap.realms.get_mut(realm) {
             Ok(record) => {
