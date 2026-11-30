@@ -22,7 +22,9 @@ fn realm_bytes() -> u64 {
 /// with, as the swell binary built from the base `715be40c` found by bisection of `--steps`
 /// (`swell --steps <n> <file>` answers normally from that count and not below it). The count is
 /// the steps of the code the compiler emitted: a list compiled in another order, or with an
-/// instruction more or less, moves it.
+/// instruction more or less, moves it. `07-for-heads.js` moved with the merge of the wave head
+/// `f76a26cc`: 262 at the base, 267 now; the red proxy_shape_traps test of the cost of a for-in
+/// on that head reads a changed cost of a for-in too.
 const STEPS: &[(&str, &str, u64)] = &[
     (
         "01-completion-first.js",
@@ -57,7 +59,7 @@ const STEPS: &[(&str, &str, u64)] = &[
     (
         "07-for-heads.js",
         include_str!("list_steps/07-for-heads.js"),
-        262,
+        267,
     ),
     (
         "08-try-lists.js",
