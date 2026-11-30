@@ -252,6 +252,11 @@ pub(crate) enum Intrinsic {
     ArrayBuffer,
     /// `%ArrayBuffer.prototype%` (25.1.6).
     ArrayBufferPrototype,
+    /// `%escape%` (B.2.1.1, `#sec-escape-string`),
+    /// `story:annexb-string-and-escape-functions`: the global `escape`.
+    Escape,
+    /// `%unescape%` (B.2.1.2, `#sec-unescape-string`): the global `unescape`.
+    Unescape,
 }
 
 /// What the builtins of a realm are made with while CreateIntrinsics runs, before the realm
@@ -424,6 +429,8 @@ impl Intrinsics {
             Intrinsic::WrapForValidIteratorPrototype => self.wrap_for_valid_iterator_prototype,
             Intrinsic::ArrayBuffer => self.array_buffer,
             Intrinsic::ArrayBufferPrototype => self.array_buffer_prototype,
+            Intrinsic::Escape => self.uri.escape,
+            Intrinsic::Unescape => self.uri.unescape,
         }
     }
 
@@ -517,6 +524,8 @@ impl Intrinsics {
             self.wrap_for_valid_iterator_prototype,
             self.array_buffer,
             self.array_buffer_prototype,
+            self.uri.escape,
+            self.uri.unescape,
         ] {
             mark.object(object);
         }

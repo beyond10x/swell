@@ -137,6 +137,9 @@ impl<H: Host> Agent<H> {
             ("decodeURIComponent", Intrinsic::DecodeUriComponent),
             ("encodeURI", Intrinsic::EncodeUri),
             ("encodeURIComponent", Intrinsic::EncodeUriComponent),
+            // B.2.1.1 and B.2.1.2, the same attributes.
+            ("escape", Intrinsic::Escape),
+            ("unescape", Intrinsic::Unescape),
         ] {
             let value = self.intrinsic(realm, which)?;
             let key = self.name_key(name)?;
