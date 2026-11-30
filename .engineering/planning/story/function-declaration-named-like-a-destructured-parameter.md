@@ -14,7 +14,7 @@ scope:
   path: crates/compiler/src/resolve.rs
 - confidence: inferred
   path: crates/swell/tests/language/function-declaration-named-like-a-parameter-with-patterns.js
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -55,3 +55,23 @@ test262, the part run (never the full run): with `CHECKOUT` the directory `.cach
 ## Out of scope
 
 A parameter-scope change beyond the one the probe names; Annex B function-in-block rules (slice 18); the parser (`crates/syntax`) unless the probe shows the fault is raised there; any other case of slice 19.
+
+## As delivered
+
+Delivered on 2026-11-29 by the unit `fnparam` (`impl/fnparam`, one commit `0859ef8d` on the
+base `db0886e9`), read by one adversary pass and by the coordinator.
+
+- The cause was not in the resolver, the story's first suspect: the binding the resolver
+  gives is right. The store loop of the function declarations in `compile_function`
+  (`crates/compiler/src/function.rs`) took a local and an environment binding only; it
+  now takes a lexical binding at a local or an environment slot as well, unchecked,
+  because every parameter is initialized before the declarations are stored.
+- `crates/compiler/src/resolve.rs` is not changed, so the story of slice 15 that writes
+  `function_body` there meets no hunk of this one.
+- One language script:
+  `crates/swell/tests/language/function-declaration-named-like-a-parameter-with-patterns.js`
+  (the case of the story, a declaration named like a name of a pattern, a read through a
+  closure, a `var` of the name that keeps the parameter's value).
+- No golden of the compiler changed: no golden source has this form.
+- The part run of the story's 669 files: `passed 669 bound 669 B 668 F 1 R 0`;
+  `staging/sm/extensions/regress-591450.js` passes in both modes.

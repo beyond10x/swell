@@ -8,6 +8,9 @@
 //! makes a `LoadRequest` (`story:module-records-loading-and-module-runs`, `module/loading.rs`),
 //! with its agent key and its roots (HOST-67, HOST-153); a `Job`'s come with HOST-154.
 
+use core::cell::Cell;
+use core::fmt;
+
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::string::ToString;
@@ -34,23 +37,167 @@ pub enum JobKind {
     FinalizationRegistryCleanup,
 }
 
+/// What a [`Job`] does when the host runs it (`Agent::run_job`): one variant for each kind. The
+/// enum is private to the engine, so a variant added for another kind changes no public item.
+pub(crate) enum JobWork {
+    /// CleanupFinalizationRegistry (`#sec-cleanup-finalization-registry`) of the registry the
+    /// root holds, which the job keeps alive until it is run or dropped; the guard says to the
+    /// registry that the host holds a job of it.
+    Cleanup(Root, OutstandingJob),
+    /// The resolution of an `Atomics.waitAsync` promise (`#sec-hostenqueuegenericjob`): the
+    /// promise, which the job's root keeps alive until it is run or dropped, is fulfilled with
+    /// the String of `result`.
+    Generic { promise: Root, result: WaitResult },
+    /// The timeout of an `Atomics.waitAsync` waiter (`#sec-hostenqueuetimeoutjob`): the host runs
+    /// it once the milliseconds it was given have passed; the promise is the waiter's.
+    Timeout { promise: Root },
+}
+
+/// What a generic job resolves its promise with: the String `"ok"` or `"timed-out"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "made by Atomics.waitAsync, a later story")
+)]
+pub(crate) enum WaitResult {
+    Ok,
+    TimedOut,
+}
+
+impl WaitResult {
+    /// The String the promise is fulfilled with.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            WaitResult::Ok => "ok",
+            WaitResult::TimedOut => "timed-out",
+        }
+    }
+}
+
+/// The mark a cleanup job leaves on its registry while it exists: the registry gets no second
+/// job while the host holds one that is neither run nor dropped, and gets one at a later
+/// collection once this one is gone, whatever it left (`story:finalization-registry-and-cleanup-jobs`).
+/// The registry holds the flag, the job holds a second owner of it, and the drop of the job,
+/// which no agent code sees, clears it: no allocation, no agent.
+pub(crate) struct OutstandingJob(Rc<Cell<bool>>);
+
+impl OutstandingJob {
+    /// Set `flag` and answer the guard that clears it when dropped.
+    pub(crate) fn set(flag: &Rc<Cell<bool>>) -> OutstandingJob {
+        flag.set(true);
+        OutstandingJob(Rc::clone(flag))
+    }
+}
+
+impl Drop for OutstandingJob {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+/// The bytes of the shared flag of [`OutstandingJob`], the counts of its `Rc` and the cell.
+pub(crate) const OUTSTANDING_BYTES: u64 = 32;
+
 /// A Job Abstract Closure handed to the host (decision 11, `#sec-jobs`). Neither `Clone` nor
-/// `Copy`. The root of the closure and the agent key come with slices 10 and 14.
-#[derive(Debug)]
+/// `Copy`. It holds the key of its agent, the realm it runs in and its work. The bytes of the job
+/// are the registry's: the registry reserved them with its own box before it existed, and it
+/// lives as long as the job does, since the job's root holds it; a dropped job drops its root,
+/// which the agent's next safe point releases, and credits no byte. A registry has one job at a
+/// time: while the host holds one, no collection hands the host another of that registry. A job
+/// dropped unrun, or run to a throw or a termination, leaves the cells it did not take in the
+/// registry, and the next collection that finds the registry reachable offers a new job.
 pub struct Job {
-    kind: JobKind,
+    key: u32,
     realm: Option<RealmRef>,
+    work: JobWork,
 }
 
 impl Job {
-    /// What the job is.
+    /// The cleanup job of the registry `registry`, whose realm is `realm`, made by the agent
+    /// `key`; `outstanding` is the guard the registry's flag gave.
+    pub(crate) fn cleanup(
+        key: u32,
+        realm: RealmRef,
+        registry: Root,
+        outstanding: OutstandingJob,
+    ) -> Job {
+        Job {
+            key,
+            realm: Some(realm),
+            work: JobWork::Cleanup(registry, outstanding),
+        }
+    }
+
+    /// The generic job of the promise `promise`, which `result` fulfils, made by the agent `key`
+    /// for `realm`. The root keeps the promise alive until the job is run or dropped.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "made by Agent::enqueue_generic_job, which Atomics calls"
+        )
+    )]
+    pub(crate) fn generic(
+        key: u32,
+        realm: Option<RealmRef>,
+        promise: Root,
+        result: WaitResult,
+    ) -> Job {
+        Job {
+            key,
+            realm,
+            work: JobWork::Generic { promise, result },
+        }
+    }
+
+    /// The timeout job of the waiter whose promise is `promise`, made by the agent `key` for
+    /// `realm`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "made by Agent::enqueue_timeout_job, which Atomics calls"
+        )
+    )]
+    pub(crate) fn timeout(key: u32, realm: Option<RealmRef>, promise: Root) -> Job {
+        Job {
+            key,
+            realm,
+            work: JobWork::Timeout { promise },
+        }
+    }
+
+    /// The key of the agent that made the job.
+    pub(crate) fn key(&self) -> u32 {
+        self.key
+    }
+
+    /// The work of the job, which the agent that runs it takes apart.
+    pub(crate) fn into_work(self) -> JobWork {
+        self.work
+    }
+
+    /// What the job is, from its work.
     pub fn kind(&self) -> JobKind {
-        self.kind
+        match self.work {
+            JobWork::Cleanup(..) => JobKind::FinalizationRegistryCleanup,
+            JobWork::Generic { .. } => JobKind::Generic,
+            JobWork::Timeout { .. } => JobKind::Timeout,
+        }
     }
 
     /// The job's realm, `None` when it has none.
     pub fn realm(&self) -> Option<RealmRef> {
         self.realm
+    }
+}
+
+impl fmt::Debug for Job {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Job")
+            .field("kind", &self.kind())
+            .field("realm", &self.realm)
+            .finish()
     }
 }
 
@@ -337,7 +484,19 @@ pub trait Host: Sized + 'static {
     fn host_enqueue_timeout_job(cx: &mut HookCx<'_, Self>, job: Job, milliseconds: f64);
 
     /// HostEnqueueFinalizationRegistryCleanupJob (`#sec-host-cleanup-finalization-registry`).
-    /// Required.
+    /// Required. A collection calls it after its sweep for each registry that has a cell with an
+    /// empty target and of which the host holds no job (neither run nor dropped), in slot order;
+    /// `Agent::run_job` of the job calls neither `host_prepare_to_run_job` nor
+    /// `host_clean_up_after_job`.
+    ///
+    /// For one registry the hook is called at most once in a collection, and exactly once when
+    /// the host holds no job of it: while the host holds a job (kept, or running), a target that
+    /// dies calls nothing, and the job it holds sees every cell emptied by then. A job the host
+    /// dropped, or one that ended in a throw or a termination, leaves its cells in the registry:
+    /// the next collection that finds the registry reachable and no job of it held calls the hook
+    /// once for them, whether or not that collection freed a target. A job cut by a budget, and a
+    /// callback that cannot be called (a revoked Proxy), lose the one cell removed before the
+    /// call, never more than one for a job, and no cell is called twice.
     fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Self>, job: Job);
 
     /// HostPromiseRejectionTracker (`#sec-host-promise-rejection-tracker`): the default does
@@ -371,7 +530,11 @@ pub trait Host: Sized + 'static {
     }
 
     /// HostResizeArrayBuffer (`#sec-hostresizearraybuffer`): the default "Return
-    /// NormalCompletion(unhandled)".
+    /// NormalCompletion(unhandled)". `ArrayBuffer.prototype.resize` calls it with the new length
+    /// after its checks. The engine owns every data block, so `Handled` means the host has
+    /// refused or taken over the resize: the engine's buffer stays as it was and `byteLength`
+    /// reads the length it had before. `Unhandled` leaves the resize to the engine. A `Throw` is
+    /// the throw of `resize`.
     fn host_resize_array_buffer(
         _cx: &mut HookCx<'_, Self>,
         _buffer: ObjectRef,

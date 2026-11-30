@@ -1,0 +1,65 @@
+script locals 6
+  var "r"
+  0000 2:1 Undefined
+  0001 2:1 StoreCompletion
+  0002 2:15 Number 1
+  0003 2:11 SetLocal 0
+  0004 2:11 Pop
+  0005 2:18 ResolveGlobal "r"
+  0006 2:22 GetLocal 0
+  0007 2:18 PutGlobalRef "r"
+  0008 2:18 StoreCompletion
+  0009 2:1 Jump 0017
+  0010 2:34 SetLocal 1
+  0011 2:34 Pop
+  0012 2:1 Undefined
+  0013 2:1 StoreCompletion
+  0014 2:47 Number 2
+  0015 2:43 SetLocal 2
+  0016 2:43 Pop
+  0017 2:1 Undefined
+  0018 2:1 Tag 0
+  0019 2:1 LoadCompletion
+  0020 2:1 Undefined
+  0021 2:1 StoreCompletion
+  0022 2:70 Number 3
+  0023 2:66 SetLocal 3
+  0024 2:66 Pop
+  0025 2:73 ResolveGlobal "r"
+  0026 2:73 GetGlobalRef "r"
+  0027 2:78 GetLocal 3
+  0028 2:73 Add
+  0029 2:73 PutGlobalRef "r"
+  0030 2:73 StoreCompletion
+  0031 2:1 StoreCompletion
+  0032 2:1 EndFinally
+  0033 3:1 Undefined
+  0034 3:1 StoreCompletion
+  0035 3:13 Number 1
+  0036 3:7 Throw
+  0037 3:1 Jump 0048
+  0038 3:25 RequireObjectCoercible
+  0039 3:27 PatternGet 0 "message"
+  0040 3:27 SetLocal 4
+  0041 3:27 Pop
+  0042 3:25 Pop
+  0043 3:1 Undefined
+  0044 3:1 StoreCompletion
+  0045 3:48 Number 4
+  0046 3:44 SetLocal 5
+  0047 3:44 Pop
+  0048 3:1 Undefined
+  0049 3:1 Tag 0
+  0050 3:1 LoadCompletion
+  0051 3:1 Undefined
+  0052 3:1 StoreCompletion
+  0053 3:1 StoreCompletion
+  0054 3:1 EndFinally
+  0055 4:1 GetGlobal "r"
+  0056 4:1 StoreCompletion
+  0057 0:0 LoadCompletion
+  0058 0:0 Return
+  catch 0002..0010 -> 0010 items 0 envs 0
+  finally 0002..0017 -> 0019 items 0 envs 0
+  catch 0035..0038 -> 0038 items 0 envs 0
+  finally 0035..0048 -> 0050 items 0 envs 0

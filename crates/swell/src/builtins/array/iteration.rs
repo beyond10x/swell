@@ -156,7 +156,7 @@ impl<H: Host> Agent<H> {
     }
 
     /// Set the slot `mark` of the kept stack to `value`.
-    fn set_kept(&mut self, mark: usize, value: Value) -> Completion<()> {
+    pub(crate) fn set_kept(&mut self, mark: usize, value: Value) -> Completion<()> {
         match self.kept.get_mut(mark) {
             Some(slot) => {
                 *slot = value;

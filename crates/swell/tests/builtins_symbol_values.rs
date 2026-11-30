@@ -998,7 +998,10 @@ impl core::fmt::Display for WalkRow {
 /// whose ToString "0" is no form name, so the RangeError of the form comes before any Symbol is
 /// read (`#sec-string.prototype.normalize`, step 4; `#sec-validatestringoption`); and
 /// `toString` of `Number.prototype` with the radix 0 (`#sec-number.prototype.tostring`, step 4)
-/// and its `toPrecision` with the precision 0 (`#sec-number.prototype.toprecision`, step 6).
+/// and its `toPrecision` with the precision 0 (`#sec-number.prototype.toprecision`, step 6);
+/// `chunks` and `windows` of `Iterator.prototype` with the size 0, which is below the least
+/// size 1 (`#sec-iterator.prototype.chunks`, step 5; `#sec-iterator.prototype.windows`, step 5),
+/// before the Symbol is read.
 ///
 /// The two rows of `with` with the Symbol as argument 2 or 3 carry a condition: `with` with the
 /// index 0 throws a RangeError when the index is at least the length of its `this`
@@ -1086,6 +1089,34 @@ const WALK_EXPECTED: &[WalkRow] = &[
     },
     WalkRow {
         function: "global.Number.prototype.toPrecision",
+        symbol: "argument 3",
+        error: "RangeError",
+        least: 4,
+        when: When::Always,
+    },
+    WalkRow {
+        function: "global.Iterator.prototype.chunks",
+        symbol: "argument 2",
+        error: "RangeError",
+        least: 3,
+        when: When::Always,
+    },
+    WalkRow {
+        function: "global.Iterator.prototype.chunks",
+        symbol: "argument 3",
+        error: "RangeError",
+        least: 4,
+        when: When::Always,
+    },
+    WalkRow {
+        function: "global.Iterator.prototype.windows",
+        symbol: "argument 2",
+        error: "RangeError",
+        least: 3,
+        when: When::Always,
+    },
+    WalkRow {
+        function: "global.Iterator.prototype.windows",
         symbol: "argument 3",
         error: "RangeError",
         least: 4,
@@ -1450,7 +1481,7 @@ fn the_parts_of_the_walk_cover_every_function_of_the_realm() {
 
 /// The partition of the committed file, read with FNV-1a 64 computed apart from [`place_hash`]:
 /// the product taken in u128 and reduced modulo 2^64, over each place line of [`REALM_PLACES`];
-/// each line is in the part [`walk_part_places`] gives it, and the parts hold 183 + 164 places,
+/// each line is in the part [`walk_part_places`] gives it, and the parts hold 218 + 215 places,
 /// pinned at 2 parts. A writer run that changes the file (a function the realm gains or loses)
 /// changes these two numbers, and so does a change of [`WALK_PARTS`]: the unit that makes it
 /// writes the new sizes here, as the cover test prints them.
@@ -1480,5 +1511,5 @@ fn the_partition_of_the_file_agrees_with_an_fnv_computed_apart() {
         );
     }
     println!("FNV-1a 64 computed apart, {n} parts: {sizes:?}");
-    assert_eq!(sizes, vec![184, 169]);
+    assert_eq!(sizes, vec![218, 215]);
 }

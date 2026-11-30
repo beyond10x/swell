@@ -55,9 +55,13 @@ pub(crate) enum SymbolBuiltin {
 /// A well-known symbol property of the constructor: its name and its symbol.
 type WellKnownProperty = (&'static str, fn(&WellKnown) -> SymbolRef);
 
-/// The well-known symbol property of the constructor before "for", in the order of 20.4.2
-/// (20.4.2.2; the engine has no `asyncDispose` or `dispose`, 20.4.2.1 and 20.4.2.3).
-const BEFORE_FOR: [WellKnownProperty; 1] = [("asyncIterator", |symbols| symbols.async_iterator)];
+/// The well-known symbol properties of the constructor before "for", in the order of 20.4.2
+/// (20.4.2.1 to 20.4.2.3).
+const BEFORE_FOR: [WellKnownProperty; 3] = [
+    ("asyncDispose", |symbols| symbols.async_dispose),
+    ("asyncIterator", |symbols| symbols.async_iterator),
+    ("dispose", |symbols| symbols.dispose),
+];
 
 /// The well-known symbol properties of the constructor before "keyFor", in the order of 20.4.2
 /// (20.4.2.5 to 20.4.2.7).
@@ -85,7 +89,7 @@ impl<H: Host> Agent<H> {
     /// `%Symbol%` (20.4.1) and `%Symbol.prototype%` (20.4.3), answered in that order: the
     /// constructor's "length" 0 (20.4.2), its "prototype" { [[Writable]]: false,
     /// [[Enumerable]]: false, [[Configurable]]: false } (20.4.2.11), "for", "keyFor" and the
-    /// thirteen well-known symbols, each { [[Writable]]: false, [[Enumerable]]: false,
+    /// fifteen well-known symbols, each { [[Writable]]: false, [[Enumerable]]: false,
     /// [[Configurable]]: false }; the prototype, an ordinary object whose [[Prototype]] is
     /// `%Object.prototype%` with no [[SymbolData]] (20.4.3), with its properties in the order of
     /// 20.4.3.

@@ -170,7 +170,7 @@ fn not_a_promise_unless_object(value: Value) -> Result<ObjectRef, HostError> {
 }
 
 /// Whether two thrown values are the same value by identity: the same record, or the same bits.
-fn same_thrown(a: Value, b: Value) -> bool {
+pub(crate) fn same_thrown(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
         _ => a == b,
@@ -270,6 +270,13 @@ pub struct Agent<H: Host> {
     /// A run ended in `Terminated(MemoryBudget)`: the next safe point collects, so that what
     /// that run left unreachable does not hold the budget the next entry needs (HOST-70).
     pub(crate) collect_pending: bool,
+    /// The host asked for a collection (`Cx::request_collection`): the next safe point of the
+    /// running entry takes it, and the end of the outermost entry when no safe point came first
+    /// (`Agent::end_entry`).
+    pub(crate) collect_requested: bool,
+    /// The agent's [[KeptAlive]] list (`#sec-addtokeptobjects`, `#sec-clear-kept-objects`),
+    /// `object/weak_ref.rs`.
+    pub(crate) kept_alive: crate::object::weak_ref::KeptAlive,
     /// The refusals of a later slice's construct the agent raised ([`Agent::refusals`]).
     pub(crate) refusals: u64,
     /// The site of the throw that unwinds in the running entry, with the thrown value, which is
@@ -294,6 +301,9 @@ pub struct Agent<H: Host> {
     /// inside it answers at once ("performing a microtask checkpoint",
     /// `html:perform-a-microtask-checkpoint`).
     pub(crate) checkpointing: bool,
+    /// A cleanup job runs (`host/job.rs`): every call of a callback is a nested entry that spends
+    /// from the job's one step budget (`Agent::begin`), as the entries of a checkpoint do.
+    pub(crate) cleanup_job: bool,
     /// The [[HostDefined]] of the JobCallbacks of the promise jobs that run, innermost last, as
     /// host data the collector traces (`host/jobs.rs`): a job taken off the queue is no longer
     /// reached through it.
@@ -391,6 +401,10 @@ impl<H: Host> Agent<H> {
             evaluation_terminated: false,
             module_walks: 0,
             collect_pending: false,
+            collect_requested: false,
+            kept_alive: crate::object::weak_ref::KeptAlive::new(
+                swell_num::siphash::SipBuildHasher::new(&seeds.hash_key),
+            ),
             refusals: 0,
             throw_site: None,
             throw_sites: 0,
@@ -401,6 +415,7 @@ impl<H: Host> Agent<H> {
             #[cfg(test)]
             queue_tally: crate::object::string::copies::Tally::default(),
             checkpointing: false,
+            cleanup_job: false,
             running_host_defined: Vec::new(),
             running_job: None,
             #[cfg(test)]
@@ -466,8 +481,11 @@ impl<H: Host> Agent<H> {
         Ok(self.heap.live_bytes())
     }
 
-    /// A full collection now (decision 18). It runs no code and calls no hook. A stale handle
-    /// reported by a trace answers `Terminated(EngineFault)` and faults the agent.
+    /// A full collection now (decision 18). It runs no code. After its sweep it calls
+    /// `host_enqueue_finalization_registry_cleanup_job` once for each registry that has a cell
+    /// with an empty target (emptied now, or left by a job that did not take it) and of which
+    /// the host holds no job (HOST-130), and no other hook. A stale handle reported by a trace
+    /// answers `Terminated(EngineFault)` and faults the agent.
     pub fn collect(&mut self) -> Result<Outcome<CollectReport>, HostError> {
         self.alive()?;
         let found = self.collect_now();
@@ -687,6 +705,17 @@ impl<H: Host> Agent<H> {
         realm: Handle,
         f: impl FnOnce(&mut Self) -> Completion<Value>,
     ) -> Outcome<Root> {
+        self.entry_with(realm, f, |agent, value| agent.heap.roots.add(value))
+    }
+
+    /// [`Agent::outermost_entry`] for a closure that answers a `T`, which `normal` makes the
+    /// answer of a normal completion from; a throw answers a root of the thrown value.
+    pub(crate) fn entry_with<T, U>(
+        &mut self,
+        realm: Handle,
+        f: impl FnOnce(&mut Self) -> Completion<T>,
+        normal: impl FnOnce(&mut Self, T) -> U,
+    ) -> Outcome<U> {
         self.termination = None;
         self.clear_error_sites();
         if self.safe_point().is_err() {
@@ -697,7 +726,7 @@ impl<H: Host> Agent<H> {
         let completion = self.in_entry_realm(realm, |agent| agent.begin().and_then(|()| f(agent)));
         self.scope.truncate(start);
         let (outcome, site) = match completion {
-            Ok(value) => (Outcome::Normal(self.heap.roots.add(value)), None),
+            Ok(value) => (Outcome::Normal(normal(self, value)), None),
             Err(Abrupt::Throw(value)) => (
                 Outcome::Throw(self.heap.roots.add(value)),
                 self.answered_site(value),
@@ -713,6 +742,15 @@ impl<H: Host> Agent<H> {
     /// scripts handed out as `ScriptRef`s in it are no longer held. No error site is kept: the
     /// entries that answer one set it after this (decision 13).
     pub(crate) fn end_entry(&mut self) {
+        // A collection the host asked for (`Cx::request_collection`) that no safe point of the
+        // entry took runs now, so that it has run when the entry answers; a stale handle found
+        // by it faults the agent.
+        if self.collect_requested && self.state == AgentState::Alive {
+            self.collect_requested = false;
+            if self.collect_now().is_err() {
+                self.fault();
+            }
+        }
         self.clear_error_sites();
         self.scoped_scripts.clear();
         self.scoped_modules.clear();
@@ -1496,13 +1534,19 @@ impl<H: Host> Agent<H> {
     /// when no builtin runs and no checkpoint runs, it is an outermost entry, whose step counter
     /// starts at 0 and which a set interrupt flag ends before it spends a step (decision 12).
     /// Inside a checkpoint every call of an entry is nested and spends from the checkpoint
-    /// (`engine.md`, decision 3, "The microtask checkpoint is one entry"). Inside the override
+    /// (`engine.md`, decision 3, "The microtask checkpoint is one entry"), and inside a cleanup
+    /// job every call of a callback is nested and spends from the job (`Agent::run_job`: a job is
+    /// one entry). Inside the override
     /// of a host object (`object/host_overrides.rs`), which runs as an internal method of an
     /// object with no activation of its own, every call is nested too: it spends from the entry
     /// that called the internal method.
     pub(crate) fn begin(&mut self) -> Completion<()> {
         self.running()?;
-        if self.activations.is_empty() && !self.checkpointing && self.interp.proxy_nesting == 0 {
+        if self.activations.is_empty()
+            && !self.checkpointing
+            && !self.cleanup_job
+            && self.interp.proxy_nesting == 0
+        {
             self.steps = 0;
             if self.interrupt.is_set() {
                 self.interrupt.clear();
@@ -1550,14 +1594,20 @@ impl<H: Host> Agent<H> {
     /// A collection, with the bytes of the property maps it freed credited and the host's
     /// charges whose `HostBytes` were dropped (in the sweep, with the host data that held them,
     /// or before by the host), and then the collection threshold set from the live reading.
-    /// Both credits read a `Cell`: the collection allocates nothing for them.
+    /// Both credits read a `Cell`: the collection allocates nothing for them. After the sweep and
+    /// the credits, when a pass emptied a cell of a registry, the host gets one cleanup job for
+    /// each such registry (`story:finalization-registry-and-cleanup-jobs`, HOST-130); the hook
+    /// runs no code, and the roots of the jobs are made after the collection, outside it.
     fn collect_now(&mut self) -> Result<CollectReport, Stale> {
-        let mut report = collect::collect(self)?;
+        let (mut report, flagged) = collect::collect(self)?;
         let freed = self.credit.replace(0);
         self.heap.accounting.credit(freed);
         self.credit_dropped_host_bytes();
         self.heap.collected();
         report.heap_bytes_after = self.heap.bytes();
+        if flagged > 0 {
+            self.enqueue_cleanup_jobs()?;
+        }
         Ok(report)
     }
 
@@ -1569,9 +1619,11 @@ impl<H: Host> Agent<H> {
         self.heap.roots.drain();
         if cfg!(feature = "collect-every-safe-point")
             || self.collect_pending
+            || self.collect_requested
             || self.heap.collection_due()
         {
             self.collect_pending = false;
+            self.collect_requested = false;
             self.collect_now()?;
         }
         Ok(())
@@ -1609,4 +1661,33 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
         mark.push(Item::Module(module));
     }
     super::jobs::trace_roots(agent, mark);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::host::hooks::test_host::{agent_with, limits};
+
+    /// HOST-164, "one more per refusal": no source is refused any more, so the arm that counts
+    /// is shown with literal messages. A message that names a construct and a slice is a
+    /// refusal and is counted; a grammar error, the nesting limit and a text that only looks
+    /// like a refusal are not.
+    #[test]
+    fn count_refusal_counts_the_message_of_a_refusal_and_no_other() {
+        let mut agent = agent_with(limits());
+        assert_eq!(agent.refusals(), 0);
+        agent.count_refusal("using declaration is not supported before slice 15");
+        assert_eq!(agent.refusals(), 1);
+        agent.count_refusal("a construct is not supported before slice 7");
+        assert_eq!(agent.refusals(), 2);
+        for message in [
+            "unexpected token )",
+            "duplicate label L",
+            "nesting deeper than parser_nesting (100)",
+            " is not supported before slice 2",
+            "x is not supported before slice 2a",
+        ] {
+            agent.count_refusal(message);
+            assert_eq!(agent.refusals(), 2, "{message}");
+        }
+    }
 }

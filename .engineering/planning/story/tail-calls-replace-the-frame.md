@@ -54,7 +54,7 @@ scope:
   path: docs/design/engine.md
 - confidence: cited
   path: docs/design/host-interface.md
-revision: 27
+revision: 28
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:00:17Z", actor: "human:operator", revision: 26, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:00:17Z", actor: "human:operator", revision: 27, executor: "agent:coordinator"}
@@ -120,3 +120,36 @@ test262. The full run is not the unit's: the unit runs the runner on a part of t
 ## Out of scope
 
 The conformance close (`story:slice-17-conformance-close`: section 12, `sections.txt`, `expected.txt`, the gate line); tail calls in sloppy code (the draft requires them in strict code only); elimination of a recursion through a builtin or a bound function, and the replacement of a [[Construct]] frame (recorded as deliberate omissions by the close); any other optimisation of the interpreter (shapes, ropes, a register machine); a change of `frame_depth`'s meaning or of the runner's limits; the compile of `using` (slice 15), except the join test and the two blocker calls of Change item 3.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tailcalls` (`impl/tailcalls`, two commits
+`7dfd3bdd` and `27f093f8` on the base `88b4acdf`), read by one adversary pass and by the
+coordinator.
+
+- `crates/compiler/src/expression.rs` is not touched. `Compiler::tail_expression`
+  (`tail.rs`) expands the expression with `Compiler::expression`, then turns its last
+  call instruction into the `Tail*` form and carries the tail position through a comma,
+  `?:`, `&&`, `||`, `??` and an optional chain. `Compiler::is_tail_return` is the one
+  decision point. The `Return` after each `Tail*` instruction stays, for a callee that
+  is not replaced.
+- `Compiler::tail_allowed` is false for an async function (an async generator
+  included), a derived constructor, a field initializer and a static block; a script,
+  eval code and module code never set it. A sync generator holds no tail call because
+  the `finally` region around its body blocks every `return` in it; three rows of the
+  compile table hold that.
+- The blocker counter `Compiler::tail_blockers` is raised by a `try` block with a
+  `catch`; a `finally` region blocks by itself. The story that compiles `using` calls
+  `Compiler::tail_blocker_raise` and `Compiler::tail_blocker_lower` around the rest of
+  the block; nothing calls them for `using` yet.
+- The interpreter: four arms in `dispatch.rs`, `Agent::replace_frame` in
+  `interp/mod.rs`, the tail forms in `interp/tail.rs`. No replacement for a builtin, a
+  host function, a bound function, a Proxy, a constructed frame or a direct eval.
+- HOST-226 to HOST-228 are in `conformance/host/requirements.txt`; the public surface is
+  unchanged.
+- Tests: `crates/swell/tests/tail_calls.rs` (14 tests, nine of them from the pass), the
+  compile table and a second compiler case, the golden `tail-calls.disasm`; two older
+  goldens changed (three calls became `TailCall`). Three recursion tests of earlier
+  slices take `1 +` before their call, so they still reach the frame depth.
+- The getter row of the compile test names its template `get x`.
+- The part run of the story: `passed 3959 bound 3959 B 3925 F 34 R 0`.

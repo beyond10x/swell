@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T06:15:26Z",
+  "actor": "human:operator",
+  "artifact": "story:using-declarations-run",
+  "kind": "story",
+  "revision": 20,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:usingrun-coordinator-read",
+    "review": "review-result:usingrun-coordinator-read",
+    "outcome": "no-op"
+  }
+}

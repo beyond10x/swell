@@ -491,7 +491,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             return Ok(false);
         }
         let push = if scope.named {
-            let table = slot_names(self.constants, &scope.env, self.m)?;
+            let table = slot_names(self.constants, &scope.env, false, self.m)?;
             let index = u32::try_from(self.scopes.len())
                 .map_err(|_| CompileError::TooMany("environments"))?;
             self.m.push(&mut self.scopes, table)?;

@@ -25,14 +25,24 @@ global.Promise
 global.Map
 global.Set
 global.AggregateError
+global.SuppressedError
 global.Date
 global.WeakMap
 global.WeakSet
+global.WeakRef
 global.BigInt
+global.Iterator
+global.DataView
+global.ArrayBuffer
+global.DisposableStack
+global.FinalizationRegistry
+global.AsyncDisposableStack
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
 global.encodeURIComponent
+global.escape
+global.unescape
 %AsyncFunction.prototype%.constructor
 %AsyncFunction.prototype%.[[Prototype]]
 %AsyncGeneratorFunction.prototype%.constructor
@@ -78,6 +88,7 @@ global.Math.ceil
 global.Math.clz32
 global.Math.floor
 global.Math.fround
+global.Math.f16round
 global.Math.imul
 global.Math.min
 global.Math.round
@@ -147,12 +158,24 @@ global.Reflect.set
 global.Reflect.setPrototypeOf
 global.BigInt.asIntN
 global.BigInt.asUintN
+global.Iterator.from
+global.Iterator.concat
+global.Iterator.zip
+global.Iterator.zipKeyed
+global.ArrayBuffer.isView
+global.ArrayBuffer[Symbol(Symbol.species)] get
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
+global.[[Prototype]].__proto__ get
+global.[[Prototype]].__proto__ set
 global.[[Prototype]].isPrototypeOf
 global.[[Prototype]].toLocaleString
 global.[[Prototype]].valueOf
+global.[[Prototype]].__defineGetter__
+global.[[Prototype]].__defineSetter__
+global.[[Prototype]].__lookupGetter__
+global.[[Prototype]].__lookupSetter__
 %AsyncFunction.prototype%.[[Prototype]].caller get
 %AsyncFunction.prototype%.[[Prototype]].bind
 %AsyncFunction.prototype%.[[Prototype]].call
@@ -235,6 +258,20 @@ global.String.prototype.split
 global.String.prototype.match
 global.String.prototype.matchAll
 global.String.prototype.search
+global.String.prototype.substr
+global.String.prototype.anchor
+global.String.prototype.big
+global.String.prototype.blink
+global.String.prototype.bold
+global.String.prototype.fixed
+global.String.prototype.fontcolor
+global.String.prototype.fontsize
+global.String.prototype.italics
+global.String.prototype.link
+global.String.prototype.small
+global.String.prototype.strike
+global.String.prototype.sub
+global.String.prototype.sup
 global.String.prototype[Symbol(Symbol.iterator)]
 global.Boolean.prototype.toString
 global.Boolean.prototype.valueOf
@@ -248,6 +285,7 @@ global.Symbol.prototype.description get
 global.Symbol.prototype.toString
 global.Symbol.prototype.valueOf
 global.Symbol.prototype[Symbol(Symbol.toPrimitive)]
+global.RegExp.prototype.compile
 global.RegExp.prototype.exec
 global.RegExp.prototype.dotAll get
 global.RegExp.prototype.flags get
@@ -314,6 +352,7 @@ global.Date.prototype.getUTCMilliseconds
 global.Date.prototype.getUTCMinutes
 global.Date.prototype.getUTCMonth
 global.Date.prototype.getUTCSeconds
+global.Date.prototype.getYear
 global.Date.prototype.setDate
 global.Date.prototype.setFullYear
 global.Date.prototype.setHours
@@ -329,6 +368,7 @@ global.Date.prototype.setUTCMilliseconds
 global.Date.prototype.setUTCMinutes
 global.Date.prototype.setUTCMonth
 global.Date.prototype.setUTCSeconds
+global.Date.prototype.setYear
 global.Date.prototype.toDateString
 global.Date.prototype.toISOString
 global.Date.prototype.toJSON
@@ -349,7 +389,47 @@ global.WeakMap.prototype.set
 global.WeakSet.prototype.add
 global.WeakSet.prototype.delete
 global.WeakSet.prototype.has
+global.WeakRef.prototype.deref
 global.BigInt.prototype.toLocaleString
 global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
+global.Iterator.prototype.constructor get
+global.Iterator.prototype.constructor set
+global.Iterator.prototype.drop
+global.Iterator.prototype.filter
+global.Iterator.prototype.flatMap
+global.Iterator.prototype.map
+global.Iterator.prototype.take
+global.Iterator.prototype.chunks
+global.Iterator.prototype.windows
+global.Iterator.prototype[Symbol(Symbol.iterator)]
+global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
+global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
+global.Iterator.prototype[Symbol(Symbol.dispose)]
+global.DataView.prototype.buffer get
+global.DataView.prototype.byteLength get
+global.DataView.prototype.byteOffset get
+global.ArrayBuffer.prototype.byteLength get
+global.ArrayBuffer.prototype.detached get
+global.ArrayBuffer.prototype.maxByteLength get
+global.ArrayBuffer.prototype.resizable get
+global.ArrayBuffer.prototype.resize
+global.ArrayBuffer.prototype.slice
+global.ArrayBuffer.prototype.transfer
+global.ArrayBuffer.prototype.transferToFixedLength
+global.DisposableStack.prototype.adopt
+global.DisposableStack.prototype.defer
+global.DisposableStack.prototype.dispose
+global.DisposableStack.prototype.disposed get
+global.DisposableStack.prototype.move
+global.DisposableStack.prototype.use
+global.FinalizationRegistry.prototype.register
+global.FinalizationRegistry.prototype.unregister
+global.AsyncDisposableStack.prototype.adopt
+global.AsyncDisposableStack.prototype.defer
+global.AsyncDisposableStack.prototype.disposeAsync
+global.AsyncDisposableStack.prototype.disposed get
+global.AsyncDisposableStack.prototype.move
+global.AsyncDisposableStack.prototype.use
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
+%AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]

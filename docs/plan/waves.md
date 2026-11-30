@@ -616,6 +616,8 @@ of slice 12 start when `dynamic-import` has landed. The joined order is the tabl
 | 1 | `tail-calls-replace-the-frame` | the four `Tail*` instructions; the compiler's tail position from the syntax (`tail.rs`, with the named functions the compile of `using` calls); `replace_frame` in the interpreter (`interp/tail.rs`), with steps, `frame_depth`, `memory_bytes` and the interrupt honoured; HOST-226 to HOST-228; three tests of earlier slices kept to their subject; the 35 cases (34 failing today) and the guard list |
 | 2 | `slice-17-conformance-close` | the close of the slice: the section `sec-tail-position-calls` and its omission lines in `sections.txt`, section 12, `expected.txt` and `expected.digest`, the passing cases of later slices taken in |
 
+Delivered on 2026-11-30 in wave big-4 (`docs/plan/wave-big-4.md`, the row of the unit `close17`): all 35 cases of the slice pass in all 35 runs (`test262-slice 17 35 35 0 0 35 35 0 0`); no case moved to a later slice and none came in; the section `sec-tail-position-calls` has two omission lines (a builtin as the callee of a tail call, a tail call in a frame made by `new`); no host requirement is pending for slice 17.
+
 On `main` at `ce8b09cb`: 1 of the 35 cases passes (`test262-slice 17 35 35 0 0 35 1 34 0`), and no host requirement is pending for the slice (`grep -c 'pending slice 17$' conformance/host/requirements.txt` prints `0`); no refusal in `crates/syntax/src` or `crates/compiler/src` names slice 17, and no entry of "What later slices take over" names it.
 
 For the coordinator, at the join:
@@ -718,3 +720,20 @@ The 1,137 cases of the lists and the one of `close-later.tsv` are the 1,138 of t
 On `main` at `ce8b09cb`: 172 of the 1,138 cases pass (`test262-slice 18 1138 1459 0 0 1138 172 966 0`: 966 failing cases, 1,263 failing runs of 1,459; the epic states 1,155 cases and 1,492 runs, and the 17 cases between them are named in `for-coordinator.md`), and one host requirement is pending for the slice (HOST-115, which `annexb-html-dda` closes; it takes HOST-320, the first number of the range 320 to 339 given to this slice). The design text is the coordinator's, from `for-coordinator.md`; no story waits for it.
 
 What later slices take over: no entry of "What later slices take over" names slice 18. The findings of delivered waves that name it: the two `caller` cases of slice 2's wave 2 (`annexb-function-caller`), `trimLeft/reference-trimStart.js` and `trimRight/reference-trimEnd.js` of slice 3's wave 2 (`annexb-string-and-escape-functions`), `Array/from/iterator-method-emulates-undefined.js` of slice 6's wave 2 (`annexb-html-dda`), the refusal of the HTML-like comment of slice 1's wave 2 (`annexb-html-like-comments`), and the four class-element cases that call `__lookupGetter__` or `__lookupSetter__`, moved here by the close of slice 8 (`annexb-object-proto-and-accessors`). The case `test/annexB/built-ins/TypedArrayConstructors/from/iterator-method-emulates-undefined.js` stays in slice 18 (no line of `moves.tsv`): the close checks it once slice 13 is on the branch. This slice leaves to others: the statics of `legacy-regexp` (`RegExp.$1` and the rest, excluded by `conformance/test262/features.txt`), a real `caller` (the own property answers `undefined`; 13 cases of slice 19 need one and stay slice 19's), and the `yield` and `await` label checks before a function declaration (a backlog draft in `for-coordinator.md`). Seven cases of slice 19 name `IsHTMLDDA` and need `annexb-html-dda`.
+
+## After slice 19
+
+The operator's typed word of 2026-11-30, 00:31 CET, on the three groups of cases the
+runner excludes ("Temporal 4,617 cases, ECMA-402 1,662, stage 3 2,591"): "for now ... we
+will do that too later". So the three are excluded for now and are built after wave
+big-4, each with a design of its own before its epic is drafted:
+
+- `Temporal` (slice 20, `exclude-slice 20 temporal`): 4,617 cases, 9,234 runs.
+- ECMA-402, `Intl` (slice 21, `exclude-slice 21 intl402`): 1,662 cases, 3,324 runs. This
+  answers the "when" of open item A of the design: after slice 19.
+- The stage 3 features (`x-stage3`): 2,591 cases, 5,008 runs.
+
+The counts are the lines `test262-slice 20`, `21` and `x-stage3` of
+`conformance/test262/expected.txt`. No epic of these three exists yet, and no story of
+wave big-4 builds any part of them. The 112 cases of concurrent agents (`$262.agent`,
+open item B) are not part of this word.

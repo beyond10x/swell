@@ -26,7 +26,7 @@ scope:
   path: crates/swell/src/realm/intrinsics.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_iterator_ground.rs
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:55Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:55Z", actor: "human:operator", revision: 13, executor: "agent:coordinator"}
@@ -87,3 +87,29 @@ The methods `map`, `filter`, `take`, `drop`, `flatMap` (`story:iterator-lazy-hel
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `iterground` (`impl/iterground`, two commits
+`52984ad9` and `33a00cc2` on the base `45981326`), read by one adversary pass and by the
+coordinator.
+
+- `crates/swell/src/builtins/iterator/mod.rs` (was `builtins/iterator.rs`): the `Iterator`
+  constructor, the accessors `constructor` and `@@toStringTag` of `%Iterator.prototype%`,
+  `Iterator.from` and `%WrapForValidIteratorPrototype%` with `next` and `return`.
+- `crates/swell/src/builtins/iterator/helper.rs` (new): the record of an iterator helper,
+  `%IteratorHelperPrototype%` with `next` and `return`, `Agent::make_iterator_helper`; one
+  step is charged before each step of a helper, and the box of a helper is charged.
+- `crates/swell/src/builtins/iterator/lazy.rs`, `consumers.rs`, `statics.rs` (new): empty
+  groups with their seam enums, filled by the three method stories.
+- `crates/swell/src/ops/iteration.rs`: `get_iterator_flattenable` takes a
+  `PrimitiveHandling` (`RejectPrimitives` or `IterateStrings`).
+- `crates/swell/src/object/ordinary.rs`, `object/mod.rs`, `object/array.rs`: the wrapper's
+  record with its trace, `ObjectKind::IteratorHelper`.
+- The realm gains 7 places (`global.Iterator`, `.from`, the get and set of `constructor`,
+  `[Symbol.iterator]`, the get and set of `@@toStringTag`).
+- Tests: `crates/swell/tests/builtins_iterator_ground.rs` (617 lines, 18 tests), 22 lib
+  tests in `helper.rs`; `builtins_iterators::iterator_prototype_iterator_answers_this`
+  expects 1 own string-keyed name.
+- The part run of the story: `test262-slice 15 40 80 0 0 40 39 1 0`; the one case left
+  needs `toArray` (`story:iterator-consumers`).

@@ -40,7 +40,7 @@ scope:
   path: crates/swell/tests/array_buffer_limits.rs
 - confidence: cited
   path: crates/test262/src/host.rs
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:17Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:17Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
@@ -97,3 +97,32 @@ The runner passes every run, in every mode, of the 147 cases of the list, with t
 ## Out of scope
 
 Typed arrays, DataView and the element codecs (their stories); `SharedArrayBuffer` and `grow` (slice 14); `$262.agent`; the immutable ArrayBuffer (`transferToImmutable`, excluded); the Web IDL buffer-source conversions (surf's binding layer); `conformance/host/surface.txt` (written at a release); the design text, `CHANGELOG.md` and the generated files' regeneration on the join (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `arraybuf` (`impl/arraybuf`, two commits `e4a47b63`
+and `cb167e36` on the base `46146a3f`), read by one adversary pass and by the
+coordinator.
+
+- `crates/swell/src/object/array_buffer.rs` (new): the record of a buffer, its data
+  block, detaching, the reads and writes of bytes, the growth of a resizable buffer.
+- `crates/swell/src/builtins/array_buffer/` (new: `mod.rs`, `accessors.rs`, `resize.rs`,
+  `slice.rs`, `transfer.rs`): `%ArrayBuffer%` and `%ArrayBuffer.prototype%` in full.
+  `transferToImmutable` is not built (not in the pinned draft).
+- `crates/swell/src/builtins/typed_array/mod.rs`, `builtins/data_view/mod.rs` (new): empty
+  groups for the stories of slice 13 that follow.
+- `crates/swell/src/heap/accounting.rs`: `Agent::try_new_charged_vec`,
+  `Agent::try_reserve_vec_exact` and the zero-filled growth of a charged vec. A refusal
+  of a data block is a `RangeError` with the agent `Alive`; the record of the buffer
+  object is charged as every object is.
+- A resizable buffer charges its length, not its max: the max is probed and given back
+  before the block is made, and a resize charges what it adds.
+- `crates/swell/src/host/hooks.rs`: `host_resize_array_buffer`. After `Handled` the
+  engine leaves the buffer as it was.
+- `Cx::detach_array_buffer` (`host/mod.rs`) and `$262.detachArrayBuffer` of the runner.
+- `conformance/host/requirements.txt`: HOST-230 and HOST-231 name a test each; HOST-122
+  has its test.
+- The realm gains 11 places.
+- Tests: `crates/swell/tests/array_buffer_limits.rs` and the unit's other files under
+  `crates/swell/tests/`, lib tests in `object/array_buffer.rs`.
+- The part run of the story: `passed 8415 bound 8415 B 8268 F 147 R 0`.

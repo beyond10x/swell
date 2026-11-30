@@ -338,7 +338,17 @@ impl<H: Host> Agent<H> {
             }
         }
         // ClearKeptObjects (`#sec-clear-kept-objects`, `html:perform-a-microtask-checkpoint`):
-        // the agent keeps no object for a WeakRef before slice 16, so there is nothing to clear.
+        // the queue is empty and the loop left normally, and no synchronous execution is under
+        // way: no builtin activation is running (`activations` is what `begin` reads to tell an
+        // outermost entry) and no proxy trap is on the stack. Then the agent's [[KeptAlive]]
+        // list is emptied and its room credited. A checkpoint a host function makes inside a
+        // running script or call runs its jobs and leaves the list, since the code that called
+        // the host function may still deref() what it holds. A termination left through `?`
+        // above, and a checkpoint asked for inside a running checkpoint or evaluation, which
+        // returned before the loop (`Cx::perform_microtask_checkpoint`), never reach this line.
+        if self.activations.is_empty() && self.interp.proxy_nesting == 0 {
+            self.clear_kept_objects();
+        }
         if self.microtasks.capacity() > SPARE_ENTRIES {
             self.microtasks.shrink_to(SPARE_ENTRIES);
             self.release_queue_room();

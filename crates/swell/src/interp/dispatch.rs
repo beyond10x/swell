@@ -53,6 +53,7 @@ fn held_bytes(entries: &[Entry]) -> u64 {
     entries.iter().fold(0u64, |held, entry| match entry {
         Entry::Enumerator(enumerator) => held.saturating_add(enumerator.bytes),
         Entry::Iterator(_) => held.saturating_add(super::for_of::record_bytes()),
+        Entry::Resources(_) => held.saturating_add(super::using::resources_bytes()),
         _ => held,
     })
 }
@@ -528,6 +529,8 @@ impl<H: Host> Agent<H> {
             I::ArrayGrow(count) => self.array_grow(count),
             I::CallSpread => self.call_spread(),
             I::CallEvalSpread => self.call_eval_spread(strict),
+            I::TailCallSpread => self.tail_call_spread(),
+            I::TailCallEvalSpread => self.tail_call_eval_spread(strict),
             I::NewSpread => self.new_spread(),
             // ---- derived classes (`interp/class.rs`) ----
             I::GetSuperConstructor
@@ -574,6 +577,8 @@ impl<H: Host> Agent<H> {
             // ---- calls ----
             I::Call(count) => self.call_instruction(count),
             I::CallEval(count) => self.call_eval_instruction(count, strict),
+            I::TailCall(count) => self.tail_call_instruction(count),
+            I::TailCallEval(count) => self.tail_call_eval_instruction(count, strict),
             I::New(count) => self.new_instruction(count),
 
             // ---- control ----
@@ -593,8 +598,13 @@ impl<H: Host> Agent<H> {
             I::AsyncIteratorStep(target) => self.async_iterator_step_instruction(target),
             I::AsyncIteratorClose(target) => self.async_iterator_close_instruction(target),
             I::AsyncIteratorClosed => self.async_iterator_closed_instruction(),
+            // `interp/using.rs`.
+            I::PushResources => self.push_resources_instruction(),
+            I::AddDisposable(asynchronous) => self.add_disposable_instruction(asynchronous),
+            I::DisposeResources => self.dispose_resources_instruction(),
             I::Throw => self.throw_instruction(),
             I::ThrowSyntaxError(index) => self.throw_syntax_error(index),
+            I::ThrowReferenceError(index) => self.throw_reference_error(index),
             I::Return => self.return_instruction(),
             I::PushEnv(slots) => self.push_env(slots),
             I::PushNamedEnv(table) => self.push_named_env(table),
@@ -634,6 +644,7 @@ impl<H: Host> Agent<H> {
             I::JumpIfNotUndefined(target) => {
                 self.jump_if_not_undefined(target).map(|()| Flow::Next)
             }
+            I::JumpIfNullish(target) => self.jump_if_nullish(target).map(|()| Flow::Next),
             I::RestArguments(slot) => self.rest_arguments(slot).map(|()| Flow::Next),
             I::PushVarEnv(table) => self.push_var_env(table).map(|()| Flow::Next),
             // ---- object patterns (`interp/patterns.rs`) ----
@@ -677,6 +688,8 @@ impl<H: Host> Agent<H> {
             // ---- `import.meta` (`module/import_meta.rs`) ----
             I::ImportMeta => self.import_meta_instruction(),
             I::ImportCall { options } => self.import_call_instruction(options),
+            // ---- block-level function declarations of script and eval code (`interp/mod.rs`) ----
+            I::AnnexBStore { index } => self.annex_b_store(index).map(|()| Flow::Next),
         }
     }
 
@@ -1256,6 +1269,13 @@ impl<H: Host> Agent<H> {
         Err(self.throw_error(ErrorKind::SyntaxError, &message))
     }
 
+    /// `ThrowReferenceError(k)`: the `ReferenceError` of a call used as a target, message
+    /// String constant `k`.
+    fn throw_reference_error(&mut self, index: u32) -> Completion<Flow> {
+        let message = self.constant_text(index);
+        Err(self.throw_error(ErrorKind::ReferenceError, &message))
+    }
+
     /// `Return`.
     fn return_instruction(&mut self) -> Completion<Flow> {
         let value = self.pop_value()?;
@@ -1653,7 +1673,7 @@ impl<H: Host> Agent<H> {
     /// once (`docs/design/engine.md`, "Memory budget"): into a plain list the frame takes over
     /// at once, or, for a call from Rust, into a list charged before it is made
     /// ([`Agent::charged_arguments`]).
-    fn call_instruction(&mut self, count: u32) -> Completion<Flow> {
+    pub(super) fn call_instruction(&mut self, count: u32) -> Completion<Flow> {
         let count = usize::try_from(count).unwrap_or(usize::MAX);
         let function = self.peek_value(count)?;
         let Value::Object(object) = function else {
@@ -1739,7 +1759,7 @@ impl<H: Host> Agent<H> {
     /// replaces the `count + 2` entries of the call; any other function is called as `Call(n)`
     /// calls it. Not inlined, so that the run loop's frame holds none of its locals.
     #[inline(never)]
-    fn call_eval_instruction(&mut self, count: u32, strict: bool) -> Completion<Flow> {
+    pub(super) fn call_eval_instruction(&mut self, count: u32, strict: bool) -> Completion<Flow> {
         let entries = usize::try_from(count)
             .unwrap_or(usize::MAX)
             .saturating_add(2);
@@ -2142,8 +2162,9 @@ mod tests {
     /// The rise of `used()` from before the call of the ECMAScript callee to its first
     /// statement on the base, before the story: 2,032 bytes; 2,048 since
     /// `story:new-target-meta-property` added the frame's NewTarget (`size_of::<Frame>()` from
-    /// 208 to 224 bytes).
-    const CALLEE_RISE: u64 = 2_048;
+    /// 208 to 224 bytes); 2,056 since `story:annexb-function-code-hoisting` added the frame's
+    /// `annex_b` pointer (`size_of::<Frame>()` from 224 to 232 bytes).
+    const CALLEE_RISE: u64 = 2_056;
 
     /// The steps of the four scripts of
     /// [`call_and_new_hold_one_charged_copy_of_their_arguments_across_a_call`] on the base.

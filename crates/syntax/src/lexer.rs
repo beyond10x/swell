@@ -17,8 +17,9 @@
 //!
 //! Private names (`#sec-names-and-keywords`) are read as one token, `#` and an identifier name.
 //!
-//! Refused here, with the slice that brings them: the HTML-like comments of Annex B
-//! (`#sec-html-like-comments`, 18), in the Script goal only: the Module goal has none, and lexes `<!--` and `-->` as the punctuators they are (`Lexer::module`).
+//! The HTML-like comments of Annex B (`#sec-html-like-comments`) are trivia in the Script goal
+//! only: the Module goal has none, and lexes `<!--` and `-->` as the punctuators they are
+//! (`Lexer::module`).
 //!
 //! The lexer runs once over the source and every loop advances by at least one code unit, so its
 //! work is linear in the length of the source; a part lexed again at the parser's request (a
@@ -242,10 +243,6 @@ impl<'a, 'm> Lexer<'a, 'm> {
         SyntaxError::new(message, self.line, self.column())
     }
 
-    fn refused(&self, construct: &str, slice: u32) -> SyntaxError {
-        SyntaxError::refused(construct, slice, self.line, self.column())
-    }
-
     /// Consumes the line terminator at the current position (CR LF as one,
     /// `LineTerminatorSequence`) and starts a new line.
     fn line_terminator(&mut self) {
@@ -295,6 +292,9 @@ impl<'a, 'm> Lexer<'a, 'm> {
             }
         }
         let mut newline = false;
+        // No token precedes the trivia of the first call: a `-->` after white space and comments
+        // on the first line is an HTMLCloseComment (`InputElementHashbangOrRegExp`).
+        let at_start = self.pos == 0;
         while let Some(c) = self.cur() {
             self.tick()?;
             if is_line_terminator(c) {
@@ -317,11 +317,17 @@ impl<'a, 'm> Lexer<'a, 'm> {
                     && self.ahead(2) == Some(ascii(b'-'))
                     && self.ahead(3) == Some(ascii(b'-')))
                     || (c == ascii(b'-')
-                        && (newline || self.pos == 0)
+                        && (newline || at_start)
                         && self.ahead(1) == Some(ascii(b'-'))
                         && self.ahead(2) == Some(ascii(b'>'))))
             {
-                return Err(self.refused("HTML-like comment", 18));
+                // `#sec-html-like-comments` (B.1.1): a SingleLineHTMLOpenComment, or a
+                // SingleLineHTMLCloseComment where only white space and comments precede it on
+                // its line, up to the line terminator, as a `//` comment.
+                while self.cur().is_some_and(|c| !is_line_terminator(c)) {
+                    self.pos += 1;
+                    self.tick()?;
+                }
             } else {
                 break;
             }

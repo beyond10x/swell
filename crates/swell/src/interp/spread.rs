@@ -141,7 +141,7 @@ impl<H: Host> Agent<H> {
 
     /// The call of `[this, f, args]` with `args`, the list read from the Array: as
     /// `Call(n)`, its three entries replaced.
-    fn call_with_list(&mut self, args: &[Value]) -> Completion<Flow> {
+    pub(super) fn call_with_list(&mut self, args: &[Value]) -> Completion<Flow> {
         let this = self.peek_value(2)?;
         let function = self.peek_value(1)?;
         let Value::Object(object) = function else {
