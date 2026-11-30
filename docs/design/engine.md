@@ -2343,6 +2343,79 @@ leaves the graph as HOST-74, HOST-75 and HOST-76 say.
    a module record stays at 296. Rejected: one list of the realm for every script, whose dead
    entries a later `import()` would read, a step each, for as long as the realm lives.
 
+**Iterator helper objects.** Added on 2026-11-30 for slice 15. An Iterator Helper object is a
+native state machine, not a generator frame: `ObjectKind::IteratorHelper(Box<IteratorHelper>)`
+holds [[GeneratorState]] (`SuspendedStart`, `SuspendedYield`, `Executing`, `Completed`) and the
+kind-specific state as one sum, `HelperKind`, with a variant per method group (`Lazy(LazyState)` in
+`builtins/iterator/lazy.rs`, `Statics(StaticsState)` in `statics.rs`), each in a file of its own
+with `step`, `close` and `trace`. `%IteratorHelperPrototype%.next` and `.return` are written once
+in `builtins/iterator/helper.rs` and follow GeneratorResume and GeneratorResumeAbrupt: a call into
+an `Executing` helper throws a `TypeError`; `return` on `SuspendedStart` completes the helper and
+closes the underlying iterator. `Agent::make_iterator_helper` is the one constructor, the box
+charged to the memory budget with the object. `%WrapForValidIteratorPrototype%` objects
+(`OrdinaryData::WrapForValidIterator { iterator, next }`) keep [[Iterated]] as two slots: the
+iterator object and its `next` method. `get_iterator_direct` is `pub(crate)` and
+`get_iterator_flattenable` (with `PrimitiveHandling`) sits after it in `ops/iteration.rs`. Charges:
+one step before each `step`, one per property read of GetIteratorFlattenable, each wrapper call is
+a builtin call. A termination in a helper runs no `return` of an underlying iterator and completes
+the helper, as "A termination closes nothing" says.
+
+**Explicit resource management.** Added on 2026-11-30 for slice 15. What a script sees, the
+standard's
+(`ecma262:sec-disposableresource-records`, `ecma262:sec-disposeresources`): the well-known
+symbols `Symbol.dispose` and `Symbol.asyncDispose` (the 14th and 15th of `WellKnown`),
+`SuppressedError`, the disposal of a list of resources, and, in later stories of the slice,
+`DisposableStack`, `AsyncDisposableStack`, `using` and `await using`. The engine's part of the
+first story (`story:resources-symbols-suppressed-error-and-disposal-core`) is one file,
+`ops/disposal.rs`, that every later story of the resources calls:
+
+- A DisposableResource Record is `DisposableResource { value, hint, method }`: `hint` is the
+  [[Kind]] (`DisposeHint::Sync` or `Async`), `method` an `Option<ResourceMethod>`. The method
+  forms the slice needs are values of one enum, run by one function, `Agent::call_resource_method`:
+  `Function` (a method called with the value as `this`, or the `onDispose` of `defer`), `Adopt`
+  (the closure of `adopt`: the callback called with the argument and an undefined `this`) and
+  `SyncToAsync` (the closure of GetDisposeMethod that wraps `[Symbol.dispose]` for an async scope:
+  a promise resolved with undefined, or rejected with what the method threw). No function object,
+  `Slots` variant or `BuiltinId` is made for them. A resource of null or undefined in an async
+  scope has no method: it only makes the disposal await.
+- The list is a `ResourceList`, a `ChargedVec<DisposableResource>`, charged to the memory budget by
+  capacity before it grows (`push_vec`); it is not a `Vec`. Every loop of the core charges one
+  step before each round, and `call_resource_method` charges one for each call.
+- `dispose_resources_sync(list, completion)` calls the methods in reverse order; a throw while an
+  error is pending becomes a SuppressedError (`create_suppressed_error(error, suppressed)`), the
+  new error as [[error]] and the pending one as [[suppressed]]. It keeps every value the list and
+  the completion hold while it runs.
+- The async form is one resumable value, `DisposalProgress` (the list, the index, `needsAwait`,
+  `hasAwaited`, the pending completion, what it waits for), driven by `dispose_async_begin`,
+  `dispose_async_next` (answers `Await(value)` for the caller to await, or `Done(completion)`)
+  and `dispose_async_resume` (how the await settled). `disposeAsync` of a stack and the compiled
+  `await using` scope both drive it. The owner of a progress, or of a list outside a stack
+  object, traces it (`DisposalProgress::trace`, `trace_resources`) for as long as it lives.
+- What `dispose_async_next` holds itself: during a call, every value of the list and of the
+  pending completion and each error it makes, in a kept room reserved and charged before the first
+  method runs (`5n + 3` entries for a list of `n`: three values of each resource, the completion's
+  value, the error and the new pending error of each earlier round, the error of the last round and
+  the three a SuppressedError holds while it is made); the caller holds nothing across a call but
+  the answer it gets. What the owner must hold: while the disposal waits (from an answer of `Await`
+  until the next call), the `DisposalProgress` itself, by `DisposalProgress::trace`, and the value
+  it awaits. `dispose_async_resume` keeps what it needs for its one allocation itself.
+  `dispose_resources_sync` reserves the same `5n + 3`.
+- A termination out of a dispose method propagates at once and calls no further method
+  ("A termination closes nothing"); only a throw is chained. A termination handed in as the
+  completion (`dispose_resources_sync`, or `dispose_async_begin` and the first
+  `dispose_async_next`) is answered at once with no method called.
+- A stack is one object kind, `ObjectKind::DisposableStack(Box<DisposableStack>)`, for
+  `DisposableStack` and `AsyncDisposableStack` (the flag `asynchronous` tells them apart; its
+  `default_prototype` is the prototype `move` gives the new stack). The method bodies are written
+  once (`stack_construct`, `stack_use`, `stack_adopt`, `stack_defer`, `stack_move`,
+  `stack_disposed`, `stack_begin_dispose`), each with the brand check of its kind first.
+  `stack_begin_dispose` takes the list out of the stack: its caller keeps the list reachable.
+- `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]` are plain
+  builtins; the second calls `return` with no argument, as the pinned draft says.
+
+`story:disposable-stack`, `story:async-disposable-stack` and `story:using-declarations-run` add
+their own parts to this paragraph.
+
 ## 4. Values and the heap without unsafe code
 
 **Value.** A Rust enum: `Undefined`, `Null`, `Boolean`, `Number(f64)`, and `String`, `Symbol`,

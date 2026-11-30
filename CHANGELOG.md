@@ -785,6 +785,16 @@ Every number below comes from the gate, `task check`, on the released commit.
   agent `Alive`; a zero-fill and a copy of bytes charge one step per 64 bytes. A resizable
   buffer charges its length, not its `maxByteLength`. The test262 runner gains
   `$262.detachArrayBuffer`.
+- `Iterator` (`story:iterator-constructor-helper-objects-and-from`): the constructor (a call
+  and `new Iterator()` throw a `TypeError`; a subclass constructs), the accessors `constructor`
+  and `@@toStringTag` of `%Iterator.prototype%`, and `Iterator.from` with its wrapper objects.
+  The helper methods follow in later stories of the slice.
+- `Symbol.dispose`, `Symbol.asyncDispose` and `SuppressedError`
+  (`story:resources-symbols-suppressed-error-and-disposal-core`), with
+  `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]`.
+  `DisposableStack`, `AsyncDisposableStack`, `using` and `await using` follow in later stories
+  of the slice.
+
 
 ### Changed
 
@@ -1447,6 +1457,11 @@ Every number below comes from the gate, `task check`, on the released commit.
   (`swell::array_buffer_limits::host_<n>_*`), and so have `HOST-11` and `HOST-122`. `HOST-122`
   (changed, slice 13) says that after `Handled` from `host_resize_array_buffer` the buffer
   keeps the length it had.
+- `ErrorKind::SuppressedError` (new, slice 15): `error_summary` of a `SuppressedError` answers
+  this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
+  message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is
+  `#[non_exhaustive]`, so the variant is no break.
+
 
 ## [0.12.0] - 2026-11-25
 

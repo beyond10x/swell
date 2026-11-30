@@ -568,6 +568,28 @@ own, for a list no host needs to grow).
 
 **HOST-202** (swell:D4) `new_error(realm, ErrorKind::AggregateError, "m")` runs no code and answers an object for which the script `e instanceof AggregateError && Object.getPrototypeOf(e) === AggregateError.prototype && Array.isArray(e.errors) && e.errors.length === 0 && e.message === "m" && !Object.prototype.propertyIsEnumerable.call(e, "errors")`, run in that realm with `e` a global holding it, answers `true`, and `error_summary` of it answers kind `AggregateError`. [slice 10]
 
+**The kind of a SuppressedError.** Added on 2026-11-30 for slice 15. What a host sees:
+
+- `ErrorKind` has the variant `SuppressedError` after `AggregateError`
+  (`ecma262:sec-suppressederror-objects`). `ErrorKind::name` answers "SuppressedError" for it.
+  `ErrorKind::ALL` does not hold it, as it does not hold `AggregateError`. The enum stays
+  `#[non_exhaustive]`, so the variant is no break; the line
+  `ErrorKind::SuppressedError SuppressedError` is in `conformance/host/surface.txt`.
+- `error_summary` (decision 13) of a SuppressedError, made by a script
+  (`ecma262:sec-suppressederror`) or by the engine (DisposeResources,
+  `ecma262:sec-disposeresources`), answers kind `SuppressedError` and its own message, if it has
+  one. Its `error` and `suppressed` are own data properties
+  (CreateNonEnumerableDataPropertyOrThrow), not part of the kind or of [[ErrorData]]: the host
+  reads them as any property, with `cx.get`.
+- `new_error(realm, ErrorKind::SuppressedError, message)` makes, without running code, the object
+  `new SuppressedError(undefined, undefined, message)` makes in that realm: its [[Prototype]] is
+  the realm's `%SuppressedError.prototype%`, it has the own properties `message`, `error` and
+  `suppressed` in that order, the last two holding undefined, each writable, configurable and
+  not enumerable. It charges the object.
+- The host interface has no `WellKnownSymbol::Dispose` or `WellKnownSymbol::AsyncDispose`: a host
+  that needs the symbols reads `Symbol.dispose` and `Symbol.asyncDispose` as any other property
+  of the `Symbol` constructor; a later story adds them if a host asks.
+
 **HOST-28** (swell:D4) An object held only by a `Root` survives `collect`, and the root then reads the same object. [slice 1]
 
 **HOST-29** (swell:D4) After the host drops the last `Root` of an object that nothing else reaches, the second `collect` after the drop reports a lower `live_bytes()` than before the drop. [slice 1]
