@@ -338,14 +338,22 @@ impl<H: Host> Agent<H> {
     /// sync scope: the methods of `list` called in reverse order, each with its value as `this`
     /// and no argument; a throw while another error is pending becomes a SuppressedError of the
     /// new one and the pending one; the answer is the pending completion. A termination ends it
-    /// at once. Everything the list and the completion hold is kept until it returns; a round
-    /// charges a step before it, and each call charges one more.
+    /// at once: one handed in as `completion` is answered with no method called, one out of a
+    /// method calls no further method. Everything the list and the completion hold is kept until
+    /// it returns; a round charges a step before it, and each call charges one more.
     pub(crate) fn dispose_resources_sync(
         &mut self,
         list: &ResourceList,
         completion: Completion<Value>,
     ) -> Completion<Value> {
-        let room = list.len().saturating_mul(5).saturating_add(2);
+        if let Err(terminated @ Abrupt::Terminated(_)) = completion {
+            return Err(terminated);
+        }
+        // The most kept at once is in the last round, when it throws over a pending throw: three
+        // values of each of the `n` resources, the completion's value, the error and the new
+        // pending error of each of the `n - 1` rounds before it, the error of that round, and
+        // the three the SuppressedError holds while it is made: 3n + 1 + 2(n - 1) + 1 + 3 = 5n + 3.
+        let room = list.len().saturating_mul(5).saturating_add(3);
         self.with_kept_room(|agent, kept| {
             agent.reserve_kept(kept, room)?;
             for resource in list {
@@ -402,10 +410,16 @@ impl<H: Host> Agent<H> {
     /// The next round of an async DisposeResources: it runs methods until one must be awaited and
     /// answers [`DisposalStep::Await`], or until the list is over and answers
     /// [`DisposalStep::Done`]. The caller settles the await, calls
-    /// [`Agent::dispose_async_resume`], then calls this again; it keeps `progress` reachable
-    /// ([`DisposalProgress::trace`]) across every call. A round charges a step before it, and each
-    /// call charges one more. A termination out of a method is the answer and no further method
-    /// is called.
+    /// [`Agent::dispose_async_resume`], then calls this again. A round charges a step before it,
+    /// and each call charges one more. A termination out of a method is the answer and no further
+    /// method is called; a termination handed to [`Agent::dispose_async_begin`] as the completion
+    /// is the answer of the first call, with no method called.
+    ///
+    /// What it holds itself: during a call, every value of the list and of the pending
+    /// completion and each error it makes are kept, in a room reserved and charged before the
+    /// first method runs; the caller needs to hold nothing across a call but the answer it gets.
+    /// What the owner must hold: while the disposal waits (from an answer of `Await` until the
+    /// next call), `progress` itself, by [`DisposalProgress::trace`], and the value to await.
     pub(crate) fn dispose_async_next(
         &mut self,
         progress: &mut DisposalProgress,
@@ -413,6 +427,25 @@ impl<H: Host> Agent<H> {
         if progress.waiting != Waiting::No {
             return Err(self.fault());
         }
+        if let Err(terminated @ Abrupt::Terminated(_)) = progress.output {
+            return Err(terminated);
+        }
+        // The same count as `dispose_resources_sync`: 3n + 1 + 2(n - 1) + 1 + 3 = 5n + 3.
+        let room = progress.list.len().saturating_mul(5).saturating_add(3);
+        self.with_kept_room(|agent, kept| {
+            agent.reserve_kept(kept, room)?;
+            progress.for_each_value(|value| {
+                agent.keep(value);
+            });
+            agent.dispose_async_rounds(progress)
+        })
+    }
+
+    /// The rounds of [`Agent::dispose_async_next`], with the values of `progress` kept.
+    fn dispose_async_rounds(
+        &mut self,
+        progress: &mut DisposalProgress,
+    ) -> Completion<DisposalStep> {
         loop {
             self.charge_steps(1)?;
             let Some(index) = progress.remaining.checked_sub(1) else {
@@ -452,7 +485,13 @@ impl<H: Host> Agent<H> {
                         return Ok(DisposalStep::Await(result));
                     }
                 }
-                Err(Abrupt::Throw(error)) => self.chain_pending(progress, error)?,
+                Err(Abrupt::Throw(error)) => {
+                    self.keep(error);
+                    self.chain_pending(progress, error)?;
+                    if let Err(Abrupt::Throw(pending)) = progress.output {
+                        self.keep(pending);
+                    }
+                }
                 Err(terminated) => return Err(terminated),
             }
         }
@@ -474,22 +513,32 @@ impl<H: Host> Agent<H> {
         }
         progress.waiting = Waiting::No;
         match (waiting, settled) {
-            (Waiting::Method, Err(reason)) => self.chain_pending(progress, reason),
+            (Waiting::Method, Err(reason)) => {
+                // The reason, the pending error (the owner traces `progress`) and the three the
+                // SuppressedError holds while it is made.
+                self.with_kept_room(|agent, kept| {
+                    agent.reserve_kept(kept, 5)?;
+                    agent.keep(reason);
+                    if let Err(Abrupt::Throw(pending)) = progress.output {
+                        agent.keep(pending);
+                    }
+                    agent.chain_pending(progress, reason)
+                })
+            }
             _ => Ok(()),
         }
     }
 
     /// Make `error`, thrown by a method, the pending error of `progress`: a SuppressedError over
-    /// the one pending, else `error` itself.
+    /// the one pending, else `error` itself. The caller keeps `error` and the values of
+    /// `progress`; room for the three keeps of a SuppressedError being made is its to reserve.
     fn chain_pending(&mut self, progress: &mut DisposalProgress, error: Value) -> Completion<()> {
         let pending = match progress.output {
             Err(Abrupt::Throw(pending)) => Some(pending),
             _ => None,
         };
-        let mark = self.keep(error);
-        let thrown = self.chain_disposal_error(error, pending);
-        self.release(mark);
-        progress.output = Err(Abrupt::Throw(thrown?));
+        let thrown = self.chain_disposal_error(error, pending)?;
+        progress.output = Err(Abrupt::Throw(thrown));
         Ok(())
     }
 
@@ -1136,16 +1185,17 @@ mod tests {
     }
 
     /// `dispose_resources_sync` over `[second, first]` where `first` loops for ever and `second`
-    /// bumps a counter: the termination it answers, with the counter read in the next entry. With
-    /// `interrupt` a thread interrupts the loop after a pause; otherwise `limits` end it.
-    fn dispose_with_endless_first(limits: Limits, interrupt: bool) -> (Abrupt, String) {
+    /// bumps a counter: the termination it answers, with the counter of `second` and the count
+    /// of starts of `first` read in the next entry. With `interrupt` a thread interrupts the loop
+    /// after a pause; otherwise `limits` end it.
+    fn dispose_with_endless_first(limits: Limits, interrupt: bool) -> (Abrupt, String, String) {
         let (mut agent, realm) = agent_with_realm_and(limits);
         run(
             &mut agent,
             &realm,
-            "var counter = 0;\n\
+            "var counter = 0, started = 0;\n\
              var second = { [Symbol.dispose]() { counter++; } };\n\
-             var first = { [Symbol.dispose]() { for (;;) {} } };",
+             var first = { [Symbol.dispose]() { started++; for (;;) {} } };",
         );
         let global = enter_realm(&mut agent, &realm);
         let mut list: ResourceList = ChargedVec::new();
@@ -1170,7 +1220,9 @@ mod tests {
         let Err(abrupt) = result else {
             panic!("{result:?}");
         };
-        (abrupt, text_of(&mut agent, &realm, "counter + '';"))
+        let counter = text_of(&mut agent, &realm, "counter + '';");
+        let started = text_of(&mut agent, &realm, "started + '';");
+        (abrupt, counter, started)
     }
 
     /// A termination in a dispose method ends the disposal at once and calls no further method
@@ -1178,8 +1230,12 @@ mod tests {
     /// enough for the endless loop of the first method to exhaust it, `dispose_resources_sync`
     /// answers `Terminated(StepBudget)`; with the loop interrupted from another thread (an
     /// interrupt ends only the step it meets, so a later method could run) it answers
-    /// `Terminated(Interrupted)`. Either way the counter the second method would bump reads 0 in
-    /// the next entry, and the agent stays alive.
+    /// `Terminated(Interrupted)`. Either way the first method started once, the counter the
+    /// second method would bump reads 0 in the next entry, and the agent stays alive. An
+    /// interrupt is taken at the first step charged after it is sent, so one sent before the
+    /// first method started would end the disposal before any method ran (the loop below would
+    /// not tell a return at once from a go-on): the interrupt case runs again, up to 5 times,
+    /// until the first method has started, and asserts that it did.
     #[test]
     fn a_termination_in_a_dispose_method_runs_no_further_method() {
         let mut small = limits();
@@ -1188,13 +1244,1406 @@ mod tests {
         } else {
             20_000
         };
-        let (abrupt, counter) = dispose_with_endless_first(small, false);
+        let (abrupt, counter, started) = dispose_with_endless_first(small, false);
         assert_eq!(abrupt, Abrupt::Terminated(Termination::StepBudget));
-        assert_eq!(counter, "0");
-        let mut endless = limits();
-        endless.steps_per_entry = u64::MAX;
-        let (abrupt, counter) = dispose_with_endless_first(endless, true);
-        assert_eq!(abrupt, Abrupt::Terminated(Termination::Interrupted));
-        assert_eq!(counter, "0");
+        assert_eq!((counter.as_str(), started.as_str()), ("0", "1"));
+        let mut outcome = None;
+        for _ in 0..5 {
+            let mut endless = limits();
+            endless.steps_per_entry = u64::MAX;
+            let (abrupt, counter, started) = dispose_with_endless_first(endless, true);
+            assert_eq!(abrupt, Abrupt::Terminated(Termination::Interrupted));
+            assert_eq!(counter, "0");
+            if started == "1" {
+                outcome = Some(started);
+                break;
+            }
+            assert_eq!(started, "0");
+        }
+        assert_eq!(outcome.as_deref(), Some("1"));
+    }
+
+    /// Further cases of the disposal core.
+    mod cases {
+        use super::*;
+        use crate::host::hooks::test_host::new_realm;
+        use crate::host::{Cx, HostCall};
+        use crate::object::ObjectKind;
+        use crate::object::promise::PromiseState;
+        use crate::ops::disposal::{DisposableResource, ResourceMethod};
+        use alloc::format;
+        use alloc::string::ToString;
+        use alloc::vec::Vec;
+        use core::cell::RefCell;
+        use std::thread_local;
+
+        const PRELUDE: &str = "var log = [], res;\n\
+            function mk(name, thrown, doThrow) { return { [Symbol.dispose]() { log.push(name); if (doThrow) throw thrown; } }; }\n\
+            var undef = undefined, old = 'old', q = mk('q', 0, false);\n\
+            var t1 = mk('t1', 'n1', true), t2 = mk('t2', 'n2', true), t3 = mk('t3', 'n3', true);\n\
+            var tp = mk('tp', 5, true), tu = mk('tu', undefined, true);\n\
+            var fr = Object.freeze({ k: 1 }), tf = mk('tf', fr, true);\n\
+            var se = new SuppressedError('E', 'S'), ts = mk('ts', se, true);\n\
+            function render(v) {\n\
+              if (v instanceof SuppressedError) return 'S(' + render(v.error) + ',' + render(v.suppressed) + ')';\n\
+              if (v !== null && typeof v === 'object' && 'tag' in v) return '{' + v.tag + '}';\n\
+              return String(v);\n\
+            }";
+
+        /// The outcome of `dispose_resources_sync` over the global `names` (sync resources, in
+        /// that order) with the pending throw `pending` (the name of a global) or a normal
+        /// completion with the value 7: the kind of the completion, the log of the methods, and
+        /// the value rendered.
+        fn sync_outcome(
+            agent: &mut Agent<NoHooks>,
+            realm: &Realm,
+            names: &[&str],
+            pending: Option<&str>,
+        ) -> String {
+            run(agent, realm, "log.length = 0;");
+            let global = enter_realm(agent, realm);
+            let mut list: ResourceList = ChargedVec::new();
+            for name in names {
+                let value = read(agent, global, name);
+                agent
+                    .add_disposable_resource(&mut list, value, DisposeHint::Sync, None)
+                    .unwrap();
+            }
+            let completion = match pending {
+                Some(name) => Err(Abrupt::Throw(read(agent, global, name))),
+                None => Ok(Value::Number(7.0)),
+            };
+            let result = agent.dispose_resources_sync(&list, completion);
+            let (tag, value) = match result {
+                Ok(value) => ("ok", value),
+                Err(Abrupt::Throw(value)) => ("throw", value),
+                Err(other) => return format!("{other:?}"),
+            };
+            publish(agent, global, "res", value);
+            format!(
+                "{tag}:{}",
+                text_of(agent, realm, "log.join() + '|' + render(res);")
+            )
+        }
+
+        /// The completion handed in: a throw is wrapped by each throwing method (the third wraps
+        /// the second), a normal completion with a value is answered unchanged when nothing
+        /// throws, the first throw of a method replaces a normal completion, and the thrown
+        /// value may be a primitive, undefined, a frozen object or a SuppressedError.
+        #[test]
+        fn dispose_sync_chains_and_answers_the_completion() {
+            let (mut agent, realm) = agent_with_realm();
+            run(&mut agent, &realm, PRELUDE);
+            let cases: [(&[&str], Option<&str>, &str); 8] = [
+                (
+                    &["q", "t1", "t2", "t3"],
+                    Some("old"),
+                    "throw:t3,t2,t1,q|S(n1,S(n2,S(n3,old)))",
+                ),
+                (&["q"], None, "ok:q|7"),
+                (&[], None, "ok:|7"),
+                (&["t1", "t2"], None, "throw:t2,t1|S(n1,n2)"),
+                (&["tu"], Some("undef"), "throw:tu|S(undefined,undefined)"),
+                (&["t1"], Some("undef"), "throw:t1|S(n1,undefined)"),
+                (
+                    &["tp", "tf", "ts"],
+                    None,
+                    "throw:ts,tf,tp|S(5,S([object Object],S(E,S)))",
+                ),
+                (&["tf"], Some("old"), "throw:tf|S([object Object],old)"),
+            ];
+            for (names, pending, expected) in cases {
+                assert_eq!(
+                    sync_outcome(&mut agent, &realm, names, pending),
+                    expected,
+                    "{names:?} {pending:?}"
+                );
+            }
+            // The error the engine makes: own keys `error` and `suppressed`, in that order, no
+            // `message`, both writable, not enumerable, configurable; the prototype's message.
+            sync_outcome(&mut agent, &realm, &["t1", "t2"], Some("old"));
+            assert_eq!(
+                text_of(
+                    &mut agent,
+                    &realm,
+                    "[Reflect.ownKeys(res).join('+'),\n\
+                     ['error', 'suppressed'].map(function (k) {\n\
+                       var d = Object.getOwnPropertyDescriptor(res, k);\n\
+                       return [d.writable, d.enumerable, d.configurable].join();\n\
+                     }).join('/'),\n\
+                     Object.getPrototypeOf(res) === SuppressedError.prototype,\n\
+                     res.hasOwnProperty('message'), res.message === '',\n\
+                     Object.prototype.toString.call(res)].join('|');"
+                ),
+                "error+suppressed|true,false,true/true,false,true|true|false|true|[object Error]"
+            );
+        }
+
+        /// A termination handed in as the completion: "a termination closes nothing"
+        /// (`docs/design/engine.md`), so no method of the list may run and the termination is
+        /// answered.
+        #[test]
+        fn dispose_sync_with_a_termination_handed_in_calls_no_method() {
+            let (mut agent, realm) = agent_with_realm();
+            run(&mut agent, &realm, PRELUDE);
+            let global = enter_realm(&mut agent, &realm);
+            let mut list: ResourceList = ChargedVec::new();
+            for name in ["q", "t1"] {
+                let value = read(&mut agent, global, name);
+                agent
+                    .add_disposable_resource(&mut list, value, DisposeHint::Sync, None)
+                    .unwrap();
+            }
+            let handed = Abrupt::Terminated(Termination::StepBudget);
+            let result = agent.dispose_resources_sync(&list, Err(handed));
+            let calls = text_of(&mut agent, &realm, "log.join();");
+            assert_eq!((result, calls), (Err(handed), String::new()));
+        }
+
+        /// A termination handed to the start of an async disposal as the completion: the first
+        /// call answers it and no method of the list is called, an await of undefined included.
+        #[test]
+        fn dispose_async_with_a_termination_handed_in_calls_no_method() {
+            let (mut agent, realm) = agent_with_realm();
+            run(&mut agent, &realm, PRELUDE);
+            let global = enter_realm(&mut agent, &realm);
+            let mut list: ResourceList = ChargedVec::new();
+            for name in ["q", "t1"] {
+                let value = read(&mut agent, global, name);
+                agent
+                    .add_disposable_resource(&mut list, value, DisposeHint::Sync, None)
+                    .unwrap();
+            }
+            agent
+                .add_disposable_resource(&mut list, Value::Null, DisposeHint::Async, None)
+                .unwrap();
+            let handed = Abrupt::Terminated(Termination::StepBudget);
+            let mut progress = agent.dispose_async_begin(list, Err(handed));
+            let steps = agent.steps;
+            let answered = agent.dispose_async_next(&mut progress);
+            assert!(matches!(answered, Err(answer) if answer == handed));
+            assert_eq!(agent.steps, steps);
+            assert_eq!(text_of(&mut agent, &realm, "log.join();"), "");
+        }
+
+        /// The realm of the SuppressedError a disposal makes is the current one (the entry's,
+        /// with no function running), not the realm of the functions in the list.
+        #[test]
+        fn the_suppressed_error_of_a_disposal_is_of_the_current_realm() {
+            let (mut agent, realm_a) = agent_with_realm();
+            let realm_b = new_realm(&mut agent);
+            run(
+                &mut agent,
+                &realm_b,
+                "var objB = { [Symbol.dispose]() { throw 'x'; } };",
+            );
+            run(&mut agent, &realm_a, "var old = 'old', res;");
+            run(&mut agent, &realm_b, "var res;");
+            let global_b = enter_realm(&mut agent, &realm_b);
+            let object = read(&mut agent, global_b, "objB");
+            let global_a = enter_realm(&mut agent, &realm_a);
+            let old = read(&mut agent, global_a, "old");
+            let mut list: ResourceList = ChargedVec::new();
+            agent
+                .add_disposable_resource(&mut list, object, DisposeHint::Sync, None)
+                .unwrap();
+            let result = agent.dispose_resources_sync(&list, Err(Abrupt::Throw(old)));
+            let Err(Abrupt::Throw(error)) = result else {
+                panic!("{result:?}");
+            };
+            publish(&mut agent, global_a, "res", error);
+            let global_b = enter_realm(&mut agent, &realm_b);
+            publish(&mut agent, global_b, "res", error);
+            let source = "(Object.getPrototypeOf(res) === SuppressedError.prototype) + '';";
+            assert_eq!(text_of(&mut agent, &realm_a, source), "true");
+            assert_eq!(text_of(&mut agent, &realm_b, source), "false");
+        }
+
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Kind {
+            Av,
+            Ar,
+            At,
+            An,
+            Sm,
+            St,
+        }
+
+        const KINDS: [Kind; 6] = [Kind::Av, Kind::Ar, Kind::At, Kind::An, Kind::Sm, Kind::St];
+
+        const ASYNC_PRELUDE: &str = "var log = [], res, c0 = 'c0', rs0 = 'r0', rs1 = 'r1', rs2 = 'r2';\n\
+            var rej0 = Promise.reject('r0'), rej1 = Promise.reject('r1'), rej2 = Promise.reject('r2');\n\
+            function mk(kind, p) {\n\
+              switch (kind) {\n\
+                case 'Av': return { [Symbol.asyncDispose]() { log.push(p); return p; } };\n\
+                case 'Ar': return { [Symbol.asyncDispose]() { log.push(p); return [rej0, rej1, rej2][p]; } };\n\
+                case 'At': return { [Symbol.asyncDispose]() { log.push(p); throw 't' + p; } };\n\
+                case 'Sm': return { [Symbol.dispose]() { log.push(p); } };\n\
+                case 'St': return { [Symbol.dispose]() { log.push(p); throw 't' + p; } };\n\
+              }\n\
+            }\n\
+            ['Av', 'Ar', 'At', 'Sm', 'St'].forEach(function (kind) {\n\
+              [0, 1, 2].forEach(function (p) { globalThis['o' + kind + p] = mk(kind, p); });\n\
+            });\n\
+            function render(v) {\n\
+              if (v instanceof SuppressedError) return 'S(' + render(v.error) + ',' + render(v.suppressed) + ')';\n\
+              return String(v);\n\
+            }";
+
+        /// The model of the clause (`#sec-disposeresources`), written from its steps: the events
+        /// of the driver for a list of three resources (index 0 first added, disposed last).
+        fn model(kinds: [Kind; 3], initial: Option<&str>) -> Vec<String> {
+            let (mut needs_await, mut has_awaited) = (false, false);
+            let mut output: Option<String> = initial.map(ToString::to_string);
+            let mut calls = 0;
+            let mut events = Vec::new();
+            for p in (0..3).rev() {
+                let kind = kinds[p];
+                let sync = matches!(kind, Kind::Sm | Kind::St);
+                if sync && needs_await && !has_awaited {
+                    events.push(format!("aw-u|calls={calls}"));
+                    needs_await = false;
+                }
+                if kind == Kind::An {
+                    needs_await = true;
+                    continue;
+                }
+                calls += 1;
+                let mut thrown: Option<String> = None;
+                match kind {
+                    Kind::Av => {
+                        events.push(format!("aw-v{p}|calls={calls}"));
+                        has_awaited = true;
+                    }
+                    Kind::Ar => {
+                        events.push(format!("aw-r{p}|calls={calls}"));
+                        has_awaited = true;
+                        thrown = Some(format!("r{p}"));
+                    }
+                    Kind::At | Kind::St => thrown = Some(format!("t{p}")),
+                    Kind::Sm | Kind::An => {}
+                }
+                if let Some(thrown) = thrown {
+                    output = Some(match output {
+                        Some(old) => format!("S({thrown},{old})"),
+                        None => thrown,
+                    });
+                }
+            }
+            if needs_await && !has_awaited {
+                events.push(format!("aw-u|calls={calls}"));
+            }
+            let outcome = match output {
+                Some(error) => format!("throw:{error}"),
+                None => "ok".to_string(),
+            };
+            events.push(format!("done|calls={calls}|{outcome}"));
+            events
+        }
+
+        fn log_length(agent: &mut Agent<NoHooks>, log: ObjectRef) -> usize {
+            let key = agent.name_key("length").unwrap();
+            match agent.get(log, key).unwrap() {
+                Value::Number(length) => length as usize,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        /// The events of the async disposal of three resources of `kinds`, the awaits settled
+        /// as the model expects: a rejected promise rejects, anything else fulfils.
+        fn drive(
+            agent: &mut Agent<NoHooks>,
+            realm: &Realm,
+            kinds: [Kind; 3],
+            initial: Option<&str>,
+        ) -> Vec<String> {
+            let global = enter_realm(agent, realm);
+            let Value::Object(log) = read(agent, global, "log") else {
+                panic!("log");
+            };
+            let base = log_length(agent, log);
+            let rejected = [
+                read(agent, global, "rej0"),
+                read(agent, global, "rej1"),
+                read(agent, global, "rej2"),
+            ];
+            let reasons = [
+                read(agent, global, "rs0"),
+                read(agent, global, "rs1"),
+                read(agent, global, "rs2"),
+            ];
+            let mut list: ResourceList = ChargedVec::new();
+            for (p, kind) in kinds.iter().enumerate() {
+                let (name, hint) = match kind {
+                    Kind::An => ("", DisposeHint::Async),
+                    Kind::Av => ("oAv", DisposeHint::Async),
+                    Kind::Ar => ("oAr", DisposeHint::Async),
+                    Kind::At => ("oAt", DisposeHint::Async),
+                    Kind::Sm => ("oSm", DisposeHint::Sync),
+                    Kind::St => ("oSt", DisposeHint::Sync),
+                };
+                let value = if *kind == Kind::An {
+                    Value::Null
+                } else {
+                    read(agent, global, &format!("{name}{p}"))
+                };
+                agent
+                    .add_disposable_resource(&mut list, value, hint, None)
+                    .unwrap();
+            }
+            let completion = match initial {
+                Some(name) => Err(Abrupt::Throw(read(agent, global, name))),
+                None => Ok(Value::Number(9.0)),
+            };
+            let mark = agent.kept.len();
+            let mut progress = agent.dispose_async_begin(list, completion);
+            let mut events = Vec::new();
+            loop {
+                keep_progress(agent, &progress);
+                let step = agent.dispose_async_next(&mut progress).unwrap();
+                let calls = log_length(agent, log) - base;
+                match step {
+                    DisposalStep::Await(Value::Undefined) => {
+                        events.push(format!("aw-u|calls={calls}"));
+                        agent
+                            .dispose_async_resume(&mut progress, Ok(Value::Undefined))
+                            .unwrap();
+                    }
+                    DisposalStep::Await(Value::Number(n)) => {
+                        events.push(format!("aw-v{n}|calls={calls}"));
+                        agent
+                            .dispose_async_resume(&mut progress, Ok(Value::Number(n)))
+                            .unwrap();
+                    }
+                    DisposalStep::Await(Value::Object(object)) => {
+                        let which = rejected
+                            .iter()
+                            .position(|promise| *promise == Value::Object(object))
+                            .expect("a promise of the prelude");
+                        events.push(format!("aw-r{which}|calls={calls}"));
+                        agent
+                            .dispose_async_resume(&mut progress, Err(reasons[which]))
+                            .unwrap();
+                    }
+                    DisposalStep::Await(other) => panic!("{other:?}"),
+                    DisposalStep::Done(done) => {
+                        let outcome = match done {
+                            Ok(_) => "ok".to_string(),
+                            Err(Abrupt::Throw(error)) => {
+                                publish(agent, global, "res", error);
+                                format!("throw:{}", text_of(agent, realm, "render(res);"))
+                            }
+                            Err(other) => panic!("{other:?}"),
+                        };
+                        events.push(format!("done|calls={calls}|{outcome}"));
+                        break;
+                    }
+                }
+                let _ = enter_realm(agent, realm);
+            }
+            agent.release(mark);
+            events
+        }
+
+        /// The table of `needsAwait` and `hasAwaited` over all 216 lists of three resources
+        /// drawn from six kinds, with a normal completion and with a pending throw: the
+        /// sequence of steps, the calls made at each, and the final completion equal the model. With
+        /// a collection at every safe point every 17th of the 432 runs is made (25), which is what
+        /// fits the time of a test in that mode.
+        #[test]
+        fn async_disposal_matches_the_clause_over_all_lists_of_three() {
+            let (mut agent, realm) = agent_with_realm();
+            run(&mut agent, &realm, ASYNC_PRELUDE);
+            let mut wrong = Vec::new();
+            let mut lists = 0;
+            let mut seen = 0;
+            for a in KINDS {
+                for b in KINDS {
+                    for c in KINDS {
+                        for initial in [None, Some("c0")] {
+                            seen += 1;
+                            if cfg!(feature = "collect-every-safe-point") && seen % 17 != 0 {
+                                continue;
+                            }
+                            let kinds = [a, b, c];
+                            let actual = drive(&mut agent, &realm, kinds, initial);
+                            let expected = model(kinds, initial);
+                            lists += 1;
+                            if actual != expected {
+                                wrong.push(format!(
+                                    "{kinds:?} {initial:?}: {actual:?} != {expected:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(seen, 432);
+            assert!(lists >= 25, "{lists} lists");
+            assert!(
+                wrong.is_empty(),
+                "{} lists differ, first: {:?}",
+                wrong.len(),
+                &wrong[..wrong.len().min(3)]
+            );
+        }
+
+        /// A host function that collects garbage at once.
+        fn collector(cx: &mut Cx<'_, NoHooks>, _call: HostCall<'_>) -> Completion<Value> {
+            cx.agent.collect().unwrap();
+            Ok(Value::Undefined)
+        }
+
+        /// A value `dispose_async_next` stores in the progress during a call (the error of a sync
+        /// method that threw) is held by nothing but the progress while the next method of the
+        /// same call runs, and the owner, which holds the progress outside the agent while code
+        /// runs, can only report what it held before the call: with a method that collects, the
+        /// error must still be the thrown object after the call.
+        #[test]
+        fn async_progress_error_survives_a_later_method_that_collects() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var res;\n\
+                 var thrower = { [Symbol.dispose]() { throw { tag: 'a' }; } };\n\
+                 function render(v) { return '{' + v.tag + '}'; }",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+            let function = agent
+                .create_host_function(handle, "collector", 0, collector, false, None)
+                .unwrap();
+            let thrower = read(&mut agent, global, "thrower");
+            let mut list: ResourceList = ChargedVec::new();
+            agent
+                .add_disposable_resource(
+                    &mut list,
+                    Value::Undefined,
+                    DisposeHint::Sync,
+                    Some(ResourceMethod::Function(Value::Object(function))),
+                )
+                .unwrap();
+            agent
+                .add_disposable_resource(&mut list, thrower, DisposeHint::Sync, None)
+                .unwrap();
+            let mut progress = agent.dispose_async_begin(list, Ok(Value::Undefined));
+            keep_progress(&mut agent, &progress);
+            let Ok(DisposalStep::Done(Err(Abrupt::Throw(error)))) =
+                agent.dispose_async_next(&mut progress)
+            else {
+                panic!("done");
+            };
+            publish(&mut agent, global, "res", error);
+            assert_eq!(text_of(&mut agent, &realm, "render(res);"), "{a}");
+        }
+
+        /// A resume with no await pending, a second resume, and a `next` while an await is
+        /// pending are engine faults; a rejection while the await is of undefined is ignored.
+        #[test]
+        fn async_progress_misuse() {
+            let (mut agent, realm) = agent_with_realm();
+            let _ = enter_realm(&mut agent, &realm);
+            let mut list: ResourceList = ChargedVec::new();
+            agent
+                .add_disposable_resource(&mut list, Value::Null, DisposeHint::Async, None)
+                .unwrap();
+            let mut progress = agent.dispose_async_begin(list, Ok(Value::Number(1.0)));
+            assert!(matches!(
+                agent.dispose_async_next(&mut progress),
+                Ok(DisposalStep::Await(Value::Undefined))
+            ));
+            assert_eq!(
+                agent.dispose_async_resume(&mut progress, Err(Value::Number(5.0))),
+                Ok(())
+            );
+            assert!(matches!(
+                agent.dispose_async_next(&mut progress),
+                Ok(DisposalStep::Done(Ok(Value::Number(n)))) if n == 1.0
+            ));
+            assert_eq!(
+                agent.dispose_async_resume(&mut progress, Ok(Value::Undefined)),
+                Err(Abrupt::Terminated(Termination::EngineFault))
+            );
+            assert_eq!(agent.state(), AgentState::Faulted);
+
+            let (mut agent, realm) = agent_with_realm();
+            let _ = enter_realm(&mut agent, &realm);
+            let mut list: ResourceList = ChargedVec::new();
+            agent
+                .add_disposable_resource(&mut list, Value::Null, DisposeHint::Async, None)
+                .unwrap();
+            let mut progress = agent.dispose_async_begin(list, Ok(Value::Undefined));
+            assert!(matches!(
+                agent.dispose_async_next(&mut progress),
+                Ok(DisposalStep::Await(Value::Undefined))
+            ));
+            assert!(matches!(
+                agent.dispose_async_next(&mut progress),
+                Err(Abrupt::Terminated(Termination::EngineFault))
+            ));
+            assert_eq!(agent.state(), AgentState::Faulted);
+        }
+
+        fn settled(agent: &mut Agent<NoHooks>, promise: Value) -> (&'static str, Value) {
+            let Value::Object(object) = promise else {
+                panic!("{promise:?} is no promise");
+            };
+            match &agent.engine_object(object).unwrap().kind {
+                ObjectKind::Promise(promise) => match &promise.state {
+                    PromiseState::Pending => ("pending", Value::Undefined),
+                    PromiseState::Fulfilled(value) => ("fulfilled", *value),
+                    PromiseState::Rejected(value) => ("rejected", *value),
+                },
+                _ => panic!("not a promise"),
+            }
+        }
+
+        /// SyncToAsync: a sync method that throws gives a rejected promise (chained as the
+        /// method's throw after the await), one that answers a thenable gives a promise
+        /// fulfilled with undefined that never reads `then`.
+        #[test]
+        fn sync_to_async_throw_and_thenable() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var log = [], res;\n\
+                 var thenable = { get then() { log.push('then'); } };\n\
+                 var thrower = { [Symbol.dispose]() { throw 'boom'; } };\n\
+                 var answers = { [Symbol.dispose]() { log.push('m'); return thenable; } };",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let thrower = read(&mut agent, global, "thrower");
+            let answers = read(&mut agent, global, "answers");
+            let mut list: ResourceList = ChargedVec::new();
+            agent
+                .add_disposable_resource(&mut list, thrower, DisposeHint::Async, None)
+                .unwrap();
+            assert!(matches!(
+                list[0].method,
+                Some(ResourceMethod::SyncToAsync(_))
+            ));
+            let mut progress = agent.dispose_async_begin(list, Ok(Value::Undefined));
+            keep_progress(&mut agent, &progress);
+            let Ok(DisposalStep::Await(promise)) = agent.dispose_async_next(&mut progress) else {
+                panic!("thrower");
+            };
+            let (state, reason) = settled(&mut agent, promise);
+            assert_eq!(state, "rejected");
+            publish(&mut agent, global, "res", reason);
+            assert_eq!(text_of(&mut agent, &realm, "String(res);"), "boom");
+            let _ = enter_realm(&mut agent, &realm);
+            assert_eq!(
+                agent.dispose_async_resume(&mut progress, Err(reason)),
+                Ok(())
+            );
+            let Ok(DisposalStep::Done(Err(Abrupt::Throw(error)))) =
+                agent.dispose_async_next(&mut progress)
+            else {
+                panic!("done");
+            };
+            publish(&mut agent, global, "res", error);
+            assert_eq!(text_of(&mut agent, &realm, "String(res);"), "boom");
+
+            let _ = enter_realm(&mut agent, &realm);
+            let mut list: ResourceList = ChargedVec::new();
+            agent
+                .add_disposable_resource(&mut list, answers, DisposeHint::Async, None)
+                .unwrap();
+            let mut progress = agent.dispose_async_begin(list, Ok(Value::Undefined));
+            keep_progress(&mut agent, &progress);
+            let Ok(DisposalStep::Await(promise)) = agent.dispose_async_next(&mut progress) else {
+                panic!("answers");
+            };
+            assert_eq!(
+                settled(&mut agent, promise),
+                ("fulfilled", Value::Undefined)
+            );
+            assert_eq!(
+                agent.dispose_async_resume(&mut progress, Ok(Value::Undefined)),
+                Ok(())
+            );
+            assert!(matches!(
+                agent.dispose_async_next(&mut progress),
+                Ok(DisposalStep::Done(Ok(Value::Undefined)))
+            ));
+            assert_eq!(text_of(&mut agent, &realm, "log.join();"), "m");
+        }
+
+        fn endless_sync_to_async(
+            limits: Limits,
+            interrupt: bool,
+        ) -> (Result<(), Abrupt>, AgentState) {
+            let (mut agent, realm) = agent_with_realm_and(limits);
+            run(
+                &mut agent,
+                &realm,
+                "var forever = { [Symbol.dispose]() { for (;;) {} } };",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let value = read(&mut agent, global, "forever");
+            let mut list: ResourceList = ChargedVec::new();
+            agent
+                .add_disposable_resource(&mut list, value, DisposeHint::Async, None)
+                .unwrap();
+            let mut progress = agent.dispose_async_begin(list, Ok(Value::Undefined));
+            keep_progress(&mut agent, &progress);
+            let handle = agent.interrupt_handle();
+            let interrupter = interrupt.then(|| {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    handle.interrupt();
+                })
+            });
+            let result = agent.dispose_async_next(&mut progress).map(|_| ());
+            if let Some(interrupter) = interrupter {
+                interrupter.join().unwrap();
+            }
+            (result, agent.state())
+        }
+
+        /// A termination out of a SyncToAsync method is not turned into a rejection.
+        #[test]
+        fn sync_to_async_termination_passes_up() {
+            let mut small = limits();
+            small.steps_per_entry = if cfg!(feature = "collect-every-safe-point") {
+                1_000
+            } else {
+                20_000
+            };
+            assert_eq!(
+                endless_sync_to_async(small, false),
+                (
+                    Err(Abrupt::Terminated(Termination::StepBudget)),
+                    AgentState::Alive
+                )
+            );
+            let mut endless = limits();
+            endless.steps_per_entry = u64::MAX;
+            assert_eq!(
+                endless_sync_to_async(endless, true),
+                (
+                    Err(Abrupt::Terminated(Termination::Interrupted)),
+                    AgentState::Alive
+                )
+            );
+        }
+
+        /// A stack that holds `adopt` and `defer` resources: the callback of adopt is called with
+        /// undefined as `this` and the argument; defer's with no argument; the record's value is
+        /// undefined.
+        #[test]
+        fn adopt_and_defer_call_shapes() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var seen = [], v = 'V';\n\
+                 function cb() { 'use strict'; seen.push((this === undefined) + ',' + arguments.length + ',' + arguments[0]); }",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let callback = read(&mut agent, global, "cb");
+            let value = read(&mut agent, global, "v");
+            let stack = new_stack(&mut agent, &realm, false);
+            assert_eq!(agent.stack_adopt(stack, value, callback, false), Ok(value));
+            assert_eq!(
+                agent.stack_defer(stack, callback, false),
+                Ok(Value::Undefined)
+            );
+            let list = agent.stack_begin_dispose(stack, false).unwrap().unwrap();
+            assert_eq!(
+                list[0],
+                DisposableResource {
+                    value: Value::Undefined,
+                    hint: DisposeHint::Sync,
+                    method: Some(ResourceMethod::Adopt {
+                        callback,
+                        argument: value
+                    }),
+                }
+            );
+            assert_eq!(
+                agent.dispose_resources_sync(&list, Ok(Value::Undefined)),
+                Ok(Value::Undefined)
+            );
+            assert_eq!(
+                text_of(&mut agent, &realm, "seen.join('|');"),
+                "true,0,undefined|true,1,V"
+            );
+        }
+
+        thread_local! {
+            static SEEN: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+        }
+
+        /// A host function that records the length and capacity of the kept stack and throws.
+        fn probe(cx: &mut Cx<'_, NoHooks>, _call: HostCall<'_>) -> Completion<Value> {
+            SEEN.with(|seen| {
+                seen.borrow_mut()
+                    .push((cx.agent.kept.len(), cx.agent.kept.capacity()));
+            });
+            Err(Abrupt::Throw(Value::Number(1.0)))
+        }
+
+        /// `dispose_resources_sync` reserves `5 * len + 3` kept entries; a list in which every
+        /// method throws and a throw is pending peaks at `3 * len + 1 + 2 * (len - 1) + 1 + 3`
+        /// entries in its last round (three values a resource, the completion's value, two kept
+        /// a round, and the three `create_suppressed_error_in` keeps): the kept stack must have
+        /// room for that peak before the last method runs.
+        #[test]
+        fn dispose_sync_keeps_within_its_reserve() {
+            for n in [1_usize, 2, 3, 50] {
+                SEEN.with(|seen| seen.borrow_mut().clear());
+                let (mut agent, realm) = agent_with_realm();
+                let _ = enter_realm(&mut agent, &realm);
+                let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+                let function = agent
+                    .create_host_function(handle, "probe", 0, probe, false, None)
+                    .unwrap();
+                let mut list: ResourceList = ChargedVec::new();
+                for _ in 0..n {
+                    agent
+                        .add_disposable_resource(
+                            &mut list,
+                            Value::Undefined,
+                            DisposeHint::Sync,
+                            Some(ResourceMethod::Function(Value::Object(function))),
+                        )
+                        .unwrap();
+                }
+                let (length_before, capacity_before) = (agent.kept.len(), agent.kept.capacity());
+                let result =
+                    agent.dispose_resources_sync(&list, Err(Abrupt::Throw(Value::Number(9.0))));
+                assert!(matches!(result, Err(Abrupt::Throw(_))), "{result:?}");
+                let seen = SEEN.with(|seen| seen.borrow().clone());
+                assert_eq!(seen.len(), n);
+                assert_eq!(agent.kept.len(), length_before);
+                let (length, capacity) = seen[n - 1];
+                assert!(
+                    capacity >= length + 4,
+                    "n = {n}: kept length {length} and capacity {capacity} in the last method \
+                     (before the call: length {length_before}, capacity {capacity_before}); the \
+                     last round keeps four more; all rounds: {seen:?}"
+                );
+            }
+        }
+
+        /// The same peak for `dispose_async_next` over sync resources: its one call runs every
+        /// method, each throwing over a pending throw, and the kept stack has room for the last
+        /// round before the last method runs.
+        #[test]
+        fn dispose_async_keeps_within_its_reserve() {
+            for n in [1_usize, 2, 3, 50] {
+                SEEN.with(|seen| seen.borrow_mut().clear());
+                let (mut agent, realm) = agent_with_realm();
+                let _ = enter_realm(&mut agent, &realm);
+                let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+                let function = agent
+                    .create_host_function(handle, "probe", 0, probe, false, None)
+                    .unwrap();
+                let mut list: ResourceList = ChargedVec::new();
+                for _ in 0..n {
+                    agent
+                        .add_disposable_resource(
+                            &mut list,
+                            Value::Undefined,
+                            DisposeHint::Sync,
+                            Some(ResourceMethod::Function(Value::Object(function))),
+                        )
+                        .unwrap();
+                }
+                let length_before = agent.kept.len();
+                let mut progress =
+                    agent.dispose_async_begin(list, Err(Abrupt::Throw(Value::Number(9.0))));
+                let done = agent.dispose_async_next(&mut progress);
+                assert!(
+                    matches!(done, Ok(DisposalStep::Done(Err(Abrupt::Throw(_))))),
+                    "n = {n}"
+                );
+                let seen = SEEN.with(|seen| seen.borrow().clone());
+                assert_eq!(seen.len(), n);
+                assert_eq!(agent.kept.len(), length_before);
+                let (length, capacity) = seen[n - 1];
+                assert!(
+                    capacity >= length + 4,
+                    "n = {n}: kept length {length} and capacity {capacity} in the last method; \
+                     the last round keeps four more; all rounds: {seen:?}"
+                );
+            }
+        }
+
+        /// Values only the progress holds (the pending completion and the object of a resource,
+        /// both unreachable from the script and from the agent's roots once the test has let go
+        /// of them) survive a call in which an earlier method collects: `dispose_async_next`
+        /// keeps them itself.
+        #[test]
+        fn async_values_only_the_progress_holds_survive_a_method_that_collects() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var log = [], res;\n\
+                 var held = { tag: 'c' };\n\
+                 var reader = { tag: 'r', [Symbol.dispose]() { log.push(this.tag); } };\n\
+                 function render(v) { return '{' + v.tag + '}'; }",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+            let function = agent
+                .create_host_function(handle, "collector", 0, collector, false, None)
+                .unwrap();
+            let held = read(&mut agent, global, "held");
+            let reader = read(&mut agent, global, "reader");
+            let mark = agent.keep(held);
+            agent.keep(reader);
+            agent.keep(Value::Object(function));
+            let mut list: ResourceList = ChargedVec::new();
+            agent
+                .add_disposable_resource(&mut list, reader, DisposeHint::Sync, None)
+                .unwrap();
+            agent
+                .add_disposable_resource(
+                    &mut list,
+                    Value::Undefined,
+                    DisposeHint::Sync,
+                    Some(ResourceMethod::Function(Value::Object(function))),
+                )
+                .unwrap();
+            let mut progress = agent.dispose_async_begin(list, Err(Abrupt::Throw(held)));
+            run(&mut agent, &realm, "held = undefined; reader = undefined;");
+            agent.release(mark);
+            let global = enter_realm(&mut agent, &realm);
+            let Ok(DisposalStep::Done(Err(Abrupt::Throw(error)))) =
+                agent.dispose_async_next(&mut progress)
+            else {
+                panic!("done");
+            };
+            publish(&mut agent, global, "res", error);
+            assert_eq!(
+                text_of(&mut agent, &realm, "log.join() + render(res);"),
+                "r{c}"
+            );
+        }
+
+        /// The values of a chain survive a collection at every safe point: the methods answer
+        /// and throw fresh objects only the progress and the chain hold.
+        #[test]
+        fn async_chain_keeps_fresh_values() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var res;\n\
+                 function junk() { var a = []; for (var i = 0; i < 6; i++) a.push({ i: i }); return a.length; }\n\
+                 var first = { [Symbol.asyncDispose]() { junk(); throw { tag: 'a' }; } };\n\
+                 var second = { [Symbol.asyncDispose]() { junk(); throw { tag: 'b' }; } };\n\
+                 var third = { [Symbol.asyncDispose]() { junk(); return { tag: 'c' }; } };\n\
+                 function render(v) {\n\
+                   if (v instanceof SuppressedError) return 'S(' + render(v.error) + ',' + render(v.suppressed) + ')';\n\
+                   return '{' + v.tag + '}';\n\
+                 }",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let mut list: ResourceList = ChargedVec::new();
+            for name in ["first", "second", "third"] {
+                let value = read(&mut agent, global, name);
+                agent
+                    .add_disposable_resource(&mut list, value, DisposeHint::Async, None)
+                    .unwrap();
+            }
+            let mark = agent.kept.len();
+            let mut progress = agent.dispose_async_begin(list, Ok(Value::Undefined));
+            let mut awaited = 0;
+            loop {
+                keep_progress(&mut agent, &progress);
+                match agent.dispose_async_next(&mut progress).unwrap() {
+                    DisposalStep::Await(value) => {
+                        awaited += 1;
+                        // Not kept by the caller on purpose beyond the progress: the value is the
+                        // result of the method, a fresh object nothing else holds.
+                        let _ = value;
+                        agent
+                            .dispose_async_resume(&mut progress, Ok(Value::Undefined))
+                            .unwrap();
+                    }
+                    DisposalStep::Done(Err(Abrupt::Throw(error))) => {
+                        publish(&mut agent, global, "res", error);
+                        break;
+                    }
+                    DisposalStep::Done(other) => panic!("{other:?}"),
+                }
+                let _ = enter_realm(&mut agent, &realm);
+            }
+            agent.release(mark);
+            assert_eq!(awaited, 1);
+            assert_eq!(text_of(&mut agent, &realm, "render(res);"), "S({a},{b})");
+        }
+
+        /// A stack object of `asynchronous`'s kind, kept for the rest of the test.
+        fn new_stack(agent: &mut Agent<NoHooks>, realm: &Realm, asynchronous: bool) -> Value {
+            let _ = enter_realm(agent, realm);
+            let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+            let constructor = agent.intrinsic(handle, Intrinsic::Object).unwrap();
+            let stack = agent
+                .stack_construct(Some(constructor), Intrinsic::ObjectPrototype, asynchronous)
+                .unwrap();
+            agent.keep(stack);
+            stack
+        }
+
+        fn count(agent: &mut Agent<NoHooks>, stack: Value) -> usize {
+            let Value::Object(object) = stack else {
+                panic!("{stack:?}");
+            };
+            agent
+                .with_stack(object, |slots| slots.resources.len())
+                .unwrap()
+        }
+
+        /// A host function that disposes the stack in the global `theStack` and answers the
+        /// global `noop`.
+        fn dispose_the_stack(cx: &mut Cx<'_, NoHooks>, _call: HostCall<'_>) -> Completion<Value> {
+            let handle = cx.agent.current_realm()?;
+            let global = cx.agent.realm_record(handle)?.global.unwrap();
+            let key = cx.agent.name_key("theStack")?;
+            let stack = cx.agent.get(global, key)?;
+            cx.agent.stack_begin_dispose(stack, false)?;
+            let key = cx.agent.name_key("noop")?;
+            cx.agent.get(global, key)
+        }
+
+        /// `use`: null and undefined add nothing to a sync stack and a method-less resource to
+        /// an async one; an object with no method and a primitive are a `TypeError`; a getter
+        /// that throws throws; the state is checked before the value (a disposed stack is a
+        /// `ReferenceError` even for a primitive); the other kind and a Proxy of a stack are a
+        /// `TypeError`; a getter that disposes the stack leaves the resource on the disposed stack.
+        #[test]
+        fn stack_use_cases() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var plain = {}, noop = function () {}, res, theStack, px;\n\
+                 var boom = { get [Symbol.dispose]() { throw 'g'; } };\n\
+                 var hasMethod = { [Symbol.dispose]() {} };",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+            let disposer = agent
+                .create_host_function(handle, "disposeTheStack", 0, dispose_the_stack, false, None)
+                .unwrap();
+            publish(
+                &mut agent,
+                global,
+                "disposeTheStack",
+                Value::Object(disposer),
+            );
+            run(
+                &mut agent,
+                &realm,
+                "var trap = { get [Symbol.dispose]() { return disposeTheStack(); } };",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let plain = read(&mut agent, global, "plain");
+            let boom = read(&mut agent, global, "boom");
+            let has_method = read(&mut agent, global, "hasMethod");
+            let trap = read(&mut agent, global, "trap");
+
+            let stack = new_stack(&mut agent, &realm, false);
+            for value in [Value::Null, Value::Undefined] {
+                assert_eq!(agent.stack_use(stack, value, false), Ok(value));
+                assert_eq!(count(&mut agent, stack), 0);
+            }
+            for value in [plain, Value::Number(1.0)] {
+                let used = agent.stack_use(stack, value, false);
+                assert_eq!(thrown_kind(&mut agent, used), Some(ErrorKind::TypeError));
+            }
+            let used = agent.stack_use(stack, boom, false);
+            let Err(Abrupt::Throw(error)) = used else {
+                panic!("{used:?}");
+            };
+            publish(&mut agent, global, "res", error);
+            assert_eq!(text_of(&mut agent, &realm, "String(res);"), "g");
+            let _ = enter_realm(&mut agent, &realm);
+            assert_eq!(count(&mut agent, stack), 0);
+            assert_eq!(agent.stack_use(stack, has_method, false), Ok(has_method));
+            assert_eq!(count(&mut agent, stack), 1);
+
+            let asynchronous = new_stack(&mut agent, &realm, true);
+            assert_eq!(
+                agent.stack_use(asynchronous, Value::Null, true),
+                Ok(Value::Null)
+            );
+            assert_eq!(count(&mut agent, asynchronous), 1);
+            let used = agent.stack_use(asynchronous, has_method, false);
+            assert_eq!(thrown_kind(&mut agent, used), Some(ErrorKind::TypeError));
+
+            let proxied = new_stack(&mut agent, &realm, false);
+            publish(&mut agent, global, "theStack", proxied);
+            run(&mut agent, &realm, "px = new Proxy(theStack, {});");
+            let global = enter_realm(&mut agent, &realm);
+            let proxy = read(&mut agent, global, "px");
+            let used = agent.stack_use(proxy, has_method, false);
+            assert_eq!(thrown_kind(&mut agent, used), Some(ErrorKind::TypeError));
+            let used = agent.stack_disposed(proxy, false);
+            assert_eq!(thrown_kind(&mut agent, used), Some(ErrorKind::TypeError));
+
+            let gone = new_stack(&mut agent, &realm, false);
+            agent.stack_begin_dispose(gone, false).unwrap().unwrap();
+            let used = agent.stack_use(gone, Value::Number(1.0), false);
+            assert_eq!(
+                thrown_kind(&mut agent, used),
+                Some(ErrorKind::ReferenceError)
+            );
+            let used = agent.stack_use(gone, Value::Null, false);
+            assert_eq!(
+                thrown_kind(&mut agent, used),
+                Some(ErrorKind::ReferenceError)
+            );
+            assert!(agent.stack_begin_dispose(gone, false).unwrap().is_none());
+
+            let disposed_by_getter = new_stack(&mut agent, &realm, false);
+            publish(&mut agent, global, "theStack", disposed_by_getter);
+            assert_eq!(agent.stack_use(disposed_by_getter, trap, false), Ok(trap));
+            assert_eq!(
+                agent.stack_disposed(disposed_by_getter, false),
+                Ok(Value::Boolean(true))
+            );
+            assert_eq!(count(&mut agent, disposed_by_getter), 1);
+            assert!(
+                agent
+                    .stack_begin_dispose(disposed_by_getter, false)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+
+        /// `adopt` and `defer` with a callback that is not callable are a `TypeError` after the
+        /// state check; `move` gives the new stack the realm's prototype of the same kind and
+        /// leaves the old stack disposed with no resource.
+        #[test]
+        fn stack_adopt_defer_and_move() {
+            let (mut agent, realm_a) = agent_with_realm();
+            let realm_b = new_realm(&mut agent);
+            run(
+                &mut agent,
+                &realm_a,
+                "function F() {} F.prototype = Object.create(Object.prototype);\n\
+                 var plain = {}, noop = function () {}, s1, s2, m3;",
+            );
+            run(&mut agent, &realm_b, "var m3;");
+            let global_a = enter_realm(&mut agent, &realm_a);
+            let Value::Object(f) = read(&mut agent, global_a, "F") else {
+                panic!("F");
+            };
+            let plain = read(&mut agent, global_a, "plain");
+            let noop = read(&mut agent, global_a, "noop");
+            let stack = agent
+                .stack_construct(Some(f), Intrinsic::ObjectPrototype, false)
+                .unwrap();
+            agent.keep(stack);
+            for callable in [Value::Number(1.0), plain] {
+                let done = agent.stack_adopt(stack, Value::Undefined, callable, false);
+                assert_eq!(thrown_kind(&mut agent, done), Some(ErrorKind::TypeError));
+                let done = agent.stack_defer(stack, callable, false);
+                assert_eq!(thrown_kind(&mut agent, done), Some(ErrorKind::TypeError));
+            }
+            assert_eq!(count(&mut agent, stack), 0);
+            agent.stack_defer(stack, noop, false).unwrap();
+            agent
+                .stack_adopt(stack, Value::Undefined, noop, false)
+                .unwrap();
+            let moved = agent.stack_move(stack, false).unwrap();
+            agent.keep(moved);
+            assert_ne!(moved, stack);
+            assert_eq!(count(&mut agent, stack), 0);
+            assert_eq!(count(&mut agent, moved), 2);
+            assert_eq!(agent.stack_disposed(stack, false), Ok(Value::Boolean(true)));
+            assert_eq!(
+                agent.stack_disposed(moved, false),
+                Ok(Value::Boolean(false))
+            );
+            let done = agent.stack_move(stack, false);
+            assert_eq!(
+                thrown_kind(&mut agent, done),
+                Some(ErrorKind::ReferenceError)
+            );
+            publish(&mut agent, global_a, "s1", stack);
+            publish(&mut agent, global_a, "s2", moved);
+            assert_eq!(
+                text_of(
+                    &mut agent,
+                    &realm_a,
+                    "[Object.getPrototypeOf(s1) === F.prototype, Object.getPrototypeOf(s2) === Object.prototype].join();"
+                ),
+                "true,true"
+            );
+            let done = agent.stack_adopt(stack, Value::Undefined, Value::Number(1.0), false);
+            assert_eq!(
+                thrown_kind(&mut agent, done),
+                Some(ErrorKind::ReferenceError)
+            );
+            let done = agent.stack_defer(stack, plain, false);
+            assert_eq!(
+                thrown_kind(&mut agent, done),
+                Some(ErrorKind::ReferenceError)
+            );
+            // `move` in another realm: the prototype of that realm.
+            let global_b = enter_realm(&mut agent, &realm_b);
+            let again = agent.stack_move(moved, false).unwrap();
+            agent.keep(again);
+            publish(&mut agent, global_b, "m3", again);
+            let _ = enter_realm(&mut agent, &realm_a);
+            publish(&mut agent, global_a, "m3", again);
+            let source = "(Object.getPrototypeOf(m3) === Object.prototype) + '';";
+            assert_eq!(text_of(&mut agent, &realm_b, source), "true");
+            assert_eq!(text_of(&mut agent, &realm_a, source), "false");
+        }
+
+        /// `stack_construct` with a NewTarget of another realm whose `prototype` is no object
+        /// takes the prototype of that realm; a `prototype` that throws throws and makes nothing.
+        #[test]
+        fn stack_construct_new_target_cases() {
+            let (mut agent, realm_a) = agent_with_realm();
+            let realm_b = new_realm(&mut agent);
+            run(
+                &mut agent,
+                &realm_b,
+                "function G() {} G.prototype = 5; var s;\n\
+                 var P = new Proxy(function () {}, { get(t, k) { if (k === 'prototype') throw 'pg'; return t[k]; } });",
+            );
+            run(&mut agent, &realm_a, "var s;");
+            let global_b = enter_realm(&mut agent, &realm_b);
+            let Value::Object(g) = read(&mut agent, global_b, "G") else {
+                panic!("G");
+            };
+            let Value::Object(p) = read(&mut agent, global_b, "P") else {
+                panic!("P");
+            };
+            let global_a = enter_realm(&mut agent, &realm_a);
+            let stack = agent
+                .stack_construct(Some(g), Intrinsic::ObjectPrototype, true)
+                .unwrap();
+            publish(&mut agent, global_a, "s", stack);
+            let global_b = enter_realm(&mut agent, &realm_b);
+            publish(&mut agent, global_b, "s", stack);
+            let source = "(Object.getPrototypeOf(s) === Object.prototype) + '';";
+            assert_eq!(text_of(&mut agent, &realm_b, source), "true");
+            assert_eq!(text_of(&mut agent, &realm_a, source), "false");
+            let _ = enter_realm(&mut agent, &realm_a);
+            let made = agent.stack_construct(Some(p), Intrinsic::ObjectPrototype, false);
+            let Err(Abrupt::Throw(error)) = made else {
+                panic!("{made:?}");
+            };
+            publish(&mut agent, global_a, "s", error);
+            assert_eq!(text_of(&mut agent, &realm_a, "String(s);"), "pg");
+        }
+
+        /// The steps: one a round and one a call, so a list of n resources whose methods cost
+        /// three more costs five n.
+        #[test]
+        fn dispose_sync_steps_are_linear() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var it = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            for n in [1_usize, 10, 100] {
+                let mut list: ResourceList = ChargedVec::new();
+                for _ in 0..n {
+                    let value = read(&mut agent, global, "it");
+                    agent
+                        .add_disposable_resource(&mut list, value, DisposeHint::Sync, None)
+                        .unwrap();
+                }
+                let steps = agent.steps;
+                assert_eq!(
+                    agent.dispose_resources_sync(&list, Ok(Value::Undefined)),
+                    Ok(Value::Undefined)
+                );
+                assert_eq!(agent.steps - steps, 5 * n as u64, "n = {n}");
+            }
+        }
+
+        /// One round of the bytes scenario: `stacks` stacks of 10 resources, dropped, or
+        /// disposed and dropped.
+        fn fill(agent: &mut Agent<NoHooks>, realm: &Realm, stacks: usize, dispose: bool) {
+            let global = enter_realm(agent, realm);
+            let resource = read(agent, global, "resource");
+            for _ in 0..stacks {
+                let mark = agent.kept.len();
+                let stack = new_stack(agent, realm, false);
+                for _ in 0..10 {
+                    agent.stack_use(stack, resource, false).unwrap();
+                }
+                if dispose {
+                    let list = agent.stack_begin_dispose(stack, false).unwrap().unwrap();
+                    assert_eq!(
+                        agent.dispose_resources_sync(&list, Ok(Value::Undefined)),
+                        Ok(Value::Undefined)
+                    );
+                }
+                agent.release(mark);
+            }
+        }
+
+        /// After 100 stacks of 10 resources made and dropped, and after 100 disposed and
+        /// dropped, the live bytes after a collection are what they were.
+        #[test]
+        fn dropped_stacks_leave_the_heap_as_found() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var resource = { [Symbol.dispose]() {} };",
+            );
+            fill(&mut agent, &realm, 3, true);
+            fill(&mut agent, &realm, 3, false);
+            agent.collect().unwrap();
+            let before = agent.live_bytes().unwrap();
+            let heap_before = agent.heap_bytes().unwrap();
+            fill(&mut agent, &realm, 100, false);
+            agent.collect().unwrap();
+            let after_made = agent.live_bytes().unwrap();
+            fill(&mut agent, &realm, 100, true);
+            agent.collect().unwrap();
+            let after_disposed = agent.live_bytes().unwrap();
+            let heap_after = agent.heap_bytes().unwrap();
+            assert_eq!(
+                (after_made, after_disposed),
+                (before, before),
+                "heap_bytes {heap_before} -> {heap_after}"
+            );
+        }
+
+        /// A memory budget swept in steps of 256 bytes over 100 `stack_use` and over a disposal
+        /// of 20 methods that all throw: each run completes or ends in
+        /// `Terminated(MemoryBudget)`, the agent stays alive, and runs again.
+        #[test]
+        fn memory_budget_sweep() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var resource = { [Symbol.dispose]() {} }, thrower = { [Symbol.dispose]() { throw 'x'; } }, old = 'old';",
+            );
+            let global = enter_realm(&mut agent, &realm);
+            let resource = read(&mut agent, global, "resource");
+            let thrower = read(&mut agent, global, "thrower");
+            let old = read(&mut agent, global, "old");
+            let mut finished = [0_u32; 2];
+            let mut terminated = [0_u32; 2];
+            for extra in (0..=14_336_u64).step_by(256) {
+                agent.collect().unwrap();
+                // Scenario 0: a stack and 100 uses.
+                let kept = agent.kept.len();
+                let used = agent.heap.accounting.used();
+                agent.heap.accounting.set_limit(used + extra);
+                let ran = (|| -> Completion<()> {
+                    let handle = agent.heap.roots.get_realm(&realm.0).unwrap();
+                    let constructor = agent.intrinsic(handle, Intrinsic::Object)?;
+                    let stack = agent.stack_construct(
+                        Some(constructor),
+                        Intrinsic::ObjectPrototype,
+                        false,
+                    )?;
+                    agent.keep(stack);
+                    for _ in 0..100 {
+                        agent.stack_use(stack, resource, false)?;
+                    }
+                    Ok(())
+                })();
+                match ran {
+                    Ok(()) => finished[0] += 1,
+                    Err(Abrupt::Terminated(Termination::MemoryBudget)) => terminated[0] += 1,
+                    Err(other) => panic!("stack_use at +{extra}: {other:?}"),
+                }
+                agent.release(kept);
+                agent.heap.accounting.set_limit(1 << 24);
+                agent.end_entry();
+                assert_eq!(agent.state(), AgentState::Alive);
+                agent.collect().unwrap();
+                // Scenario 1: 20 methods that throw, a throw pending.
+                let mut list: ResourceList = ChargedVec::new();
+                for _ in 0..20 {
+                    agent
+                        .add_disposable_resource(&mut list, thrower, DisposeHint::Sync, None)
+                        .unwrap();
+                }
+                let used = agent.heap.accounting.used();
+                agent.heap.accounting.set_limit(used + extra);
+                let result = agent.dispose_resources_sync(&list, Err(Abrupt::Throw(old)));
+                match result {
+                    Err(Abrupt::Throw(_)) => finished[1] += 1,
+                    Err(Abrupt::Terminated(Termination::MemoryBudget)) => terminated[1] += 1,
+                    other => panic!("disposal at +{extra}: {other:?}"),
+                }
+                assert_eq!(agent.kept.len(), kept);
+                agent.heap.accounting.set_limit(1 << 24);
+                agent.end_entry();
+                agent.steps = 0;
+                assert_eq!(agent.state(), AgentState::Alive);
+            }
+            assert!(
+                finished[0] > 0 && terminated[0] > 0 && finished[1] > 0 && terminated[1] > 0,
+                "finished {finished:?}, terminated {terminated:?}"
+            );
+            run(&mut agent, &realm, "1;");
+        }
+
+        /// A taken list is disposed while the stack object is dropped and the methods allocate
+        /// (every safe point collects in the collecting build); the values of the list and the
+        /// errors of the chain survive, and the heap is as it was after the list drops.
+        #[test]
+        fn a_taken_list_is_disposed_with_its_stack_dropped() {
+            let (mut agent, realm) = agent_with_realm();
+            run(
+                &mut agent,
+                &realm,
+                "var res;\n\
+                 function mkf(k) { return function () {\n\
+                   var a = []; for (var i = 0; i < 6; i++) a.push({ i: i });\n\
+                   throw { tag: 'x' + k };\n\
+                 }; }\n\
+                 function render(v) {\n\
+                   if (v instanceof SuppressedError) return 'S(' + render(v.error) + ',' + render(v.suppressed) + ')';\n\
+                   return '{' + v.tag + '}';\n\
+                 }",
+            );
+            fn scenario(agent: &mut Agent<NoHooks>, realm: &Realm) -> String {
+                let global = enter_realm(agent, realm);
+                let make = read(agent, global, "mkf");
+                let mark = agent.kept.len();
+                let stack = new_stack(agent, realm, false);
+                for k in 0..3 {
+                    let function = agent
+                        .call_value(make, Value::Undefined, &[Value::Number(f64::from(k))])
+                        .unwrap();
+                    let inner = agent.keep(function);
+                    agent.stack_defer(stack, function, false).unwrap();
+                    agent.release(inner);
+                }
+                let list = agent.stack_begin_dispose(stack, false).unwrap().unwrap();
+                agent.release(mark);
+                let result = agent.dispose_resources_sync(&list, Ok(Value::Undefined));
+                drop(list);
+                let Err(Abrupt::Throw(error)) = result else {
+                    panic!("{result:?}");
+                };
+                publish(agent, global, "res", error);
+                let text = text_of(agent, realm, "render(res);");
+                run(agent, realm, "res = undefined;");
+                text
+            }
+            assert_eq!(scenario(&mut agent, &realm), "S({x0},S({x1},{x2}))");
+            agent.collect().unwrap();
+            let before = agent.live_bytes().unwrap();
+            assert_eq!(scenario(&mut agent, &realm), "S({x0},S({x1},{x2}))");
+            agent.collect().unwrap();
+            assert_eq!(agent.live_bytes().unwrap(), before);
+        }
     }
 }
