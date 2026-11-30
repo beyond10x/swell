@@ -777,6 +777,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   `trimStart`) and `trimRight` (the function of `trimEnd`), and the global functions `escape`
   and `unescape` (ECMA-262 Annex B.2.1 and B.2.2,
   `story:annexb-string-and-escape-functions`).
+- `RegExp.prototype.compile` (ECMA-262 Annex B.2.4.1): a `TypeError` for a RegExp of another
+  realm or of a subclass; a pattern that is refused leaves the object as it was
+  (`story:annexb-regexp-compile`).
 - An ordinary non-strict function has an own data property `caller` whose value is `undefined`
   (not writable, not enumerable, configurable); the real caller is not built
   (`story:annexb-function-caller`).
