@@ -110,6 +110,7 @@ fn host_defined_object(value: HostDefined) -> HostObject {
         brand: Brand(0),
         data: Some(Box::new(ScriptHostDefined(value))),
         error_kind: None,
+        is_html_dda: false,
     }
 }
 

@@ -70,6 +70,8 @@ pub(crate) enum MathBuiltin {
     Floor,
     /// `Math.fround ( x )` (21.3.2.17).
     Fround,
+    /// `Math.f16round ( x )` (`#sec-math.f16round`).
+    F16round,
     /// `Math.imul ( x, y )` (21.3.2.20).
     Imul,
     /// `Math.min ( ...args )` (21.3.2.26).
@@ -161,12 +163,13 @@ const VALUE_PROPERTIES: [(&str, f64); 8] = [
 
 /// The functions of `Math` after `max`, by name, "length" and steps, in the order of
 /// definition (21.3.2).
-const FUNCTIONS: [(&str, u32, MathBuiltin); 11] = [
+const FUNCTIONS: [(&str, u32, MathBuiltin); 12] = [
     ("abs", 1, MathBuiltin::Abs),
     ("ceil", 1, MathBuiltin::Ceil),
     ("clz32", 1, MathBuiltin::Clz32),
     ("floor", 1, MathBuiltin::Floor),
     ("fround", 1, MathBuiltin::Fround),
+    ("f16round", 1, MathBuiltin::F16round),
     // 21.3.2.20: two parameters, x and y.
     ("imul", 2, MathBuiltin::Imul),
     // 21.3.2.26: "The "length" property of this function is 2𝔽."
@@ -280,6 +283,9 @@ impl<H: Host> Agent<H> {
             // `#sec-math.fround`: 1. Let n be ? ToNumber(x). 2 to 6: to binary32 with
             // roundTiesToEven and back; NaN, the zeros and the infinities stay.
             MathBuiltin::Fround => f64::from(self.to_number(x)? as f32),
+            // `#sec-math.f16round`: 1. Let n be ? ToNumber(x). 2 to 4: to binary16 with
+            // roundTiesToEven and back; NaN, the zeros and the infinities stay.
+            MathBuiltin::F16round => swell_num::float16::f16round(self.to_number(x)?),
             MathBuiltin::Imul => {
                 // `#sec-math.imul`: 1. Let a be ℝ(? ToUint32(x)). 2. Let b be ℝ(? ToUint32(y)).
                 let a = self.to_uint32(x)?;

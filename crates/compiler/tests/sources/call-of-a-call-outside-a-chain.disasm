@@ -1,0 +1,22 @@
+script locals 0
+  0000 2:1 Undefined
+  0001 2:1 Undefined
+  0002 2:1 GetGlobal "f"
+  0003 2:1 Call 0
+  0004 2:1 Call 0
+  0005 2:1 StoreCompletion
+  0006 3:1 GetGlobal "a"
+  0007 3:1 JumpIfNullish 0010
+  0008 3:1 GetNamed "b"
+  0009 3:1 Jump 0012
+  0010 3:1 Pop
+  0011 3:1 Undefined
+  0012 3:1 StoreCompletion
+  0013 4:1 Undefined
+  0014 4:1 Undefined
+  0015 4:1 GetGlobal "f"
+  0016 4:1 Call 0
+  0017 4:1 Call 0
+  0018 4:1 StoreCompletion
+  0019 0:0 LoadCompletion
+  0020 0:0 Return

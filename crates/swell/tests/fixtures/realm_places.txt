@@ -25,10 +25,14 @@ global.Promise
 global.Map
 global.Set
 global.AggregateError
+global.SuppressedError
 global.Date
 global.WeakMap
 global.WeakSet
+global.WeakRef
 global.BigInt
+global.Iterator
+global.ArrayBuffer
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
@@ -80,6 +84,7 @@ global.Math.ceil
 global.Math.clz32
 global.Math.floor
 global.Math.fround
+global.Math.f16round
 global.Math.imul
 global.Math.min
 global.Math.round
@@ -149,12 +154,21 @@ global.Reflect.set
 global.Reflect.setPrototypeOf
 global.BigInt.asIntN
 global.BigInt.asUintN
+global.Iterator.from
+global.ArrayBuffer.isView
+global.ArrayBuffer[Symbol(Symbol.species)] get
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
+global.[[Prototype]].__proto__ get
+global.[[Prototype]].__proto__ set
 global.[[Prototype]].isPrototypeOf
 global.[[Prototype]].toLocaleString
 global.[[Prototype]].valueOf
+global.[[Prototype]].__defineGetter__
+global.[[Prototype]].__defineSetter__
+global.[[Prototype]].__lookupGetter__
+global.[[Prototype]].__lookupSetter__
 %AsyncFunction.prototype%.[[Prototype]].caller get
 %AsyncFunction.prototype%.[[Prototype]].bind
 %AsyncFunction.prototype%.[[Prototype]].call
@@ -330,6 +344,7 @@ global.Date.prototype.getUTCMilliseconds
 global.Date.prototype.getUTCMinutes
 global.Date.prototype.getUTCMonth
 global.Date.prototype.getUTCSeconds
+global.Date.prototype.getYear
 global.Date.prototype.setDate
 global.Date.prototype.setFullYear
 global.Date.prototype.setHours
@@ -345,6 +360,7 @@ global.Date.prototype.setUTCMilliseconds
 global.Date.prototype.setUTCMinutes
 global.Date.prototype.setUTCMonth
 global.Date.prototype.setUTCSeconds
+global.Date.prototype.setYear
 global.Date.prototype.toDateString
 global.Date.prototype.toISOString
 global.Date.prototype.toJSON
@@ -365,7 +381,23 @@ global.WeakMap.prototype.set
 global.WeakSet.prototype.add
 global.WeakSet.prototype.delete
 global.WeakSet.prototype.has
+global.WeakRef.prototype.deref
 global.BigInt.prototype.toLocaleString
 global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
+global.Iterator.prototype.constructor get
+global.Iterator.prototype.constructor set
+global.Iterator.prototype[Symbol(Symbol.iterator)]
+global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
+global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
+global.Iterator.prototype[Symbol(Symbol.dispose)]
+global.ArrayBuffer.prototype.byteLength get
+global.ArrayBuffer.prototype.detached get
+global.ArrayBuffer.prototype.maxByteLength get
+global.ArrayBuffer.prototype.resizable get
+global.ArrayBuffer.prototype.resize
+global.ArrayBuffer.prototype.slice
+global.ArrayBuffer.prototype.transfer
+global.ArrayBuffer.prototype.transferToFixedLength
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
+%AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]

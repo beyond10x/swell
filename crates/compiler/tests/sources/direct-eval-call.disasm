@@ -22,20 +22,17 @@ script locals 0
   0020 5:1 Call 1
   0021 5:1 StoreCompletion
   0022 6:1 GetNameForCall "eval"
-  0023 6:1 Dup
-  0024 6:1 Null
-  0025 6:1 Eq
-  0026 6:1 JumpIfTrue 0030
-  0027 6:8 String "6"
-  0028 6:1 Call 1
-  0029 6:1 Jump 0033
-  0030 6:1 Nip 1
-  0031 6:1 Pop
-  0032 6:1 Undefined
-  0033 6:1 StoreCompletion
-  0034 7:5 GetName "eval"
-  0035 7:10 String "7"
-  0036 7:1 New 1
-  0037 7:1 StoreCompletion
-  0038 0:0 LoadCompletion
-  0039 0:0 Return
+  0023 6:1 JumpIfNullish 0027
+  0024 6:8 String "6"
+  0025 6:1 Call 1
+  0026 6:1 Jump 0030
+  0027 6:1 Nip 1
+  0028 6:1 Pop
+  0029 6:1 Undefined
+  0030 6:1 StoreCompletion
+  0031 7:5 GetName "eval"
+  0032 7:10 String "7"
+  0033 7:1 New 1
+  0034 7:1 StoreCompletion
+  0035 0:0 LoadCompletion
+  0036 0:0 Return

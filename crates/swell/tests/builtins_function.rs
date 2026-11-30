@@ -14,6 +14,7 @@ use support::host::{
     TestHost, agent, agent_with, data, get, get_object, global, is_error_of, key, limits, object,
     realm, string, text, thrown,
 };
+use support::script::{Outcome as ScriptOutcome, eval_text, parse};
 use support::stack::{TestPath, test_path};
 use swell::{Completion, Cx, HostCall, ObjectRef, Outcome, Value};
 
@@ -447,4 +448,362 @@ fn bound_chain_of_100000_links_needs_no_rust_stack() {
             ]
         );
     });
+}
+
+/// The `caller` of a function as one word of a script: `none` for a function with no own
+/// `caller`, else the kind of the descriptor (`=` and the value of a data property, `get/set` of
+/// an accessor), then `w`, `e` and `c` for each of writable, enumerable and configurable that
+/// is true.
+const CALLER_WORD: &str = "function word(f) {\n\
+     var d = Object.getOwnPropertyDescriptor(f, \"caller\");\n\
+     if (d === undefined) return \"none\";\n\
+     return ((\"value\" in d) ? \"=\" + String(d.value) : \"get/set\") +\n\
+     (d.writable === true ? \"w\" : \"\") + (d.enumerable ? \"e\" : \"\") +\n\
+     (d.configurable ? \"c\" : \"\");\n\
+     }\n";
+
+/// Forbidden Extensions (`#sec-forbidden-extensions`) lets a non-strict function carry an own
+/// `caller` that is never a strict function: an ordinary function of a FunctionDeclaration, a
+/// FunctionExpression or `Function(...)` has the data property `caller` holding undefined, not
+/// writable, not enumerable, configurable. An arrow, a method, a generator, an async function,
+/// a class constructor and a strict function have none, and reading `caller` of a strict
+/// function finds the accessor of `%Function.prototype%` (AddRestrictedFunctionProperties,
+/// `#sec-addrestrictedfunctionproperties`), whose getter throws a TypeError.
+#[test]
+fn a_sloppy_function_has_an_own_undefined_caller_and_a_strict_one_has_none() {
+    let mut agent = agent().unwrap();
+    let realm = realm(&mut agent);
+    let source = format!(
+        "{CALLER_WORD}\
+         function declaration() {{}}\n\
+         function of(make) {{\n\
+         try {{ return word(make()); }} catch (e) {{ return \"threw \" + e.name + \" \" + e.message; }}\n\
+         }}\n\
+         var words = [\n\
+         of(() => declaration), of(() => function () {{}}), of(() => function named() {{}}),\n\
+         of(() => new Function(\"\")), of(() => Function(\"a\", \"return a\")),\n\
+         of(() => () => 1), of(() => ({{ m() {{}} }}).m),\n\
+         of(() => Object.getOwnPropertyDescriptor({{ get g() {{ return 1; }} }}, \"g\").get),\n\
+         of(() => function* () {{}}), of(() => async function () {{}}), of(() => async () => 1),\n\
+         of(() => class {{}}), of(() => function () {{ \"use strict\"; }}),\n\
+         of(() => new Function(\"'use strict';\"))\n\
+         ];\n\
+         var accessor = Object.getOwnPropertyDescriptor(Function.prototype, \"caller\");\n\
+         var thrower;\n\
+         try {{ (function () {{ \"use strict\"; }}).caller; thrower = \"read\"; }}\n\
+         catch (e) {{ thrower = e.name; }}\n\
+         words.join(\"|\") + \"|\" + typeof accessor.get + (accessor.get === accessor.set) +\n\
+         \"|\" + thrower + \"|\" + declaration.caller + \"|\" + declaration.hasOwnProperty(\"caller\") +\n\
+         \"|\" + Reflect.ownKeys(declaration).join();"
+    );
+    assert_eq!(
+        eval_text(&mut agent, &realm, &source),
+        ScriptOutcome::Normal(
+            "\"=undefinedc|=undefinedc|=undefinedc|=undefinedc|=undefinedc|none|none|none|none|\
+             none|none|none|none|none|functiontrue|TypeError|undefined|true|\
+             length,name,prototype,caller\""
+                .to_string()
+        )
+    );
+}
+
+/// The bytes a script adds to a fresh agent that holds `var f;`: `parse_script` of `make`
+/// before the first reading, `heap_bytes()` after a collection before and after the script
+/// assigns `f`, and after a collection once the script `f = null` dropped it. Answers the
+/// growth and the credit.
+fn function_bytes(make: &str) -> (u64, u64) {
+    let mut agent = agent().unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &realm, "var f = null; 0;"),
+        ScriptOutcome::Normal("0".to_string())
+    );
+    let make = parse(&mut agent, &realm, make);
+    let drop_it = parse(&mut agent, &realm, "f = null; 0;");
+    agent.collect().unwrap();
+    let before = agent.heap_bytes().unwrap();
+    assert!(matches!(
+        agent.evaluate_script(&make).unwrap(),
+        Outcome::Normal(_)
+    ));
+    agent.collect().unwrap();
+    let held = agent.heap_bytes().unwrap();
+    assert!(matches!(
+        agent.evaluate_script(&drop_it).unwrap(),
+        Outcome::Normal(_)
+    ));
+    agent.collect().unwrap();
+    let freed = agent.heap_bytes().unwrap();
+    (held.saturating_sub(before), held.saturating_sub(freed))
+}
+
+/// The `caller` of a non-strict function is charged with the function (the same `add_property`
+/// as its `length` and `name`), and the sweep that frees the function credits it: with the
+/// script `f = function () {}` the function object holds exactly the bytes of one more own
+/// data property than the same function made strict, which is what defining the key `caller`
+/// on that strict function adds; and the collection after `f = null` gives back everything
+/// the function held. An ordinary function has `length`, `name` and `prototype` in a list of
+/// room for four, so its `caller` fills the fourth place and only a fifth property is what the
+/// growth of the list pays for: each script therefore also sets a property `x`.
+#[test]
+fn a_function_with_caller_charges_the_property() {
+    let (sloppy, sloppy_freed) = function_bytes("f = function () {}; f.x = 1; 0;");
+    let (strict, strict_freed) = function_bytes("f = function () { \"use strict\"; }; f.x = 1; 0;");
+    let (defined, defined_freed) = function_bytes(
+        "f = function () { \"use strict\"; };\n\
+         Object.defineProperty(f, \"caller\", { value: undefined, configurable: true });\n\
+         f.x = 1; 0;",
+    );
+    let (sloppy_bare, _) = function_bytes("f = function () {}; 0;");
+    let (strict_bare, _) = function_bytes("f = function () { \"use strict\"; }; 0;");
+    assert_eq!(
+        sloppy_bare, strict_bare,
+        "the fourth place of the list is free: {sloppy_bare} bytes sloppy, {strict_bare} strict"
+    );
+    assert!(sloppy > strict, "{sloppy} bytes sloppy, {strict} strict");
+    assert_eq!(
+        sloppy, defined,
+        "{sloppy} bytes sloppy, {defined} with the property defined"
+    );
+    assert_eq!(sloppy_freed, sloppy);
+    assert_eq!(strict_freed, strict);
+    assert_eq!(defined_freed, defined);
+}
+
+/// Which functions get the own `caller`. The script lists every function kind with the word it
+/// expects and returns the mismatches, so the case reads as `""` when all hold: a function of
+/// a block, of `eval` (direct and indirect, in sloppy and strict code), of `Function` bodies, of
+/// class elements and of parameter defaults has it when the code that made it is sloppy;
+/// `bind` results, accessors, methods, generators, async functions, `GeneratorFunction` and its
+/// kin, arrows, classes and built-ins have none.
+#[test]
+fn every_function_kind_has_or_lacks_the_own_caller() {
+    let source = format!(
+        "{CALLER_WORD}{}",
+        r##"
+var bad = [];
+function expect(label, f, want) {
+  var got;
+  try { got = word(f); } catch (e) { got = "threw " + e.name; }
+  if (got !== want) bad.push(label + "=" + got + " want " + want);
+}
+var S = "=undefinedc", N = "none";
+var inb; { function inblock() {} inb = inblock; }
+expect("block", inb, S);
+expect("direct eval expr", eval("(function(){})"), S);
+eval("function evdecl() {}");
+expect("direct eval decl", evdecl, S);
+expect("indirect eval", (0, eval)("(function(){})"), S);
+expect("indirect eval from strict", (function () { "use strict"; return (0, eval)("(function(){})"); })(), S);
+expect("direct eval in strict", (function () { "use strict"; return eval("(function(){})"); })(), N);
+expect("direct eval decl in strict", (function () { "use strict"; return eval("function q() {} q"); })(), N);
+expect("Function body", Function("return function(){}")(), S);
+expect("Function body strict", Function("'use strict'; return function(){}")(), N);
+expect("Function from strict caller", (function () { "use strict"; return Function(""); })(), S);
+expect("nested in strict", (function () { "use strict"; return function () {}; })(), N);
+expect("nested decl in strict", (function () { "use strict"; function inner() {} return inner; })(), N);
+var k1, k2, k3, k4;
+class C {
+  f1 = (k1 = function () {});
+  static s1 = (k2 = function () {});
+  static { k3 = function () {}; }
+  [(k4 = function () {}, "m")]() {}
+}
+new C();
+expect("class field", k1, N);
+expect("class static field", k2, N);
+expect("class static block", k3, N);
+expect("class computed key", k4, N);
+expect("param default", (function (a = function () {}) { return a; })(), S);
+expect("param default in strict", (function () { "use strict"; return (function (a = function () {}) { return a; })(); })(), N);
+expect("bind", (function () {}).bind(), N);
+expect("bind of declaration", inb.bind(), N);
+expect("getter", Object.getOwnPropertyDescriptor({ get g() { return 1; } }, "g").get, N);
+expect("setter", Object.getOwnPropertyDescriptor({ set g(v) {} }, "g").set, N);
+expect("computed method", ({ ["a" + "b"]() {} }).ab, N);
+expect("computed function value", ({ ["a" + "b"]: function () {} }).ab, S);
+expect("method", ({ m() {} }).m, N);
+expect("generator method", ({ *m() {} }).m, N);
+expect("async generator", async function* () {}, N);
+expect("async arrow", async () => 1, N);
+expect("async declaration", (async function ad() {}), N);
+var GF = Object.getPrototypeOf(function* () {}).constructor;
+var AF = Object.getPrototypeOf(async function () {}).constructor;
+var AGF = Object.getPrototypeOf(async function* () {}).constructor;
+expect("GeneratorFunction", GF(""), N);
+expect("AsyncFunction", AF(""), N);
+expect("AsyncGeneratorFunction", AGF(""), N);
+expect("rest", function (a, ...r) {}, S);
+expect("default param", function (a = 1) {}, S);
+expect("destructuring", function ({ a }, [b]) {}, S);
+expect("named expression", function me() { return me; }, S);
+expect("arrow", () => {}, N);
+expect("class", class {}, N);
+expect("static method", (class { static m() {} }).m, N);
+expect("method of class returns function", new (class { m() { return function () {}; } })().m(), N);
+expect("generator", function* () {}, N);
+expect("Function.prototype keeps its accessor", Function.prototype, "get/setc");
+expect("builtin", Math.max, N);
+expect("callee", (function () { return arguments.callee; })(), S);
+expect("strict callee thrower", (function () { "use strict"; return Object.getOwnPropertyDescriptor(arguments, "callee").get; })(), N);
+bad.join("|");
+"##
+    );
+    let mut agent = agent().unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &realm, &source),
+        ScriptOutcome::Normal("\"\"".to_string())
+    );
+}
+
+/// The own `caller` is an ordinary property: its key follows `prototype`, it is not enumerable
+/// (`Object.keys`, `for`-`in`, `JSON.stringify` and `Object.assign` skip it), assignment is
+/// silent in sloppy code and a TypeError in strict code, `defineProperty` can change it, `delete`
+/// removes it so that the next read finds the poisoned accessor, a freeze freezes it and a
+/// Proxy reports it.
+#[test]
+fn the_own_caller_is_an_ordinary_property() {
+    let source = r##"
+var bad = [];
+function chk(label, got, want) { if (got !== want) bad.push(label + "=" + got + " want " + want); }
+function thr(f) { try { return String(f()); } catch (e) { return "threw " + e.name; } }
+function f() {}
+chk("ownKeys", Reflect.ownKeys(f).join(), "length,name,prototype,caller");
+chk("names", Object.getOwnPropertyNames(f).join(), "length,name,prototype,caller");
+chk("Object.keys", Object.keys(f).join(), "");
+var forin = []; for (var k in f) forin.push(k);
+chk("for-in", forin.join(), "");
+chk("JSON", String(JSON.stringify(f)), "undefined");
+chk("JSON in object", JSON.stringify({ f: f, a: 1 }), "{\"a\":1}");
+chk("assign", Object.getOwnPropertyNames(Object.assign({}, f)).join(), "");
+chk("hasOwn arguments", f.hasOwnProperty("arguments"), false);
+chk("f.arguments", thr(function () { return f.arguments; }), "threw TypeError");
+chk("sloppy set", (function () { f.caller = 1; return String(f.caller); })(), "undefined");
+chk("strict set", thr(function () { "use strict"; f.caller = 1; }), "threw TypeError");
+chk("prototype keys", Reflect.ownKeys(f.prototype).join(), "constructor");
+chk("prototype.constructor.caller", String(f.prototype.constructor.caller), "undefined");
+var g = function () {};
+Object.freeze(g);
+chk("frozen", Object.isFrozen(g), true);
+var d = Object.getOwnPropertyDescriptor(g, "caller");
+chk("frozen desc", d.value + "," + d.writable + "," + d.enumerable + "," + d.configurable, "undefined,false,false,false");
+var h = function () {};
+var t = function () { "use strict"; };
+Object.defineProperty(h, "caller", { value: t });
+chk("redefine reads", h.caller === t, true);
+h.x = 1;
+chk("order", Reflect.ownKeys(h).join(), "length,name,prototype,caller,x");
+chk("delete", delete f.caller, true);
+chk("read after delete", thr(function () { return f.caller; }), "threw TypeError");
+chk("own after delete", f.hasOwnProperty("caller"), false);
+chk("keys after delete", Reflect.ownKeys(f).join(), "length,name,prototype");
+chk("sloppy set after delete", thr(function () { f.caller = 2; }), "threw TypeError");
+var p = new Proxy(function () {}, {});
+var pd = Object.getOwnPropertyDescriptor(p, "caller");
+chk("proxy desc", pd.value + "," + pd.writable + "," + pd.enumerable + "," + pd.configurable, "undefined,false,false,true");
+var s = function () { "use strict"; };
+chk("strict keys", Reflect.ownKeys(s).join(), "length,name,prototype");
+chk("strict read", thr(function () { return s.caller; }), "threw TypeError");
+chk("bound keys", Reflect.ownKeys((function () {}).bind()).join(), "length,name");
+bad.join("|");
+"##;
+    let mut agent = agent().unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &realm, source),
+        ScriptOutcome::Normal("\"\"".to_string())
+    );
+}
+
+/// The steps spent making a function do not depend on its `caller`: twenty sloppy and twenty
+/// strict functions made in a loop cost the same.
+#[test]
+fn making_a_function_spends_no_steps_for_caller() {
+    let steps = |source: &str| {
+        let mut agent = agent_with(limits()).unwrap();
+        let realm = realm(&mut agent);
+        let outcome = support::script::eval(&mut agent, &realm, source);
+        let spent = agent.last_entry_steps().unwrap();
+        assert!(matches!(outcome, swell::Outcome::Normal(_)));
+        spent
+    };
+    let sloppy = steps("var a; for (var i = 0; i < 20; i++) { a = function () {}; } 0;");
+    let strict =
+        steps("var a; for (var i = 0; i < 20; i++) { a = function () { \"use strict\"; }; } 0;");
+    assert_eq!(sloppy, strict);
+}
+
+/// How many elements the loop of [`loop_readings`] makes.
+fn loop_count() -> u32 {
+    if cfg!(feature = "collect-every-safe-point") {
+        20
+    } else {
+        300
+    }
+}
+
+/// Elements made in a loop and kept, under a memory budget one byte under what the run holds:
+/// the run ends in `Terminated(MemoryBudget)` with the agent `Alive`. The readings of the heap
+/// after a collection are `(before the run, after the ended run, after a script that ran on
+/// and a collection)`.
+fn loop_readings(element: &str) -> (u64, u64, u64) {
+    let count = loop_count();
+    let source = format!(
+        "(function () {{ var a = []; for (var i = 0; i < {count}; i++) a.push({element}); keep = a; return 0; }})();"
+    );
+    let measure = |memory: u64| {
+        let mut budget = limits();
+        budget.memory_bytes = memory;
+        let mut agent = agent_with(budget).unwrap();
+        let realm = realm(&mut agent);
+        assert_eq!(
+            eval_text(&mut agent, &realm, "var keep = null; 0;"),
+            ScriptOutcome::Normal("0".to_string())
+        );
+        agent.collect().unwrap();
+        let before = agent.heap_bytes().unwrap();
+        let live = agent.live_bytes().unwrap();
+        let outcome = eval_text(&mut agent, &realm, &source);
+        (agent, realm, (before, live), outcome)
+    };
+    let (mut agent, _realm, (before, live_before), outcome) = measure(64 * 1024 * 1024);
+    assert_eq!(outcome, ScriptOutcome::Normal("0".to_string()));
+    agent.collect().unwrap();
+    let held = agent.heap_bytes().unwrap();
+    let (mut agent, realm, before2, outcome) = measure(held - 1);
+    assert_eq!(before2, (before, live_before));
+    assert_eq!(
+        outcome,
+        ScriptOutcome::Terminated(swell::Termination::MemoryBudget),
+        "{element}"
+    );
+    assert_eq!(agent.state(), swell::AgentState::Alive);
+    agent.collect().unwrap();
+    let ended = agent.heap_bytes().unwrap();
+    assert_eq!(
+        eval_text(&mut agent, &realm, "0;"),
+        ScriptOutcome::Normal("0".to_string())
+    );
+    agent.collect().unwrap();
+    let after = agent.heap_bytes().unwrap();
+    let live_after = agent.live_bytes().unwrap();
+    // The records come back exactly; `heap_bytes()` keeps the capacity of the arenas the run
+    // grew (decision 2, "Two readings of the heap"), so it stays above the reading before.
+    assert_eq!(live_after, live_before, "{element}");
+    assert!(after >= before, "{element}: {before} -> {after}");
+    assert_eq!(after, ended, "{element}");
+    (before, ended, after)
+}
+
+/// Sloppy and strict functions made in a loop under a budget one byte under the need end in the
+/// memory budget with the agent alive, and give back every record (`live_bytes()` reads what it
+/// read before the run, as the loop's own assertion says); the heap they leave behind is the
+/// same for both, so the own `caller` does not make the ended run keep more than a function
+/// without it.
+#[test]
+fn functions_in_a_loop_end_in_the_memory_budget_and_give_back() {
+    let sloppy = loop_readings("function () {}");
+    let strict = loop_readings("function () { \"use strict\"; }");
+    assert_eq!(sloppy, strict);
 }

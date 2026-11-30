@@ -1,0 +1,164 @@
+script locals 0
+  declare 0 1 2 3 4 5 6 7 8 9
+  0000 0:0 LoadCompletion
+  0001 0:0 Return
+
+function 0 declaration "g" length 1 locals 1
+  params local 0
+  0000 2:24 GetLocal 0
+  0001 2:17 Return
+  0002 2:1 Undefined
+  0003 2:1 Return
+
+function 1 declaration "direct" length 1 locals 1 strict
+  params local 0
+  0000 3:22 String "use strict"
+  0001 3:22 Pop
+  0002 3:43 Undefined
+  0003 3:43 GetGlobal "g"
+  0004 3:45 GetLocal 0
+  0005 3:43 TailCall 1
+  0006 3:36 Return
+  0007 3:1 Undefined
+  0008 3:1 Return
+
+function 2 declaration "branches" length 2 locals 2 strict
+  params local 0, local 1
+  0000 4:27 String "use strict"
+  0001 4:27 Pop
+  0002 4:48 GetLocal 0
+  0003 4:48 JumpIfFalse 0009
+  0004 4:52 Undefined
+  0005 4:52 GetGlobal "g"
+  0006 4:54 GetLocal 1
+  0007 4:52 TailCall 1
+  0008 4:48 Jump 0019
+  0009 4:59 GetLocal 0
+  0010 4:59 Dup
+  0011 4:59 JumpIfFalse 0019
+  0012 4:59 Pop
+  0013 4:64 Undefined
+  0014 4:64 GetGlobal "g"
+  0015 4:66 GetLocal 1
+  0016 4:70 Number 1
+  0017 4:66 Add
+  0018 4:64 TailCall 1
+  0019 4:41 Return
+  0020 4:1 Undefined
+  0021 4:1 Return
+
+function 3 declaration "sequence" length 1 locals 1 strict
+  params local 0
+  0000 5:24 String "use strict"
+  0001 5:24 Pop
+  0002 5:46 GetLocal 0
+  0003 5:46 Pop
+  0004 5:49 Undefined
+  0005 5:49 GetGlobal "g"
+  0006 5:51 GetLocal 0
+  0007 5:49 TailCall 1
+  0008 5:38 Return
+  0009 5:1 Undefined
+  0010 5:1 Return
+
+function 4 declaration "optional" length 2 locals 2 strict
+  params local 0, local 1
+  0000 6:27 String "use strict"
+  0001 6:27 Pop
+  0002 6:48 GetLocal 0
+  0003 6:48 JumpIfNullish 0009
+  0004 6:48 Dup
+  0005 6:48 GetNamed "g"
+  0006 6:53 GetLocal 1
+  0007 6:48 TailCall 1
+  0008 6:48 Jump 0011
+  0009 6:48 Pop
+  0010 6:48 Undefined
+  0011 6:41 Return
+  0012 6:1 Undefined
+  0013 6:1 Return
+
+function 5 declaration "spread" length 1 locals 1 strict
+  params local 0
+  0000 7:22 String "use strict"
+  0001 7:22 Pop
+  0002 7:43 Undefined
+  0003 7:43 GetGlobal "g"
+  0004 7:43 NewArray
+  0005 7:48 GetLocal 0
+  0006 7:48 SpreadArray
+  0007 7:43 TailCallSpread
+  0008 7:36 Return
+  0009 7:1 Undefined
+  0010 7:1 Return
+
+function 6 declaration "evaluated" length 1 locals 0 strict
+  params env 0
+  captured "n" "arguments"
+  arguments unmapped env 1
+  0000 8:25 String "use strict"
+  0001 8:25 Pop
+  0002 8:46 Undefined
+  0003 8:46 GetGlobal "eval"
+  0004 8:51 GetEnv 0 0
+  0005 8:46 TailCallEval 1
+  0006 8:39 Return
+  0007 8:1 Undefined
+  0008 8:1 Return
+
+function 7 declaration "guarded" length 1 locals 2 strict
+  params local 0
+  0000 9:23 String "use strict"
+  0001 9:23 Pop
+  0002 9:50 Undefined
+  0003 9:50 GetGlobal "g"
+  0004 9:52 GetLocal 0
+  0005 9:50 Call 1
+  0006 9:43 Return
+  0007 9:37 Jump 0015
+  0008 9:65 SetLocal 1
+  0009 9:65 Pop
+  0010 9:77 Undefined
+  0011 9:77 GetGlobal "g"
+  0012 9:79 GetLocal 1
+  0013 9:77 TailCall 1
+  0014 9:70 Return
+  0015 9:1 Undefined
+  0016 9:1 Return
+  catch 0002..0008 -> 0008 items 0 envs 0
+
+function 8 declaration "looped" length 1 locals 2 strict
+  params local 0
+  0000 10:22 String "use strict"
+  0001 10:22 Pop
+  0002 10:50 GetLocal 0
+  0003 10:50 GetIterator
+  0004 10:36 IteratorStep 0019
+  0005 10:45 SetLocal 1
+  0006 10:45 Pop
+  0007 10:62 Undefined
+  0008 10:62 GetGlobal "g"
+  0009 10:64 GetLocal 1
+  0010 10:62 Call 1
+  0011 10:55 Tag 2
+  0012 10:55 Jump 0014
+  0013 10:36 LoopJump 0004
+  0014 10:36 IteratorClose
+  0015 10:36 JumpIfTag 2 0018
+  0016 10:36 EndFinally
+  0017 10:36 Jump 0019
+  0018 10:36 Return
+  0019 10:36 Pop
+  0020 10:1 Undefined
+  0021 10:1 Return
+  finally 0004..0014 -> 0014 items 1 envs 0
+
+function 9 declaration "sloppy" length 1 locals 1
+  params local 0
+  0000 11:29 Undefined
+  0001 11:29 GetGlobal "g"
+  0002 11:31 GetLocal 0
+  0003 11:29 Call 1
+  0004 11:22 Return
+  0005 11:1 Undefined
+  0006 11:1 Return

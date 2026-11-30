@@ -19,11 +19,17 @@
 #    opt-level 0" (the profile test runs in the default mode's part at opt-level 1; its part
 #    at opt-level 0 has no test and does not run), and the stub ran the default mode at
 #    opt-level 1 and the collect mode. This shows the planted tree and the stub work.
-# 2. N = 2,000: the same must exit 0 too.
-# 3. N = 20,000: the same, no argument of a list or a run over 4,096 bytes, the environment of
-#    each run as large as with 900, and the files given with --config-file name every one of
-#    them (see the step below).
-# 4. A .out/realm-sizes-nextest.toml the task cannot write, and 5. no test at all: the task fails
+# 2. N = 2,000, whose filter written as one argument takes about 152,000 bytes (2,000 terms
+#    "test(=<m>::<t>) | " of 76 bytes), over the 131,072 one argument may hold: the same must
+#    exit 0 too, with no argument of a list or a run over 4,096 bytes, the environment of each
+#    run as large as with 900, and the files given with --config-file naming every one of them
+#    (see the step below). Refused there: the list as one argument (an argument over 4,096
+#    bytes) and the list in the environment (the environment of a run larger than with 900).
+#    Not refused: the list split over many short arguments (one --skip or -E per test), each
+#    under 4,096 bytes; 2,000 names take about 150,000 bytes that way, under the exec limit
+#    of the whole command line (ARG_MAX, 2,097,152 bytes with an 8 MiB stack), so such a
+#    form passes this step.
+# 3. A .out/realm-sizes-nextest.toml the task cannot write, and 4. no test at all: the task fails
 #    before any run, naming the file.
 # Run from the repository root: sh tests/gate/test-realm-sizes-hands-nextest-a-long-list-of-tests.sh
 unset CI GITHUB_ACTIONS FORCE_COLOR CLICOLOR_FORCE CARGO_TARGET_DIR REALM_SIZES REALM_COLLECT STUB_BUILD STUB_BUILD_MATCH STUB_COMPILE STUB_DROP STUB_DOUBLE STUB_FAIL
@@ -86,41 +92,42 @@ grep -q '^run profile=collect features=none .* config=realm-sizes-opt1-nextest.t
 grep -q '^run profile=collect features=collect-every-safe-point .* config=realm-sizes-nextest.toml .* n=1 ' "$dir/stub-900.log" || fail "the stub ran no collect mode of 1 test ($dir/stub-900.log)"
 ! grep -q '^run profile=test ' "$dir/stub-900.log" || fail "the stub ran a part at opt-level 0 with no test in it ($dir/stub-900.log)"
 
-go 2000 || fail "task test-realm-sizes with 2000 tests that read no room exited non-zero: $(grep -m 1 -i 'argument list too long\|no Summary' "$dir/run-2000.out") ($dir/run-2000.out)"
-grep -q '^run ' "$dir/stub-2000.log" || fail "the stub cargo was not called for the run with 2000 tests ($dir/run-2000.out)"
-
-# 3. N = 20,000, with the repository's .config/nextest.toml in the planted tree: the task exits
+# 2. N = 2,000, with the repository's .config/nextest.toml in the planted tree: the task exits
 #    0, no list or run takes an argument over 4,096 bytes, the environment of each run is the
 #    same in bytes as with 900 tests (PWD, OLDPWD and the stub's own STUB_ variables left out),
-#    the file given with --config-file to the collect mode names all 20,000 tests, keeps every
+#    the file given with --config-file to the collect mode names all 2,000 tests, keeps every
 #    line of .config/nextest.toml and adds one default-filter line, and the files of the
-#    default mode's two parts name them too.
-mkdir -p "$dir/run-20000/.config" && cp "$root/.config/nextest.toml" "$dir/run-20000/.config/" || fail "cannot copy .config/nextest.toml"
-go 20000 || fail "task test-realm-sizes with 20000 tests that read no room exited non-zero: $(grep -m 1 -i 'argument list too long\|no Summary\|realm-sizes: .*\.out/' "$dir/run-20000.out") ($dir/run-20000.out)"
-grep -qF 'realm-sizes: 1 of 20002 tests of swell::main' "$dir/run-20000.out" || fail "test-realm-sizes did not count 1 of 20002 tests ($dir/run-20000.out)"
-grep -qxF 'realm-sizes: 2 tests at opt-level 1, 0 at opt-level 0' "$dir/run-20000.out" || fail "test-realm-sizes did not split its default mode with 20000 tests ($dir/run-20000.out)"
-for n in 900 2000 20000; do
+#    default mode's two parts name them too. Written as one argument the 2,000 names take about
+#    152,000 bytes, over the 131,072 one argument may hold (the step ran 20,000 here before; at
+#    2,000 it refuses the same forms, a long argument and a growing environment, at a tenth of
+#    the cost).
+mkdir -p "$dir/run-2000/.config" && cp "$root/.config/nextest.toml" "$dir/run-2000/.config/" || fail "cannot copy .config/nextest.toml"
+go 2000 || fail "task test-realm-sizes with 2000 tests that read no room exited non-zero: $(grep -m 1 -i 'argument list too long\|no Summary\|realm-sizes: .*\.out/' "$dir/run-2000.out") ($dir/run-2000.out)"
+grep -q '^run ' "$dir/stub-2000.log" || fail "the stub cargo was not called for the run with 2000 tests ($dir/run-2000.out)"
+grep -qF 'realm-sizes: 1 of 2002 tests of swell::main' "$dir/run-2000.out" || fail "test-realm-sizes did not count 1 of 2002 tests ($dir/run-2000.out)"
+grep -qxF 'realm-sizes: 2 tests at opt-level 1, 0 at opt-level 0' "$dir/run-2000.out" || fail "test-realm-sizes did not split its default mode with 2000 tests ($dir/run-2000.out)"
+for n in 900 2000; do
   grep -q '^\(list\|run\) ' "$dir/stub-$n.log" || fail "the stub cargo logged no list or run with $n tests ($dir/stub-$n.log)"
   long=$(awk '/^(list|run) / && match($0, / argmax=[0-9]+/) { v = substr($0, RSTART + 8, RLENGTH - 8) + 0; if (v > m) m = v } END { print m + 0 }' "$dir/stub-$n.log")
   [ "$long" -le 4096 ] || fail "with $n tests the stub cargo saw an argument of $long bytes, over 4,096 ($dir/stub-$n.log)"
 done
 envs() { awk '/^run / && match($0, / envbytes=[0-9]+/) { print substr($0, RSTART + 10, RLENGTH - 10) }' "$1" | sort -u | tr '\n' ' '; }
 e900=$(envs "$dir/stub-900.log")
-e20000=$(envs "$dir/stub-20000.log")
-[ -n "$e900" ] && [ "$e900" = "$e20000" ] || fail "the environment of a run grew with the tests: \"$e900\" bytes with 900, \"$e20000\" with 20000 ($dir/stub-900.log, $dir/stub-20000.log)"
-cfg=$dir/run-20000/.out/realm-sizes-nextest.toml
+e2000=$(envs "$dir/stub-2000.log")
+[ -n "$e900" ] && [ "$e900" = "$e2000" ] || fail "the environment of a run grew with the tests: \"$e900\" bytes with 900, \"$e2000\" with 2000 ($dir/stub-900.log, $dir/stub-2000.log)"
+cfg=$dir/run-2000/.out/realm-sizes-nextest.toml
 [ "$(grep -c '^default-filter = ' "$cfg")" = 1 ] || fail "$cfg holds not one default-filter line"
-[ "$(grep '^default-filter = ' "$cfg" | grep -o 'test(=' | wc -l | tr -d ' ')" = 20001 ] || fail "$cfg does not name the 20001 tests that do not run here (the 20000 and the profile test)"
+[ "$(grep '^default-filter = ' "$cfg" | grep -o 'test(=' | wc -l | tr -d ' ')" = 2001 ] || fail "$cfg does not name the 2001 tests that do not run here (the 2000 and the profile test)"
 grep -v '^default-filter = ' "$cfg" | cmp -s - "$root/.config/nextest.toml" || fail "$cfg is not .config/nextest.toml with one line added"
 for part in opt1 opt0 all; do
-  c=$dir/run-20000/.out/realm-sizes-$part-nextest.toml
+  c=$dir/run-2000/.out/realm-sizes-$part-nextest.toml
   [ "$(grep -c '^default-filter = ' "$c")" = 1 ] && grep -v '^default-filter = ' "$c" | cmp -s - "$root/.config/nextest.toml" ||
     fail "$c is not .config/nextest.toml with one default-filter line added"
-  grep '^default-filter = ' "$c" | grep -q 'test(=many::a_test_that_reads_no_room_and_has_a_name_of_mean_length_20000)' ||
-    fail "$c does not name the last of the 20000 tests the default mode leaves out"
+  grep '^default-filter = ' "$c" | grep -q 'test(=many::a_test_that_reads_no_room_and_has_a_name_of_mean_length_2000)' ||
+    fail "$c does not name the last of the 2000 tests the default mode leaves out"
 done
 
-# 4. A file the task cannot write in place of .out/realm-sizes-nextest.toml (a directory there):
+# 3. A file the task cannot write in place of .out/realm-sizes-nextest.toml (a directory there):
 #    the task fails, says so naming the file, and the stub cargo runs no test. Its own planted
 #    tree, of 10 tests that read no room.
 plant 10
@@ -132,7 +139,7 @@ fi
 grep -q '^realm-sizes: cannot write \.out/realm-sizes-nextest\.toml' "$dir/unwritable.out" || fail "test-realm-sizes did not name .out/realm-sizes-nextest.toml ($dir/unwritable.out)"
 ! grep -q '^run ' "$dir/stub-10.log" || fail "the stub cargo ran tests although the list was not written ($dir/stub-10.log)"
 
-# 5. No test at all in crates/swell/tests: the list is empty, and the task fails naming it
+# 4. No test at all in crates/swell/tests: the list is empty, and the task fails naming it
 #    before any run.
 plant 0
 printf '// no test\n' > "$dir/run-0/crates/swell/tests/many.rs"

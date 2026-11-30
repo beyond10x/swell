@@ -24,7 +24,7 @@ scope:
   path: crates/syntax/src/scope.rs
 - confidence: cited
   path: crates/syntax/tests/sources/held/
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:58Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:58Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
@@ -83,3 +83,31 @@ Running a `using` declaration: the resource list, the disposal on exit, the `Sym
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `usingsyn` (`impl/usingsyn`, two commits `84333735`
+and `1a01c837` on the base `45981326`), read by one adversary pass and by the
+coordinator.
+
+- `swell-syntax` parses `using` and `await using` as a statement-list item and in the
+  head of a `for`, a for-of and a for-await-of, and holds each at its keyword
+  (`Parser::hold_using` in `crates/syntax/src/parser/statement.rs`; two lines in
+  `HOLDS`). `DeclKind` has `Using` and `AwaitUsing` with `is_constant`, `is_using` and
+  `keywords`; `Parser::peek_second` is a second lookahead token.
+- The new early errors have messages of their own: a place that takes no such
+  declaration (the top of a Script, the body of a statement), directly in a `case` or
+  `default` clause, a pattern, a missing initializer, a for-in head, `await using`
+  outside an async function or a module. A redeclaration keeps the existing message.
+- `for (using of of [0, 1, 2])` reads `using` as an expression, as the grammar and
+  test262 say; the story's text said it declares `of`.
+- Tests: 16 source files under `crates/syntax/tests/sources/` (held, valid,
+  early-errors) from the unit, and from the pass `using_places.rs` and
+  `using_messages.rs` (twelve tests), two more early-error sources, two held sources of
+  a module and the language script `using-is-refused-in-eval-and-function.js`.
+  `swell-syntax` runs 161 tests.
+- The part run of the story: `passed 5052 bound 5052 B 5052 F 0 R 0`; 228 of the 233
+  held runs carry the hold's text and five the runner's `counted refusal` (inside
+  `eval` and in an imported module).
+- Not observable while the hold stands: `Module::top_level_await` for `await using` and
+  the `for await` head. The story that lifts the hold adds that test.

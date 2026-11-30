@@ -37,6 +37,8 @@ extern crate std;
 pub mod bigint;
 pub mod date;
 pub mod date_text;
+pub mod element;
+pub mod float16;
 pub mod fmath;
 pub mod format;
 pub mod literal;

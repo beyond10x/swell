@@ -36,7 +36,7 @@ scope:
   path: crates/swell/tests/host_objects.rs
 - confidence: cited
   path: crates/test262/src/host.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:41:13Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:41:13Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -102,3 +102,27 @@ Commands: `cargo nextest run --locked -p swell --test main -E 'test(/^host_objec
 - The shared lists of the library (the `BuiltinId` enum, the dispatch line of `run_builtin`, the fault lists of its parts, `crates/swell/src/realm/intrinsics.rs`, `crates/swell/src/realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` of `crates/swell/src/object/array.rs`) are written by units of other slices at the same time: a story that adds to one adds after the last entry of its group on its base, lists the file in its writes, and says "the same line" where two stories of the slice edit one line. The parts of `run_builtin` hold nine groups at most: a story that adds a group to a part counts the groups of the part on its base. The stories of this slice that add no `BuiltinId`, no arm of `run_builtin` and no part say so in their insertion points.
 - `docs/plan/slice-18/check.sh` counts `passed`, `bound`, `B`, `F` and `R` over the cases of the story's list only, never over a guard case, and prints a line `regressed` for a guard case or a case of the list whose run passed before and does not pass after; the acceptance line of each story is what it prints over the part run of the story's list and its guard list. The script is the decomposition's and a unit does not change it.
 - The unit runs the runner on a part of the checkout, never the full run, and never `slot task check` (the coordinator runs the whole gate once on the wave branch). Edit no file while a job of the unit runs.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `htmldda` (`impl/htmldda`, the commits `19252c8b`,
+`d407d538` and `db186ebf` on the base `c4a79e4a`, with the wave branch merged at
+`6a4326e2`), read by one adversary pass and by the coordinator.
+
+- `crates/swell/src/host/mod.rs`, `host/host_object.rs`, `object/builtin_function.rs`:
+  `Cx::new_html_dda_function`, a host function with the [[IsHTMLDDA]] flag in its
+  behaviour record. A host object never has the flag.
+- `crates/swell/src/ops/testing.rs`: `is_html_dda`, read by `typeof`, ToBoolean and
+  IsLooselyEqual and nowhere else. `==` with `null` or `undefined` is `true` in both
+  orders; `==` between two such objects stays identity.
+- `crates/compiler/src/bytecode.rs`, `expression.rs`, `lib.rs`, `disasm.rs` and
+  `crates/swell/src/interp/`: the instruction `JumpIfNullish(t)`, used by `a ?? b`,
+  `a ??= b` and each `?.`. It tests for `undefined` and `null` strictly and reads no
+  slot. Steps per turn: `o ?? 0` 22 (24 before the unit), `o?.a?.b` 25 (31),
+  `o?.a?.b ?? 0` 27 (35).
+- `crates/test262/src/host.rs`: `$262.IsHTMLDDA`, which answers `null` to every call.
+- Tests: `crates/swell/tests/host_objects.rs` (1,034 added lines; HOST-115 and HOST-320
+  each have a test there), six regenerated goldens under `crates/compiler/tests/sources/`.
+- The part run of the story: `passed 34 bound 34 B 10 F 24 R 0`.
+- Not edited by the unit: `conformance/host/requirements.txt` and the design documents;
+  the coordinator writes them at the merge.

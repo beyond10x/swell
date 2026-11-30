@@ -537,7 +537,7 @@ fn new_in_an_initializer_stops_at_frame_depth() {
     let source = "class A { x = new A(); }\n\
          var B = class { static f() { return new B(); } y = B.f(); };\n\
          function range(f) { try { f(); } catch (e) { return e instanceof RangeError; } return false; }\n\
-         var s = range(function () { class S { static a = (function g() { return g(); })(); } });\n\
+         var s = range(function () { class S { static a = (function g() { return 1 + g(); })(); } });\n\
          range(function () { new A(); }) && range(function () { new B(); }) && s\n\
            && new (class { z = 3; })().z === 3;";
     assert_eq!(run(limits, source), passed(), "{source}");
