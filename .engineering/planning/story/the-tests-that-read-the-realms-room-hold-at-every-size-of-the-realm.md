@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The tests that read the realm's room hold at every size of the realm
 summary: 'The lane slow is red on the wave branch: 4 of the 8 runs of test-realm-sizes, 8 failures, and more with each unit that adds to the realm; the tests hold budgets fitted to one size of the realm. One unit makes them read the realm''s share from their own agent.'
-revision: 3
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T05:20:51Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-30T05:20:51Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -44,26 +44,62 @@ The wave made the lane red: it was green on the commit the wave started from.
 
 ## Change
 
-To be written when the story is planned. The direction:
+Planned on 2026-11-30, when the wave branch at `b3a51e71` (428 places in the realm) turned
+three of these tests red in the default mode of the gate, with no padding:
+
+- `ops::disposal::tests::cases::memory_budget_sweep` (a unit test of the library): `finished
+  [34, 0], terminated [23, 57]`.
+- `builtins_weak_ref_checkpoints::step_budget_sweep_returns_the_counter`: `161 steps: the
+  counter returns`, 548,085 against 433,397.
+- `private_methods::memory_budget_at_every_8_bytes_across_two_levels`: killed at 60 s.
+
+So the unit is cut now and not after the last unit that adds to the realm; the lane is run
+again after that merge, before the closes of the slices.
+
+The cause is fixed, not the numbers: a budget is measured relative to a reading of the test's
+own realm, so that adding a global moves no test's bar.
 
 - A test that needs "a budget that the realm fits and the work does not" takes the realm's
-  share from a reading of its own agent after the realm is made (bytes and steps), and adds
-  the work's share as the constant; a sweep takes its ends the same way.
-- One helper in the tests' common module gives that reading, so that no test carries a
-  number fitted to a size of the realm.
-- The unit runs after the last unit of the wave that adds to the realm is merged, on the
-  wave branch, and before the closes of the slices.
+  share from a reading of an agent of its own after the realm is made and after the same setup
+  the measured agent runs, in the same order (the scripts parsed and held, the run that grows
+  an arena or the table of atoms once, one collection), and adds the work's share as the
+  constant. `story:bigint-json-number-and-joined-cases` did this for one file; its form is the
+  model.
+- A sweep takes both ends that way and has a fixed count of budgets, so that a room that grows
+  makes the sweep no longer; a sweep whose count grew with the realm is the reason one test
+  passed 60 s.
+- One helper in `crates/swell/tests/support/` gives the reading (bytes and steps) for the
+  integration tests; a unit test of the library that needs it has the same helper in the
+  library's test support. No test keeps a number fitted to a size of the realm.
+- A test that compares bytes after a run with bytes before it reads both after the growth that
+  happens once (an arena's capacity, the table of atoms), or compares live bytes after a
+  collection where the design says capacity is kept.
+- The tests: the three above, and every test the lane names red at k = 4, 11, 17, 38, 64, 128
+  and 200 in its three modes on the unit's base. The tests of
+  `crates/swell/tests/builtins_bigint_json_and_number.rs` are the other story's and are not
+  touched.
+- No engine code changes. A test that is red because the engine charges something that grows
+  with the realm where the design says it does not is named with its numbers and left for a
+  story of its own.
+- `taskfiles/realm-room-tests.awk` reads the helper as a reading of the room: a test that
+  takes its budget through the helper stays in the lane's list. The unit shows the count of
+  `room` lines before and after.
 
 ## Acceptance
 
-To be written when the story is planned. At least:
-
-- `task test-realm-sizes` exits 0 on the wave branch: 8 runs, none red.
-- The same lane with one more size above the largest (k = 400), run once by the unit and
-  not added to the lane: none red, or each red test named with the reason it reads no room.
-- No test named in the Context keeps a memory or step budget that is a literal fitted to a
-  size of the realm; each test still fails under the mutant it was written for (the unit
-  names the mutant of each, planted once).
-- Each changed test under 1.5 CPU seconds alone in the default mode and 2 s with a
+- Every test of `swell` (the integration-test binary and the library's unit tests) passes in
+  the default mode on the unit's head, the three tests of the Change among them, and none
+  runs over 60 s.
+- `task test-realm-sizes` exits 0 on the unit's head: `realm-sizes: 0 run(s) red` at the seven
+  sizes (k = 4, 11, 17, 38, 64, 128, 200), in the default mode at opt-level 1 and 0 and with a
   collection at every safe point.
-- The gate's `test` and `test-collect` steps read no more CPU seconds than before the unit.
+- The same lane with one more size above the largest (k = 400), run once by the unit and not
+  added to the lane: none red, or each red test named with the reason it reads no room.
+- No changed test keeps a memory budget or a step budget that is a literal fitted to a size of
+  the realm. Each changed test still fails under the mutant it was written for: the unit names
+  the mutant of each, planted once and put back.
+- Each changed test stays under 1.5 CPU seconds alone in the default mode and under 2 s with a
+  collection at every safe point; a sweep names its count of budgets.
+- The count of `room` lines of `taskfiles/realm-room-tests.awk` does not fall.
+- No file outside `crates/swell/tests/`, the test modules of `crates/swell/src/` and
+  `taskfiles/realm-room-tests.awk` changes.
