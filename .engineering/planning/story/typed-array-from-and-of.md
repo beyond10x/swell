@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/builtins/typed_array/from_of.rs
 - confidence: cited
   path: crates/swell/tests/typed_array_from_of.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:23Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:23Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
@@ -59,3 +59,36 @@ The runner passes every run, in every mode, of the 111 cases of the list, with `
 ## Out of scope
 
 The other methods and statics of `%TypedArray%` and its prototype, each in the story that owns its file; the cases of `docs/plan/slice-13/close-joint.cases.txt` (the close checks them, they read two stories); `SharedArrayBuffer`-backed arrays (slice 14); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `tafrom` (`impl/tafrom`: `b643650b`, the correction
+`52cf8854` with `7e07be5e`, and the wave branch taken in `413affe5`, on the base
+`faebee43`), read by one adversary pass and by the coordinator.
+
+- `from` and `of` of `%TypedArray%` (23.2.2.1, 23.2.2.2), in
+  `builtins/typed_array/from_of.rs`. The realm gains 2 places.
+- `install` has the form of the ground's stub: `install<H: Host>(agent, making, target)`.
+- Each element is written with TypedArraySetElement (`typed_array_element_set`), as the
+  pinned draft has it; the story's context says `Set(target, key, value, true)`.
+- The story's step test runs `Int8Array.from({ length: 2 ** 22 })` under a step budget of
+  2^18 (the story says 2^20, which took 1.9 s in the default mode).
+- The list of `from` over an iterable lies on the kept stack, in room charged by
+  `reserve_kept`, with a margin of 64 slots above its last value. A call of `next` that
+  keeps more than the margin grows the stack by a push, which charges nothing; the loop
+  charges that growth after each call (`Agent::charge_kept_capacity`, private to the
+  file). No answer changes with the value of the margin.
+- The story names one test; 27 are delivered in
+  `crates/swell/tests/typed_array_from_of.rs` and three library tests in the module. The
+  test of the catch-up's call runs in the default mode only and reads a counter of the
+  test build: no memory budget tells the call apart.
+- Two keeps are held by no test (of the iterator method, of the mapped value): the
+  activation roots the same values. The module's doc comment says so.
+- `create.rs`: the marks `expect(dead_code)` of `typed_array_create_from_constructor` and
+  `typed_array_element_set` are removed.
+- The unit is the last of the slice to merge: it wrote the places file (519 places), the
+  sizes of the two parts of the realm walk (267 and 252), the count of the collect rule
+  (716) and the digest of the gate's planted scripts. The parts of the walk read at most
+  0.134 CPU seconds alone at the full count with a collection at every safe point (the
+  bound is 2.0), so the walk stays at two parts.
+- The part run of the story reads `passed 3123 bound 3123 B 3012 F 111 R 0`.

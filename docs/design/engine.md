@@ -2740,6 +2740,65 @@ steps inside it); its walk is one forward cursor over the cells with the removed
 as tombstones and one closing pass, so a job costs steps in the count of cells plus the count
 of callbacks (`host-interface.md`, sections 11 and 18).
 
+**Binary data.** Added on 2026-11-30 for slice 13. Seven rules hold for `ArrayBuffer`, the typed
+arrays and `DataView`.
+
+1. Data block. An `ArrayBuffer` owns its bytes as one `ChargedVec<u8>`: the capacity is charged
+   to the memory budget before the block is made or grows and credited when the object is
+   dropped. A detached buffer holds none (`byteLength` 0). A view (a typed array or a
+   `DataView`) holds the buffer object, kept alive by the view's trace, and never a copy of the
+   bytes. `allocate_array_buffer` is the one constructor of the record, and
+   `is_shared_array_buffer(object)` (crate-private) is the one hook the clause sites call, so
+   the shared buffers of slice 14 change one place.
+2. Sizes over the budget. `new ArrayBuffer`, `resize`, `transfer`, `transferToFixedLength`,
+   every typed array constructor and every copy that makes a block allocate through the
+   fallible charged allocation (`try_new_charged_vec`, `try_reserve_vec_exact`), which answers
+   a refusal with nothing charged and no termination. A refusal of the budget or of the
+   allocator is a `RangeError` the script can catch, and the agent stays `Alive`: the
+   allowance of `CreateByteDataBlock`, applied to resize and transfer too (HOST-11, HOST-231,
+   HOST-232). The room is what is left for the bytes the script sizes; a record of the engine
+   that does not fit, such as the typed array's own object, ends the run in
+   `Terminated(MemoryBudget)`, as any allocation does that no builtin makes on behalf of a
+   script argument.
+3. Steps. A loop over elements charges one step per element, before it reads. A copy of bytes
+   or a zero-fill charges one step per 64 bytes: the constructor's zero-fill (after the
+   allocation and before the fill, so `new ArrayBuffer(2 ** 50)` is a `RangeError` and no
+   step termination), the zero-fill of a growing `resize` and every chunk of
+   `copy_data_block_bytes`. The element helpers (`typed_array_element_get`,
+   `typed_array_element_set`, `get_value_from_buffer`, `set_value_in_buffer`, the codecs of
+   `swell-num`) charge nothing: the loop that calls them charges. A call into script code (a
+   callback, a comparator, `valueOf`, a species constructor) can detach or shrink the buffer:
+   the length and the out-of-bounds state are read again after it, as the clauses say, and no
+   index is read past the buffer.
+4. Index arithmetic. Offsets, lengths and byte lengths are `usize`, computed with
+   `checked_add` and `checked_mul`; a value that does not fit is the `RangeError` the clause
+   names, never a wrap. `ToIndex` is one function of `ops/conversion.rs`.
+5. Detach. A buffer is detached by the host (`Cx::detach_array_buffer`, HOST-230) and by
+   `transfer`. The detach key is always `undefined`. `resize` calls
+   `host_resize_array_buffer` with the new length (HOST-122).
+6. Element codecs and the byte pair. The encode and decode of the twelve element types are in
+   `swell-num`, beside `Float16` (`crates/num/src/float16.rs`, `element.rs`), so that
+   `Math.f16round`, `Float16Array` and `DataView.prototype.getFloat16` share one rounding;
+   they are pure functions that allocate nothing (a BigInt element is read as 64 raw bits and
+   `swell` makes the BigInt, charged). One pair, `get_value_from_buffer` and
+   `set_value_in_buffer` over a buffer, a byte index, an element type and a byte order, is
+   what a typed array and a `DataView` call; the byte copy is `copy_data_block_bytes`, safe
+   for an overlap. `slice` and `set` between arrays of one element type, `copyWithin`, the
+   write of a sort, `toReversed` and `with` move the bytes of the elements and make no
+   BigInt per element.
+7. Sort. `%TypedArray.prototype%.sort` and `toSorted` are stable: a merge sort over two charged
+   lists of 64 bits an element (the raw numeric of each element, no handle, so nothing of a
+   list is on the kept stack across a comparator). The steps of a sort are the elements read
+   (charged in one call before the list is made), the comparisons, the elements each pass
+   moves, the elements copied back after an odd number of passes, and the elements written.
+   After a comparator that detaches, shrinks or grows the buffer the items are written at the
+   indices that are valid as the array is then.
+
+A list that a builtin holds on the kept stack in room charged by `reserve_kept`
+(`%TypedArray%.from` over an iterable) asks for a margin above its last value and charges the
+growth that a nested call's `keep` makes by a push: `Agent::keep` pushes without reserving, and
+a push into a full kept stack doubles it.
+
 **Host-held values.** The host holds values through a root table: a `Root` is an index and
 generation into it, released explicitly or when its owner drops it. Values the host keeps inside
 its own objects (decision 9) are traced, not rooted.

@@ -312,6 +312,8 @@ mod typed_array_callbacks;
 mod typed_array_fill_copy_reverse;
 #[cfg(any(not(test_modules), test_modules = "typed_array_find"))]
 mod typed_array_find;
+#[cfg(any(not(test_modules), test_modules = "typed_array_from_of"))]
+mod typed_array_from_of;
 #[cfg(any(not(test_modules), test_modules = "typed_array_limits"))]
 mod typed_array_limits;
 #[cfg(any(not(test_modules), test_modules = "typed_array_map_filter"))]
