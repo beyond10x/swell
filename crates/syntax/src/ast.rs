@@ -538,18 +538,52 @@ pub struct VarDeclarator {
 
 /// The keyword of a declaration: a `VariableStatement` (`#sec-variable-statement`) or a
 /// `LexicalDeclaration` (`#sec-let-and-const-declarations`), and the same in the head of a `for`
-/// or a `for`-`in`.
+/// or a `for`-`in`; with `using` and `await using`, the UsingDeclaration and the
+/// AwaitUsingDeclaration of `#sec-let-and-const-declarations`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclKind {
     Var,
     Let,
     Const,
+    /// `using BindingList ;`: a lexical, immutable binding whose value is disposed when the
+    /// scope ends.
+    Using,
+    /// `await using BindingList ;`, written where `await` is a keyword: as `Using`, disposed
+    /// with an await.
+    AwaitUsing,
 }
 
 impl DeclKind {
-    /// Whether the declaration is a `let` or a `const` one.
+    /// Whether the declaration is a `let`, `const`, `using` or `await using` one.
     pub fn is_lexical(self) -> bool {
         self != DeclKind::Var
+    }
+
+    /// Whether the declaration is a `const`, `using` or `await using` one: IsConstantDeclaration
+    /// (`#sec-static-semantics-isconstantdeclaration`), whose bindings are immutable and need an
+    /// Initializer outside the head of a for-in or a for-of.
+    pub fn is_constant(self) -> bool {
+        matches!(
+            self,
+            DeclKind::Const | DeclKind::Using | DeclKind::AwaitUsing
+        )
+    }
+
+    /// Whether the declaration is a `using` or an `await using` one.
+    pub fn is_using(self) -> bool {
+        matches!(self, DeclKind::Using | DeclKind::AwaitUsing)
+    }
+
+    /// The keywords of a `using` declaration as the early errors name them: `using` or
+    /// `await using`; `let`, `const` and `var` for the others.
+    pub fn keywords(self) -> &'static str {
+        match self {
+            DeclKind::Var => "var",
+            DeclKind::Let => "let",
+            DeclKind::Const => "const",
+            DeclKind::Using => "using",
+            DeclKind::AwaitUsing => "await using",
+        }
     }
 }
 
