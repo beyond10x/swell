@@ -125,6 +125,24 @@ assembles `bench/results/<date>-<commit>.json` with swell's rows. The release's 
 stripped (`file` says so; the K5 row says "not stripped" and names the rustc that built it, read
 from the binary's `.comment` section).
 
+The run of 2026-11-30 (`bench/results/2026-11-30-baa31eea.json`, release 0.12.0, on the
+benchmark node: 32 cores, no other job in the node's list during any of the three jobs, every
+row `loaded: false`):
+
+| Row | State | Median |
+|---|---|---|
+| K2 bench-v8, each of the 8 benchmarks | measured | Richards 42.7 ms, DeltaBlue 63.45, Crypto 1748.05, RayTrace 311.7, EarleyBoyer 1178.5, RegExp 1067.05, Splay 18.55, NavierStokes 961.95 |
+| K2 bench-v8 geomean | measured | 275.4 ms |
+| K2 are-we-fast-yet, each of the 14 benchmarks and the geomean | refused | "SyntaxError: class is not supported before slice 8 (61:1)" (the suite's `benchmark.js` is a class) |
+| K3 empty script | measured | 1,463.5 µs |
+| K4 empty script, bench-v8 Splay | measured | 4,651,008 bytes, 545,691,648 bytes |
+| K5 | measured | 3,660,104 bytes, not stripped, rustc 1.99.1 |
+
+The three jobs took 558 s (bench-v8), 0.5 s (are-we-fast-yet) and 25 s (start) by the node's own
+record. The compare page reads the newest row of each configuration, so this file's rows of
+swell stand in place of the "not in this run" rows of the file of 2026-11-27, whose rows of the
+other configurations are not measured again.
+
 ## The counts
 
 `bench/suites/iterations.tsv` names, per benchmark, the iterations of one process (`iterations`)
