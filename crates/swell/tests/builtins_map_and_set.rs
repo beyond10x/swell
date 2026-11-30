@@ -1444,3 +1444,134 @@ fn each_entry_of_next_for_each_and_the_constructor_is_a_step() {
         "steps per entry of next, forEach and new Set"
     );
 }
+
+/// For `story:the-gate-test-steps-keep-room-under-their-budget-on-the-forge`:
+/// two agents made alike run `setup`, then `abandon` N times in the first and once in the second
+/// (each leaves a Map iterator unfinished), then `reach`, which leaves the Map reachable only
+/// in the way the case names; both collect, and `live_bytes()` differ by less than N / 2 places
+/// of the cursor list (N cursors left would hold at least N), and `after` answers the same text
+/// in both.
+fn abandoned_cursors(setup: &str, abandon: &str, reach: &str, after: &str) {
+    let n: u64 = if collect_mode() { 8 } else { 200 };
+    let mut agents = twin_agents();
+    for (agent, realm) in &mut agents {
+        steps_of(agent, realm, setup);
+    }
+    for ((agent, realm), loops) in agents.iter_mut().zip([n, 1]) {
+        steps_of(
+            agent,
+            realm,
+            &format!("for (j = 0; j < {loops}; j++) {{ {abandon} }}"),
+        );
+        steps_of(agent, realm, reach);
+    }
+    let mut live = Vec::new();
+    let mut answers = Vec::new();
+    for (agent, realm) in &mut agents {
+        collected(agent);
+        collected(agent);
+        live.push(agent.live_bytes().unwrap());
+        answers.push(format!("{:?}", eval_text(agent, realm, after)));
+    }
+    println!("{setup} / {reach}: live_bytes() {live:?}, after {answers:?}");
+    assert!(
+        live[0].abs_diff(live[1]) < n / 2 * CURSOR_PLACE_BYTES,
+        "live_bytes() {live:?} differ by N / 10 places or more: {setup} / {reach}"
+    );
+    assert_eq!(answers[0], answers[1], "{setup} / {reach}");
+}
+
+/// The Map reached late or in odd ways when the pass that releases cursors runs: a subclass
+/// instance, a Proxy's target, a property of a holder, a Set, a suspended generator's local;
+/// the answers after deleting during an iteration, `clear` and growth past a rehash are the
+/// same in both agents.
+fn cursor_case(which: usize) {
+    let keys = if collect_mode() { 16 } else { 1_000 };
+    let grow = "for (i = 0; i < GROWN; i++) M.set(100000 + i, i);";
+    let cases: [(&str, &str, &str, &str); 5] = [
+        (
+            "class MM extends Map {} var m = new MM(), M = m, i, j, k; for (i = 0; i < KEYS; i++) m.set(i, i);",
+            "for (k of m) break;",
+            "1;",
+            "var r = []; for (k of m) { r.push(k[0]); if (r.length < 3) m.delete(k[0] + 1); else break; } M.clear(); GROW r.join() + M.size;",
+        ),
+        (
+            "var m = new Map(), M = m, i, j, k; for (i = 0; i < KEYS; i++) m.set(i, i); var P;",
+            "for (k of m) break;",
+            "P = new Proxy(m, {}); m = null; M = null; 1;",
+            "var r = []; r.join() + typeof P;",
+        ),
+        (
+            "var holder = {}, m = new Map(), M = m, i, j, k; for (i = 0; i < KEYS; i++) m.set(i, i); holder.m = m;",
+            "for (k of holder.m) break;",
+            "m = null; 1;",
+            "var r = []; for (k of M) { r.push(k[0]); if (r.length < 3) M.delete(k[0] + 1); else break; } M.clear(); GROW r.join() + M.size;",
+        ),
+        (
+            "var s = new Set(), M = s, i, j, k; for (i = 0; i < KEYS; i++) s.add(i);",
+            "for (k of s) break;",
+            "s = null; 1;",
+            "var r = []; for (k of M) { r.push(k); if (r.length < 3) M.delete(k + 1); else break; } M.clear(); for (i = 0; i < GROWN; i++) M.add(100000 + i); r.join() + M.size;",
+        ),
+        (
+            "var M, i, j, k; function* g() { var m = new Map(); M = m; for (i = 0; i < KEYS; i++) m.set(i, i); yield 1; yield m.size; } var it = g(); it.next();",
+            "for (k of M) break;",
+            "M = null; 1;",
+            "it.next().value;",
+        ),
+    ];
+    for (setup, abandon, reach, after) in cases.into_iter().skip(which).take(1) {
+        let setup = setup.replace("KEYS", &keys.to_string());
+        let grown = if collect_mode() { 20 } else { 3000 }.to_string();
+        let after = after
+            .replace("GROWN", &grown)
+            .replace("GROW", &grow.replace("GROWN", &grown));
+        abandoned_cursors(&setup, abandon, reach, &after);
+    }
+}
+
+/// A Map held only by its own live iterator keeps that cursor through a collection: the
+/// iterator goes on after two of them, and a Set iterator suspended in a generator does too.
+#[test]
+fn a_live_iterator_keeps_its_cursor_and_its_map() {
+    let (mut agent, realm) = agent_and_realm(|limits| limits.steps_per_entry = 1 << 40);
+    let script = "var it = new Map([[1, 'a'], [2, 'b'], [3, 'c']]).entries(); it.next();\n\
+        function* g() { var i2 = new Set([1, 2, 3]).values(); i2.next(); yield 1; yield i2.next().value; yield i2.next().value; }\n\
+        var gen = g(); gen.next(); 1;";
+    steps_of(&mut agent, &realm, script);
+    collected(&mut agent);
+    collected(&mut agent);
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &realm,
+            "[it.next().value.join(), it.next().value.join(), it.next().done, gen.next().value, gen.next().value].join('|');"
+        ),
+        Outcome::Normal("\"2,b|3,c|true|2|3\"".to_string())
+    );
+}
+
+#[test]
+fn cursors_of_a_map_subclass_instance() {
+    cursor_case(0);
+}
+
+#[test]
+fn cursors_of_a_map_that_is_a_proxy_target() {
+    cursor_case(1);
+}
+
+#[test]
+fn cursors_of_a_map_held_by_a_property() {
+    cursor_case(2);
+}
+
+#[test]
+fn cursors_of_a_set() {
+    cursor_case(3);
+}
+
+#[test]
+fn cursors_of_a_map_in_a_suspended_generator() {
+    cursor_case(4);
+}

@@ -87,6 +87,7 @@ impl Array {
     }
 
     /// Kind site of the collector: the dense elements.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/array.rs Array::trace");
         for value in self.elements.iter().flatten() {
