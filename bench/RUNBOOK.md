@@ -143,6 +143,80 @@ record. The compare page reads the newest row of each configuration, so this fil
 swell stand in place of the "not in this run" rows of the file of 2026-11-27, whose rows of the
 other configurations are not measured again.
 
+## swell-head
+
+The configuration `swell-head` is the shell of this repository built from a commit, beside the
+release of `swell` (the release has no `class`, so its are-we-fast-yet rows are refusals; a
+commit that has classes measures them). It runs like `swell` (`--steps max --memory 4294967296`)
+and a benchmark its shell refuses is `refused` the same way. Its binary is not downloaded: the
+run is given a file.
+
+1. Build the commit with the release workflow's command, in a tree at that commit, through the
+   pool, and bring the binary back:
+
+   ```sh
+   slot --timeout 30m --fetch target/x86_64-unknown-linux-gnu/release/swell \
+     cargo build --release --locked -p swell-cli --target x86_64-unknown-linux-gnu
+   ```
+
+   Nothing is built on the build node or outside the pool.
+
+2. Put the file where the pool copies it to the node: a path in the tree that is untracked and
+   not named by `.gitignore` (`/.out`, `/.cache` and `target/` are not copied), for example
+   `head-bin/swell`. Never commit it; remove it after the run.
+
+3. Name the file and the commit it was built from, and run one configuration (one job at a time
+   on the build node, `BENCH_JOB_TOKENS` the slots each job holds):
+
+   ```sh
+   export BENCH_SWELL_HEAD_BIN=head-bin/swell
+   export BENCH_SWELL_HEAD_COMMIT=<the full commit id, 40 hex digits>
+   BENCH_CONFIGS=swell-head BENCH_JOB_TOKENS=32 BENCH_NODE_STATE='<as above>' sh bench/run.sh all 1
+   ```
+
+   `all` passes both variables to each pool job. The image step (`bench/image/build.sh`) copies
+   the file, checks the copy against the sha256 it computed before the copy, and puts that
+   sha256 into the image's digest. With either variable missing, or a path that is no file,
+   every row of `swell-head` is `not-measured` with one reason that names the variables
+   ("swell-head is not measured: set BENCH_SWELL_HEAD_BIN (the path of the binary) and
+   BENCH_SWELL_HEAD_COMMIT (the full commit id it was built from)"), and no image is built for
+   it; no other configuration changes.
+
+Every row of `swell-head` has the version `commit <first 8 of the id>`, the sha256 of the binary
+(`sha256`, `binary_sha256`) and a `build` object: the full commit id, the build command,
+`release: false` and the commit's page. K5 says "not a release" and names the commit. The
+result file lists `swell-head` in `engines` with the commit's page as its url. A result file of
+`swell-head` alone adds no "not in this run" rows of `swell`.
+
+The functional pass (not timed) of the same binary, in one job:
+
+```sh
+slot --timeout 30m --fetch .out/functional env BENCH_ENGINES=swell-head \
+  BENCH_SWELL_HEAD_BIN=head-bin/swell BENCH_SWELL_HEAD_COMMIT=<the full id> \
+  sh bench/run.sh functional swell-head .out/functional
+```
+
+Its bound is 40 s per process: a benchmark that needs longer (are-we-fast-yet Havlak runs about
+32 s per iteration on the shell of 2026-11-30, and ends over 40 s on a loaded host) is `timeout`
+there and not a refusal.
+
+The run of 2026-11-30 (`bench/results/2026-11-30-c4bd10de.json`, the commit `edc4ae6c`, on the
+benchmark node, no other job in the node's list during any of the three jobs, every row
+`loaded: false`), beside the release 0.12.0 of `swell`:
+
+| Row | swell 0.12.0 | swell-head |
+|---|---|---|
+| K2 bench-v8 Richards, DeltaBlue, Crypto, RayTrace, EarleyBoyer, RegExp, Splay, NavierStokes (ms) | 42.7, 63.45, 1748.05, 311.7, 1178.5, 1067.05, 18.55, 961.95 | 45.5, 68.5, 1315.55, 332.4, 1304.7, 1184.0, 18.3, 679.6 |
+| K2 bench-v8 geomean (ms) | 275.4 | 267.5 |
+| K2 are-we-fast-yet Bounce, CD, DeltaBlue, Havlak, Json, List, Mandelbrot, NBody, Permute, Queens, Richards, Sieve, Storage, Towers (ms) | refused (class) | 181.6, 546.6, 56.8, 32434.5, 124.8, 112.2, 5268.0, 13716.5, 153.2, 96.2, 492.4, 100.4, 147.8, 152.0 |
+| K2 are-we-fast-yet geomean (ms) | refused | 403.5 |
+| K3 empty script (µs) | 1,463.5 | 1,483.0 |
+| K4 empty script, bench-v8 Splay (bytes) | 4,651,008; 545,691,648 | 5,593,088; 561,219,584 |
+| K5 binary (bytes) | 3,660,104 | 4,701,032 |
+
+The three jobs took 513 s (bench-v8), 570 s (are-we-fast-yet) and 26 s (start) by the node's own
+record.
+
 ## The counts
 
 `bench/suites/iterations.tsv` names, per benchmark, the iterations of one process (`iterations`)
