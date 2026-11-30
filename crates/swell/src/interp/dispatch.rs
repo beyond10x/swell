@@ -53,6 +53,7 @@ fn held_bytes(entries: &[Entry]) -> u64 {
     entries.iter().fold(0u64, |held, entry| match entry {
         Entry::Enumerator(enumerator) => held.saturating_add(enumerator.bytes),
         Entry::Iterator(_) => held.saturating_add(super::for_of::record_bytes()),
+        Entry::Resources(_) => held.saturating_add(super::using::resources_bytes()),
         _ => held,
     })
 }
@@ -597,6 +598,10 @@ impl<H: Host> Agent<H> {
             I::AsyncIteratorStep(target) => self.async_iterator_step_instruction(target),
             I::AsyncIteratorClose(target) => self.async_iterator_close_instruction(target),
             I::AsyncIteratorClosed => self.async_iterator_closed_instruction(),
+            // `interp/using.rs`.
+            I::PushResources => self.push_resources_instruction(),
+            I::AddDisposable(asynchronous) => self.add_disposable_instruction(asynchronous),
+            I::DisposeResources => self.dispose_resources_instruction(),
             I::Throw => self.throw_instruction(),
             I::ThrowSyntaxError(index) => self.throw_syntax_error(index),
             I::ThrowReferenceError(index) => self.throw_reference_error(index),
@@ -639,6 +644,7 @@ impl<H: Host> Agent<H> {
             I::JumpIfNotUndefined(target) => {
                 self.jump_if_not_undefined(target).map(|()| Flow::Next)
             }
+            I::JumpIfNullish(target) => self.jump_if_nullish(target).map(|()| Flow::Next),
             I::RestArguments(slot) => self.rest_arguments(slot).map(|()| Flow::Next),
             I::PushVarEnv(table) => self.push_var_env(table).map(|()| Flow::Next),
             // ---- object patterns (`interp/patterns.rs`) ----
@@ -682,6 +688,8 @@ impl<H: Host> Agent<H> {
             // ---- `import.meta` (`module/import_meta.rs`) ----
             I::ImportMeta => self.import_meta_instruction(),
             I::ImportCall { options } => self.import_call_instruction(options),
+            // ---- block-level function declarations of script and eval code (`interp/mod.rs`) ----
+            I::AnnexBStore { index } => self.annex_b_store(index).map(|()| Flow::Next),
         }
     }
 
@@ -2154,8 +2162,9 @@ mod tests {
     /// The rise of `used()` from before the call of the ECMAScript callee to its first
     /// statement on the base, before the story: 2,032 bytes; 2,048 since
     /// `story:new-target-meta-property` added the frame's NewTarget (`size_of::<Frame>()` from
-    /// 208 to 224 bytes).
-    const CALLEE_RISE: u64 = 2_048;
+    /// 208 to 224 bytes); 2,056 since `story:annexb-function-code-hoisting` added the frame's
+    /// `annex_b` pointer (`size_of::<Frame>()` from 224 to 232 bytes).
+    const CALLEE_RISE: u64 = 2_056;
 
     /// The steps of the four scripts of
     /// [`call_and_new_hold_one_charged_copy_of_their_arguments_across_a_call`] on the base.

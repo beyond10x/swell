@@ -20,6 +20,7 @@ pub(crate) mod hooks;
 pub(crate) mod host_bytes;
 pub(crate) mod host_object;
 pub(crate) mod interrupt;
+pub(crate) mod job;
 pub(crate) mod jobs;
 pub(crate) mod limits;
 pub(crate) mod outcome;
@@ -44,7 +45,8 @@ use crate::value::{
 };
 
 /// The kind of an error object (20.5.5, `#sec-native-error-types-used-in-this-standard`,
-/// `Error`, and `AggregateError`, `#sec-aggregate-error-objects`), for `new_error`. Its variants
+/// `Error`, `AggregateError`, `#sec-aggregate-error-objects`, and `SuppressedError`,
+/// `#sec-suppressederror-objects`), for `new_error`. Its variants
 /// follow a list of the draft that grows, so it is `#[non_exhaustive]`: a `match` outside swell
 /// has a wildcard arm (`docs/design/host-interface.md`, "The kind of an AggregateError, and kinds
 /// to come").
@@ -59,6 +61,7 @@ pub enum ErrorKind {
     TypeError,
     UriError,
     AggregateError,
+    SuppressedError,
 }
 
 impl ErrorKind {
@@ -84,6 +87,7 @@ impl ErrorKind {
             ErrorKind::TypeError => "TypeError",
             ErrorKind::UriError => "URIError",
             ErrorKind::AggregateError => "AggregateError",
+            ErrorKind::SuppressedError => "SuppressedError",
         }
     }
 }
@@ -306,6 +310,7 @@ impl<H: Host> Agent<H> {
                     brand: spec.brand,
                     data,
                     error_kind: spec.error_kind,
+                    is_html_dda: false,
                 }),
             );
             match self.heap.new_object(record, owned) {
@@ -951,6 +956,31 @@ impl<H: Host> Cx<'_, H> {
             let function =
                 agent.create_host_function(realm.handle, name, length, steps, constructor, data)?;
             agent.hand_out(Value::Object(function));
+            Ok(function)
+        }))
+    }
+
+    /// A host function of `realm` as [`Cx::new_host_function`] makes it (not a constructor),
+    /// with an [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`, B.3.6): `typeof`
+    /// answers `"undefined"` for it, ToBoolean `false`, and `==` with `null` or `undefined`
+    /// `true`; it is an ordinary function in every other operation. Its byte charge is that of
+    /// the same function without the slot.
+    pub fn new_html_dda_function(
+        &mut self,
+        realm: RealmRef,
+        name: &str,
+        length: u32,
+        steps: HostFn<H>,
+        data: Option<Box<dyn HostData>>,
+    ) -> Result<Completion<ObjectRef>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        agent.host_realm(realm.handle).map_err(host_error)?;
+        Ok(agent.running().and_then(|()| {
+            let function =
+                agent.create_host_function(realm.handle, name, length, steps, false, data)?;
+            agent.hand_out(Value::Object(function));
+            agent.set_host_function_html_dda(function)?;
             Ok(function)
         }))
     }

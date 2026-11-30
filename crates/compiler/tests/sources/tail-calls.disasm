@@ -66,20 +66,17 @@ function 4 declaration "optional" length 2 locals 2 strict
   0000 6:27 String "use strict"
   0001 6:27 Pop
   0002 6:48 GetLocal 0
-  0003 6:48 Dup
-  0004 6:48 Null
-  0005 6:48 Eq
-  0006 6:48 JumpIfTrue 0012
-  0007 6:48 Dup
-  0008 6:48 GetNamed "g"
-  0009 6:53 GetLocal 1
-  0010 6:48 TailCall 1
-  0011 6:48 Jump 0014
-  0012 6:48 Pop
-  0013 6:48 Undefined
-  0014 6:41 Return
-  0015 6:1 Undefined
-  0016 6:1 Return
+  0003 6:48 JumpIfNullish 0009
+  0004 6:48 Dup
+  0005 6:48 GetNamed "g"
+  0006 6:53 GetLocal 1
+  0007 6:48 TailCall 1
+  0008 6:48 Jump 0011
+  0009 6:48 Pop
+  0010 6:48 Undefined
+  0011 6:41 Return
+  0012 6:1 Undefined
+  0013 6:1 Return
 
 function 5 declaration "spread" length 1 locals 1 strict
   params local 0

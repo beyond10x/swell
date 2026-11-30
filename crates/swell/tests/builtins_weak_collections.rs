@@ -289,6 +289,24 @@ fn weak_maps_filled_in_a_loop_end_at_the_memory_budget() {
     } else {
         &shapes[..]
     };
+    // The collect mode runs the first shape: a turn of it keeps a WeakMap and its key, two
+    // objects. The slots the host leaves free for them are what the room holds of such turns,
+    // from the bytes one turn keeps, read here in an agent of its own at this size of the realm,
+    // so that a turn made cheaper or dearer by the engine moves no constant of the test.
+    const OBJECTS_PER_TURN: u64 = 2;
+    let slots = if collect_mode() {
+        let (mut turn_agent, turn_realm) = agent_and_realm(|_| {});
+        let bytes = support::host::bytes_kept_by_a_turn(
+            &mut turn_agent,
+            &turn_realm,
+            "var all = [], m, k, i;",
+            "for (i = 0; i < 16; i++) { m = new WeakMap(); k = {}; m.set(k, i); all.push(m, k); }",
+            16,
+        );
+        usize::try_from(room / bytes * OBJECTS_PER_TURN).unwrap()
+    } else {
+        0
+    };
     for &(warm, endless) in shapes {
         let warm = if collect_mode() {
             warm.to_string()
@@ -298,6 +316,15 @@ fn weak_maps_filled_in_a_loop_end_at_the_memory_budget() {
             )
         };
         let warmed = |agent: &mut Agent<TestHost>, realm: &Realm| {
+            // In the collect mode the first script makes no objects (each costs collections), so
+            // the host leaves the arena of objects the free slots the room can fill: where the
+            // arena stands at its capacity depends on the size of the realm, and a run that meets
+            // its growth first ends at the budget before it has used half the room. A turn of the
+            // loop keeps at least the bytes read above, so the room holds at most `slots`
+            // objects.
+            if collect_mode() {
+                support::host::leave_free_object_slots(agent, realm, slots);
+            }
             assert_eq!(
                 eval_text(agent, realm, &warm),
                 Outcome::Normal("undefined".to_string())
@@ -472,4 +499,268 @@ fn weak_maps_filled_and_dropped_leave_the_ledger_where_it_was() {
     println!("{rounds} rounds: heap_bytes() after each run and collect(): {readings:?}");
     assert_eq!(readings[1], readings[0], "{readings:?}");
     assert_eq!(readings[2], readings[0], "{readings:?}");
+}
+
+/// For `story:the-gate-test-steps-keep-room-under-their-budget-on-the-forge`:
+/// run `source` in `agent`, which must complete normally, and answer its text.
+fn completed_text(agent: &mut Agent<TestHost>, realm: &Realm, source: &str) -> String {
+    match eval_text(agent, realm, source) {
+        Outcome::Normal(text) => text,
+        other => panic!("{source}: {other:?}"),
+    }
+}
+
+/// Collect and answer `live_bytes()` after it (`heap_bytes()` keeps the capacity of an arena that
+/// grew, so it does not fall when a chain is freed).
+fn live_after_collect(agent: &mut Agent<TestHost>) -> u64 {
+    collected(agent);
+    agent.live_bytes().unwrap()
+}
+
+/// The length of the ephemeron chains of the chain cases: 1,000, and 10 in the collect mode.
+fn chain_length() -> u64 {
+    if collect_mode() { 10 } else { 1_000 }
+}
+
+/// An ephemeron chain `wm.set(k0, k1); wm.set(k1, k2); ...` of N entries with only its head
+/// held, in each place the table and the head can be held from, each walked after two
+/// collections (every value alive), dropped (`live_bytes()` falls by at least the keys) and
+/// compared with a control that never held a chain.
+fn chain_case(which: usize) {
+    let n = chain_length();
+    let prelude = |n: u64| {
+        format!(
+            "var N = {n};\n\
+             function walk(wm, k) {{ var n = 0; while (wm.has(k)) {{ k = wm.get(k); n++; }} return n; }}\n\
+             function build(wm, head, rev) {{ var ks = [head], i; for (i = 0; i < N; i++) ks.push({{}});\n\
+               if (rev) {{ for (i = N - 1; i >= 0; i--) wm.set(ks[i], ks[i + 1]); }}\n\
+               else {{ for (i = 0; i < N; i++) wm.set(ks[i], ks[i + 1]); }} }}\n"
+        )
+    };
+    // (setup, walk expression, drop script)
+    let variants: [(&str, &str, &str); 8] = [
+        (
+            "var wm = new WeakMap(); var head = {}; build(wm, head, false);",
+            "walk(wm, head)",
+            "head = null;",
+        ),
+        (
+            "var head = {}; var wm = new WeakMap(); build(wm, head, false);",
+            "walk(wm, head)",
+            "head = null;",
+        ),
+        (
+            "var wm = new WeakMap(); var head = {}; build(wm, head, true);",
+            "walk(wm, head)",
+            "head = null;",
+        ),
+        (
+            "var head = {}; var wm = new WeakMap(); build(wm, head, true);",
+            "walk(wm, head)",
+            "head = null;",
+        ),
+        (
+            "var head = {}; head.wm = new WeakMap(); build(head.wm, head, false);",
+            "walk(head.wm, head)",
+            "head = null;",
+        ),
+        (
+            "var get = (function () { var wm = new WeakMap(), head = {}; build(wm, head, true); return function () { return [wm, head]; }; })();",
+            "walk(get()[0], get()[1])",
+            "get = null;",
+        ),
+        (
+            "var holder = {}; var wm = new WeakMap(); var head = {}; build(wm, head, false); holder.head = head; head = null;",
+            "walk(wm, holder.head)",
+            "holder = null;",
+        ),
+        (
+            "var wm = new WeakMap(); var holder = {}; var head = {}; build(wm, head, true); holder.head = head; head = null;",
+            "walk(wm, holder.head)",
+            "holder = null;",
+        ),
+    ];
+    let control_size = |setup: &str, drop: &str| {
+        let (mut agent, realm) = agent_and_realm(|limits| limits.steps_per_entry = 1 << 40);
+        completed_text(
+            &mut agent,
+            &realm,
+            &format!("{}{setup}\n{drop}\n1;", prelude(n)),
+        );
+        collected(&mut agent);
+        completed_text(&mut agent, &realm, &format!("{drop}\n1;"));
+        live_after_collect(&mut agent)
+    };
+    for (setup, walk, drop) in variants.into_iter().skip(which).take(1) {
+        let (mut agent, realm) = agent_and_realm(|limits| limits.steps_per_entry = 1 << 40);
+        completed_text(&mut agent, &realm, &format!("{}{setup}\n1;", prelude(n)));
+        let built = live_after_collect(&mut agent);
+        assert_eq!(
+            completed_text(&mut agent, &realm, &format!("{walk};")),
+            n.to_string(),
+            "{setup}"
+        );
+        collected(&mut agent);
+        assert_eq!(
+            completed_text(&mut agent, &realm, &format!("{walk};")),
+            n.to_string(),
+            "twice: {setup}"
+        );
+        completed_text(&mut agent, &realm, &format!("{drop}\n1;"));
+        let dropped = live_after_collect(&mut agent);
+        let control = control_size(setup, drop);
+        println!("{setup}: built {built}, dropped {dropped}, control {control}");
+        let keys = n * u64::try_from(size_of::<Value>()).unwrap();
+        assert!(
+            built >= dropped + keys,
+            "{built} built, {dropped} dropped: {setup}"
+        );
+        assert!(
+            dropped <= control + built / 100,
+            "{dropped} dropped, {control} control, {built} built: {setup}"
+        );
+    }
+}
+
+/// One weak entry whose value holds a handle and whose key is marked after the table is traced
+/// (the one `pend` of the collection): the key held by a holder declared after the table and by
+/// one declared before it, an Array element, a Symbol, a suspended generator's register, and a
+/// pending microtask's closure. The value is read after `collect()` in each.
+#[test]
+fn one_pended_entry_is_released_in_every_order() {
+    let cases: [(&str, &str); 8] = [
+        (
+            "var h = {}; var wm = new WeakMap(); (function () { var k = {}; wm.set(k, { v: 7 }); h.k = k; })();",
+            "wm.get(h.k).v",
+        ),
+        (
+            "var wm = new WeakMap(); var h = {}; (function () { var k = {}; wm.set(k, { v: 7 }); h.k = k; })();",
+            "wm.get(h.k).v",
+        ),
+        (
+            "var a = []; var wm = new WeakMap(); (function () { var k = {}; wm.set(k, { v: 7 }); a[3] = k; })();",
+            "wm.get(a[3]).v",
+        ),
+        (
+            "var wm = new WeakMap(); var a = []; (function () { var k = {}; wm.set(k, { v: 7 }); a[3] = k; })();",
+            "wm.get(a[3]).v",
+        ),
+        (
+            "var h = {}; var wm = new WeakMap(); (function () { var s = Symbol('s'); wm.set(s, { v: 7 }); h.s = s; })();",
+            "wm.get(h.s).v",
+        ),
+        (
+            "var wm = new WeakMap(); var h = {}; (function () { var s = Symbol('s'); wm.set(s, { v: 7 }); h.s = s; })();",
+            "wm.get(h.s).v",
+        ),
+        (
+            "var it; var wm = new WeakMap(); function* g() { var k = {}; wm.set(k, { v: 7 }); yield 1; yield wm.get(k).v; } it = g(); it.next();",
+            "it.next().value",
+        ),
+        (
+            "var wm = new WeakMap(); var it; function* g() { var k = {}; wm.set(k, { v: 7 }); yield 1; yield wm.get(k).v; } it = g(); it.next();",
+            "it.next().value",
+        ),
+    ];
+    for (setup, read) in cases {
+        let (mut agent, realm) = agent_and_realm(|limits| limits.steps_per_entry = 1 << 40);
+        completed_text(&mut agent, &realm, &format!("{setup}\n1;"));
+        collected(&mut agent);
+        assert_eq!(
+            completed_text(&mut agent, &realm, &format!("{read};")),
+            "7",
+            "{setup}"
+        );
+    }
+    let (mut agent, realm) = agent_and_realm(|limits| limits.steps_per_entry = 1 << 40);
+    completed_text(
+        &mut agent,
+        &realm,
+        "var out = 0; var wm = new WeakMap(); (function () { var k = {}; wm.set(k, { v: 7 });\n\
+         Promise.resolve().then(function () { out = wm.get(k).v; }); })(); 1;",
+    );
+    collected(&mut agent);
+    agent.perform_microtask_checkpoint().unwrap();
+    assert_eq!(completed_text(&mut agent, &realm, "out;"), "7", "microtask");
+}
+
+/// Two tables that hold each other's keys, a table whose value is the table, a table that is
+/// its own key, a WeakSet next to a WeakMap: alive while the holder is, gone (`live_bytes()`
+/// falls) once it is dropped.
+#[test]
+fn tables_that_hold_each_other_live_and_die_together() {
+    let (mut agent, realm) = agent_and_realm(|limits| limits.steps_per_entry = 1 << 40);
+    let script = "var h = {};\n\
+        var wa = new WeakMap(), wb = new WeakMap(), ws = new WeakSet(), self = new WeakMap();\n\
+        (function () {\n\
+          var ka = {}, kb = { pad: new Array(500).fill(1) };\n\
+          wa.set(kb, { ka: ka }); wb.set(ka, { kb: kb }); ws.add(ka); ws.add(kb);\n\
+          self.set(self, self); wa.set(wa, { w: wb }); wb.set(wb, 5);\n\
+          h.ka = ka;\n\
+        })(); 1;";
+    completed_text(&mut agent, &realm, script);
+    let built = live_after_collect(&mut agent);
+    let check = "[wb.has(h.ka), ws.has(h.ka), self.has(self), wa.has(wa), wb.get(wb),\n\
+                  wb.get(h.ka).kb.pad.length].join();";
+    assert_eq!(
+        completed_text(&mut agent, &realm, check),
+        "\"true,true,true,true,5,500\""
+    );
+    assert_eq!(
+        completed_text(&mut agent, &realm, "wa.get(wb.get(h.ka).kb).ka === h.ka;"),
+        "true"
+    );
+    completed_text(&mut agent, &realm, "h = null; 1;");
+    let dropped = live_after_collect(&mut agent);
+    let array = 500 * u64::try_from(size_of::<Value>()).unwrap();
+    println!("built {built}, dropped {dropped}");
+    assert!(built >= dropped + array, "{built} built, {dropped} dropped");
+    assert_eq!(
+        completed_text(
+            &mut agent,
+            &realm,
+            "[self.has(self), wa.has(wa), wb.get(wb)].join();"
+        ),
+        "\"true,true,5\""
+    );
+}
+
+#[test]
+fn chain_table_then_key_forward() {
+    chain_case(0);
+}
+
+#[test]
+fn chain_key_then_table_forward() {
+    chain_case(1);
+}
+
+#[test]
+fn chain_table_then_key_reverse() {
+    chain_case(2);
+}
+
+#[test]
+fn chain_key_then_table_reverse() {
+    chain_case(3);
+}
+
+#[test]
+fn chain_table_held_by_the_head() {
+    chain_case(4);
+}
+
+#[test]
+fn chain_held_by_a_closure() {
+    chain_case(5);
+}
+
+#[test]
+fn chain_head_held_by_a_later_holder() {
+    chain_case(6);
+}
+
+#[test]
+fn chain_head_held_by_an_earlier_holder() {
+    chain_case(7);
 }

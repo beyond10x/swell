@@ -127,6 +127,7 @@ fn wrap(data: HostDefined) -> HostObject {
         brand: Brand(0),
         data: Some(Box::new(JobHostDefined(data))),
         error_kind: None,
+        is_html_dda: false,
     }
 }
 

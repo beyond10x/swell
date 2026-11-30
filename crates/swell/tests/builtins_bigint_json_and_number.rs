@@ -1523,9 +1523,10 @@ fn json_stringify_step_budgets() {
 /// The TypeError of `JSON.stringify(1n)` and of a BigInt object refused at the
 /// memory budget. Every script is parsed first; then filler takes the budget until its own
 /// entry is refused (Strings of 1,024 code units in an array, then a chain of objects, so that
-/// no room of an array's growth is left), and links of the chain are let go in doubling
-/// numbers. Each run of the entry ends in `Terminated(MemoryBudget)`, after which a collection
-/// gives the live reading of before the entry and the agent answers, or answers the TypeError
+/// no room of an array's growth is left), and links of the chain and Strings of the array are
+/// let go in doubling numbers (the entry needs a free slot of the arena of Strings, and where
+/// the padded realm fills that arena to its capacity the first filler leaves none). Each run of
+/// the entry ends in `Terminated(MemoryBudget)`, after which a collection gives the live reading of before the entry and the agent answers, or answers the TypeError
 /// once there is room; never a fault or another answer, and the first run, with the least
 /// room, is refused.
 #[test]
@@ -1535,9 +1536,39 @@ fn json_stringify_at_the_memory_budget() {
             "try {{ JSON.stringify(v); 'no throw'; }} catch (e) {{ e.message === '{BIGINT_MESSAGE}'; }}"
         );
         let setup = format!("var v = {value}, bulk = [], fill = null, drop = 0; 1");
+        let pop_source = "drop = drop ? drop * 2 : 1; for (var k = 0; k < drop && fill !== null; k++) fill = fill.n; for (var j = 0; j < drop && bulk.length > 0; j++) bulk.pop(); drop";
+        let fill_sources = [
+            "for (;;) bulk.push(String(bulk.length).padStart(1024, 'y'))",
+            "for (;;) fill = { n: fill }",
+        ];
+        // The setup and the five scripts, in this order, in one agent: the base's agent and the
+        // agent under the budget both make them. What the parses grow, the records they make
+        // and the room an arena or a table takes when a parse fills it, is the base's, and the
+        // budget's room is what the fills and the entry take beyond it. Read before the parses,
+        // the base is a reading at which a parse of the entry grows an arena by its room, which
+        // a realm that fills the arena to its capacity makes a step of tens of KiB (the size
+        // 200 with a collection at every safe point), where the 32 KiB are no room for it.
+        let prepare = |agent: &mut Agent<TestHost>, realm: &Realm| {
+            assert_eq!(eval_text(agent, realm, &setup), normal("1"));
+            let script = support::script::parse(agent, realm, &entry);
+            let pop = support::script::parse(agent, realm, pop_source);
+            let check = support::script::parse(agent, realm, "v === v");
+            let fills = fill_sources.map(|source| support::script::parse(agent, realm, source));
+            // The entry, run once and its objects let go: the run makes a wrapper, a TypeError
+            // and Strings, and where an arena of the padded realm is full to its capacity the
+            // first run grows it by tens of KiB. Run here, in the base's agent and in the
+            // agent under the budget alike, that growth is in the base, and the runs under
+            // the budget find the slots the first run took.
+            let warm = agent.evaluate_script(&script).unwrap();
+            assert_eq!(
+                support::script::describe(agent, realm, warm),
+                normal("true")
+            );
+            (script, pop, check, fills)
+        };
         let base = {
             let (mut agent, realm) = agent_and_realm(limits());
-            assert_eq!(eval_text(&mut agent, &realm, &setup), normal("1"));
+            let _scripts = prepare(&mut agent, &realm);
             assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
             agent.heap_bytes().unwrap()
         };
@@ -1545,19 +1576,7 @@ fn json_stringify_at_the_memory_budget() {
             memory_bytes: base + if COLLECT { 32 } else { 128 } * 1024,
             ..limits()
         });
-        assert_eq!(eval_text(&mut agent, &realm, &setup), normal("1"));
-        let script = support::script::parse(&mut agent, &realm, &entry);
-        let pop = support::script::parse(
-            &mut agent,
-            &realm,
-            "drop = drop ? drop * 2 : 1; for (var k = 0; k < drop && fill !== null; k++) fill = fill.n; drop",
-        );
-        let check = support::script::parse(&mut agent, &realm, "v === v");
-        let fills = [
-            "for (;;) bulk.push(String(bulk.length).padStart(1024, 'y'))",
-            "for (;;) fill = { n: fill }",
-        ]
-        .map(|source| support::script::parse(&mut agent, &realm, source));
+        let (script, pop, check, fills) = prepare(&mut agent, &realm);
         for fill in &fills {
             let outcome = agent.evaluate_script(fill).unwrap();
             assert!(
@@ -1610,6 +1629,53 @@ fn json_stringify_at_the_memory_budget() {
             outcomes.first().map(|(_, outcome)| outcome.clone()),
             Some(Outcome::Terminated(Termination::MemoryBudget)),
             "{value}: {outcomes:?}"
+        );
+    }
+}
+
+/// The first `JSON.stringify` entry of a fresh agent. The budget test above runs the entry once
+/// before it reads its base (the first run grows the arenas of a padded realm), so a charge made
+/// once per agent, at the first call, is in that base. Here the agent is fresh: after its own
+/// setup and the parse of the entry, one collection, then the entry, then one collection; the
+/// live reading (which leaves the room of an arena and a table out) is what the first entry
+/// keeps, and it is no more than what the second entry keeps, which is nothing.
+#[test]
+fn the_first_entry_of_a_fresh_agent_keeps_what_the_second_keeps() {
+    for value in ["1n", "Object(1n)"] {
+        let entry = format!(
+            "try {{ JSON.stringify(v); 'no throw'; }} catch (e) {{ e.message === '{BIGINT_MESSAGE}'; }}"
+        );
+        let (mut agent, realm) = agent_and_realm(limits());
+        assert_eq!(
+            eval_text(&mut agent, &realm, &format!("var v = {value}; 1")),
+            normal("1")
+        );
+        let script = support::script::parse(&mut agent, &realm, &entry);
+        let mut readings = Vec::new();
+        for _ in 0..3 {
+            assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+            readings.push((agent.live_bytes().unwrap(), agent.heap_bytes().unwrap()));
+            let outcome = agent.evaluate_script(&script).unwrap();
+            assert!(matches!(outcome, swell::Outcome::Normal(_)), "{outcome:?}");
+        }
+        assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+        readings.push((agent.live_bytes().unwrap(), agent.heap_bytes().unwrap()));
+        println!(
+            "{value}: readings (live, heap) before each entry and after the last: {readings:?}"
+        );
+        let rise = |i: usize| readings[i + 1].0 as i64 - readings[i].0 as i64;
+        let (first, second, third) = (rise(0), rise(1), rise(2));
+        assert_eq!(
+            second, 0,
+            "{value}: the second entry keeps {second} bytes: {readings:?}"
+        );
+        assert_eq!(
+            third, 0,
+            "{value}: the third entry keeps {third} bytes: {readings:?}"
+        );
+        assert!(
+            first <= second,
+            "{value}: the first entry keeps {first} bytes, the second {second}: {readings:?}"
         );
     }
 }

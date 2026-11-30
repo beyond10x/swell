@@ -105,7 +105,7 @@ args=$(sed -n 's/^  TEST_NEXTEST_ARGS: //p' taskfiles/realm-places.yml)
 
 # 0. The gate's call.
 plant plain
-go plain test || fail "task test exited non-zero without a caller's value ($dir/plain.out)"
+go plain test-split test || fail "task test exited non-zero without a caller's value ($dir/plain.out)"
 [ "$(ran plain)" = 1 ] || fail "the harness: task test ran deep::on_any_stack $(ran plain) time(s), not once ($dir/stub-plain.log)"
 plant laneplain
 go laneplain slow-tests || fail "task slow-tests exited non-zero without a caller's value ($dir/laneplain.out)"
@@ -114,14 +114,14 @@ go laneplain slow-tests || fail "task slow-tests exited non-zero without a calle
 bad=""
 # 1. SPLIT_ variables on the command line of the gate's step test.
 plant cli
-if go cli test SPLIT_RUN=test SPLIT_ARGS="$args" SPLIT_EXCLUDE=.out/skip.txt && [ "$(ran cli)" = 0 ]; then
+if go cli test-split test SPLIT_RUN=test SPLIT_ARGS="$args" SPLIT_EXCLUDE=.out/skip.txt && [ "$(ran cli)" = 0 ]; then
   bad="$bad
   1. task test SPLIT_RUN=test SPLIT_ARGS='$args' SPLIT_EXCLUDE=.out/skip.txt exited 0 and never ran swell::main deep::on_any_stack: $(grep '^[0-9]* test binaries' "$dir/cli.out") ($dir/cli.out)"
 fi
 
 # 2. The same from the environment.
 plant env
-if SPLIT_RUN=test SPLIT_ARGS="$args" SPLIT_EXCLUDE=.out/skip.txt go env test && [ "$(ran env)" = 0 ]; then
+if SPLIT_RUN=test SPLIT_ARGS="$args" SPLIT_EXCLUDE=.out/skip.txt go env test-split test && [ "$(ran env)" = 0 ]; then
   bad="$bad
   2. SPLIT_RUN, SPLIT_ARGS and SPLIT_EXCLUDE in the environment of task test: exit 0, swell::main deep::on_any_stack never ran ($dir/env.out)"
 fi

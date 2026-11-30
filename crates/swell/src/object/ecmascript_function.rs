@@ -113,6 +113,7 @@ impl EcmascriptFunction {
     /// Kind site of the collector: [[Environment]], [[Realm]], [[ScriptOrModule]] (which holds
     /// the code's constants), [[HomeObject]], the three values an arrow function keeps and the
     /// initializer of a class constructor's box.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/ecmascript_function.rs EcmascriptFunction::trace");
         if let Some(environment) = self.environment {
@@ -514,6 +515,7 @@ impl<H: Host> Agent<H> {
             completion: Value::Undefined,
             constructed,
             charged,
+            annex_b: None,
         })
     }
 

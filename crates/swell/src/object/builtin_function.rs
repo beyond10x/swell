@@ -120,6 +120,10 @@ pub(crate) enum BuiltinId {
     /// `AggregateError ( errors, message [ , options ] )` (20.5.7.1.1), whose steps take
     /// `errors` before `message` (`story:promise-statics-finally-and-aggregate-error`).
     AggregateErrorConstructor,
+    /// `SuppressedError ( error, suppressed, message )` (20.5.8.1.1), whose steps take `error`
+    /// and `suppressed` before `message`
+    /// (`story:resources-symbols-suppressed-error-and-disposal-core`).
+    SuppressedErrorConstructor,
     /// The builtins of `%AsyncGeneratorPrototype%` and the two functions of
     /// AsyncGeneratorAwaitReturn, with the slots [`Slots::Await`]
     /// (`story:async-generators-and-their-request-queue`).
@@ -158,8 +162,16 @@ pub(crate) enum BuiltinId {
     TypedArray(crate::builtins::typed_array::TypedArrayBuiltin),
     /// `%DataView%` and the functions of `%DataView.prototype%` (stub of `story:array-buffer`,
     /// filled by `story:data-view-ground`).
-    #[expect(dead_code, reason = "filled by story:data-view-ground")]
     DataView(crate::builtins::data_view::DataViewBuiltin),
+    /// `%DisposableStack%` and the functions of `%DisposableStack.prototype%`
+    /// (`story:disposable-stack`).
+    DisposableStack(crate::builtins::disposable_stack::DisposableStackBuiltin),
+    /// `%FinalizationRegistry%` and the functions of `%FinalizationRegistry.prototype%`
+    /// (`story:finalization-registry-and-cleanup-jobs`).
+    FinalizationRegistry(crate::builtins::finalization_registry::FinalizationRegistryBuiltin),
+    /// `%AsyncDisposableStack%` and the functions of `%AsyncDisposableStack.prototype%`
+    /// (`story:async-disposable-stack`).
+    AsyncDisposableStack(crate::builtins::async_disposable_stack::AsyncDisposableStackBuiltin),
 }
 
 /// A part of [`Agent::run_builtin`], which picks it for a [`BuiltinId`] of its groups.
@@ -366,6 +378,7 @@ pub(crate) struct BuiltinFunction {
 impl BuiltinFunction {
     /// Kind site of the collector: [[Realm]], [[InitialName]], what a host function's data
     /// lists, and the slots of a built-in function with slots.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/builtin_function.rs BuiltinFunction::trace");
         if let Some(realm) = self.realm {
@@ -453,9 +466,18 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// The values [`Agent::keep`] was called with in this thread, for the library tests that
+    /// hold the work of an operation to a count linear in its input.
+    pub(crate) static KEPT_VALUES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 impl<H: Host> Agent<H> {
     /// Keep `value` alive until [`Agent::release`] of the mark this answers.
     pub(crate) fn keep(&mut self, value: Value) -> usize {
+        #[cfg(test)]
+        KEPT_VALUES.with(|count| count.set(count.get() + 1));
         let mark = self.kept.len();
         self.kept.push(value);
         mark
@@ -599,6 +621,7 @@ impl<H: Host> Agent<H> {
             brand: Brand(0),
             data: Some(Box::new(FunctionData(data))),
             error_kind: None,
+            is_html_dda: false,
         });
         let made = self.create_builtin_function(
             Behaviour::Host {
@@ -619,6 +642,31 @@ impl<H: Host> Agent<H> {
             self.heap.accounting.credit(bytes);
         }
         recorded
+    }
+
+    /// Gives the host function `function` the [[IsHTMLDDA]] internal slot
+    /// (`#sec-IsHTMLDDA-internal-slot`): sets the flag of the record in its
+    /// [`Behaviour::Host`], making the record (brand 0, no data) when the function has none.
+    /// The record sits inline in the behaviour, so the byte charge of the function does not
+    /// change. A function that is not a host function is a broken invariant.
+    pub(crate) fn set_host_function_html_dda(&mut self, function: ObjectRef) -> Completion<()> {
+        let set = match &mut self.engine_object_mut(function)?.kind {
+            ObjectKind::BuiltinFunction(BuiltinFunction {
+                behaviour: Behaviour::Host { data, .. },
+                ..
+            }) => {
+                data.get_or_insert_with(|| HostObject {
+                    brand: Brand(0),
+                    data: None,
+                    error_kind: None,
+                    is_html_dda: false,
+                })
+                .is_html_dda = true;
+                true
+            }
+            _ => false,
+        };
+        if set { Ok(()) } else { Err(self.fault()) }
     }
 
     /// A built-in function with slots (CreateBuiltinFunction ( behaviour, length, "", « ... »
@@ -844,8 +892,9 @@ impl<H: Host> Agent<H> {
     /// (measured on x86_64 with rustc 1.99.1). The groups are in the parts in the order of
     /// [`BuiltinId`]; a new group goes into the last part while it holds fewer than nine, else
     /// into a new part with an arm of its own here: nine arms keep a part and this frame within
-    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e five
-    /// (`DynamicImport`, `BigInt`, `ArrayBuffer`, `TypedArray` and `DataView`).
+    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e eight
+    /// (`DynamicImport`, `BigInt`, `ArrayBuffer`, `TypedArray`, `DataView`, `DisposableStack`,
+    /// `FinalizationRegistry` and `AsyncDisposableStack`).
     fn run_builtin(
         &mut self,
         id: BuiltinId,
@@ -884,6 +933,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_) => Self::run_builtin_part_c,
             BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
@@ -896,7 +946,10 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Self::run_builtin_part_e,
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Self::run_builtin_part_e,
         };
         part(self, id, function, this, args, new_target)
     }
@@ -949,6 +1002,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
@@ -961,7 +1015,10 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Err(self.fault()),
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1008,6 +1065,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
@@ -1020,7 +1078,10 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Err(self.fault()),
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1077,6 +1138,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Symbol(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
@@ -1089,7 +1151,10 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Err(self.fault()),
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1108,8 +1173,8 @@ impl<H: Host> Agent<H> {
             BuiltinId::PromiseStatics(id) => {
                 self.run_promise_statics_builtin(id, function, this, args)
             }
-            BuiltinId::AggregateErrorConstructor => {
-                self.aggregate_error_constructor(function, args, new_target)
+            BuiltinId::AggregateErrorConstructor | BuiltinId::SuppressedErrorConstructor => {
+                self.extra_error_constructor(id, function, args, new_target)
             }
             BuiltinId::AsyncGenerator(id) => {
                 self.run_async_generator_builtin(id, function, this, args)
@@ -1156,7 +1221,10 @@ impl<H: Host> Agent<H> {
             | BuiltinId::BigInt(_)
             | BuiltinId::ArrayBuffer(_)
             | BuiltinId::TypedArray(_)
-            | BuiltinId::DataView(_) => Err(self.fault()),
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1177,6 +1245,15 @@ impl<H: Host> Agent<H> {
             BuiltinId::ArrayBuffer(id) => self.run_array_buffer_builtin(id, this, args, new_target),
             BuiltinId::TypedArray(id) => self.run_typed_array_builtin(id, this, args, new_target),
             BuiltinId::DataView(id) => self.run_data_view_builtin(id, this, args, new_target),
+            BuiltinId::DisposableStack(id) => {
+                self.run_disposable_stack_builtin(id, this, args, new_target)
+            }
+            BuiltinId::FinalizationRegistry(id) => {
+                self.run_finalization_registry_builtin(id, this, args, new_target)
+            }
+            BuiltinId::AsyncDisposableStack(id) => {
+                self.run_async_disposable_stack_builtin(id, this, args, new_target)
+            }
             BuiltinId::FunctionPrototype
             | BuiltinId::ThrowTypeError
             | BuiltinId::ErrorConstructor(_)
@@ -1206,6 +1283,7 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)

@@ -69,6 +69,14 @@ pub(crate) enum OrdinaryData {
         iterated: Option<StringRef>,
         position: usize,
     },
+    /// [[Iterated]] of a wrapper `Iterator.from` makes (`#sec-iterator.from`,
+    /// `#sec-%wrapforvaliditeratorprototype%-object`, `builtins/iterator/mod.rs`): the Iterator
+    /// Record of the iterator it wraps, its [[Iterator]] and its [[NextMethod]], read once and
+    /// immutable after the wrapper is made. [[Done]] is never read, so it is not held.
+    WrapForValidIterator {
+        iterator: ObjectRef,
+        next: Value,
+    },
     /// The slots of a RegExp String Iterator (`#sec-createregexpstringiterator`, Table 69,
     /// `story:regexp-match-all-and-escape`, `builtins/regexp/match_all.rs`):
     /// [[IteratingRegExp]] and [[IteratedString]], which the iterator keeps alive, [[Global]],
@@ -96,6 +104,7 @@ impl Ordinary {
     /// Kind site of the collector: [[SymbolData]], [[BigIntData]], what an Array Iterator and a String Iterator
     /// iterate, and the RegExp and the String of a RegExp String Iterator; the other slots hold
     /// no handle.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/ordinary.rs Ordinary::trace");
         match self.data {
@@ -109,6 +118,10 @@ impl Ordinary {
                 iterated: Some(string),
                 ..
             } => mark.value(Value::String(string)),
+            OrdinaryData::WrapForValidIterator { iterator, next } => {
+                mark.object(iterator);
+                mark.value(next);
+            }
             OrdinaryData::RegExpStringIterator { regexp, string, .. } => {
                 mark.object(regexp);
                 mark.value(Value::String(string));

@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The gate's test steps keep room under their budget on the forge
 summary: The forge read the test steps of check at 128.9 s of 120 on an AMD EPYC 7763 with 4 cores; the unit cuts their CPU seconds with the budget unchanged and no test removed.
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T21:38:34Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T21:38:35Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -74,3 +74,37 @@ of the base's. The count of tests of `test` and of `gate-selftest` does not fall
 that leaves `test-collect` is named with the reason that a collection at every safe point
 cannot change its answer. `GATE_TIME_BUDGET` and `GATE_CPU_BOUNDS` are unchanged or lower.
 `task check-runner` exits 0 on the head.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `gateroom` (`impl/gateroom`, head `80e69404`, cut at
+`ce8b09cb`, the wave branch merged in as `883dd023`), read by one adversary pass and by
+the coordinator.
+
+- `crates/swell/src/heap/collect.rs`, `heap/mod.rs` and the object files of the weak
+  tables: the pass that releases pending weak entries runs only when one is pending; the
+  pass after marking runs only when the mark phase traced a kind it serves; the small mark
+  and trace functions are `#[inline]`; a collection records its sites only for a test.
+- `AfterMark` (`heap/collect.rs`) is the one list of the kinds the pass after marking
+  serves: Map and Set cursors, the weak tables, the target of a WeakRef. A new kind needs
+  a variant, an arm in `of`, an arm in `release`, an entry in `ALL` and a maker in the
+  test's `served_kinds`.
+- `tests/gate/sources.txt` (29 paths), `tests/gate/selftest.digest`,
+  `taskfiles/gate-selftest-sources.sh`: the gate's step `gate-selftest-check` compares the
+  digest of the planted scripts' sources and does not run the scripts.
+  `task gate-selftest-digest` is the one writer of the digest.
+- The lane `slow` has the part `gate-selftest` (task `slow-gate-selftest`): it runs the
+  123 planted scripts when a change touches a listed source, on a push to `main` and by
+  hand.
+- `tests/gate/test-realm-sizes-hands-nextest-a-long-list-of-tests.sh`: the planted run of
+  20,000 tests is gone; its checks run on the run of 2,000.
+- Tests: `the_pass_after_marking_runs_for_each_kind_it_serves` (library), 16 cases of the
+  adversary pass in `crates/swell/tests/builtins_weak_collections.rs` and
+  `builtins_map_and_set.rs`, three new planted scripts under `tests/gate/`.
+- Measured before the second extension, on the build node: the CPU of the three test
+  steps at 0.90 of the base (step `test-collect` at 0.744). The story asks for 0.72.
+- Not measured at the delivery: `gate-time test-steps` with the planted scripts out of
+  the timed steps. The planted scripts were 103.7 of 359.2 CPU seconds of the test steps
+  in the last run with them.
+- Left as it was: the gate still builds the release runner of test262 before its timed
+  steps.

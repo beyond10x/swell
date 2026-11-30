@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T05:02:17Z",
+  "actor": "human:operator",
+  "artifact": "story:data-view-ground",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:dataview-coordinator-read",
+    "review": "review-result:dataview-coordinator-read",
+    "outcome": "no-op"
+  }
+}

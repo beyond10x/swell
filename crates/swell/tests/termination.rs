@@ -286,10 +286,9 @@ fn pins_before_the_fill() -> u64 {
 /// reading before that run and the rise; the agent keeps the objects, so it is a probe and not
 /// the agent under test.
 fn next_object_doubling(agent: &mut Agent<TestHost>, realm: &Realm) -> (u64, u64) {
-    assert_eq!(
-        eval_text(agent, realm, "var a = [];"),
-        Outcome::Normal("undefined".to_string())
-    );
+    let declare = support::script::parse(agent, realm, "var a = [];");
+    let outcome = agent.evaluate_script(&declare).unwrap();
+    assert!(matches!(outcome, swell::Outcome::Normal(_)), "{outcome:?}");
     let script = support::script::parse(agent, realm, "a.push({});");
     let mut before = agent.heap_bytes().unwrap();
     for kept in 0..1_u64 << 16 {
@@ -358,9 +357,45 @@ fn next_object_doubling(agent: &mut Agent<TestHost>, realm: &Realm) -> (u64, u64
 #[test]
 fn an_agent_that_ended_in_memory_budget_runs_again_after_a_collection() {
     let kept = pins_before_the_fill();
+    let fill =
+        "var n = 0; function fill() { var a = []; while (true) { a.push({}); n++; } } fill();";
+    let again =
+        "(function () { var a = []; for (var i = 0; i < 10; i++) a.push({}); return a.length; })()";
+    // The three scripts the test runs after its readings, parsed once and let go before them, and
+    // the two that answer run once and collected, by the probe and by the agent under the budget
+    // alike: their parses and runs make Strings, environments and objects that take slots and,
+    // where a realm fills an arena to its capacity, grow it by tens of KiB, which the budget's
+    // room does not hold. The growth stays charged once the scripts are let go, so it is in
+    // `doubles_at`, and the parses and runs after the fill find the slots.
+    let warm_parses = |agent: &mut Agent<TestHost>, realm: &Realm| {
+        for source in [fill, "n;", again] {
+            drop(support::script::parse(agent, realm, source));
+        }
+        assert_eq!(
+            support::host::number_answer(agent, realm, "var n = 0; n;"),
+            Ok(0.0)
+        );
+        assert_eq!(support::host::number_answer(agent, realm, again), Ok(10.0));
+        // Room in the atom table for the names the probe and the fill parse: 128 names no
+        // other script uses, parsed and let go. A realm that leaves the table full takes the
+        // first new name of a parse as a growth of 41,984 bytes (at 202 host functions, the
+        // probe's `var a = [];` after the keys of `Pins`), in the probe's reading and not in
+        // the agent's, or the other way round. The table keeps the room it grew to, charged.
+        let names = (0..128)
+            .map(|i| format!("warmName{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        drop(support::script::parse(
+            agent,
+            realm,
+            &format!("var {names};"),
+        ));
+        assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+    };
     let (doubles_at, doubling) = {
         let mut probe = support::host::agent().unwrap();
         let realm = realm(&mut probe);
+        warm_parses(&mut probe, &realm);
         let pins = Pins::new(&mut probe, &realm);
         pin_objects(&mut probe, &realm, &pins, kept);
         next_object_doubling(&mut probe, &realm)
@@ -375,6 +410,7 @@ fn an_agent_that_ended_in_memory_budget_runs_again_after_a_collection() {
     let budget = limits.memory_bytes;
     let mut agent = agent_with(limits).unwrap();
     let realm = realm(&mut agent);
+    warm_parses(&mut agent, &realm);
     let pins = Pins::new(&mut agent, &realm);
     pin_objects(&mut agent, &realm, &pins, kept);
     let held = agent
@@ -383,11 +419,7 @@ fn an_agent_that_ended_in_memory_budget_runs_again_after_a_collection() {
         .unwrap();
 
     assert_eq!(
-        eval_text(
-            &mut agent,
-            &realm,
-            "var n = 0; function fill() { var a = []; while (true) { a.push({}); n++; } } fill();"
-        ),
+        eval_text(&mut agent, &realm, fill),
         Outcome::Terminated(Termination::MemoryBudget)
     );
     let ended_at = agent.heap_bytes().unwrap();
@@ -408,11 +440,7 @@ fn an_agent_that_ended_in_memory_budget_runs_again_after_a_collection() {
          room {after} bytes, live_bytes {live}"
     );
     assert_eq!(
-        support::host::number_answer(
-            &mut agent,
-            &realm,
-            "(function () { var a = []; for (var i = 0; i < 10; i++) a.push({}); return a.length; })()"
-        ),
+        support::host::number_answer(&mut agent, &realm, again),
         Ok(10.0)
     );
     assert_eq!(agent.state(), AgentState::Alive);

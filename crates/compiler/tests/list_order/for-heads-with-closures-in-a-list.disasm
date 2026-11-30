@@ -1,0 +1,136 @@
+script locals 3
+  var "fs" "v"
+  0000 1:5 ResolveGlobal "fs"
+  0001 1:10 NewArray
+  0002 1:5 PutGlobalRef "fs"
+  0003 1:5 Pop
+  0004 2:1 Undefined
+  0005 2:1 StoreCompletion
+  0006 2:1 PushLexicalEnv 0 "i"
+  0007 2:14 Number 0
+  0008 2:10 SetEnv 0 0
+  0009 2:10 Pop
+  0010 2:1 CopyEnv
+  0011 2:17 GetEnvChecked 0 0
+  0012 2:21 Number 2
+  0013 2:17 Lt
+  0014 2:1 JumpIfFalse 0030
+  0015 2:31 GetGlobal "fs"
+  0016 2:31 Dup
+  0017 2:31 GetNamed "push"
+  0018 2:39 ArrowClosure 0
+  0019 2:31 Call 1
+  0020 2:31 StoreCompletion
+  0021 2:1 CopyEnv
+  0022 2:24 GetEnvChecked 0 0
+  0023 2:24 ToNumeric
+  0024 2:24 Dup
+  0025 2:24 Increment
+  0026 2:24 SetEnvChecked 0 0
+  0027 2:24 Pop
+  0028 2:1 Pop
+  0029 2:1 LoopJump 0011
+  0030 2:1 PopEnv
+  0031 3:1 Undefined
+  0032 3:1 StoreCompletion
+  0033 3:17 NewObject
+  0034 3:22 Number 1
+  0035 3:19 DefineField "a"
+  0036 3:28 Number 2
+  0037 3:25 DefineField "b"
+  0038 3:1 ForInStart
+  0039 3:1 ForInNext 0051
+  0040 3:1 PushLexicalEnv 1 const "k"
+  0041 3:12 SetEnv 0 0
+  0042 3:12 Pop
+  0043 3:35 GetGlobal "fs"
+  0044 3:35 Dup
+  0045 3:35 GetNamed "push"
+  0046 3:43 ArrowClosure 1
+  0047 3:35 Call 1
+  0048 3:35 StoreCompletion
+  0049 3:1 PopEnv
+  0050 3:1 LoopJump 0039
+  0051 3:1 Pop
+  0052 4:1 Undefined
+  0053 4:1 StoreCompletion
+  0054 4:20 NewArray
+  0055 4:21 NewArray
+  0056 4:22 Number 1
+  0057 4:21 DefineIndex 0
+  0058 4:25 Number 2
+  0059 4:21 DefineIndex 1
+  0060 4:20 DefineIndex 0
+  0061 4:20 GetIterator
+  0062 4:1 IteratorStep 0090
+  0063 4:1 PushLexicalEnv 2 "p" "q"
+  0064 4:10 Dup
+  0065 4:10 GetIterator
+  0066 4:11 PatternStep 0
+  0067 4:11 SetEnv 0 0
+  0068 4:11 Pop
+  0069 4:14 PatternStep 0
+  0070 4:14 SetEnv 0 1
+  0071 4:14 Pop
+  0072 4:10 Undefined
+  0073 4:10 Tag 0
+  0074 4:10 IteratorClose
+  0075 4:10 Bury 2
+  0076 4:10 Bury 2
+  0077 4:10 Pop
+  0078 4:10 EndFinally
+  0079 4:10 Pop
+  0080 4:32 GetGlobal "fs"
+  0081 4:32 Dup
+  0082 4:32 GetNamed "push"
+  0083 4:40 ArrowClosure 2
+  0084 4:32 Call 1
+  0085 4:32 StoreCompletion
+  0086 4:1 PopEnv
+  0087 4:1 LoopJump 0062
+  0088 4:1 IteratorClose
+  0089 4:1 EndFinally
+  0090 4:1 Pop
+  0091 5:1 Undefined
+  0092 5:1 StoreCompletion
+  0093 5:15 NewArray
+  0094 5:16 Number 1
+  0095 5:15 DefineIndex 0
+  0096 5:15 GetIterator
+  0097 5:1 IteratorStep 0105
+  0098 5:10 ResolveGlobal "v"
+  0099 5:10 Bury 1
+  0100 5:10 PutGlobalRef "v"
+  0101 5:10 Pop
+  0102 5:1 LoopJump 0097
+  0103 5:1 IteratorClose
+  0104 5:1 EndFinally
+  0105 5:1 Pop
+  0106 6:1 GetGlobal "fs"
+  0107 6:1 GetNamed "length"
+  0108 6:1 StoreCompletion
+  0109 0:0 LoadCompletion
+  0110 0:0 Return
+  pattern 0066..0072 -> 0074 items 1 envs 1
+  finally 0062..0088 -> 0088 items 1 envs 0
+  finally 0097..0103 -> 0103 items 1 envs 0
+
+function 0 arrow "" length 0 locals 0
+  0000 2:45 GetEnvChecked 0 0
+  0001 2:45 Return
+  0002 2:39 Undefined
+  0003 2:39 Return
+
+function 1 arrow "" length 0 locals 0
+  0000 3:49 GetEnvChecked 0 0
+  0001 3:49 Return
+  0002 3:43 Undefined
+  0003 3:43 Return
+
+function 2 arrow "" length 0 locals 0
+  0000 4:46 GetEnvChecked 0 0
+  0001 4:50 GetEnvChecked 0 1
+  0002 4:46 Add
+  0003 4:46 Return
+  0004 4:40 Undefined
+  0005 4:40 Return

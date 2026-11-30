@@ -1,0 +1,222 @@
+script locals 9
+  var "log" "i" "j" "v"
+  0000 1:5 ResolveGlobal "log"
+  0001 1:11 NewArray
+  0002 1:5 PutGlobalRef "log"
+  0003 1:5 Pop
+  0004 2:1 Undefined
+  0005 2:1 StoreCompletion
+  0006 2:6 GetGlobal "log"
+  0007 2:6 Dup
+  0008 2:6 GetNamed "push"
+  0009 2:15 String "i"
+  0010 2:6 Call 1
+  0011 2:6 Pop
+  0012 2:21 GetGlobal "log"
+  0013 2:21 Dup
+  0014 2:21 GetNamed "push"
+  0015 2:30 String "j"
+  0016 2:21 Call 1
+  0017 2:1 Pop
+  0018 2:36 GetGlobal "log"
+  0019 2:36 Dup
+  0020 2:36 GetNamed "push"
+  0021 2:45 String "t"
+  0022 2:36 Call 1
+  0023 2:52 Number 3
+  0024 2:36 Lt
+  0025 2:1 JumpIfFalse 0039
+  0026 2:70 GetGlobal "log"
+  0027 2:70 Dup
+  0028 2:70 GetNamed "push"
+  0029 2:79 String "b"
+  0030 2:70 Call 1
+  0031 2:70 StoreCompletion
+  0032 2:55 GetGlobal "log"
+  0033 2:55 Dup
+  0034 2:55 GetNamed "push"
+  0035 2:64 String "u"
+  0036 2:55 Call 1
+  0037 2:1 Pop
+  0038 2:1 LoopJump 0018
+  0039 3:1 Undefined
+  0040 3:1 StoreCompletion
+  0041 3:10 ResolveGlobal "i"
+  0042 3:14 GetGlobal "log"
+  0043 3:14 Dup
+  0044 3:14 GetNamed "push"
+  0045 3:23 Number 1
+  0046 3:14 Call 1
+  0047 3:10 PutGlobalRef "i"
+  0048 3:10 Pop
+  0049 3:27 ResolveGlobal "j"
+  0050 3:31 GetGlobal "log"
+  0051 3:31 Dup
+  0052 3:31 GetNamed "push"
+  0053 3:40 Number 2
+  0054 3:31 Call 1
+  0055 3:27 PutGlobalRef "j"
+  0056 3:27 Pop
+  0057 3:44 GetGlobal "i"
+  0058 3:48 Number 3
+  0059 3:44 Lt
+  0060 3:1 JumpIfFalse 0086
+  0061 3:63 GetGlobal "log"
+  0062 3:63 Dup
+  0063 3:63 GetNamed "push"
+  0064 3:72 GetGlobal "i"
+  0065 3:63 Call 1
+  0066 3:63 StoreCompletion
+  0067 3:51 ResolveGlobal "i"
+  0068 3:51 GetGlobalRef "i"
+  0069 3:51 ToNumeric
+  0070 3:51 Dup
+  0071 3:51 Bury 2
+  0072 3:51 Increment
+  0073 3:51 PutGlobalRef "i"
+  0074 3:51 Pop
+  0075 3:51 Pop
+  0076 3:56 ResolveGlobal "j"
+  0077 3:56 GetGlobalRef "j"
+  0078 3:56 ToNumeric
+  0079 3:56 Dup
+  0080 3:56 Bury 2
+  0081 3:56 Increment
+  0082 3:56 PutGlobalRef "j"
+  0083 3:56 Pop
+  0084 3:1 Pop
+  0085 3:1 LoopJump 0057
+  0086 4:1 Undefined
+  0087 4:1 StoreCompletion
+  0088 4:1 Uninitialize 0
+  0089 4:1 Uninitialize 1
+  0090 4:14 Number 0
+  0091 4:10 SetLocal 0
+  0092 4:10 Pop
+  0093 4:21 Number 1
+  0094 4:17 SetLocal 1
+  0095 4:17 Pop
+  0096 4:24 GetLocalChecked 0 "a"
+  0097 4:28 Number 2
+  0098 4:24 Lt
+  0099 4:1 JumpIfFalse 0119
+  0100 4:46 GetLocalChecked 0 "a"
+  0101 4:50 GetLocalChecked 1 "b"
+  0102 4:46 Add
+  0103 4:42 SetLocal 2
+  0104 4:42 Pop
+  0105 4:53 GetGlobal "log"
+  0106 4:53 Dup
+  0107 4:53 GetNamed "push"
+  0108 4:62 GetLocal 2
+  0109 4:53 Call 1
+  0110 4:53 StoreCompletion
+  0111 4:31 GetLocalChecked 0 "a"
+  0112 4:31 ToNumeric
+  0113 4:31 Dup
+  0114 4:31 Increment
+  0115 4:31 SetLocalChecked 0 "a"
+  0116 4:31 Pop
+  0117 4:1 Pop
+  0118 4:1 LoopJump 0096
+  0119 5:1 Undefined
+  0120 5:1 StoreCompletion
+  0121 5:15 NewObject
+  0122 5:20 Number 1
+  0123 5:17 DefineField "p"
+  0124 5:1 ForInStart
+  0125 5:1 ForInNext 0131
+  0126 5:6 GetGlobal "log"
+  0127 5:6 Bury 1
+  0128 5:6 PutNamed "x"
+  0129 5:6 Pop
+  0130 5:1 LoopJump 0125
+  0131 5:1 Pop
+  0132 6:1 Undefined
+  0133 6:1 StoreCompletion
+  0134 6:15 NewArray
+  0135 6:16 Number 1
+  0136 6:15 DefineIndex 0
+  0137 6:19 Number 2
+  0138 6:15 DefineIndex 1
+  0139 6:15 GetIterator
+  0140 6:1 IteratorStep 0154
+  0141 6:10 ResolveGlobal "v"
+  0142 6:10 Bury 1
+  0143 6:10 PutGlobalRef "v"
+  0144 6:10 Pop
+  0145 6:23 GetGlobal "log"
+  0146 6:23 Dup
+  0147 6:23 GetNamed "push"
+  0148 6:32 GetGlobal "v"
+  0149 6:23 Call 1
+  0150 6:23 StoreCompletion
+  0151 6:1 LoopJump 0140
+  0152 6:1 IteratorClose
+  0153 6:1 EndFinally
+  0154 6:1 Pop
+  0155 7:1 Undefined
+  0156 7:1 StoreCompletion
+  0157 7:20 NewArray
+  0158 7:21 NewArray
+  0159 7:22 Number 1
+  0160 7:21 DefineIndex 0
+  0161 7:25 Number 2
+  0162 7:21 DefineIndex 1
+  0163 7:20 DefineIndex 0
+  0164 7:20 GetIterator
+  0165 7:1 IteratorStep 0195
+  0166 7:1 Uninitialize 5
+  0167 7:1 Uninitialize 6
+  0168 7:10 Dup
+  0169 7:10 GetIterator
+  0170 7:11 PatternStep 0
+  0171 7:11 SetLocal 5
+  0172 7:11 Pop
+  0173 7:14 PatternStep 0
+  0174 7:14 SetLocal 6
+  0175 7:14 Pop
+  0176 7:10 Undefined
+  0177 7:10 Tag 0
+  0178 7:10 IteratorClose
+  0179 7:10 Bury 2
+  0180 7:10 Bury 2
+  0181 7:10 Pop
+  0182 7:10 EndFinally
+  0183 7:10 Pop
+  0184 7:30 GetGlobal "log"
+  0185 7:30 Dup
+  0186 7:30 GetNamed "push"
+  0187 7:39 GetLocalChecked 5 "k"
+  0188 7:43 GetLocalChecked 6 "l"
+  0189 7:39 Add
+  0190 7:30 Call 1
+  0191 7:30 StoreCompletion
+  0192 7:1 LoopJump 0165
+  0193 7:1 IteratorClose
+  0194 7:1 EndFinally
+  0195 7:1 Pop
+  0196 8:1 Undefined
+  0197 8:1 StoreCompletion
+  0198 8:17 NewObject
+  0199 8:22 Number 1
+  0200 8:19 DefineField "q"
+  0201 8:1 ForInStart
+  0202 8:1 ForInNext 0212
+  0203 8:12 SetLocal 8
+  0204 8:12 Pop
+  0205 8:27 GetGlobal "log"
+  0206 8:27 Dup
+  0207 8:27 GetNamed "push"
+  0208 8:36 GetLocalChecked 8 "m"
+  0209 8:27 Call 1
+  0210 8:27 StoreCompletion
+  0211 8:1 LoopJump 0202
+  0212 8:1 Pop
+  0213 9:1 GetGlobal "log"
+  0214 9:1 StoreCompletion
+  0215 0:0 LoadCompletion
+  0216 0:0 Return
+  finally 0140..0152 -> 0152 items 1 envs 0
+  pattern 0170..0176 -> 0178 items 1 envs 0
+  finally 0165..0193 -> 0193 items 1 envs 0

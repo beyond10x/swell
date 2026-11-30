@@ -55,6 +55,7 @@ pub(crate) struct ArrayBuffer {
 impl ArrayBuffer {
     /// Mark what the record keeps alive: the detach key.
     pub(crate) fn trace(&self, mark: &mut Mark) {
+        mark.count("object/array_buffer.rs ArrayBuffer::trace");
         mark.value(self.detach_key);
     }
 
@@ -123,17 +124,12 @@ impl<H: Host> Agent<H> {
         // difference a script can observe.
         let prototype =
             self.get_prototype_from_constructor(constructor, Intrinsic::ArrayBufferPrototype)?;
-        // 6. Let block be ? CreateByteDataBlock(byteLength).
-        let Some(block) = self.create_byte_data_block(byte_length, byte_length)? else {
-            return Err(self.throw_error(
-                ErrorKind::RangeError,
-                "an ArrayBuffer of this byte length cannot be allocated",
-            ));
-        };
         // 10. If allocatingResizableBuffer is true, a. If it is not possible to create a Data
         // Block block consisting of maxByteLength bytes, throw a RangeError exception. The room
-        // is asked of the budget and of the allocator and given back at once: nothing is held for
-        // the bytes a resize may add, which a resize charges when it grows.
+        // is asked of the budget and of the allocator and given back at once, before the block
+        // of the length is made, so the peak is one block of `max`, not two: nothing is held for
+        // the bytes a resize may add, which a resize charges when it grows. Both refusals are a
+        // `RangeError`, so the order of steps 6 and 10 shows to no script.
         let max = match max_byte_length {
             Some(max) => {
                 let Some(max) = self.probe_data_block(max) else {
@@ -146,8 +142,19 @@ impl<H: Host> Agent<H> {
             }
             None => None,
         };
+        // 6. Let block be ? CreateByteDataBlock(byteLength).
+        let Some(block) = self.create_byte_data_block(byte_length, byte_length)? else {
+            return Err(self.throw_error(
+                ErrorKind::RangeError,
+                "an ArrayBuffer of this byte length cannot be allocated",
+            ));
+        };
         // 7. Set obj.[[ArrayBufferData]] to block. 9. Set obj.[[ArrayBufferDetachKey]] to empty.
-        // 10.b. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength.
+        // 10.b. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength. The block is made by now
+        // and its bytes are charged; the record of the object is charged as every object is, and
+        // the budget refusing it ends the run in `Terminated(MemoryBudget)` here as it does for
+        // every object of the engine (a data block is the one allocation a script can size, and
+        // its refusal is the `RangeError`).
         let record = ObjectRecord::new(
             Some(prototype),
             ObjectKind::ArrayBuffer(Box::new(ArrayBuffer {
@@ -450,11 +457,12 @@ impl<H: Host> Agent<H> {
     /// Steps 11 to 15 of `ArrayBuffer.prototype.resize` (`#sec-arraybuffer.prototype.resize`):
     /// the data block of `buffer` takes the length `new_byte_length`, which the caller has
     /// checked is at most [[ArrayBufferMaxByteLength]]. A shrink keeps the room and the charge;
-    /// a growth reserves exactly the bytes it adds, charged before they are reserved, then
-    /// charges a step per 64 bytes and fills them with zeros. `false` when the budget or the
-    /// allocator refuses the growth, with the block as it was and nothing charged: the caller
-    /// throws the `RangeError`. The block is taken out of the record while it grows, which runs
-    /// no code.
+    /// a growth asks the budget and the allocator for the bytes it adds (and gives them back),
+    /// charges a step per 64 bytes, reserves exactly those bytes, charged before they are
+    /// reserved, and fills them with zeros. `false` when the budget or the allocator refuses the
+    /// growth, with the block as it was and nothing charged: the caller throws the `RangeError`.
+    /// A growth the step budget cuts leaves the block as it was too, with nothing reserved. The
+    /// block is taken out of the record while it grows, which runs no code.
     pub(crate) fn resize_array_buffer_data(
         &mut self,
         buffer: ObjectRef,
@@ -472,15 +480,28 @@ impl<H: Host> Agent<H> {
             Ok(true)
         } else {
             let more = new_byte_length - length;
-            match self.try_reserve_vec_exact(&mut data, more) {
-                Err(_) => Ok(false),
-                Ok(()) => match self.charge_bytes_steps(more) {
+            // The room the growth needs beyond the capacity is asked of the budget and of the
+            // allocator and given back (`probe_data_block`) before any step is charged, so a
+            // growth no memory allows is the `RangeError` and not a step termination, and a
+            // growth the step budget cuts has reserved nothing.
+            let beyond = new_byte_length.saturating_sub(data.capacity());
+            if beyond > 0
+                && self
+                    .probe_data_block(u64::try_from(beyond).unwrap_or(u64::MAX))
+                    .is_none()
+            {
+                Ok(false)
+            } else {
+                match self.charge_bytes_steps(more) {
                     Err(abrupt) => Err(abrupt),
-                    Ok(()) => data
-                        .extend_zeroed(more)
-                        .map(|()| true)
-                        .map_err(|Full| self.fault()),
-                },
+                    Ok(()) => match self.try_reserve_vec_exact(&mut data, more) {
+                        Err(_) => Ok(false),
+                        Ok(()) => data
+                            .extend_zeroed(more)
+                            .map(|()| true)
+                            .map_err(|Full| self.fault()),
+                    },
+                }
             }
         };
         match self.array_buffer_mut(buffer) {
@@ -516,5 +537,190 @@ impl<H: Host> Agent<H> {
         };
         self.check_interrupt()?;
         answer
+    }
+}
+
+/// The data block against a model on a `Vec<u8>`: the byte copy in both directions at the edges
+/// of a 64-byte step, a copy past the end, the zero-fill after a shrink and a growth, the prefix
+/// a transfer keeps, and the detach key.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::agent::AgentState;
+    use crate::host::hooks::test_host::{NoHooks, agent_with_realm, enter};
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    fn entered() -> Agent<NoHooks> {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        agent
+    }
+
+    fn make(agent: &mut Agent<NoHooks>, bytes: &[u8]) -> ObjectRef {
+        let constructor = agent.current_intrinsic(Intrinsic::ArrayBuffer).unwrap();
+        let buffer = agent
+            .allocate_array_buffer(constructor, bytes.len() as u64, None)
+            .unwrap();
+        assert!(agent.write_bytes(buffer, 0, bytes));
+        buffer
+    }
+
+    fn contents(agent: &Agent<NoHooks>, buffer: ObjectRef, len: usize) -> Vec<u8> {
+        agent.read_bytes(buffer, 0, len).unwrap().to_vec()
+    }
+
+    fn pattern(len: usize, seed: u8) -> Vec<u8> {
+        (0..len)
+            .map(|i| (i as u8).wrapping_mul(7).wrapping_add(seed) | 1)
+            .collect()
+    }
+
+    #[test]
+    fn copy_within_one_buffer_matches_memmove() {
+        let len = 200;
+        let mut agent = entered();
+        let b = make(&mut agent, &pattern(len, 3));
+        let mut checked = 0;
+        for count in [0_usize, 1, 2, 63, 64, 65, 100, 127, 128, 129, 150, 200] {
+            let last = len - count;
+            let mut starts: Vec<usize> = (0..=last).step_by(11).collect();
+            starts.push(last);
+            starts.push(last.saturating_sub(1));
+            for &src in &starts {
+                for &dst in &starts {
+                    let mut model = pattern(len, 3);
+                    model.copy_within(src..src + count, dst);
+                    assert!(agent.write_bytes(b, 0, &pattern(len, 3)));
+                    agent.copy_data_block_bytes(b, src, b, dst, count).unwrap();
+                    assert_eq!(
+                        contents(&agent, b, len),
+                        model,
+                        "src {src} dst {dst} count {count}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 500);
+    }
+
+    #[test]
+    fn copy_between_two_buffers_and_to_the_end() {
+        let mut agent = entered();
+        let a = make(&mut agent, &pattern(130, 5));
+        let z = make(&mut agent, &[0; 130]);
+        agent.copy_data_block_bytes(a, 3, z, 0, 127).unwrap();
+        let mut model = vec![0_u8; 130];
+        model[..127].copy_from_slice(&pattern(130, 5)[3..130]);
+        assert_eq!(contents(&agent, z, 130), model);
+        agent.copy_data_block_bytes(a, 130, z, 130, 0).unwrap();
+        assert_eq!(agent.state(), AgentState::Alive);
+    }
+
+    #[test]
+    fn copy_past_the_end_is_a_fault_not_a_panic() {
+        for (src_at, dst_at, count) in [
+            (0, 0, 65),
+            (1, 0, 64),
+            (0, 1, 64),
+            (130, 0, 1),
+            (usize::MAX, 0, 2),
+            (0, usize::MAX, 2),
+        ] {
+            let mut agent = entered();
+            let a = make(&mut agent, &pattern(64, 1));
+            let z = make(&mut agent, &[0; 64]);
+            let answer = agent.copy_data_block_bytes(a, src_at, z, dst_at, count);
+            assert!(
+                matches!(answer, Err(Abrupt::Terminated(Termination::EngineFault))),
+                "{src_at} {dst_at} {count}: {answer:?}"
+            );
+            assert_eq!(agent.state(), AgentState::Faulted);
+        }
+    }
+
+    #[test]
+    fn grown_block_is_zero_and_shrink_then_grow_shows_zeros() {
+        let mut agent = entered();
+        let constructor = agent.current_intrinsic(Intrinsic::ArrayBuffer).unwrap();
+        let b = agent
+            .allocate_array_buffer(constructor, 100, Some(1000))
+            .unwrap();
+        assert_eq!(contents(&agent, b, 100), vec![0; 100]);
+        assert!(agent.write_bytes(b, 0, &pattern(100, 9)));
+        assert!(agent.resize_array_buffer_data(b, 40).unwrap());
+        assert_eq!(contents(&agent, b, 40), pattern(100, 9)[..40].to_vec());
+        assert!(agent.resize_array_buffer_data(b, 300).unwrap());
+        let mut model = pattern(100, 9)[..40].to_vec();
+        model.resize(300, 0);
+        assert_eq!(contents(&agent, b, 300), model);
+        assert!(agent.resize_array_buffer_data(b, 0).unwrap());
+        assert!(agent.resize_array_buffer_data(b, 64).unwrap());
+        assert_eq!(contents(&agent, b, 64), vec![0; 64]);
+    }
+
+    #[test]
+    fn transfer_keeps_the_prefix_and_zero_fills() {
+        for (old, new) in [
+            (100_usize, 150_usize),
+            (100, 40),
+            (100, 100),
+            (100, 0),
+            (0, 10),
+        ] {
+            let mut agent = entered();
+            let b = make(&mut agent, &pattern(old, 2));
+            let t = agent
+                .array_buffer_copy_and_detach(
+                    Value::Object(b),
+                    Value::Number(new as f64),
+                    Resizability::Preserve,
+                    "t",
+                )
+                .unwrap();
+            let mut model = pattern(old, 2);
+            model.resize(new, 0);
+            assert_eq!(contents(&agent, t, new), model, "{old} -> {new}");
+            assert!(agent.is_detached_buffer(b).unwrap());
+            assert_eq!(agent.array_buffer_byte_length(b).unwrap(), 0);
+            assert_eq!(agent.read_bytes(b, 0, 0), None);
+        }
+    }
+
+    /// The detach key of the record is the one thing no script or host sets yet: set one by hand
+    /// and check the key tests of DetachArrayBuffer and ArrayBufferCopyAndDetach.
+    #[test]
+    fn detach_key_clauses() {
+        let mut agent = entered();
+        let b = make(&mut agent, &[1, 2, 3]);
+        let key = Value::Number(7.0);
+        agent.array_buffer_mut(b).unwrap().detach_key = key;
+        // A key present and the buffer's is not empty: equal keys detach; no key, or a wrong
+        // one, is a TypeError.
+        assert!(agent.detach_array_buffer(b, None).is_err());
+        assert!(
+            agent
+                .detach_array_buffer(b, Some(Value::Number(8.0)))
+                .is_err()
+        );
+        assert!(
+            agent
+                .array_buffer_copy_and_detach(
+                    Value::Object(b),
+                    Value::Undefined,
+                    Resizability::Preserve,
+                    "t"
+                )
+                .is_err()
+        );
+        assert!(!agent.is_detached_buffer(b).unwrap());
+        assert!(agent.detach_array_buffer(b, Some(key)).is_ok());
+        assert!(agent.is_detached_buffer(b).unwrap());
+        // An empty key: a key is a TypeError.
+        let c = make(&mut agent, &[1]);
+        assert!(agent.detach_array_buffer(c, Some(key)).is_err());
+        assert!(!agent.is_detached_buffer(c).unwrap());
+        assert!(agent.detach_array_buffer(c, None).is_ok());
     }
 }

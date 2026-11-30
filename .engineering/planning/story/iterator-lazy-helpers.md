@@ -13,7 +13,7 @@ scope:
   path: crates/swell/src/builtins/iterator/lazy.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_iterator_lazy.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:34:56Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:34:56Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
@@ -69,3 +69,38 @@ The consumers (`story:iterator-consumers`); `Iterator.concat`, `Iterator.zip`, `
 - Case lists: the lists of `docs/plan/slice-15/` are the decomposition's; a unit reads them and does not change them. A case that the unit finds to need another story is reported with its first failing line, and the coordinator moves it by a commit that names the reason.
 - Counting: `check.sh` prints `passed P bound B+F-R` over everything in the part run, the story's list and the guard's list together; an acceptance line `passed N bound N B x F y R 0` states those whole-run numbers, and a story that states numbers of its list alone changes the script and says so. Figures over the decomposition's base run (`ce8b09cb`, the line `test262-slice 15 1094 2170 0 0 1094 87 1007 0`) are the coordinator's measurements: the unit recounts on its own base before it quotes one.
 - Shared lists (the `BuiltinId` enum, the `run_builtin` dispatch line and its fault lists, `realm/intrinsics.rs`, `realm/global_object.rs`, `ObjectKind` and `KindTag`, `holds_indices_in_its_list` in `object/array.rs`): an addition goes after the last entry of its group on the base, each such file is in the story's writes, a clash keeps both sides, and the generated fixtures (`realm_places.txt`, the sizes line of `builtins_symbol_values.rs`, `main.rs`) are regenerated at a merge, never chosen by text. A part of `run_builtin` holds at most nine groups: an arm joins another as an or-pattern, else the part with the fewest groups takes it, else a part is added and the report says so.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `iterlazy` (`impl/iterlazy`: `55e2eb5f`, the correction
+`c2a9afca`, one test fix `400ffabb` and the wave branch taken in `818de482` and
+`893a8a31`, on the base `3672227b`), read by one adversary pass and by the coordinator.
+
+- `METHODS` lists the five entries in the order of the clauses of the pinned draft (drop,
+  filter, flatMap, map, take), not in the story's order.
+- The state of a lazy helper is `LazyState`, a `Copy` value in the helper's record: a step
+  copies it out through a short borrow and writes it back whole. The state stays in the
+  helper object during every call.
+- `drop` skips with a step of its own that reads `done` and not `value` (IteratorStep);
+  the step of `ops/iteration.rs` is private to that file and the story does not write it.
+- The limit of `take` and `drop` follows the pinned draft: NaN, a finite value above
+  2^53 - 1 and a negative integer are each a RangeError, with the underlying iterator
+  closed.
+- The counter and `remaining` are raised before the yield and not after the resumption;
+  nothing reads them in between.
+- `close_with` (IteratorClose of a throw completion) is the only path that calls `return`
+  after an abrupt completion; a termination runs no `return` (HOST-280, with a test).
+- `flatMap` writes its state back after its inner iterator ended, so that the ended
+  iterator is not held while the outer one is asked; a test holds it.
+- `helper.rs`: the `expect(dead_code)` on `make_iterator_helper` is removed.
+- Step pins: each round's charge is the steps of one round of the helper minus those of
+  one round of a loop in script: 2 for `map`, `take` and a `drop` round after the skips,
+  1 for a skip of `drop` and a `filter` round that rejects, 2 for one that accepts, 2 and
+  4 for `flatMap` over an empty inner and over one inner value. The story's absolute pin
+  (4 steps for a round of `drop`) is not kept.
+- Tests: `crates/swell/tests/builtins_iterator_lazy.rs` (the story's) and
+  `builtins_iterator_lazy_draft.rs` (the adversary's 46 cases, adopted in the correction,
+  with the round pins and the re-entry cases on the promised stack).
+- The realm gains 5 places; `%Iterator.prototype%` gains 5 keys.
+- The part run of the story with the list of the concat and zip story: 398 of 398 cases
+  pass; the two `result-is-iterator.js` cases of `zip` and `zipKeyed` pass with `drop`.

@@ -286,6 +286,22 @@ limit off; `AGENTS.md`: "Each limit ends in an outcome the host reads"); a wall-
 
 **HOST-11** (ecma262:sec-createbytedatablock) `new ArrayBuffer(n)` with n larger than what is left of the memory budget throws a `RangeError` the script can catch, and the agent stays `Alive`. [slice 13]
 
+Where a data block is made (`new ArrayBuffer(n)`, `maxByteLength`, `resize`, `transfer`,
+`transferToFixedLength`, and the `slice` of a species that makes a buffer), the memory budget
+and the allocator are asked before any byte is written: a refusal of a data block is a
+`RangeError` the script can catch, and the agent stays `Alive`. The record of the buffer
+object is charged as every object is, and the budget refusing that record ends the run in
+`Terminated(MemoryBudget)` as it does for any object. A resizable buffer charges its length,
+not its `maxByteLength`: the max is asked of the budget and of the allocator and given back
+before the block is made, and a resize charges the bytes it adds. A zero-fill and a copy of
+bytes charge one step per 64 bytes before the work, and a resize charges its steps before it
+reserves the room, so a run that the step budget cuts leaves nothing charged. The same rule
+binds every later allocation of a data block (the `grow` of a shared buffer in slice 14).
+
+**HOST-230** (ecma262:sec-detacharraybuffer) A host function that calls `cx.detach_array_buffer` on an `ArrayBuffer` whose detach key is `undefined` gets `Ok` with a normal completion, and `byteLength` then reads 0 and `detached` reads true; on a value that is not an `ArrayBuffer` it gets `Ok` with a `Throw` completion of a `TypeError` and detaches nothing. [slice 13]
+
+**HOST-231** (ecma262:sec-createbytedatablock) `resize`, `transfer` and `transferToFixedLength` of a buffer to a length larger than what is left of the memory budget throw a `RangeError` the script can catch, nothing stays charged, the buffer keeps its length, and the agent stays `Alive`. [slice 13]
+
 **HOST-12** (swell:D2) With `memory_bytes` 0, `create_realm` answers `Terminated(MemoryBudget)` and the agent stays `Alive`. [slice 1]
 
 **HOST-169** (swell:D2) With `memory_bytes` enough for a flat source's copy and its script record but not for its tree, `parse_script` of that source answers `Parsed::Terminated(MemoryBudget)`, and `heap_bytes()` then reads what it read before the call. [slice 6]
@@ -551,6 +567,28 @@ own, for a list no host needs to grow).
 **HOST-201** (ecma262:sec-properties-of-aggregate-error-instances) After the script `throw new AggregateError([new TypeError("t")], "m")` answered `Throw`, `error_summary` of its root answers kind `AggregateError` and message `[0x6D]`, also when the script set the error's prototype to `null` before the throw; the rejection reason of the promise the script `Promise.any([])` answers, read with `promise_state` with no checkpoint between (PerformPromiseAny rejects it at once), answers kind `AggregateError` and message `None`; `ErrorKind::AggregateError.name()` answers `"AggregateError"`, and `ErrorKind::ALL` holds seven kinds and not `AggregateError`. [slice 10]
 
 **HOST-202** (swell:D4) `new_error(realm, ErrorKind::AggregateError, "m")` runs no code and answers an object for which the script `e instanceof AggregateError && Object.getPrototypeOf(e) === AggregateError.prototype && Array.isArray(e.errors) && e.errors.length === 0 && e.message === "m" && !Object.prototype.propertyIsEnumerable.call(e, "errors")`, run in that realm with `e` a global holding it, answers `true`, and `error_summary` of it answers kind `AggregateError`. [slice 10]
+
+**The kind of a SuppressedError.** Added on 2026-11-30 for slice 15. What a host sees:
+
+- `ErrorKind` has the variant `SuppressedError` after `AggregateError`
+  (`ecma262:sec-suppressederror-objects`). `ErrorKind::name` answers "SuppressedError" for it.
+  `ErrorKind::ALL` does not hold it, as it does not hold `AggregateError`. The enum stays
+  `#[non_exhaustive]`, so the variant is no break; the line
+  `ErrorKind::SuppressedError SuppressedError` is in `conformance/host/surface.txt`.
+- `error_summary` (decision 13) of a SuppressedError, made by a script
+  (`ecma262:sec-suppressederror`) or by the engine (DisposeResources,
+  `ecma262:sec-disposeresources`), answers kind `SuppressedError` and its own message, if it has
+  one. Its `error` and `suppressed` are own data properties
+  (CreateNonEnumerableDataPropertyOrThrow), not part of the kind or of [[ErrorData]]: the host
+  reads them as any property, with `cx.get`.
+- `new_error(realm, ErrorKind::SuppressedError, message)` makes, without running code, the object
+  `new SuppressedError(undefined, undefined, message)` makes in that realm: its [[Prototype]] is
+  the realm's `%SuppressedError.prototype%`, it has the own properties `message`, `error` and
+  `suppressed` in that order, the last two holding undefined, each writable, configurable and
+  not enumerable. It charges the object.
+- The host interface has no `WellKnownSymbol::Dispose` or `WellKnownSymbol::AsyncDispose`: a host
+  that needs the symbols reads `Symbol.dispose` and `Symbol.asyncDispose` as any other property
+  of the `Symbol` constructor; a later story adds them if a host asks.
 
 **HOST-28** (swell:D4) An object held only by a `Root` survives `collect`, and the root then reads the same object. [slice 1]
 
@@ -1166,6 +1204,14 @@ entry and does not count on what the run left.
 
 **HOST-208** (swell:D10) A built-in async function cut by a termination leaves its promise pending for good: the script `var p = Array.fromAsync({ length: 2, 0: 0, get 1() { for (;;) {} } }); p` answers `Normal` with the promise p; the next checkpoint answers `Terminated(StepBudget)`; `promise_state` of p reads `Pending` after it and after a later checkpoint, which answers `Normal` with both counts 0. And the script `var q = Array.fromAsync({ length: 1, 0: new Promise(function (r) { globalThis.res = r; }) }); q`, then the script `for (;;) {}`, which ends in `Terminated(StepBudget)`, then the script `res(3)` and a checkpoint fulfil q with an array whose element 0 is 3. [slice 10]
 
+**HOST-280** (swell:D6) A termination (step budget, memory budget, depth or interrupt) that ends a call to an Iterator helper's `next` or `return`, or the call into the underlying iterator or callback that the helper made, runs no `return` method of any underlying iterator and no other script; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-281** (swell:D6) A termination (step budget, memory budget, depth or interrupt) inside `DisposableStack.prototype.dispose`, or inside a dispose method that it calls, ends the call with that termination and runs no further dispose method and no other script; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-283** (swell:D6) A termination (step budget, memory budget, depth or interrupt) that occurs while a `using` scope is exited, in the disposal itself or in a dispose method it calls, ends the run with that termination: no further dispose method of the scope runs and no handler of the program (a `catch`, a `finally`, an outer `using` scope) is entered; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-282** (swell:D6) A termination (step budget, memory budget, depth or interrupt) while `AsyncDisposableStack.prototype.disposeAsync` runs, in its steps or in a dispose method it called, ends the run with that termination, runs no further dispose method and no other script, and leaves the promise the call returned pending; `state()` then reads what any other termination leaves. [slice 15]
+
 ## 11. Jobs and the microtask checkpoint
 
 **Promise jobs stay in the agent, in one FIFO microtask queue that also takes host microtasks,
@@ -1256,6 +1302,38 @@ fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Self>, job
 performs its "host-defined steps for reporting the error" (`ecma262:sec-weakref-host-hooks`).
 A dropped `Job` releases its roots. The test262 runner answers `host_enqueue_timeout_job` by
 running the job when the queue is otherwise empty (`engine.md` decision 11).
+
+Added on 2026-11-30 with slice 16, the cleanup job. `run_job` of a cleanup job runs
+CleanupFinalizationRegistry as one outermost entry in the job's realm, with one step budget:
+the walk over the cells and every callback it calls spend from the same `steps_per_entry`, and
+`last_entry_steps()` after the job reads their sum. A job over more cells than the budget
+allows ends `Terminated(StepBudget)`; the cells not yet called stay (section 18). Each emptied
+cell is removed before its callback is called; a callback that throws ends the job with `Throw`
+and the cells behind it stay for a later job (HOST-87). The callbacks of one job run in
+registration order; a cell that a collection empties behind the walk during the job waits for
+the next job. `run_job` answers `Normal(())`, `Throw`, `Terminated`, `Err(ForeignHandle)` for
+a job of another agent and `Err(StaleHandle)` for a job whose realm was released. `run_job` of
+a cleanup job calls neither `host_prepare_to_run_job` nor `host_clean_up_after_job`: those are
+the host's side of "queue a global task", and the host calls what it needs around `run_job`
+itself.
+
+Added on 2026-11-30 with slice 14, the generic and the timeout job. `run_job` of a token the
+engine handed to `host_enqueue_generic_job` or `host_enqueue_timeout_job` runs it as one
+outermost entry in the token's realm with one step budget, and spends one step of it before
+anything else: a budget of 0 leaves the promise pending. A generic job fulfils its promise with
+"ok" or "timed-out". A token whose realm was released answers `Err(StaleHandle)` and runs
+nothing; a token of another agent answers `Err(ForeignHandle)` and leaves both root tables as
+they were (HOST-154). `Cx` and `HookCx` have no `run_job` (HOST-88, HOST-151): the tokens are
+run on the `Agent` alone. A termination cuts a job where it stands, as it cuts any entry
+(HOST-208 has the same for a built-in async function). For a generic job: the answer is the
+termination; the token is spent; the agent stays `Alive`; the promise is settled or pending,
+never anything between; the reactions that reached `host_enqueue_promise_job` are the first of
+the promise's list, in its order and each once, and the rest of the list is not run; the token's
+root is released. A host that needs every reaction gives the job's entry a step budget above the
+count of reactions. One generic token for each promise is the caller's duty (`Atomics.waitAsync`
+makes a promise for each waiter): a second token of a promise the first one fulfilled ends, when
+the host runs it, in `Terminated(EngineFault)` and faults the agent. No caller makes a token
+before `story:atomics-wait-notify-and-wait-async`.
 
 **A host microtask's realm.** Added on 2026-11-23 for slice 10. A host microtask runs with a
 realm, as every entry does (decision 7): the realm it was queued with is the current realm of
@@ -1821,8 +1899,9 @@ a call of a script function with an empty body, and what the host charges with
 Rust type that implements `HostData`, and optionally a table of internal-method overrides.
 The engine traces host data through `HostData::trace`. After each override returns, the engine
 checks the result against the invariants of 6.1.7.3, read as facts of the object's own
-earlier answers, and a broken invariant ends the run with `Terminated(EngineFault)`. An
-object may carry [[IsHTMLDDA]].** (`engine.md` decision 9, kept.)
+earlier answers, and a broken invariant ends the run with `Terminated(EngineFault)`. A
+host function may carry [[IsHTMLDDA]] (`Cx::new_html_dda_function`); a host object never
+does.** (`engine.md` decision 9; the slot is on a host function since slice 18.)
 
 Why: "Any implementation provided exotic objects must also maintain these invariants for those
 objects. Violation of these invariants may cause ECMAScript code to have unpredictable
@@ -1936,7 +2015,6 @@ pub struct HostObjectSpec<H: Host> {
     /// `Some(kind)` gives the object an [[ErrorData]] slot of that kind.
     pub error_kind: Option<ErrorKind>,
     pub overrides: Option<&'static Overrides<H>>,
-    pub is_html_dda: bool,
 }
 /// The intrinsics a host can name: the closed list of decision 7.
 #[non_exhaustive]
@@ -2009,7 +2087,17 @@ box is the host's to charge with `charge_host_bytes` (decision 14). Making one s
 
 **HOST-223** (swell:D6) A `host_ensure_can_add_private_element` is called before a private method or accessor is added to a host object with an override table, as before a private field; a `Throw` from it is the add's throw and the element is not added; a `Throw` value that holds a stale handle or a handle of another agent ends the run with `Terminated(EngineFault)`, no element is added, `state()` then reads `Faulted`, every entry point and read but `state()` and `refusals()` answers `Err(HostError::Faulted)`, and nothing panics. The same-kind duty of HOST-119 holds for the adds of methods and accessors: a getter and a setter of one name are one element and call the hook once, for the half that stands first in the source, and an element between the halves that the hook refuses leaves the accessor with its first half only. [slice 8]
 
-**HOST-115** (ecma262:sec-IsHTMLDDA-internal-slot) For a host object with `is_html_dda`, the script `typeof o` answers `"undefined"`, `!o` answers `true` and `o == null` answers `true`. [slice 18]
+`Cx::new_html_dda_function(realm, name, length, steps, data) -> Result<Completion<ObjectRef>,
+HostError>` makes a host function as `new_host_function` does (never a constructor) and gives
+it the [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`). The flag is a field of the
+record every host function carries in its behaviour; the record is inline, so the function's
+byte charge is that of the same function without the slot. `HostObjectSpec` has no field for
+the slot (the field `is_html_dda` is removed in slice 18): a host object made by
+`new_host_object` never has it.
+
+**HOST-115** (ecma262:sec-IsHTMLDDA-internal-slot) A host function made with the [[IsHTMLDDA]] slot is `"undefined"` to `typeof`, `false` to ToBoolean and equal to `null` and `undefined` by `==` in both orders; it is an object to `===`, `Object.is`, `??`, `?.` and a default parameter. [slice 18]
+
+**HOST-320** (ecma262:sec-IsHTMLDDA-internal-slot) A host function made by `new_html_dda_function` answers `typeof` `"undefined"`, ToBoolean `false` and `== null` true, is callable, and is an ordinary function in every other operation. [slice 18]
 
 ## 16. The hook trait
 
@@ -2091,7 +2179,7 @@ HostEnsureCanAddPrivateElement where the draft says "If the host is a web browse
 
 **HOST-121** (ecma262:sec-host-promise-rejection-tracker) The script `Promise.reject(1)` calls `host_promise_rejection_tracker` with `Reject`, and adding a handler to that promise in a later entry calls it with `Handle`. [slice 10]
 
-**HOST-122** (ecma262:sec-hostresizearraybuffer) `buffer.resize(n)` on a resizable `ArrayBuffer` calls `host_resize_array_buffer` with n; after `Handled` the engine does not resize and `byteLength` reads what the host set, after `Unhandled` the engine resizes to n. [slice 13]
+**HOST-122** (ecma262:sec-hostresizearraybuffer) `buffer.resize(n)` on a resizable `ArrayBuffer` calls `host_resize_array_buffer` with n; after `Handled` the engine does not resize and `byteLength` reads the length the buffer had before the call (a hook has no method that sets a buffer's length: the host that answers `Handled` has taken the resize over), after `Unhandled` the engine resizes to n. [slice 13]
 
 **HOST-123** (ecma262:sec-hostgrowsharedarraybuffer) `sab.grow(n)` calls `host_grow_shared_array_buffer` with n, and `Unhandled` makes the engine grow the buffer to n. [slice 14]
 
@@ -2237,9 +2325,9 @@ then the mechanism.
 **`collect` runs a full collection at the call. The collector's roots are those of `engine.md`
 decision 4, the host's roots and the agent's [[KeptAlive]] list. When a collection empties a
 cell of a FinalizationRegistry, the engine calls `host_enqueue_finalization_registry_cleanup_job`
-once for that registry in that collection. Collections at other times start only at safe
-points, triggered by bytes allocated, never by time.** The timing of `WeakRef` clearing beyond
-what the draft fixes is completed by slice 16.
+at most once for that registry in that collection, after the sweep. Collections at other
+times start only at safe points, triggered by bytes allocated, never by time.** The timing
+of `WeakRef` clearing beyond what the draft fixes is completed by slice 16.
 
 Why: the draft leaves the choice open: "Let enqueueCleanup be an implementation-defined choice
 of either true or false." (`ecma262:sec-weakref-execution`); choosing true each time keeps
@@ -2247,6 +2335,35 @@ cleanup deterministic. Neither ClearKeptObjects nor cleanup "may interrupt synch
 ECMAScript execution" (`ecma262:sec-weakref-processing-model`), so `collect` runs no code. A
 `deref`ed target is kept: "it adds the target to a list that will point strongly at the target
 until ClearKeptObjects is called" (`ecma262:sec-addtokeptobjects`).
+
+Added on 2026-11-30 with slice 16, the order of a collection: mark; the weak tables; the
+targets of WeakRefs and the cells of FinalizationRegistries cleared when their target is
+unmarked; the sweep; then the hooks. `host_enqueue_finalization_registry_cleanup_job` is called
+after the sweep, never inside the passes, for each reachable registry that has a cell with an
+empty target and that the host holds no job of, in the registries' slot order. The `Job` it
+receives holds a root of the registry, so the registry lives until the job is dropped or run.
+The collection allocates nothing for the calls: the bytes of the one job a registry may have
+are charged with the registry.
+
+A registry has at most one job at a time. While the host holds a job of a registry (neither
+run nor dropped), no collection calls the hook for that registry again, whatever dies
+meanwhile; the job, when run, calls the callback for every cell that is empty by then,
+including cells a later collection emptied. A job that is dropped without being run, a job
+whose callback threw, and a job that ended `Terminated` leave the cells they did not take in
+the registry. The next collection that finds the registry reachable and the host holding no
+job of it hands the host a new job for them, with no further target having to die. A registry
+nothing reaches is swept with its cells and calls nothing.
+
+A cell is removed before its callback is called, which is the order of the draft's
+CleanupFinalizationRegistry (remove, then `? HostCallJobCallback`). So a job cut by the step
+budget or the memory budget between the removal and the callback's first instruction, and a
+callback that cannot be called (a revoked Proxy), lose that one cell: never more than one for a
+job, and no cell is called twice.
+
+`unregister` inside callbacks: a running job keeps the cells removed behind its cursor until
+it ends, so an `unregister` in every callback also visits those, and the steps of such a job
+grow with the square of the cells (60 cells 4,980 steps, 240 cells 63,120). The charge follows
+the work.
 
 Added on 2026-11-30 with slice 16: `Cx::request_collection(&mut self)` asks the agent for a
 collection at its next safe point; if the entry ends first, the collection runs at the end of
@@ -2265,7 +2382,7 @@ impl<H: Host> Agent<H> {
 
 **HOST-129** (ecma262:sec-weakref-processing-model) `collect` runs no ECMAScript code and calls no hook other than `host_enqueue_finalization_registry_cleanup_job`. [slice 1]
 
-**HOST-130** (ecma262:sec-weakref-execution) After `collect` frees a target registered with a FinalizationRegistry, `host_enqueue_finalization_registry_cleanup_job` has been called exactly once for that registry in that collection. [slice 16]
+**HOST-130** (ecma262:sec-weakref-execution) After `collect` frees a target registered with a FinalizationRegistry that is still reachable, `host_enqueue_finalization_registry_cleanup_job` has been called for that registry in that collection at most once, and exactly once when the host holds no job of that registry; a job the host dropped, or one that ended in a throw or a termination, leaves its cells, and the next collection that finds the registry reachable and no job of it held calls the hook once for them, whether or not it freed a target. [slice 16]
 
 **HOST-131** (ecma262:sec-addtokeptobjects) A target returned by `deref()` survives every `collect` until the next checkpoint returns, even when nothing else reaches it. [slice 16]
 
