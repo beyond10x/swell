@@ -1096,10 +1096,8 @@ fn a_memory_refusal_at_every_limit_near_the_need_leaves_the_object() {
         )
     };
     let (mut agent, realm) = agent_and_realm(limits());
-    let setup =
-        format!("var lp = {literal}; var r = new RegExp(\"a(b)\", \"g\"); r.lastIndex = 1; 0");
     assert_eq!(
-        eval_text(&mut agent, &realm, &setup),
+        eval_text(&mut agent, &realm, &attempt_setup(&literal)),
         Outcome::Normal("0".to_string())
     );
     agent.collect().unwrap();
@@ -1173,6 +1171,21 @@ fn step_sweep(call: &str) {
     }
 }
 
+/// The setup of [`attempt_compile`]: `lp`, the literal, and `r`, a RegExp with `lastIndex` 1;
+/// then the check's `exec` on a RegExp of its own, whose match, Strings and object are garbage at
+/// the reading before the call. That run grows an arena once where the realm leaves it full, so
+/// the check after a refusal at a limit just under the need takes free slots (at 17 host
+/// functions of `task test-realm-sizes` the check needed a growth of the arena of objects that
+/// the limit did not hold).
+fn attempt_setup(literal: &str) -> String {
+    format!(
+        "var lp = {literal}; var r = new RegExp(\"a(b)\", \"g\"); r.lastIndex = 1; \
+         (function () {{ var w = new RegExp(\"a(b)\", \"g\"), m = w.exec(\"xxab\"); \
+         return w.source === \"a(b)\" && w.flags === \"g\" && w.lastIndex === 4 && m[0] === \"ab\" \
+         && m[1] === \"b\" && m.index === 2; }})(); 0"
+    )
+}
+
 /// One attempt of the compile `call` with the limits `adjust` makes: `None` when it ended
 /// `Normal`, else the termination, after the object was read back as it was.
 fn attempt_compile(
@@ -1186,7 +1199,7 @@ fn attempt_compile(
     let (mut agent, realm) = agent_and_realm(limits);
     let mut scripts = Vec::new();
     for source in [
-        format!("var lp = {literal}; var r = new RegExp(\"a(b)\", \"g\"); r.lastIndex = 1; 0"),
+        attempt_setup(literal),
         format!("{call}; 0"),
         "var m = r.exec(\"xxab\"); r.source === \"a(b)\" && r.flags === \"g\" && r.lastIndex === 4 && m[0] === \"ab\" && m[1] === \"b\" && m.index === 2".to_string(),
         "r.flags + \":\" + r.lastIndex".to_string(),

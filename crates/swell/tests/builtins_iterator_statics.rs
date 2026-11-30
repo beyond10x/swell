@@ -33,26 +33,34 @@ const ENDLESS: &str = "function endless() {\n\
      }\n\
      true;";
 
-/// The agent of the memory runs: its budget is the reading of a twin agent after the setup and a
-/// collection plus [`MEMORY_ROOM`], and it reads the same after its own setup and a collection,
-/// so no arena grows between the reading and the run.
-fn budgeted(setup: &str) -> (swell::Agent<support::host::TestHost>, swell::Realm) {
-    let mut twin = agent().unwrap();
-    let twin_realm = realm(&mut twin);
-    assert_eq!(
-        eval_text(&mut twin, &twin_realm, setup),
-        Outcome::Normal("true".to_string())
-    );
-    twin.collect().unwrap();
-    let heap = twin.heap_bytes().unwrap();
+/// The agent of the memory runs: its budget is the reading of a twin agent after the setup, a
+/// run of each script of `warm` and a collection plus [`MEMORY_ROOM`], and it reads the same
+/// after its own setup, the same runs and a collection, so no arena grows between the reading
+/// and the run. The runs of `warm` (each answers `expected`) grow an arena once where the realm
+/// leaves it full, so that a later run of them in [`MEMORY_ROOM`] takes slots that are free.
+fn budgeted(
+    setup: &str,
+    warm: &[(&str, &str)],
+) -> (swell::Agent<support::host::TestHost>, swell::Realm) {
+    let prepare = |agent: &mut swell::Agent<support::host::TestHost>, realm: &swell::Realm| {
+        assert_eq!(
+            eval_text(agent, realm, setup),
+            Outcome::Normal("true".to_string())
+        );
+        for &(source, expected) in warm {
+            assert_eq!(
+                eval_text(agent, realm, source),
+                Outcome::Normal(expected.to_string()),
+                "{source}"
+            );
+        }
+    };
+    let heap = support::host::realm_room(prepare).bytes;
     let mut room = limits();
     room.memory_bytes = heap + MEMORY_ROOM;
     let mut agent = agent_with(room).unwrap();
     let realm = realm(&mut agent);
-    assert_eq!(
-        eval_text(&mut agent, &realm, setup),
-        Outcome::Normal("true".to_string())
-    );
+    prepare(&mut agent, &realm);
     agent.collect().unwrap();
     assert_eq!(
         agent.heap_bytes().unwrap(),
@@ -72,11 +80,15 @@ fn budgeted(setup: &str) -> (swell::Agent<support::host::TestHost>, swell::Realm
 /// iterator, their first array of 3.
 #[test]
 fn a_chunk_buffer_is_charged_to_the_memory_budget() {
-    let (mut agent, realm) = budgeted(ENDLESS);
-    for (call, control) in [
+    let controls = [
         ("chunks", "endless().chunks(3).next().value.length;"),
         ("windows", "endless().windows(3).next().value.length;"),
-    ] {
+    ];
+    let (mut agent, realm) = budgeted(
+        ENDLESS,
+        &[("1", "1"), (controls[0].1, "3"), (controls[1].1, "3")],
+    );
+    for (call, control) in controls {
         let source = format!("endless().{call}(4294967295).next();");
         let before = agent.heap_bytes().unwrap();
         assert_eq!(

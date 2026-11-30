@@ -103,27 +103,45 @@ fn statements(count: usize) -> String {
     text
 }
 
-/// A compile refused by the memory budget at every `step` bytes of room, until three rooms
-/// answer, and by the step budget at some counts: after each refusal the agent holds what it
-/// held before the entry once it has collected, and runs the next script.
+/// A compile refused by the memory budget at every `step` bytes of room until the parse (which
+/// compiles) fits, then three rooms that answer, and by the step budget at some counts: after
+/// each refusal of the compile the agent holds what it held before the entry once it has
+/// collected, and runs the next script.
+///
+/// What it held is read as `live_bytes()`: a refused compile may have grown an arena or the atom
+/// table where the realm left one full, and the arenas keep their capacity
+/// (`docs/design/engine.md`, decision 4); a charge the refusal leaves held shows in both
+/// readings. The rooms of the compile's refusals are those below the compile's need, which does
+/// not move with the realm (15 rooms of 2,000 bytes at every size of `task test-realm-sizes`).
+/// The rooms that answer are read: the room of a probe that ran the script
+/// (`support::host::realm_room`), which holds the script's globals and the arena the evaluation
+/// grew once (by 114,688 bytes at 17 host functions), plus the compile's need, then two more
+/// steps. A room between the two is no compile's refusal: the evaluation is refused after the
+/// declarations of the script made their globals (`#sec-globaldeclarationinstantiation`), which
+/// stay, as in the step half below; the old sweep stepped into that window at 4, 11 and 17 host
+/// functions and read the globals as a leak.
+///
+/// The step half makes its realm bare (`support::host::create_realm`): the padding's entries need
+/// steps of their own, and that half holds only the agent's state.
 fn refusals(count: usize, step: usize) {
     let source = statements(count);
     let base = realm_bytes();
-    let (mut ended, mut answered) = (0, 0);
+    let base_live = support::host::realm_room(|_, _| {}).live;
+    let mut ended = 0;
+    let mut need = None;
     for room in (0..4_000_000u64).step_by(step) {
-        if answered >= 3 {
-            break;
-        }
         let mut at = limits();
         at.memory_bytes = base + room;
         let mut agent = support::host::agent_with(at).unwrap();
         let realm = support::host::realm(&mut agent);
-        let outcome = support::script::eval_text(&mut agent, &realm, &source);
-        match outcome {
-            Outcome::Terminated(swell::Termination::MemoryBudget) => {
+        match agent
+            .parse_script(&realm, swell::Source::Utf8(&source), None)
+            .unwrap()
+        {
+            swell::Parsed::Terminated(swell::Termination::MemoryBudget) => {
                 ended += 1;
                 agent.collect().unwrap();
-                assert_eq!(agent.heap_bytes().unwrap(), base, "room {room}");
+                assert_eq!(agent.live_bytes().unwrap(), base_live, "room {room}");
                 assert_eq!(agent.state(), swell::AgentState::Alive, "room {room}");
                 if room >= 8_192 {
                     assert_eq!(
@@ -133,15 +151,37 @@ fn refusals(count: usize, step: usize) {
                     );
                 }
             }
-            Outcome::Normal(value) => {
-                assert_eq!(value, "7", "room {room}");
-                answered += 1;
+            swell::Parsed::Parsed(_) => {
+                need = Some(room);
+                break;
             }
             other => panic!("room {room}: {other:?}"),
         }
     }
+    let need = need.expect("no room let the compile through");
+    let held = support::host::realm_room(|agent, realm| {
+        assert_eq!(
+            support::script::eval_text(agent, realm, &source),
+            Outcome::Normal("7".to_string())
+        );
+    })
+    .bytes
+        - base;
+    let mut answered = 0;
+    for room in (held + need..).step_by(step).take(3) {
+        let mut at = limits();
+        at.memory_bytes = base + room;
+        let mut agent = support::host::agent_with(at).unwrap();
+        let realm = support::host::realm(&mut agent);
+        assert_eq!(
+            support::script::eval_text(&mut agent, &realm, &source),
+            Outcome::Normal("7".to_string()),
+            "room {room}"
+        );
+        answered += 1;
+    }
     assert!(
-        ended > 10 && answered >= 3,
+        ended > 10 && answered == 3,
         "{ended} ended, {answered} answered"
     );
     let (mut ended, mut answered) = (0, 0);
@@ -152,7 +192,9 @@ fn refusals(count: usize, step: usize) {
         let mut at = limits();
         at.steps_per_entry = steps;
         let mut agent = support::host::agent_with(at).unwrap();
-        let realm = support::host::realm(&mut agent);
+        let swell::Outcome::Normal(realm) = agent.create_realm(None, None).unwrap() else {
+            panic!("steps {steps}: create_realm did not answer Normal");
+        };
         let outcome = support::script::eval_text(&mut agent, &realm, &source);
         match outcome {
             Outcome::Terminated(swell::Termination::StepBudget) => {

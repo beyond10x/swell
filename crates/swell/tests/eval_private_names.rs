@@ -1216,9 +1216,14 @@ fn step_budget_in_the_run_of_the_eval_code_keeps_nothing() {
     });
 }
 
-/// 500 direct evals in a loop, each walking a class of 100 private names, leave `heap_bytes()`
+/// 500 direct evals in a loop, each walking a class of 100 private names, leave `live_bytes()`
 /// after a collection where it was before the loop (the default build; the collect build's
-/// loop is `an_eval_loop_reading_a_private_field_ends_at_the_step_budget`).
+/// loop is `an_eval_loop_reading_a_private_field_ends_at_the_step_budget`). The live reading,
+/// not `heap_bytes()`: the evals' garbage between two collections the threshold starts grows an
+/// arena where the realm leaves it full, at one size of the realm in the second loop and not
+/// in the first (114,688 bytes at 11 host functions of `task test-realm-sizes`), and the arenas
+/// keep their capacity (`docs/design/engine.md`, decision 4). What an eval keeps, a record or a
+/// charge, is in the live reading.
 #[test]
 fn a_loop_of_500_evals_with_100_names_keeps_nothing() {
     if cfg!(feature = "collect-every-safe-point") {
@@ -1235,7 +1240,7 @@ fn a_loop_of_500_evals_with_100_names_keeps_nothing() {
     let mut readings = Vec::new();
     for _ in 0..2 {
         assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
-        readings.push(agent.heap_bytes().unwrap());
+        readings.push(agent.live_bytes().unwrap());
         let outcome = agent.evaluate_script(&run).unwrap();
         assert_eq!(
             support::script::describe(&mut agent, &r, outcome),
@@ -1243,7 +1248,7 @@ fn a_loop_of_500_evals_with_100_names_keeps_nothing() {
         );
     }
     assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
-    readings.push(agent.heap_bytes().unwrap());
+    readings.push(agent.live_bytes().unwrap());
     assert_eq!(
         readings[1], readings[2],
         "500 evals kept bytes: {readings:?}"

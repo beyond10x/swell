@@ -291,21 +291,32 @@ fn recursion(m: u32) -> String {
     format!("\"use strict\"; function f(n) {{ return n === 0 ? 0 : f(n - 1); }} f({m:>5});")
 }
 
+/// The setup of [`frame_cost`]: `d` and a recursion `f` that is not in tail position.
+const FRAME_SETUP: &str = "var d = 0; function f() { d++; return 1 + f(); } 0;";
+
 /// The bytes of one frame of the recursion `var d = 0; function f() { d++; return 1 + f(); }`,
-/// read as the room of a probe agent over the depth it reached before `MemoryBudget`.
-fn frame_cost(realm_bytes: u64) -> u64 {
+/// read as the room of a probe agent over the depth it reached before `MemoryBudget`. The
+/// agent's budget is [`PROBE_ROOM`] above the room of a probe that ran the setup and read `d`
+/// once (`support::host::realm_room`), and the agent runs the same before the recursion: the
+/// setup and the reading of `d` grow an arena once where the realm leaves it full (at 17 host
+/// functions of `task test-realm-sizes`, with a collection at every safe point, `d;` after the
+/// recursion needed a growth the room did not hold), so the reading of `d` after the recursion
+/// takes free slots.
+fn frame_cost() -> u64 {
+    let warm = |agent: &mut swell::Agent<TestHost>, realm: &swell::Realm| {
+        assert_eq!(eval_text(agent, realm, FRAME_SETUP), normal("0"));
+        assert_eq!(eval_text(agent, realm, "d;"), normal("0"));
+    };
+    let base = support::host::realm_room(warm).bytes;
     let mut limits = limits();
     limits.frame_depth = 1 << 30;
     limits.steps_per_entry = 1 << 40;
-    limits.memory_bytes = realm_bytes + PROBE_ROOM;
+    limits.memory_bytes = base + PROBE_ROOM;
     let mut agent = agent_with(limits).unwrap();
     let realm = support::host::realm(&mut agent);
+    warm(&mut agent, &realm);
     assert_eq!(
-        eval_text(
-            &mut agent,
-            &realm,
-            "var d = 0; function f() { d++; return 1 + f(); } f();"
-        ),
+        eval_text(&mut agent, &realm, "f();"),
         Outcome::Terminated(Termination::MemoryBudget)
     );
     let Outcome::Normal(depth) = eval_text(&mut agent, &realm, "d;") else {
@@ -316,12 +327,15 @@ fn frame_cost(realm_bytes: u64) -> u64 {
     PROBE_ROOM / depth
 }
 
-/// The bytes an agent with the test limits holds after `create_realm` and a collection.
-fn realm_bytes() -> u64 {
-    let mut agent = agent_with(limits()).unwrap();
-    let _realm = support::host::realm(&mut agent);
-    agent.collect().unwrap();
-    agent.heap_bytes().unwrap()
+/// The room of a probe that ran `source` once, to the answer `0` (`support::host::realm_room`):
+/// the base of [`agent_with_room`] for an agent that runs a script of the same text. The script's
+/// function, names and records grow an arena once where the realm leaves it full (114,688 bytes
+/// at 17 host functions of `task test-realm-sizes`, more than [`SCRIPT_ROOM`]).
+fn room_after(source: &str) -> u64 {
+    support::host::realm_room(|agent, realm| {
+        assert_eq!(eval_text(agent, realm, source), normal("0"));
+    })
+    .bytes
 }
 
 /// An agent whose `memory_bytes` leaves room for `frames` frames and the script above its realm.
@@ -344,8 +358,8 @@ fn agent_with_room(
 /// one per call.
 #[test]
 fn a_tail_recursion_holds_one_frame_of_memory() {
-    let realm_bytes = realm_bytes();
-    let per_frame = frame_cost(realm_bytes);
+    let realm_bytes = room_after(&recursion(0));
+    let per_frame = frame_cost();
     println!("a frame costs about {per_frame} bytes, room for {ROOM_FRAMES}");
     assert!(
         u64::from(CALLS) > ROOM_FRAMES,
@@ -798,8 +812,7 @@ fn a_thread_interrupt_ends_a_tail_loop_before_the_step_budget() {
 /// collection is the same after [`CALLS`] and after `CALLS / 5` calls.
 #[test]
 fn a_mutual_tail_recursion_of_unequal_frames_holds_one_frame_of_memory() {
-    let realm_bytes = realm_bytes();
-    let per_frame = frame_cost(realm_bytes);
+    let per_frame = frame_cost();
     let recursion = |m: u32| {
         format!(
             "\"use strict\"; \
@@ -808,6 +821,7 @@ fn a_mutual_tail_recursion_of_unequal_frames_holds_one_frame_of_memory() {
              a({m:>5}, 0);"
         )
     };
+    let realm_bytes = room_after(&recursion(0));
     let mut heap = Vec::new();
     for m in [CALLS, CALLS / 5] {
         let (mut agent, realm) = agent_with_room(realm_bytes, ROOM_FRAMES * 3, per_frame);
@@ -855,10 +869,13 @@ fn a_script_function_named_eval_is_replaced_like_any_callee() {
 }
 
 /// The list of a spread call is credited when the frame is replaced: a
-/// recursion of [`SPREAD_CALLS`] spread calls with 30 more arguments each holds the heap it held after
-/// a fifth of them (the room is the test limits' 64 MiB: the arrays the spread makes are
+/// recursion of [`SPREAD_CALLS`] spread calls with 30 more arguments each holds the live bytes it
+/// held after a fifth of them (the room is the test limits' 64 MiB: the arrays the spread makes are
 /// garbage until the collection, so a room of a few frames would end in `MemoryBudget` for any
-/// loop of spread calls).
+/// loop of spread calls). The live reading, not `heap_bytes()`: that garbage grows the arena of
+/// objects by a doubling more in the longer run where the realm leaves the arena near a step
+/// (917,504 bytes at 128 host functions of `task test-realm-sizes`), and the arenas keep their
+/// capacity (`docs/design/engine.md`, decision 4); a list left charged is in the live reading.
 #[test]
 fn a_spread_tail_recursion_credits_its_argument_list() {
     let recursion = |m: u32| {
@@ -879,12 +896,12 @@ fn a_spread_tail_recursion_credits_its_argument_list() {
             "{m} calls"
         );
         agent.collect().unwrap();
-        heap.push(agent.heap_bytes().unwrap());
+        heap.push(agent.live_bytes().unwrap());
     }
     assert_eq!(
         heap[0],
         heap[1],
-        "heap after {SPREAD_CALLS} calls and after {}",
+        "live bytes after {SPREAD_CALLS} calls and after {}",
         SPREAD_CALLS / 5
     );
 }

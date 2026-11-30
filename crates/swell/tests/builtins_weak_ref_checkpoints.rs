@@ -63,19 +63,17 @@ fn gc_throw(cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Completion<Value>
 fn world(limits: Limits) -> (Agent<TestHost>, Realm) {
     let mut agent = agent_with(limits).unwrap();
     let realm = realm(&mut agent);
-    define_function(&mut agent, &realm, "gcNow", 0, gc_now, false);
-    define_function(&mut agent, &realm, "cpNow", 0, cp_now, false);
-    define_function(&mut agent, &realm, "gcSpend", 0, gc_spend, false);
-    define_function(&mut agent, &realm, "gcThrow", 0, gc_throw, false);
-    define_function(
-        &mut agent,
-        &realm,
-        "nothing",
-        0,
-        support::script::nothing,
-        false,
-    );
+    furnish(&mut agent, &realm);
     (agent, realm)
+}
+
+/// The host functions of [`world`].
+fn furnish(agent: &mut Agent<TestHost>, realm: &Realm) {
+    define_function(agent, realm, "gcNow", 0, gc_now, false);
+    define_function(agent, realm, "cpNow", 0, cp_now, false);
+    define_function(agent, realm, "gcSpend", 0, gc_spend, false);
+    define_function(agent, realm, "gcThrow", 0, gc_throw, false);
+    define_function(agent, realm, "nothing", 0, support::script::nothing, false);
 }
 
 fn says(agent: &mut Agent<TestHost>, realm: &Realm, source: &str, expected: &str) {
@@ -299,12 +297,20 @@ fn a_checkpoint_from_with_cx_after_the_script_clears_the_kept_list() {
 
 /// A checkpoint whose job ends in `Terminated(MemoryBudget)` leaves the kept list; the agent is
 /// alive, the next entry runs after the collection, and the next checkpoint that returns clears.
+/// The budget is the room of a probe that ran the two scripts before the checkpoint (they grow an
+/// arena once where the realm leaves one full) plus 64 KiB, 24 KiB with the feature.
 #[test]
 fn a_memory_budget_termination_leaves_the_kept_list() {
-    let probe = {
-        let (agent, _realm) = world(limits());
-        bytes(&agent)
-    };
+    const SETUP: &str = "var t = {}, wr = new WeakRef(t); 0";
+    const JOB: &str = "Promise.resolve().then(function () { wr.deref(); t = undefined; \
+                       var keep = []; for (;;) keep.push({}); }); 0";
+    let probe = support::host::realm_room(|agent, realm| {
+        furnish(agent, realm);
+        run(agent, realm, SETUP);
+        checkpoint(agent);
+        run(agent, realm, JOB);
+    })
+    .bytes;
     let room = if cfg!(feature = "collect-every-safe-point") {
         24 * 1024
     } else {
@@ -314,14 +320,9 @@ fn a_memory_budget_termination_leaves_the_kept_list() {
         memory_bytes: probe + room,
         ..limits()
     });
-    run(&mut agent, &realm, "var t = {}, wr = new WeakRef(t); 0");
+    run(&mut agent, &realm, SETUP);
     checkpoint(&mut agent);
-    run(
-        &mut agent,
-        &realm,
-        "Promise.resolve().then(function () { wr.deref(); t = undefined; \
-         var keep = []; for (;;) keep.push({}); }); 0",
-    );
+    run(&mut agent, &realm, JOB);
     match agent.perform_microtask_checkpoint().unwrap() {
         HostOutcome::Terminated(Termination::MemoryBudget) => {}
         other => panic!("the checkpoint answered {other:?}"),
@@ -386,33 +387,42 @@ fn memory_budget_sweep_returns_the_counter() {
     }
 }
 
-/// The same sweep over the step budget: the loop ends in `Terminated(StepBudget)` at every
-/// count, the agent is alive, and the counter returns after the checkpoint and a collection.
+/// The same sweep over the step budget, at 8 counts: the loop ends in `Terminated(StepBudget)` at
+/// every count, the agent is alive, and the counter returns after the checkpoint and a
+/// collection. The base is read after a first run of the same loop, its checkpoint and its
+/// collection: the WeakRefs and targets of that run grow the arena of objects once where the
+/// realm leaves it full (a doubling of 114,688 bytes at 428 places, at 161 steps), the arena keeps
+/// that capacity, and the second run takes the slots the first freed. A charge a run leaves (the
+/// kept list's table, a WeakRef's record) is in the base once and rises the counter again.
 #[test]
 fn step_budget_sweep_returns_the_counter() {
     let counts: &[u64] = &[24, 31, 43, 59, 83, 117, 161, 223];
+    let source = "for (;;) { w = new WeakRef({}); w.deref(); }";
     for &steps in counts {
         let (mut agent, realm) = world(Limits {
             steps_per_entry: steps,
             ..limits()
         });
         run(&mut agent, &realm, "var w = 0; 0");
-        checkpoint(&mut agent);
-        collect(&mut agent);
-        let base = bytes(&agent);
-        match eval(
-            &mut agent,
-            &realm,
-            "for (;;) { w = new WeakRef({}); w.deref(); }",
-        ) {
-            HostOutcome::Terminated(Termination::StepBudget) => {}
-            other => panic!("{steps} steps: the loop answered {other:?}"),
+        let mut readings = Vec::new();
+        for _ in 0..2 {
+            checkpoint(&mut agent);
+            collect(&mut agent);
+            readings.push(bytes(&agent));
+            match eval(&mut agent, &realm, source) {
+                HostOutcome::Terminated(Termination::StepBudget) => {}
+                other => panic!("{steps} steps: the loop answered {other:?}"),
+            }
+            assert_eq!(agent.state(), swell::AgentState::Alive, "{steps} steps");
+            run(&mut agent, &realm, "w = 0; 0");
         }
-        assert_eq!(agent.state(), swell::AgentState::Alive, "{steps} steps");
-        run(&mut agent, &realm, "w = 0; 0");
         checkpoint(&mut agent);
         collect(&mut agent);
-        assert_eq!(bytes(&agent), base, "{steps} steps: the counter returns");
+        assert_eq!(
+            bytes(&agent),
+            readings[1],
+            "{steps} steps: the counter returns ({readings:?})"
+        );
     }
 }
 

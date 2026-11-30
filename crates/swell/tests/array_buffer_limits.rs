@@ -701,7 +701,11 @@ fn resize_and_transfer_argument_side_effects() {
     );
 }
 
-/// The bytes of the heap after `source` ran to a normal end and a collection.
+/// The live bytes of the heap after `source` ran to a normal end and a collection. The live
+/// reading, not `heap_bytes()`: a record the test makes may take the last free slot of an arena
+/// the realm leaves full and grow it once (114,688 bytes at 17 host functions of `task
+/// test-realm-sizes`), and the arenas keep their capacity (`docs/design/engine.md`, decision 4);
+/// a block's bytes, charged or credited, are in both readings.
 fn bytes_after(agent: &mut Agent<TestHost>, realm: &Realm, source: &str) -> u64 {
     let outcome = eval_text(agent, realm, source);
     assert!(
@@ -709,7 +713,7 @@ fn bytes_after(agent: &mut Agent<TestHost>, realm: &Realm, source: &str) -> u64 
         "{source}: {outcome:?}"
     );
     agent.collect().unwrap();
-    agent.heap_bytes().unwrap()
+    agent.live_bytes().unwrap()
 }
 
 /// What a buffer of `n` bytes costs: `n` plus one constant for the record; `detach`, `transfer`
@@ -844,11 +848,19 @@ fn sweep_run(memory_bytes: u64) -> (Outcome, Outcome, AgentState, u64, u64) {
 /// A budget sweep over `new ArrayBuffer`, `resize`, `transfer`, `slice` of 64 KiB: each run ends
 /// in a RangeError, a normal completion or (in the 72-byte window where the block fits and the
 /// record of the object does not: see the edge test below) `Terminated(MemoryBudget)`; the agent
-/// is alive and a second run leaves no more behind than the first.
+/// is alive and a second run leaves no more behind than the first. The base is the room of a probe
+/// that ran the script once (`support::host::realm_room`): its records grow an arena once where
+/// the realm leaves it full (114,688 bytes at 17 host functions of `task test-realm-sizes`, more
+/// than the 16 KiB above the most the script holds), and every agent of the sweep grows it the
+/// same way under its budget. The sweep tries 9 budgets, every 512 bytes from 4,096 below the
+/// least budget the script completes under to 128 above it.
 #[test]
 fn memory_sweep_leaks_nothing_and_keeps_the_agent_alive() {
-    let base = realm_bytes();
     let done = text("done");
+    let base = support::host::realm_room(|agent, realm| {
+        assert_eq!(eval_text(agent, realm, SWEEP), done);
+    })
+    .bytes;
     // The least budget the script completes under.
     let (mut low, mut high) = (base + 3 * (1 << 15), base + (2 << 16) + (1 << 14));
     assert_ne!(
@@ -1210,14 +1222,16 @@ fn resizable_transfer_needs_the_old_block_and_one_more() {
     assert_eq!(agent.state(), AgentState::Alive);
 }
 
+/// The script of the edge test: `new ArrayBuffer(4096)`, a caught RangeError answered as such.
+const EDGE: &str = "(function () { try { new ArrayBuffer(4096); return 'done'; } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other'; } })()";
+
 /// What `new ArrayBuffer(4096)` does under the memory budget `memory_bytes`.
 fn edge_run(memory_bytes: u64) -> (Outcome, AgentState) {
     let mut limits = limits();
     limits.memory_bytes = memory_bytes;
     let mut agent = agent_with(limits).unwrap();
     let realm = realm(&mut agent);
-    let source = "(function () { try { new ArrayBuffer(4096); return 'done'; } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other'; } })()";
-    let outcome = eval_text(&mut agent, &realm, source);
+    let outcome = eval_text(&mut agent, &realm, EDGE);
     (outcome, agent.state())
 }
 
@@ -1238,7 +1252,13 @@ fn the_exact_edge_of_the_memory_budget_around_a_block() {
         }
     }
     let done = text("done");
-    let base = realm_bytes();
+    // The room of a probe that ran the script once: its records grow an arena once where the
+    // realm leaves it full (114,688 bytes at 17 host functions of `task test-realm-sizes`, more
+    // than the 16 KiB of the search), and every agent of the search grows it the same way.
+    let base = support::host::realm_room(|agent, realm| {
+        assert_eq!(eval_text(agent, realm, EDGE), done);
+    })
+    .bytes;
     let (mut low, mut high) = (base, base + (1 << 14));
     assert_eq!(edge_run(high).0, done);
     while high - low > 1 {

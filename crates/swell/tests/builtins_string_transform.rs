@@ -902,10 +902,15 @@ fn locale_compare_charges_a_step_per_unit_read_and_written() {
     );
 }
 
-/// The bytes the agent holds after a collection, with nothing of the last entry kept.
+/// The live bytes the agent holds after a collection, with nothing of the last entry kept. The
+/// live reading, not `heap_bytes()`: the error, the function and the Strings of a run may take
+/// the last free slots of an arena the realm leaves full and grow it once (114,688 bytes at 17
+/// host functions of `task test-realm-sizes`, with a collection at every safe point), and the
+/// arenas keep their capacity (`docs/design/engine.md`, decision 4); a buffer's charge left held
+/// is in both readings.
 fn settled(agent: &mut Agent<support::host::TestHost>) -> u64 {
     agent.collect().unwrap();
-    agent.heap_bytes().unwrap()
+    agent.live_bytes().unwrap()
 }
 
 /// The buffers of `localeCompare` are not Strings of the heap; they are charged to the memory
@@ -920,13 +925,10 @@ fn settled(agent: &mut Agent<support::host::TestHost>) -> u64 {
 #[test]
 fn locale_compare_credits_its_buffers_on_every_way_out() {
     const SETUP: &str = "var a = \"\\u00e9\".repeat(5000), b = \"e\\u0301\".repeat(5000);";
-    let mut measure = support::host::agent().unwrap();
-    let measure_realm = support::host::realm(&mut measure);
-    assert!(matches!(
-        eval(&mut measure, &measure_realm, SETUP),
-        HostOutcome::Normal(_)
-    ));
-    let held = settled(&mut measure);
+    let held = support::host::realm_room(|agent, realm| {
+        assert!(matches!(eval(agent, realm, SETUP), HostOutcome::Normal(_)));
+    })
+    .bytes;
     let mut steps = limits();
     steps.steps_per_entry = 38_000;
     let mut memory = limits();

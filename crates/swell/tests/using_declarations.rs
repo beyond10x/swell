@@ -64,14 +64,6 @@ const LIST_ROOM: u64 = 16 * 1_024;
 /// names.
 const SCRIPT_ROOM: u64 = 48 * 1_024;
 
-/// The bytes an agent with the test limits holds after `create_realm` and a collection.
-fn realm_bytes() -> u64 {
-    let mut agent = agent_with(limits()).unwrap();
-    let _realm = realm(&mut agent);
-    agent.collect().unwrap();
-    agent.heap_bytes().unwrap()
-}
-
 thread_local! {
     static INTERRUPT: RefCell<Option<InterruptHandle>> = const { RefCell::new(None) };
 }
@@ -205,15 +197,13 @@ fn a_suspended_generator_in_a_using_scope_disposes_on_return_and_survives_collec
 /// inner loop and by a throw caught in the pass. `memory_bytes` leaves [`LIST_ROOM`] above the
 /// realm and the script: one pass fits, [`PASSES`] uncredited lists do not, so the run ends
 /// normally and not in `MemoryBudget`. Each way out has its own credit (`truncate_stack` for
-/// the throw, `held_bytes` for the jumps, the end of the scope for the normal exit).
+/// the throw, `held_bytes` for the jumps, the end of the scope for the normal exit). "The realm"
+/// is the room of a probe that ran the same script with no budget and let its object go
+/// (`support::host::realm_room`): the script's records grow an arena once where the realm leaves
+/// it full (114,688 bytes at 17 host functions of `task test-realm-sizes`, more than
+/// [`SCRIPT_ROOM`]).
 #[test]
 fn a_loop_of_using_scopes_credits_the_list_at_every_exit() {
-    let realm_bytes = realm_bytes();
-    let mut limits = limits();
-    limits.memory_bytes = realm_bytes + SCRIPT_ROOM + LIST_ROOM;
-    limits.steps_per_entry = 1 << 30;
-    let mut agent = agent_with(limits).unwrap();
-    let realm = realm(&mut agent);
     let source = format!(
         "var o = {{ [Symbol.dispose]() {{}} }}, k = 0, i, w; \
          for (i = 0; i < {PASSES}; i++) {{ \
@@ -226,6 +216,22 @@ fn a_loop_of_using_scopes_credits_the_list_at_every_exit() {
          k;"
     );
     let expected = (PASSES - PASSES / 4).to_string();
+    let realm_bytes = support::host::realm_room(|agent, realm| {
+        assert_eq!(
+            eval_text(agent, realm, &source),
+            Outcome::Normal(expected.clone())
+        );
+        assert_eq!(
+            eval_text(agent, realm, "o = undefined; 0;"),
+            Outcome::Normal("0".to_string())
+        );
+    })
+    .bytes;
+    let mut limits = limits();
+    limits.memory_bytes = realm_bytes + SCRIPT_ROOM + LIST_ROOM;
+    limits.steps_per_entry = 1 << 30;
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
     assert_eq!(
         eval_text(&mut agent, &realm, &source),
         Outcome::Normal(expected)
