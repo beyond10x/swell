@@ -271,8 +271,9 @@ pub struct Agent<H: Host> {
     /// that run left unreachable does not hold the budget the next entry needs (HOST-70).
     pub(crate) collect_pending: bool,
     /// The host asked for a collection (`Cx::request_collection`): the next safe point of the
-    /// running entry takes it, and the end of the outermost entry when no safe point came first
-    /// (`Agent::end_entry`).
+    /// running entry takes it through `collect_pending`, which the request sets too, and the end
+    /// of the outermost entry when no safe point came first (`Agent::end_entry`); each clears
+    /// both flags.
     pub(crate) collect_requested: bool,
     /// The agent's [[KeptAlive]] list (`#sec-addtokeptobjects`, `#sec-clear-kept-objects`),
     /// `object/weak_ref.rs`.
@@ -747,6 +748,7 @@ impl<H: Host> Agent<H> {
         // by it faults the agent.
         if self.collect_requested && self.state == AgentState::Alive {
             self.collect_requested = false;
+            self.collect_pending = false;
             if self.collect_now().is_err() {
                 self.fault();
             }
@@ -1615,11 +1617,15 @@ impl<H: Host> Agent<H> {
     /// allocated since the last collection passed the threshold, when the last run ended in
     /// `Terminated(MemoryBudget)`, or always with the feature `collect-every-safe-point`.
     /// Each trigger counts bytes or follows an outcome, never time.
+    ///
+    /// It reads `collect_pending` and the heap's due test and no other flag: a new trigger of a
+    /// collection sets `collect_pending` where it arises (`Cx::request_collection` does, with
+    /// `collect_requested` for the end of the entry) and adds no read here. A second flag read in
+    /// this function cost 4.8 % on the short list of are-we-fast-yet on 2026-11-30.
     pub(crate) fn safe_point(&mut self) -> Result<(), Stale> {
         self.heap.roots.drain();
         if cfg!(feature = "collect-every-safe-point")
             || self.collect_pending
-            || self.collect_requested
             || self.heap.collection_due()
         {
             self.collect_pending = false;
