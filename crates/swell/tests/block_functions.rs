@@ -10,21 +10,21 @@
 //! gives the function of a Block in non-strict code a `var` binding of the enclosing code as well
 //! (item 4 of the design's section), in three parts: function code, which the tests of
 //! [`a_non_strict_block_function_is_assigned_to_the_var_when_its_declaration_is_evaluated`] and
-//! those after it run; script code, whose answers here are the strict ones until its part is
-//! built; and eval code, which the tests from
+//! those after it run; script code, B.3.2.2, where a function of a Block gets a `var` of the
+//! global object when GlobalDeclarationInstantiation allows it (the two last tests of the file,
+//! and the whole of `block_functions_global.rs`); and eval code, which the tests from
 //! [`a_block_function_in_eval_code_belongs_to_its_block`] on run, and which is built: a Block
 //! function of non-strict eval code, direct or indirect, gets the `var` of B.3.2.3 in the
 //! VariableEnvironment of the eval (the caller's, or the global one), unless a `let`, a `const`
 //! or another Block function between the eval code and that environment holds the name, and
 //! the record of a `catch` parameter, a name or a pattern, and the object record of a `with` are
-//! passed over. Where a test names script code, its non-strict answer is the strict one until
-//! that part is built.
+//! passed over.
 #![cfg(test)]
 
 use crate::support;
 
 use support::host::{agent_with, limits, realm};
-use support::script::{Outcome, describe, eval, run, run_both};
+use support::script::{Outcome, describe, eval, eval_text, run, run_both};
 use swell::Termination;
 
 fn normal(text: &str) -> Outcome {
@@ -97,12 +97,27 @@ fn a_block_function_is_callable_before_its_declaration_in_the_block() {
 /// sources change with their own parts).
 #[test]
 fn a_block_function_is_not_visible_after_the_block() {
-    both("{ function f() {} } f;", &thrown("ReferenceError"));
-    both("{ function f() {} } f();", &thrown("ReferenceError"));
-    both(
-        "switch (0) { case 0: function f() {} } f;",
-        &thrown("ReferenceError"),
-    );
+    for (source, sloppy_expected, strict_expected) in [
+        (
+            "{ function f() {} } f;",
+            normal("object"),
+            thrown("ReferenceError"),
+        ),
+        (
+            "{ function f() {} } f();",
+            normal("undefined"),
+            thrown("ReferenceError"),
+        ),
+        (
+            "switch (0) { case 0: function f() {} } f;",
+            normal("object"),
+            thrown("ReferenceError"),
+        ),
+    ] {
+        let (sloppy, strict) = run_both(source);
+        assert_eq!(sloppy, sloppy_expected, "sloppy: {source}");
+        assert_eq!(strict, strict_expected, "strict: {source}");
+    }
     let (sloppy, strict) = run_both("function g() { { function f() {} } return f; } g();");
     assert_eq!(sloppy, normal("object"));
     assert_eq!(strict, thrown("ReferenceError"));
@@ -117,16 +132,37 @@ fn a_block_function_is_not_visible_after_the_block() {
         "function g() { { function f() {} } let f = \"let\"; return f; } g()",
         &normal("\"let\""),
     );
-    for (source, expected) in [
-        ("{ function f() {} } typeof f", "\"undefined\""),
+    for (source, sloppy_expected, strict_expected) in [
+        (
+            "{ function f() {} } typeof f",
+            "\"function\"",
+            "\"undefined\"",
+        ),
         (
             "function f() { return \"outer\"; } { function f() { return \"inner\"; } } f()",
+            "\"inner\"",
             "\"outer\"",
         ),
-        ("var f = \"outer\"; { function f() {} } f", "\"outer\""),
-        ("{ function f() {} } \"f\" in this", "false"),
+        (
+            "var f = \"outer\"; { function f() {} } f",
+            "object",
+            "\"outer\"",
+        ),
+        ("{ function f() {} } \"f\" in this", "true", "false"),
+        (
+            "var r; { function f() {} f = 1; r = typeof f; } r + typeof f",
+            "\"numberfunction\"",
+            "\"numberundefined\"",
+        ),
+        (
+            "var r; { function f() {} globalThis.f = 3; r = typeof f; } r + typeof f",
+            "\"functionnumber\"",
+            "\"functionnumber\"",
+        ),
     ] {
-        both(source, &normal(expected));
+        let (sloppy, strict) = run_both(source);
+        assert_eq!(sloppy, normal(sloppy_expected), "sloppy: {source}");
+        assert_eq!(strict, normal(strict_expected), "strict: {source}");
     }
 }
 
@@ -522,8 +558,9 @@ fn the_completion_value_of_an_if_clause_function_and_of_a_labelled_one() {
 
 /// The function of an `if` clause and of a label runs as any function of its level: a new
 /// function object for each entry of its block, its own `toString`, a body that closes over the
-/// block, and the same through `eval` and `Function`. The `var` binding of B.3.3 is a later story
-/// (`typeof f` after the clause is `"undefined"` until then). A duplicate label and a labelled
+/// block, and the same through `eval` and `Function`. In a script the function of an `if` clause
+/// is a block function of the script, so `typeof f` after the clause is `"function"` (B.3.2.2).
+/// A duplicate label and a labelled
 /// function as the body of a loop are `SyntaxError`s through `eval` too.
 #[test]
 fn the_function_of_an_if_clause_and_of_a_label_runs_as_a_function_of_its_level() {
@@ -534,7 +571,7 @@ fn the_function_of_an_if_clause_and_of_a_label_runs_as_a_function_of_its_level()
         ),
         (
             "var r = 0; { let x = 5; if (true) function f() { return x } r = typeof f; } r",
-            "\"undefined\"",
+            "\"function\"",
         ),
         (
             "L: function f() { return 1; } f.toString()",
@@ -1893,4 +1930,73 @@ fn a_with_or_catch_inside_the_eval_code_answers() {
             "true,undefined",
         ),
     ]);
+}
+
+// story:annexb-global-code-hoisting: B.3.2.2, block functions in script code.
+
+/// The Blocks of [`many_global_block_functions_are_charged_a_step_each`]: 1,000; 40 with the
+/// feature `collect-every-safe-point`.
+const GLOBAL_BLOCKS: u64 = if cfg!(feature = "collect-every-safe-point") {
+    40
+} else {
+    1_000
+};
+
+/// A script that throws at its first statement and holds `n` Blocks that each declare the
+/// function `f`: nothing of its body runs, so the steps it spends are those of the parse, the
+/// compile and GlobalDeclarationInstantiation.
+fn global_blocks(n: u64) -> String {
+    let blocks = "{ function f() {} }\n".repeat(usize::try_from(n).unwrap());
+    format!("throw 0;\n{blocks}")
+}
+
+/// B.3.2.2 step 12: GlobalDeclarationInstantiation looks at each block function of the script
+/// (`HasLexicalDeclaration`, `CanDeclareGlobalVar`), a step each, before the script runs. The
+/// script of [`GLOBAL_BLOCKS`] Blocks spends at least one step a Block more than the script of
+/// none; a budget between the steps of half of them and of all of them ends the script of all
+/// in `Terminated(StepBudget)`, not a fault, and lets the script of half run to its `throw`.
+#[test]
+fn many_global_block_functions_are_charged_a_step_each() {
+    let n = GLOBAL_BLOCKS;
+    let (none_outcome, none_steps, _) = measured(limits(), &global_blocks(0));
+    let (half_outcome, half_steps, _) = measured(limits(), &global_blocks(n / 2));
+    let (all_outcome, all_steps, _) = measured(limits(), &global_blocks(n));
+    for outcome in [&none_outcome, &half_outcome, &all_outcome] {
+        assert_eq!(outcome, &thrown("0"));
+    }
+    println!("{n} blocks: none {none_steps} steps, half {half_steps}, all {all_steps}");
+    assert!(
+        all_steps >= none_steps + n,
+        "{all_steps} steps against {none_steps}"
+    );
+    let mut bounded = limits();
+    bounded.steps_per_entry = half_steps + (all_steps - half_steps) / 2;
+    assert_eq!(
+        run(bounded, &global_blocks(n)),
+        Outcome::Terminated(Termination::StepBudget)
+    );
+    assert_eq!(run(bounded, &global_blocks(n / 2)), thrown("0"));
+}
+
+/// B.3.2.2 step 12.b: a block function whose name `CanDeclareGlobalVar` refuses is not hoisted
+/// and throws nothing. After `Object.preventExtensions(globalThis)` a second script with a
+/// block function runs: the block binding works inside the block, the global object has no
+/// property of that name, and a name the global object already has (an own property that
+/// `CanDeclareGlobalVar` accepts) is still assigned.
+#[test]
+fn a_block_function_on_a_global_object_that_cannot_take_a_var_is_not_hoisted() {
+    let mut agent = agent_with(limits()).unwrap();
+    let realm = realm(&mut agent);
+    let mut script = |source: &str| eval_text(&mut agent, &realm, source);
+    assert_eq!(
+        script("globalThis.kept = 0; Object.preventExtensions(globalThis); 0"),
+        normal("0")
+    );
+    assert_eq!(script("{ function f() { return 1; } f() }"), normal("1"));
+    assert_eq!(script("typeof f"), normal("\"undefined\""));
+    assert_eq!(script("\"f\" in this"), normal("false"));
+    assert_eq!(
+        script("{ function kept() { return 2; } kept() } typeof kept"),
+        normal("\"function\"")
+    );
 }

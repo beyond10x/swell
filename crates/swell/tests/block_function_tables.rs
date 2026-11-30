@@ -497,18 +497,22 @@ fn the_copy_in_a_loop_costs_three_steps_for_each_entry() {
     assert_eq!(steps[0] - steps[2], 1_800, "{steps:?}");
 }
 
-/// Item 4: script and `Function` code on this head: the answers of the base. The three eval
-/// answers are those of `story:annexb-eval-code-hoisting` (B.3.2.3): a Block function of
-/// non-strict eval code, direct or indirect, gets a `var` of the eval's VariableEnvironment.
+/// Item 4: script and `Function` code on this head: the answers of the base, but for the first,
+/// second and fourth script entries, which are those of `story:annexb-global-code-hoisting`
+/// (B.3.2.2): a Block function of a non-strict script gets a `var` of the global object, also
+/// over a `var` of the same name, and over a property the script itself redefines to a value
+/// after the instantiation made it (it stays writable, so the store takes). The three eval answers are those of `story:annexb-eval-code-hoisting`
+/// (B.3.2.3): a Block function of non-strict eval code, direct or indirect, gets a `var` of the
+/// eval's VariableEnvironment.
 #[test]
 fn script_eval_and_function_constructor_code_answer_as_before() {
     report(whole(&[
-        ("{ function g() {} } typeof g", "\"undefined\""),
-        ("var g; { function g() {} } typeof g", "\"undefined\""),
+        ("{ function g() {} } typeof g", "\"function\""),
+        ("var g; { function g() {} } typeof g", "\"function\""),
         ("let g; { function g() {} } typeof g", "\"undefined\""),
         (
             "Object.defineProperty(globalThis, 'g', { value: 1 }); { function g() {} } typeof g",
-            "\"number\"",
+            "\"function\"",
         ),
         (
             "Function(\"{ function g() { return 1; } } return typeof g\")()",

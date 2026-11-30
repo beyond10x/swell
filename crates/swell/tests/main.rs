@@ -25,6 +25,8 @@ mod bigint_values;
 mod block_function_tables;
 #[cfg(any(not(test_modules), test_modules = "block_functions"))]
 mod block_functions;
+#[cfg(any(not(test_modules), test_modules = "block_functions_global"))]
+mod block_functions_global;
 #[cfg(any(not(test_modules), test_modules = "budgets"))]
 mod budgets;
 #[cfg(any(not(test_modules), test_modules = "builtins_array"))]
