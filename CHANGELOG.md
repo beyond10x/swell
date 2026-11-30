@@ -1248,6 +1248,11 @@ Every number below comes from the gate, `task check`, on the released commit.
   part `gate-selftest` when a change touches one of those sources, and on every push to `main`.
   The collector's pass after marking reads one list of the kinds it serves (`AfterMark`), so a
   collection skips the pass in a heap with no Map, Set, WeakMap, WeakSet or WeakRef.
+- A flat script of millions of statements fits the memory budget: the frontend holds 80 bytes
+  per empty block of a flat list where it held 232 (the statement node is 56 bytes where it was
+  144; the early errors, the resolver and the compile step walk a flat list one statement at a
+  time). `test/staging/sm/regress/regress-610026.js` (4,194,303 blocks) passes under the 512 MiB
+  of the test262 runner (`story:a-script-of-millions-of-statements-fits-the-memory-budget`).
 
 
 ### Fixed

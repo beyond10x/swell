@@ -2568,6 +2568,24 @@ lower bound, since the run ends at the first growth refused whatever was left be
 host makes room (roots dropped and a collection, or its own charges given back) before the next
 entry (`host-interface.md`, decision 10, HOST-188 to HOST-190; added on 2026-11-22).
 
+The frontend holds a bounded number of bytes per statement of a flat statement list, and no
+structure of one entry per statement beside the tree (added on 2026-11-30,
+`story:a-script-of-millions-of-statements-fits-the-memory-budget`). The statement node is 56
+bytes (`Stmt` 32): the records of `for`, `for`-`in` and `try` and the labels of `break`,
+`continue` and a labelled statement are boxed. The three walks that held one entry per statement
+of a list (the early errors, the resolver, the compile step) take a flat list one statement at a
+time. Measured with a flat script of 65,535 empty blocks in agents whose room beyond the realm
+was bisected to 1,024 bytes
+(`budgets::a_flat_script_of_empty_blocks_is_charged_a_bounded_number_of_bytes_per_block`):
+232 bytes per block before (the node was 144 bytes), 80 after, 5,242,880 bytes for the script.
+That is 336 MB for the 4,194,303 blocks of `test/staging/sm/regress/regress-610026.js`, under
+the 512 MiB of the test262 runner (`crates/test262/src/run.rs`, `LIMITS.memory_bytes`). Not
+covered: a list of that length nested in a block, a function body, an arrow body, a `case`
+clause, a static block or a `try` block still holds an entry per statement in the walks of the
+early errors and of the scopes, and ends in the memory budget in the room in which the flat list
+answers (`story:a-nested-statement-list-of-millions-of-statements-fits-the-memory-budget`, a
+backlog draft).
+
 The reading `heap_bytes()` after a script depends on what the budget made the agent do, and
 not only on what the script left live. The arenas count their capacity, and a collection is
 due when the bytes allocated since the last one pass a threshold. So an agent with room
