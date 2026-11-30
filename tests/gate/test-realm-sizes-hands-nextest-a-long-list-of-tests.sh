@@ -23,8 +23,12 @@
 #    "test(=<m>::<t>) | " of 76 bytes), over the 131,072 one argument may hold: the same must
 #    exit 0 too, with no argument of a list or a run over 4,096 bytes, the environment of each
 #    run as large as with 900, and the files given with --config-file naming every one of them
-#    (see the step below). A form that splits the list over several arguments, or puts it in
-#    the environment, is refused there at any N.
+#    (see the step below). Refused there: the list as one argument (an argument over 4,096
+#    bytes) and the list in the environment (the environment of a run larger than with 900).
+#    Not refused: the list split over many short arguments (one --skip or -E per test), each
+#    under 4,096 bytes; 2,000 names take about 150,000 bytes that way, under the exec limit
+#    of the whole command line (ARG_MAX, 2,097,152 bytes with an 8 MiB stack), so such a
+#    form passes this step.
 # 3. A .out/realm-sizes-nextest.toml the task cannot write, and 4. no test at all: the task fails
 #    before any run, naming the file.
 # Run from the repository root: sh tests/gate/test-realm-sizes-hands-nextest-a-long-list-of-tests.sh
