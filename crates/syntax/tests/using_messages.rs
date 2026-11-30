@@ -59,27 +59,24 @@ fn hold_message_and_place() {
         script,
         &[
             ("{\n  using a = null;\n}", "ok"),
-            (
-                "async function f() {\n  await using a = null;\n}",
-                "await using declaration is not supported before slice 15 @2:3",
-            ),
+            ("async function f() {\n  await using a = null;\n}", "ok"),
             (
                 "async function f() { using a = null; await using b = null; }",
-                "await using declaration is not supported before slice 15 @1:38",
+                "ok",
             ),
             (
                 "async function f() { await using a = null; using b = null; }",
-                "await using declaration is not supported before slice 15 @1:22",
+                "ok",
             ),
             ("for (using x of []) ;", "ok"),
             ("for (using x = null;;) break;", "ok"),
             (
                 "async function f() { for await (await using x of []) ; }",
-                "await using declaration is not supported before slice 15 @1:33",
+                "ok",
             ),
             (
                 "async function f() { for (await using x = null;;) break; }",
-                "await using declaration is not supported before slice 15 @1:27",
+                "ok",
             ),
             (
                 "{ using a = null; } { using b; }",
@@ -160,10 +157,7 @@ fn line_terminators() {
                 "async function f() { await\u{2028}using x = 1 }",
                 "unexpected*",
             ),
-            (
-                "async function f() { await using\u{00a0}x = null }",
-                "await using declaration is not supported*",
-            ),
+            ("async function f() { await using\u{00a0}x = null }", "ok"),
             ("for (using of\u{2028}= 1;;) break;", "ok"),
             ("for (using\u{2028}of []) ;", "ok"),
         ],
@@ -262,14 +256,8 @@ fn module_entries() {
     let m = |text: &str| first(parse_module(&units(text), options()));
     for (text, expected) in [
         ("using x = null;", "ok"),
-        (
-            "await using x = null;",
-            "await using declaration is not supported before slice 15 @1:1",
-        ),
-        (
-            "export default 1;\nawait using x = null;",
-            "await using declaration is not supported before slice 15 @2:1",
-        ),
+        ("await using x = null;", "ok"),
+        ("export default 1;\nawait using x = null;", "ok"),
         (
             "{ await using x = null; using y; }",
             "missing initializer in a using declaration",

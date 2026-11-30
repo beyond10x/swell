@@ -66,17 +66,15 @@ pub(crate) struct Parsed {
 /// `story:import-call-and-import-meta-syntax`), until `story:dynamic-import` lifted it;
 /// `import.meta` was lifted by `story:import-meta`, the namespace import by
 /// `story:module-namespace-objects`, and the AwaitExpression or `for await` at the top level of
-/// a module ([`Parser::await_at_top_level`]) by `story:top-level-await`. Slice 15 holds the two
-/// declarations of resources, `using` and `await using` (`parser/statement.rs`,
-/// `Parser::hold_using`), until `story:using-declarations-run` and
-/// `story:await-using-declarations-run` lift them. A story that
+/// a module ([`Parser::await_at_top_level`]) by `story:top-level-await`. Slice 15 held the two
+/// declarations of resources, `using` and `await using`, until `story:using-declarations-run`
+/// and `story:await-using-declarations-run` lifted them. The list is empty again. A story that
 /// holds a construct adds its line here and the call that holds it, and the story that lifts
 /// it deletes both. The test of the sources under `tests/sources/held/` reads this list to know
 /// which construct of a source is still held.
 /// `rustfmt` would join a short list on one line; it is skipped so each hold keeps its own.
 #[rustfmt::skip]
 pub const HOLDS: &[(&str, u32)] = &[
-    ("await using declaration", 15),
 ];
 
 pub(crate) struct Parser<'a, 'm> {
@@ -568,7 +566,12 @@ impl<'a, 'm> Parser<'a, 'm> {
     /// of the parse, which goes on: the first hold of a parse is kept ([`Parser::held`]), and the
     /// parse answers it only when it ends without a grammar error and without an early error.
     /// Every construct held is a line of [`HOLDS`]; the story that lifts one deletes its call
-    /// and its line. It stays, with `HOLDS`, for the holds of later slices.
+    /// and its line. No construct calls it since `story:await-using-declarations-run` lifted the
+    /// last hold of slice 15; it stays, with `HOLDS`, for the holds of later slices.
+    #[expect(
+        dead_code,
+        reason = "kept for the holds of later slices; HOLDS is empty since story:await-using-declarations-run"
+    )]
     #[inline(never)]
     fn hold(&mut self, construct: &str, slice: u32, span: Span) {
         if self.held.is_none() {

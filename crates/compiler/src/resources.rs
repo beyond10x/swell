@@ -17,6 +17,19 @@
 //! and the dispatch after a `finally` block ([`Compiler::finally_dispatch`]); the list is
 //! dropped by the `Pop` after it.
 //!
+//! A scope with an `await using` declaration (a `using` one beside it or not) disposes the list
+//! as an async DisposeResources, a loop of awaits the entry holds in place of
+//! [`Instruction::DisposeResources`]: [`Instruction::DisposeAsyncBegin`] turns the list and the
+//! record into the progress of the disposal; at the head of the loop
+//! [`Instruction::DisposeAsyncNext`] runs methods until one must be awaited and pushes its
+//! result, [`Instruction::Await`] awaits it (the activation's own slot, as every `await` of the
+//! body), [`Instruction::DisposeAsyncResume`] takes the settlement into the progress and the
+//! loop goes back to its head; at the end of the list `DisposeAsyncNext` jumps to the dispatch
+//! after the entry with the completion in place. A throw of the `await` itself (PromiseResolve of
+//! the value) arrives at the resumption through a [`HandlerKind::Finally`] handler whose region
+//! is the one `Await`, as the rejection of that resource. A scope with only `using`
+//! declarations keeps [`Instruction::DisposeResources`], and awaits nothing.
+//!
 //! The scope is outside the lexical environment record of the block: the region starts before
 //! the record is pushed and ends after it is popped, so the environments of the handler are the
 //! ones the scope started with. Each `using` binding is initialized by
@@ -28,14 +41,15 @@
 //! region raises a blocker as well ([`Compiler::tail_blocker_raise`]), so that the rule stays
 //! where `tail.rs` says it is.
 
-use swell_syntax::ast::{Span, Stmt, StmtId};
+use swell_syntax::ast::{DeclKind, Span, Stmt, StmtId};
 
 use crate::bytecode::{Handler, HandlerKind, Instruction, TAG_NORMAL};
 use crate::{CompileError, Compiler, Control, Label, malformed};
 
 /// A scope of `using` declarations being compiled: the labels of its region and the operand
 /// stack and environments a throw out of it is cut back to (its list is the last entry of the
-/// stack that remains).
+/// stack that remains). `asynchronous` is set when its disposal awaits (an `await using`
+/// declaration is in it).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ResourceScope {
     start: Label,
@@ -44,6 +58,7 @@ pub(crate) struct ResourceScope {
     key: u32,
     items: u32,
     envs: u32,
+    asynchronous: bool,
 }
 
 impl<'a, 'm> Compiler<'a, 'm> {
@@ -58,20 +73,37 @@ impl<'a, 'm> Compiler<'a, 'm> {
         })
     }
 
+    /// Whether one of the statements `list` is an `await using` declaration: the disposal of the
+    /// scope the list is the body of awaits.
+    pub(crate) fn holds_await_using(&self, list: &[StmtId]) -> bool {
+        list.iter().any(|id| {
+            matches!(
+                self.ast.stmt(*id).map(|n| &n.stmt),
+                Some(Stmt::Var(DeclKind::AwaitUsing, _))
+            )
+        })
+    }
+
     /// The statements `body` of a function, a static block or a module, run: inside a scope of
     /// resources when one of them is a `using` declaration.
     pub(crate) fn run_body(&mut self, body: &[StmtId], span: Span) -> Result<(), CompileError> {
         if !self.holds_using(body) {
             return self.run(body);
         }
-        self.resources_open(span)?;
+        let asynchronous = self.holds_await_using(body);
+        self.resources_open(span, asynchronous)?;
         self.run(body)?;
         self.resources_close(span)
     }
 
     /// [`Task::ResourcesOpen`](crate::Task::ResourcesOpen): the list of resources is pushed, and
-    /// the region its exits dispose it for starts.
-    pub(crate) fn resources_open(&mut self, span: Span) -> Result<(), CompileError> {
+    /// the region its exits dispose it for starts; `asynchronous` for a scope whose disposal
+    /// awaits.
+    pub(crate) fn resources_open(
+        &mut self,
+        span: Span,
+        asynchronous: bool,
+    ) -> Result<(), CompileError> {
         let (start, end, entry) = (self.label(), self.label(), self.label());
         let key = self.finally_key();
         self.emit(Instruction::PushResources, span)?;
@@ -97,6 +129,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 key,
                 items,
                 envs,
+                asynchronous,
             },
         )?;
         self.tail_blocker_raise();
@@ -116,11 +149,40 @@ impl<'a, 'm> Compiler<'a, 'm> {
         self.emit(Instruction::Tag(TAG_NORMAL), span)?;
         self.bind(scope.entry)?;
         self.items = self.items.saturating_add(2);
-        self.emit(Instruction::DisposeResources, span)?;
+        let strict = self.strict;
+        if scope.asynchronous {
+            let slot = self
+                .asynchronous
+                .ok_or_else(|| malformed("an await using scope outside an async body"))?;
+            let (head, awaited, resume, done) =
+                (self.label(), self.label(), self.label(), self.label());
+            self.emit(Instruction::DisposeAsyncBegin, span)?;
+            self.bind(head)?;
+            self.emit(Instruction::DisposeAsyncNext(done), span)?;
+            self.bind(awaited)?;
+            self.emit(Instruction::Await(slot), span)?;
+            self.bind(resume)?;
+            self.emit(Instruction::DisposeAsyncResume, span)?;
+            self.emit(Instruction::LoopJump(head), span)?;
+            self.bind(done)?;
+            // The throw of PromiseResolve in the `await`: the one instruction from `awaited` to
+            // `resume`, whose handler leaves the record `[r, v, tag]`, then the reason and its
+            // tag, as the resumption of the `await` does.
+            self.handler(Handler {
+                kind: HandlerKind::Finally,
+                start: awaited,
+                end: resume,
+                target: resume,
+                items: scope.items.saturating_add(2),
+                envs: scope.envs,
+                strict,
+            })?;
+        } else {
+            self.emit(Instruction::DisposeResources, span)?;
+        }
         self.finally_dispatch(scope.key, span)?;
         self.emit(Instruction::Pop, span)?;
         self.items = self.items.saturating_sub(1);
-        let strict = self.strict;
         self.handler(Handler {
             kind: HandlerKind::Finally,
             start: scope.start,

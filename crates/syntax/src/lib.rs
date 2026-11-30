@@ -244,9 +244,8 @@ impl Module {
 /// errors of the module (those of every statement in strict mode code, and those of
 /// `#sec-module-semantics-static-semantics-early-errors`, `#sec-imports-static-semantics-early-errors`
 /// and `#sec-exports-static-semantics-early-errors`) are all reported in source order, and a
-/// construct the parse holds (a line of [`HOLDS`]: the `using` and `await using` declarations
-/// of slice 15 until their run stories lift them) is refused at its first token once the
-/// module parsed with no early error. `import()` (`Expr::ImportCall`) and `import.meta`
+/// construct the parse holds (a line of [`HOLDS`], none now) is refused at its first token once
+/// the module parsed with no early error. `import()` (`Expr::ImportCall`) and `import.meta`
 /// (`Expr::ImportMeta`) parse, and a top-level `await` sets [`Module::top_level_await`].
 pub fn parse_module(source: &[u16], options: ParseOptions) -> Result<Module, Vec<SyntaxError>> {
     parse_module_with(source, options, &mut Unlimited).map_err(Failure::into_errors)
@@ -390,8 +389,8 @@ pub fn parse_eval<'a>(
 /// [`parse_eval`] charged to `ledger` (the module's documentation). The ContainsArguments error
 /// of [`EvalContext::in_class_field_initializer`] is answered before a refusal the parser held in
 /// the eval code, as the parser's rule on holds orders every error before a held refusal
-/// (the field `held` of the parser, set by the construct of a line of `HOLDS`: a `using`
-/// declaration is one until its run story; `import.meta` in eval code is the SyntaxError
+/// (the field `held` of the parser, set by the construct of a line of `HOLDS`, none now;
+/// `import.meta` in eval code is the SyntaxError
 /// "import.meta outside a module"), so such eval code counts no refusal.
 pub fn parse_eval_with<'a>(
     source: &[u16],
