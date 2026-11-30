@@ -11,12 +11,14 @@
 //! Each script compares its results with `===` and answers `true`.
 #![cfg(test)]
 
+use std::cell::RefCell;
+
 use crate::modules;
 use crate::support;
 
 use support::host::{TestHost, agent_with, limits, realm};
 use support::script::{Outcome, define_function, eval_text, run, run_both};
-use swell::{AgentState, Completion, Cx, HostCall, Termination, Value};
+use swell::{AgentState, Completion, Cx, HostCall, InterruptHandle, Termination, Value};
 
 /// What a script that checks its own results answers.
 fn passed() -> Outcome {
@@ -70,29 +72,48 @@ fn realm_bytes() -> u64 {
     agent.heap_bytes().unwrap()
 }
 
+thread_local! {
+    static INTERRUPT: RefCell<Option<InterruptHandle>> = const { RefCell::new(None) };
+}
+
+/// The host function `interrupt`: interrupts the running entry from inside it, on this thread.
+fn interrupt(_cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Completion<Value> {
+    INTERRUPT.with(|slot| {
+        if let Some(handle) = slot.borrow().as_ref() {
+            handle.interrupt();
+        }
+    });
+    Ok(Value::Undefined)
+}
+
 /// HOST-283: a block with three `using` bindings whose last declared method never ends. The
 /// method runs first and the entry ends in a termination, no other method runs (a second entry
 /// reads the global the two others would bump and finds 0), no `catch` or `finally` block of the
 /// program ran (they would set `n` to 100 and 200), and the agent is alive for the next entry.
 /// Both ways: the step budget ends the loop (and stays spent, so no later step runs), and an
-/// interrupt from another thread, which ends only the step it meets, so a method or a handler
-/// that ran after it would show in `n`.
+/// interrupt raised by a host function inside the method, which ends only the step it meets, so
+/// a method or a handler that ran after it would show in `n`; the method either goes on to loop
+/// or returns at once after the interrupt.
 #[test]
 fn host_283_a_termination_in_a_using_scope_exit_runs_no_further_method() {
-    let source = "var n = 0; \
-        try { \
-            { \
-                using a = { [Symbol.dispose]() { n++; } }; \
-                using b = { [Symbol.dispose]() { n++; } }; \
-                using c = { [Symbol.dispose]() { while (true) {} } }; \
-            } \
-        } catch (e) { n = 100; } finally { n = 200; }";
+    let source = |tail: &str| {
+        format!(
+            "var n = 0; \
+             try {{ \
+                 {{ \
+                     using a = {{ [Symbol.dispose]() {{ n++; }} }}; \
+                     using b = {{ [Symbol.dispose]() {{ n++; }} }}; \
+                     using c = {{ [Symbol.dispose]() {{ {tail} }} }}; \
+                 }} \
+             }} catch (e) {{ n = 100; }} finally {{ n = 200; }}"
+        )
+    };
     let mut small = limits();
     small.steps_per_entry = STEP_LIMIT;
     let mut agent = agent_with(small).unwrap();
     let first = realm(&mut agent);
     assert_eq!(
-        eval_text(&mut agent, &first, source),
+        eval_text(&mut agent, &first, &source("while (true) {}")),
         Outcome::Terminated(Termination::StepBudget)
     );
     assert_eq!(agent.last_entry_steps(), Ok(STEP_LIMIT));
@@ -102,25 +123,26 @@ fn host_283_a_termination_in_a_using_scope_exit_runs_no_further_method() {
         Outcome::Normal("0".to_string())
     );
 
-    let mut limits = limits();
-    limits.steps_per_entry = u64::MAX;
-    let mut agent = agent_with(limits).unwrap();
-    let realm = realm(&mut agent);
-    let handle = agent.interrupt_handle();
-    let interrupter = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        handle.interrupt();
-    });
-    assert_eq!(
-        eval_text(&mut agent, &realm, source),
-        Outcome::Terminated(Termination::Interrupted)
-    );
-    interrupter.join().unwrap();
-    assert_eq!(agent.state(), AgentState::Alive);
-    assert_eq!(
-        eval_text(&mut agent, &realm, "n;"),
-        Outcome::Normal("0".to_string())
-    );
+    for tail in ["interrupt(); while (true) {}", "interrupt();"] {
+        let mut unbounded = limits();
+        unbounded.steps_per_entry = u64::MAX;
+        let mut agent = agent_with(unbounded).unwrap();
+        let second = realm(&mut agent);
+        define_function(&mut agent, &second, "interrupt", 0, interrupt, false);
+        INTERRUPT.with(|slot| *slot.borrow_mut() = Some(agent.interrupt_handle()));
+        assert_eq!(
+            eval_text(&mut agent, &second, &source(tail)),
+            Outcome::Terminated(Termination::Interrupted),
+            "{tail}"
+        );
+        assert_eq!(agent.state(), AgentState::Alive);
+        assert_eq!(
+            eval_text(&mut agent, &second, "n;"),
+            Outcome::Normal("0".to_string()),
+            "{tail}"
+        );
+        INTERRUPT.with(|slot| *slot.borrow_mut() = None);
+    }
 }
 
 /// Ruling 19, 15.10.2 Note 3: `return f()` in a block with a `using` declaration is not a tail

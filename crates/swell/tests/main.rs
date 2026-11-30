@@ -274,6 +274,8 @@ mod top_level_await;
 mod tracing;
 #[cfg(any(not(test_modules), test_modules = "using_declarations"))]
 mod using_declarations;
+#[cfg(any(not(test_modules), test_modules = "using_scope_exits"))]
+mod using_scope_exits;
 #[cfg(any(not(test_modules), test_modules = "values"))]
 mod values;
 #[cfg(any(not(test_modules), test_modules = "yield_star"))]

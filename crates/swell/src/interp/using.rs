@@ -26,7 +26,7 @@ use swell_compiler::bytecode::TAG_THROW;
 use super::dispatch::Flow;
 use super::frame::Entry;
 use crate::host::Host;
-use crate::host::agent::Agent;
+use crate::host::agent::{Agent, same_thrown};
 use crate::host::outcome::{Abrupt, Completion};
 use crate::ops::disposal::{DisposeHint, ResourceList};
 
@@ -100,20 +100,23 @@ impl<H: Host> Agent<H> {
         let value = self.peek_value(1)?;
         let list = self.take_resources(2)?;
         let (completion, pending) = if tag == TAG_THROW {
-            (Err(Abrupt::Throw(value)), Some(self.throw_site.take()))
+            (Err(Abrupt::Throw(value)), self.throw_site.take())
         } else {
             (Ok(value), None)
         };
         let answered = self.dispose_resources_sync(&list, completion);
         drop(list);
         match answered {
-            Ok(_) => {
-                if let Some(pending) = pending {
-                    self.throw_site = pending;
-                }
-                Ok(Flow::Next)
-            }
+            Ok(_) => Ok(Flow::Next),
             Err(Abrupt::Throw(thrown)) => {
+                // The pending throw stands when no method threw (the core answers the same
+                // value): it keeps its own site. A value a method threw, or the SuppressedError
+                // over it, is a new throw and is sited where it arises.
+                if let Some((old, site)) = pending
+                    && same_thrown(old, thrown)
+                {
+                    self.throw_site = Some((old, site));
+                }
                 let frame = self.top_frame()?;
                 let len = frame.stack.len();
                 let slots = len

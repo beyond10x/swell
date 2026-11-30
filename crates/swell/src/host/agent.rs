@@ -170,7 +170,7 @@ fn not_a_promise_unless_object(value: Value) -> Result<ObjectRef, HostError> {
 }
 
 /// Whether two thrown values are the same value by identity: the same record, or the same bits.
-fn same_thrown(a: Value, b: Value) -> bool {
+pub(crate) fn same_thrown(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
         _ => a == b,
