@@ -932,7 +932,8 @@ dispatch's store keep a value there and grow a full kept stack (`is_less_than` o
   holds for them.
 - ECMAScript calls: frames on the engine stack, counted. Exceeded: a `RangeError` in the script.
   A suspended frame is not on that stack and is not counted; a resumption is counted as a call
-  ("Suspended frames" below, item 4).
+  ("Suspended frames" below, item 4). A call in tail position of strict code replaces the frame
+  of its caller and is not counted again ("Tail calls" below).
 - Re-entry from Rust into the interpreter: counted with the frames, and separately against a
   limit derived from the Rust stack the host guarantees (decision 9). Exceeded: a `RangeError`.
 - `JSON.parse`: a loop with an explicit stack, bounded by the memory budget.
@@ -949,6 +950,39 @@ dispatch's store keep a value there and grow a full kept stack (`is_less_than` o
 
 A `RangeError` for depth is what the script sees, and the script can catch it; a script that
 catches it and recurses again ends at the step budget, which it cannot catch.
+
+**Tail calls.** Added on 2026-11-30 for slice 17 (ECMA-262 15.10, `#sec-tail-position-calls`). A
+`return` of a call in tail position of strict function code replaces the running frame; the
+draft requires it in strict code only, so sloppy code is not changed. The compiler decides, from
+the syntax and nowhere else (`crates/compiler/src/tail.rs`): `IsInTailPosition` for the call of a
+`return` statement, through the last operand of a comma, both branches of `?:`, the right operand
+of `&&`, `||` and `??`, the last link of an optional chain, a tagged template and a spread call;
+the body of an arrow with an expression body is a `return`. It emits `TailCall(n)`,
+`TailCallEval(n)`, `TailCallSpread` and `TailCallEvalSpread` in place of the `Call*` instruction,
+and keeps the `Return` after it. Not in tail position: the `try` block of a `try` with a `catch`
+clause, the blocks of a `try` with a `finally` block, the body of a `for`-`of` (the iterator is
+closed after it), and every code that is not the strict body of a function that returns its own
+value: a script, eval code, module code, a generator (the `finally` region around its body holds
+it), an async function, an async generator, a derived constructor, a class field initializer and
+a static block.
+
+The interpreter replaces the frame when the callee is an ECMAScript function and the running
+frame is a plain call frame. The order is that of `Call(n)` up to the push: the `TypeError` for
+a value that is not callable, the step of the call, `make_frame` (the callee's bytes are charged
+while the caller's still are, so a refusal ends the run with the caller's frame still on the
+stack), then `replace_frame`, which credits the caller's frame and puts the callee's at the same
+index, then the interrupt check. The number of frames does not change, so `frame_depth` is not
+asked and nothing is thrown for depth (HOST-226); the call spends the step of its instruction
+and the step of the call, so a recursion that never ends ends in `Terminated(StepBudget)`
+(HOST-227); the interrupt is checked once per call, since a loop of tail calls has no backward
+jump (HOST-228); `reentry_depth` counts nothing, since a replacement is no re-entry; a recursion
+of any length holds the bytes of one frame. Not replaced, the instruction being the call it
+stands for and the `Return` after it running: a builtin, host, bound or Proxy callee (each
+keeps the re-entry it made), a frame that [[Construct]] made (its return rule needs it), and a
+direct `eval` with `%eval%` as callee. Each tail form runs in a function of its own marked
+`#[inline(never)]`, so the frame of `Agent::execute` and `Limits::min_stack_bytes` are as they
+were. Rejected: replacing a [[Construct]] frame and eliminating a recursion through a builtin or
+a bound function (recorded by the close of the slice as deliberate omissions).
 
 **Suspended frames.** Added on 2026-11-23 for slice 7, written so that slice 10 uses it as it
 is. What a script sees, the standard's: a generator's code runs in an execution context of its

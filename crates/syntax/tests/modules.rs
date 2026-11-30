@@ -549,16 +549,11 @@ fn html_like_comment_is_no_comment_in_a_module() {
     // `-->` at the start of a line is `--` and `>`, which no expression takes there.
     let close = "x = 1;\n--> 0";
     early_error(close).unwrap();
-    // In a Script both are still the refusal of slice 18.
+    // In a Script both are comments.
     for text in ["a <!-- b", close] {
-        let errors = parse_script(&units(text), ParseOptions { max_nesting: LIMIT })
-            .err()
-            .unwrap_or_else(|| panic!("{text:?} parsed as a script"));
-        assert_eq!(
-            message_kind(&errors[0].message),
-            MessageKind::Refusal { slice: 18 },
-            "{text:?}"
-        );
+        if let Err(errors) = parse_script(&units(text), ParseOptions { max_nesting: LIMIT }) {
+            panic!("{text:?} did not parse as a script: {errors:?}");
+        }
     }
 }
 

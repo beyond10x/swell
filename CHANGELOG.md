@@ -1363,6 +1363,12 @@ Every number below comes from the gate, `task check`, on the released commit.
     and `HOST-98` have tests (`swell::modules::host_<n>_*`); `HOST-150` has a
     `compile_fail` doc test and `HOST-157` a test of the fault points `ParseModule` and
     `Link` (`swell::faults::*`).
+- Tail calls (`#sec-tail-position-calls`, `story:tail-calls-replace-the-frame`): a `return` of a
+  call in tail position of strict function code replaces the running frame. Four instructions
+  (`TailCall`, `TailCallEval`, `TailCallSpread`, `TailCallEvalSpread`), the compiler's rule in
+  `crates/compiler/src/tail.rs` and `replace_frame` in the interpreter. `frame_depth`, the step
+  budget, the interrupt, `reentry_depth` and `memory_bytes` hold for them; three requirements,
+  HOST-226 to HOST-228, no public name changes.
 
 ## [0.12.0] - 2026-11-25
 
