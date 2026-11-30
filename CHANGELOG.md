@@ -153,6 +153,20 @@ Every number below comes from the gate, `task check`, on the released commit.
   omission line for the slice; `Iterator.prototype.join` stays excluded as a stage 3
   proposal. Four host requirements of the slice, HOST-280 to HOST-283, have a test and none
   is pending.
+- The close of slice 16, `weak-references` (`story:slice-16-conformance-close`): every case
+  of the slice passes in every run, `test262-slice 16 97 192 0 0 97 97 0 0`, and `16` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 15 cases (28
+  runs) of `test/staging/sm/` that call `$262.gc` come into slice 16 from slice 19 by the
+  lines of the block (`docs/plan/slice-16/close-into-16.tsv`). The table of section 12 moves
+  by them: slice 16 97 cases and 192 runs, slice 19 634 and 1,143; the sums do not move. The
+  conformance statement gains no omission line for the slice (`sec-weak-ref-objects`
+  `complete 29 29 0`, `sec-finalization-registry-objects` `complete 47 47 0`), and no host
+  requirement is pending for it. The determinism corpus
+  (`crates/swell/tests/determinism.rs`) gains two entries about `WeakRef` and
+  `FinalizationRegistry`: the hook keeps each cleanup job, the driver runs it, and two runs
+  of the corpus compare the held values, `deref()` after a collection, `unregister` and the
+  jobs. The room of the entries is read by a probe, so the test holds at any size of the
+  realm (read at 20 sizes from 1 to 1,024 functions).
 - `Reflect`, the first story of the ninth slice (`#sec-reflect-object`): the global `Reflect`,
   an ordinary object of `%Object.prototype%` with its 13 functions in the order of their
   clauses (`apply`, `construct`, `defineProperty`, `deleteProperty`, `get`,
