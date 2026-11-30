@@ -829,6 +829,13 @@ impl<H: Host> Agent<H> {
         let (async_disposable_stack, async_disposable_stack_prototype) =
             self.create_async_disposable_stack_constructor(making)?;
         let typed_arrays = self.create_typed_array_constructors(making)?;
+        // %TypedArray.prototype.toString% (23.2.3.34) is %Array.prototype.toString%: the walk
+        // above has no table of intrinsics yet, so the two prototypes are handed over here.
+        crate::builtins::typed_array::search::install_to_string(
+            self,
+            array_prototype,
+            typed_arrays.typed_array_prototype,
+        )?;
         // %Array.prototype.values% (23.1.3.38), %Array.prototype.entries% (23.1.3.5),
         // %Array.prototype.keys% (23.1.3.19) and %Array.prototype.forEach% (23.1.3.15): the
         // methods `create_array_constructor` has defined on %Array.prototype%, read before any
