@@ -159,8 +159,8 @@ fn eval_and_function_of_a_flat_source_end_in_memory_budget() {
 }
 
 /// HOST-168: an interrupt set by HostEnsureCanCompileStrings, which then answers `Ok(())`, ends
-/// `eval` and `Function` of a refused source in `Terminated(Interrupted)` before the source is
-/// copied or parsed: the `try` catches nothing and `refusals()` does not move.
+/// `eval` and `Function` of a source in `Terminated(Interrupted)` before the source is copied or
+/// parsed: the `try` catches nothing and `refusals()` does not move.
 #[test]
 fn host_168_an_interrupt_set_by_the_compile_strings_hook_ends_eval_before_its_parse() {
     for call in [
@@ -183,8 +183,8 @@ fn host_168_an_interrupt_set_by_the_compile_strings_hook_ends_eval_before_its_pa
 }
 
 /// `eval` charges a step per code unit of its String before it copies it: a String of 100,000
-/// code units that ends in a refused construct, under 10,000 steps per entry, ends the run in
-/// `Terminated(StepBudget)` before the parse, so `refusals()` does not move.
+/// code units that ends in a function declaration as an if clause, under 10,000 steps per entry,
+/// ends the run in `Terminated(StepBudget)` before the parse, so `refusals()` does not move.
 #[test]
 fn eval_charges_a_step_per_code_unit_before_its_parse() {
     let big = format!("{}if (a) function f() {{}}", "0;".repeat(49_989));

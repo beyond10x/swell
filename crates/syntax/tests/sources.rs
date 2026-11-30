@@ -211,37 +211,6 @@ fn early_error_sources_fail_with_their_message() {
     println!("early-errors: {} file(s)", files.len());
 }
 
-#[test]
-fn refused_sources_name_their_slice() {
-    let files = sources("refused").unwrap();
-    for (path, text) in &files {
-        let (_, result) = header(path, text).unwrap();
-        let expected = quoted(path, &result, "refused").unwrap();
-        let (construct, slice) = expected
-            .rsplit_once(" is not supported before slice ")
-            .unwrap_or_else(|| panic!("{}: not a refusal message: {expected:?}", path.display()));
-        assert!(!construct.is_empty(), "{}", path.display());
-        let slice: u32 = slice
-            .parse()
-            .unwrap_or_else(|_| panic!("{}: slice {slice:?} is no number", path.display()));
-        assert!(
-            (2..=19).contains(&slice),
-            "{}: slice {slice}",
-            path.display()
-        );
-        match parse(text) {
-            Ok(_) => panic!("{}: parsed, expected {expected:?}", path.display()),
-            Err(errors) => assert_eq!(
-                messages(&errors),
-                vec![expected.clone()],
-                "{}",
-                path.display()
-            ),
-        }
-    }
-    println!("refused: {} file(s)", files.len());
-}
-
 /// The constructs a header result `held "<construct>", "<construct>", ...` names, in its
 /// order, or what is wrong with it.
 fn held_constructs(path: &Path, result: &str) -> Result<Vec<String>, String> {
@@ -523,13 +492,11 @@ fn a_private_name_outside_a_class_is_an_early_error_through_every_entry() {
 /// A class is strict mode code from `class` to its `}` and no further (`#sec-strict-mode-code`):
 /// the parser and the walk of the early errors both give the code after a class declaration or
 /// expression the strictness of the code around it. So, through each entry, a source with a
-/// class and, after it, code that only non-strict code admits parses (`None`);
-/// an `if` clause that is a function declaration answers its refusal of slice 18, which
-/// stops the parse at its token, as it does in non-strict code without a class.
+/// class and, after it, code that only non-strict code admits parses (`None`): an `if` clause
+/// or a label before a function declaration (Annex B.3.3 and B.3.1) too.
 #[test]
 fn code_after_a_class_is_not_strict() {
     let parses = None;
-    let if_clause = Some("function declaration as an if clause is not supported before slice 18");
     let mut cases: Vec<(String, Option<&str>)> = Vec::new();
     for class in ["class A {}", "x = class {};", "x = class { m() {} };"] {
         for (tail, message) in [
@@ -538,7 +505,8 @@ fn code_after_a_class_is_not_strict() {
             ("delete x;", parses),
             ("var eval;", parses),
             ("function f(a, a) {}", parses),
-            ("if (a) function f() {}", if_clause),
+            ("if (a) function f() {}", parses),
+            ("L: function f() {}", parses),
         ] {
             cases.push((format!("{class} {tail}"), message));
             cases.push((format!("function g() {{ {class} {tail} }}"), message));
@@ -731,31 +699,21 @@ fn hashbang_comment_only_at_the_start() {
 }
 
 /// `message_kind` tells the three kinds of message apart from the text alone, as a host reads it
-/// from a `SyntaxError` object: every refusal under `refused/` is a refusal of the slice its
-/// header names, every message of a source under `early-errors/` is a grammar or early error,
-/// and the nesting limit is the nesting limit.
+/// from a `SyntaxError` object: a message that names a construct and a slice is a refusal of
+/// that slice (no source is refused any more, so the messages are literal), every message of a
+/// source under `early-errors/` is a grammar or early error, and the nesting limit is the
+/// nesting limit.
 #[test]
 fn message_kind_tells_refusals_from_early_errors() {
-    let refused = sources("refused").unwrap();
-    for (path, text) in &refused {
-        let (_, result) = header(path, text).unwrap();
-        let expected = quoted(path, &result, "refused").unwrap();
-        let slice: u32 = expected
-            .rsplit_once(' ')
-            .and_then(|(_, n)| n.parse().ok())
-            .unwrap_or_else(|| panic!("{}: no slice in {expected:?}", path.display()));
-        let errors = parse(text)
-            .err()
-            .unwrap_or_else(|| panic!("{}: parsed", path.display()));
-        for error in &errors {
-            assert_eq!(
-                message_kind(&error.message),
-                MessageKind::Refusal { slice },
-                "{}: {:?}",
-                path.display(),
-                error.message
-            );
-        }
+    for (text, slice) in [
+        ("using declaration is not supported before slice 15", 15),
+        ("a b is not supported before slice 2", 2),
+    ] {
+        assert_eq!(
+            message_kind(text),
+            MessageKind::Refusal { slice },
+            "{text:?}"
+        );
     }
     let early = sources("early-errors").unwrap();
     let mut messages_seen = 0;
@@ -789,8 +747,7 @@ fn message_kind_tells_refusals_from_early_errors() {
         assert_eq!(message_kind(text), MessageKind::Grammar, "{text:?}");
     }
     println!(
-        "message kinds: {} refused file(s), {} early-error file(s) with {messages_seen} message(s)",
-        refused.len(),
+        "message kinds: {} early-error file(s) with {messages_seen} message(s)",
         early.len()
     );
 }
@@ -3650,6 +3607,133 @@ fn contains_arguments_of_eval_code_holds_only_the_tree() {
                 ledger.held(),
                 0,
                 "charge {refuse_at} of {charges}: {ledger:?}"
+            );
+        }
+    }
+}
+
+/// Annex B.3.3 (`#sec-functiondeclarations-in-ifstatement-statement-clauses`) and B.3.1
+/// (`#sec-labelled-function-declarations`), non-strict code: the clause of an `if` that is a
+/// function declaration is a block of that one declaration, and a labelled function declaration
+/// is the declaration itself, with no `Labelled` node; strict code, a generator or `async`
+/// declaration and a labelled function that is the statement of a loop or an `if` clause stay
+/// `SyntaxError`s, each with its own message.
+#[test]
+fn an_if_clause_function_is_a_block_of_one_declaration_and_a_labelled_one_is_the_declaration() {
+    let script = parse("if (a) function f() {} else function g() {}").unwrap();
+    let Some(Stmt::If {
+        consequent,
+        alternate,
+        ..
+    }) = script.ast.stmt(script.body[0]).map(|n| &n.stmt)
+    else {
+        panic!("not an if statement");
+    };
+    for (clause, name) in [(*consequent, "f"), (alternate.unwrap(), "g")] {
+        let Some(Stmt::Block(list)) = script.ast.stmt(clause).map(|n| &n.stmt) else {
+            panic!("the clause of {name} is no block");
+        };
+        assert_eq!(list.len(), 1, "{name}");
+        let Some(Stmt::FunctionDeclaration(id)) = script.ast.stmt(list[0]).map(|n| &n.stmt) else {
+            panic!("the block of {name} holds no declaration");
+        };
+        let declared = script.ast.function(*id).and_then(|f| f.name.as_ref());
+        assert_eq!(declared.map(|n| n.name.as_str()), Some(name));
+    }
+    let block = script.ast.stmt(*consequent).unwrap();
+    assert_eq!((block.span.start, block.span.end), (7, 22));
+
+    let script = parse("L: M: function f() {}").unwrap();
+    assert_eq!(script.body.len(), 1);
+    assert!(matches!(
+        script.ast.stmt(script.body[0]).map(|n| &n.stmt),
+        Some(Stmt::FunctionDeclaration(_))
+    ));
+    let script = parse("{ L: function f() {} }").unwrap();
+    let Some(Stmt::Block(list)) = script.ast.stmt(script.body[0]).map(|n| &n.stmt) else {
+        panic!("not a block");
+    };
+    assert!(matches!(
+        script.ast.stmt(list[0]).map(|n| &n.stmt),
+        Some(Stmt::FunctionDeclaration(_))
+    ));
+
+    let labelled = "labelled function declaration as the body of a statement";
+    let generator = "generator declaration as the body of a statement";
+    let plain = "function declaration as the body of a statement";
+    for (text, message) in [
+        ("while (0) L: function f() {}", labelled),
+        ("if (a) L: function f() {}", labelled),
+        ("while (0) L: M: function f() {}", labelled),
+        ("if (a) function* g() {}", generator),
+        ("L: function* g() {}", "labelled generator declaration"),
+        (
+            "if (a) async function g() {}",
+            "async function declaration as the body of a statement",
+        ),
+        (
+            "L: async function g() {}",
+            "labelled async function declaration",
+        ),
+        ("while (0) function f() {}", plain),
+        ("\"use strict\"; if (a) function f() {}", plain),
+        (
+            "\"use strict\"; L: function f() {}",
+            "labelled function declaration in strict mode code",
+        ),
+    ] {
+        for entry in ENTRIES {
+            let errors = parse_through(entry, &units(text), LIMIT).err();
+            assert_eq!(
+                errors.as_deref().map(messages),
+                Some(vec![message.to_string()]),
+                "{entry:?} {text:?}"
+            );
+        }
+    }
+}
+
+/// The label of a labelled function declaration is no node of the tree, so the walk of the early
+/// errors never sees it: the parser refuses a label that an enclosing statement of the same
+/// function already holds, with the message `duplicate label <name>` of the walk
+/// (`#sec-labelled-statements-static-semantics-early-errors`). Siblings and a label of an
+/// enclosing function do not clash. (A class body is strict, so a static block never holds a
+/// labelled function.)
+#[test]
+fn a_duplicate_label_before_a_function_declaration_is_a_syntax_error() {
+    for text in [
+        "L: L: function f(){}",
+        "L: { L: function f(){} }",
+        "L: M: L: function f(){}",
+        "L: while (0) { { L: function f(){} } }",
+        "function g() { L: L: function f(){} }",
+        "L: { M: { L: function f(){} } }",
+        "L: { () => { L: M: L: function f(){} } }",
+    ] {
+        for entry in ENTRIES {
+            let errors = parse_through(entry, &units(text), LIMIT).err();
+            let seen = errors.as_deref().map(messages).unwrap_or_default();
+            assert_eq!(
+                seen.first().map(String::as_str),
+                Some("duplicate label L"),
+                "{entry:?} {text:?}: {seen:?}"
+            );
+        }
+    }
+    for text in [
+        "L: function f(){} L: function g(){}",
+        "{ L: function f(){} } { L: function g(){} }",
+        "L: { function g() { L: function f(){} } }",
+        "L: { (function () { L: function f(){} }); }",
+        "L: { () => { L: function f(){} } }",
+        "L: { M: function f(){} }",
+    ] {
+        for entry in ENTRIES {
+            let answer = parse_through(entry, &units(text), LIMIT).map(|_| ());
+            assert_eq!(
+                answer.map_err(|errors| messages(&errors)),
+                Ok(()),
+                "{entry:?} {text:?}"
             );
         }
     }

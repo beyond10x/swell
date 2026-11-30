@@ -4,10 +4,12 @@
 //! `features.txt`. Each directory of the tree holds the cases of one behaviour, so its line shows
 //! the outcome: `test262 <dir> <exist> <excluded> <not-applicable> <run> <passed> <failed>
 //! <budget>`. `tests/fixtures/budget/` holds one case that never ends, run with a smaller step
-//! budget than the runner's. `tests/fixtures/refused/` holds cases whose source or include the
-//! parser refuses or nests too deep, and one early error the ES5 grammar has.
-//! `tests/fixtures/eval-script/` holds the cases of `$262.evalScript`: three that pass, and two
-//! that catch the `SyntaxError` of a refusal or of the nesting limit inside it and fail.
+//! budget than the runner's. `tests/fixtures/parse-errors/` holds a case whose source nests too
+//! deep and one early error the ES5 grammar has (no source is refused any more, so no fixture
+//! holds a refusal). `tests/fixtures/dynamic-refusal/` holds three cases of `eval` and
+//! `Function` that pass, one of them catching the `SyntaxError` of a grammar error.
+//! `tests/fixtures/eval-script/` holds the cases of `$262.evalScript`: three that pass, and one
+//! that catches the `SyntaxError` of the nesting limit inside it and fails.
 //! `tests/fixtures/async/` holds six cases with the flag `async`, judged by what `$DONE` of its
 //! own `doneprintHandle.js` prints (three of them call it from a promise job, one queues jobs
 //! without end), and one without the flag that prints the failure line.
@@ -396,39 +398,35 @@ fn run_none_counts_without_running() -> TestResult {
     Ok(())
 }
 
-/// The refused tree counted; it must exit 0.
-fn counted_refused() -> Result<Printed, Box<dyn Error>> {
-    let printed = count_tree("refused", &[])?;
+/// The parse-errors tree counted; it must exit 0.
+fn counted_parse_errors() -> Result<Printed, Box<dyn Error>> {
+    let printed = count_tree("parse-errors", &[])?;
     assert_eq!(printed.code, Some(0), "{}", printed.all());
     Ok(printed)
 }
 
 #[test]
-fn a_refused_negative_parse_case_is_counted_failed() -> TestResult {
-    let printed = counted_refused()?;
-    // negative.js expects a SyntaxError at parse and gets one, but it is the refusal of an if-clause function:
-    // it fails. positive.js (refused, no negative) and include.js (a refused include)
-    // fail as well.
-    assert_line(&printed, "test262 language/refused 3 0 0 3 0 3 0");
-    // A SyntaxError of the nesting limit is not the error a case names either.
+fn the_nesting_limit_is_not_the_error_a_negative_parse_case_names() -> TestResult {
+    let printed = counted_parse_errors()?;
+    // negative.js expects a SyntaxError at parse and gets one, but it is the nesting limit, not
+    // the error the case names: it fails.
     assert_line(&printed, "test262 language/nesting 1 0 0 1 0 1 0");
     Ok(())
 }
 
 #[test]
 fn an_early_error_of_the_es5_grammar_passes_a_negative_parse_case() -> TestResult {
-    let printed = counted_refused()?;
+    let printed = counted_parse_errors()?;
     assert_line(&printed, "test262 language/early-error 1 0 0 1 1 0 0");
     Ok(())
 }
 
 #[test]
-fn refused_runs_are_printed() -> TestResult {
-    // The three cases of refused/ have one run each (`noStrict`: the refused construct is one
-    // of non-strict code), every one ended by a refusal; the nesting limit and the early error
-    // are not refusals.
-    let printed = counted_refused()?;
-    assert_eq!(printed.errors("test262-refused"), ["test262-refused 3"]);
+fn no_run_is_counted_refused_when_no_source_is_refused() -> TestResult {
+    // The line `test262-refused` stays, and reads 0: the nesting limit and the early error are
+    // not refusals, and no source of any tree is one.
+    let printed = counted_parse_errors()?;
+    assert_eq!(printed.errors("test262-refused"), ["test262-refused 0"]);
     assert_eq!(counted()?.errors("test262-refused"), ["test262-refused 0"]);
     Ok(())
 }
@@ -560,20 +558,11 @@ fn runs_file_has_one_line_per_run() -> TestResult {
 
 #[test]
 fn runs_file_names_the_refusal_and_the_thrown_error() -> TestResult {
-    let (_, refused) = counted_runs("refused", "refusal", &[])?;
-    let positive = runs_of(&refused, "test/language/refused/positive.js");
-    assert_eq!(positive.len(), 1, "{refused:?}");
-    for line in positive {
-        assert_eq!(field(line, 5), "Failed", "{line:?}");
-        let detail = field(line, 6);
-        assert!(
-            detail.starts_with("parse: refused: SyntaxError: ")
-                && detail.contains(" is not supported before slice "),
-            "{line:?}"
-        );
-    }
-    let nesting = runs_of(&refused, "test/language/nesting/negative.js");
-    assert_eq!(nesting.len(), 1, "{refused:?}");
+    // Named in `TEST_OPT0_TESTS` of the root `Taskfile.yml` with this name; it reads the
+    // nesting limit and the thrown error now that no source is refused.
+    let (_, parse_errors) = counted_runs("parse-errors", "nesting", &[])?;
+    let nesting = runs_of(&parse_errors, "test/language/nesting/negative.js");
+    assert_eq!(nesting.len(), 1, "{parse_errors:?}");
     assert!(
         nesting.iter().all(|l| field(l, 6)
             .starts_with("parse: nesting limit: SyntaxError: nesting deeper than parser_nesting")),
@@ -609,7 +598,7 @@ fn runs_file_names_the_refusal_and_the_thrown_error() -> TestResult {
 
 #[test]
 fn runs_file_does_not_change_the_counted_lines() -> TestResult {
-    for tree in ["run", "refused"] {
+    for tree in ["run", "parse-errors"] {
         let without = count_tree(tree, &[])?;
         let (with, _) = counted_runs(tree, &format!("unchanged-{tree}"), &[])?;
         assert_eq!(without.code, Some(0), "{}", without.all());
@@ -647,18 +636,20 @@ fn assert_eval_script_passes(lines: &[RunLine], name: &str) {
     );
 }
 
-/// The five cases of the eval-script tree, from one count of the tree: `$262.evalScript`
+/// The four cases of the eval-script tree, from one count of the tree: `$262.evalScript`
 /// declares in the global scope, throws the first `SyntaxError`, answers the completion value,
-/// and fails the run on a refusal and on the nesting limit inside it. These were five tests,
-/// each counting the same tree again (0.95 CPU seconds each, measured on 2026-11-23); the
-/// tree is counted once and every assertion of the five is made on that count, and a failure
-/// names the case (the path in its message). The five: `eval_script_declares_in_the_global_scope`,
-/// `eval_script_throws_the_first_syntax_error`, `eval_script_answers_the_completion_value`,
-/// `a_refusal_inside_eval_script_fails_the_run` and
+/// and fails the run on the nesting limit inside it. These were five tests (a fifth, on a
+/// refusal inside it, went with the last refusal of the parser), each counting the same tree
+/// again (0.95 CPU seconds each, measured on 2026-11-23); the tree is counted once and every
+/// assertion is made on that count, and a failure names the case (the path in its message).
+/// The four: `eval_script_declares_in_the_global_scope`,
+/// `eval_script_throws_the_first_syntax_error`, `eval_script_answers_the_completion_value` and
 /// `the_nesting_limit_inside_eval_script_fails_the_run`.
 #[test]
 fn eval_script_cases_declare_throw_answer_and_fail_on_a_refusal_and_the_nesting_limit() -> TestResult
 {
+    // Named in `TEST_OPT0_TESTS` of the root `Taskfile.yml` with this name; no refusal is left
+    // to fail on, so it holds the nesting limit alone.
     let (printed, lines) = counted_eval_script("cases")?;
     // eval_script_declares_in_the_global_scope
     assert_eval_script_passes(&lines, "declares-a-global.js");
@@ -666,26 +657,10 @@ fn eval_script_cases_declare_throw_answer_and_fail_on_a_refusal_and_the_nesting_
     assert_eval_script_passes(&lines, "throws-the-syntax-error.js");
     // eval_script_answers_the_completion_value
     assert_eval_script_passes(&lines, "answers-the-completion.js");
-    // a_refusal_inside_eval_script_fails_the_run:
-    // three cases pass; refusal-fails-the-run.js and nesting-fails-the-run.js catch the
-    // SyntaxError they name and fail.
-    assert_line(&printed, "test262 language/eval-script 5 0 0 5 3 2 0");
-    let runs = runs_of(&lines, "test/language/eval-script/refusal-fails-the-run.js");
-    assert_eq!(runs.len(), 2, "{lines:?}");
-    for line in runs {
-        assert_eq!(field(line, 5), "Failed", "{line:?}");
-        // The refusal moved the engine's count of refusals as well: its detail follows that of
-        // the mark of evalScript.
-        assert_eq!(
-            field(line, 6),
-            "evalScript: refused: function declaration as an if clause is not supported \
-             before slice 18 (1:8); counted refusal: 1 refusal(s)",
-            "{line:?}"
-        );
-    }
-    // The two runs of refusal-fails-the-run.js are counted as refused, and not the two of
-    // nesting-fails-the-run.js: the nesting limit is not a refusal.
-    assert_eq!(printed.errors("test262-refused"), ["test262-refused 2"]);
+    // three cases pass; nesting-fails-the-run.js catches the SyntaxError it names and fails.
+    assert_line(&printed, "test262 language/eval-script 4 0 0 4 3 1 0");
+    // The nesting limit is not a refusal: no run of the tree is counted refused.
+    assert_eq!(printed.errors("test262-refused"), ["test262-refused 0"]);
     // the_nesting_limit_inside_eval_script_fails_the_run:
     // the case nests 2000 parentheses, past the runner's limit.
     assert_eq!(run::LIMITS.parser_nesting, 1_000);
@@ -707,42 +682,18 @@ fn counted_dynamic_refusal(name: &str) -> Result<(Printed, Vec<RunLine>), Box<dy
     counted_runs("dynamic-refusal", name, &[])
 }
 
-/// Both runs of the case `name` of the dynamic-refusal tree fail on the engine's count of
-/// refusals, which moved by one in each, though the case caught the `SyntaxError`.
-fn assert_counted_refusal(lines: &[RunLine], name: &str) {
-    let path = format!("test/language/dynamic-refusal/{name}");
-    let runs = runs_of(lines, &path);
-    let seen: Vec<(&str, &str, &str)> = runs
-        .iter()
-        .map(|l| (field(l, 4), field(l, 5), field(l, 6)))
-        .collect();
-    assert_eq!(
-        seen,
-        [
-            ("non-strict", "Failed", "counted refusal: 1 refusal(s)"),
-            ("strict", "Failed", "counted refusal: 1 refusal(s)"),
-        ],
-        "{path}"
-    );
-}
-
-#[test]
-fn a_refusal_caught_inside_eval_fails_the_run() -> TestResult {
-    let (_, lines) = counted_dynamic_refusal("caught-in-eval")?;
-    assert_counted_refusal(&lines, "caught-in-eval.js");
-    Ok(())
-}
-
-#[test]
-fn a_refusal_caught_inside_function_fails_the_run() -> TestResult {
-    let (_, lines) = counted_dynamic_refusal("caught-in-function")?;
-    assert_counted_refusal(&lines, "caught-in-function.js");
-    Ok(())
-}
-
+/// The three cases of the dynamic-refusal tree pass in both modes and no run is counted
+/// refused: `caught-in-eval.js` and `caught-in-function.js` hold the if-clause function that
+/// the parser refused until `story:annexb-if-and-labelled-functions`, which now parses, so
+/// they catch nothing and the engine's count of refusals does not move; the grammar error of
+/// the third is caught as before. The tests that failed the first two on that count (a refusal
+/// caught inside `eval` and inside `Function`, and the count of the tree) went with the last
+/// refusal of the parser: no source moves the count any more.
 #[test]
 fn a_grammar_error_caught_inside_eval_passes() -> TestResult {
-    let (_, lines) = counted_dynamic_refusal("grammar-error-caught")?;
+    let (printed, lines) = counted_dynamic_refusal("grammar-error-caught")?;
+    assert_line(&printed, "test262 language/dynamic-refusal 3 0 0 3 3 0 0");
+    assert_eq!(printed.errors("test262-refused"), ["test262-refused 0"]);
     let path = "test/language/dynamic-refusal/grammar-error-caught-in-eval.js";
     let seen: Vec<(&str, &str, &str)> = runs_of(&lines, path)
         .iter()
@@ -886,16 +837,6 @@ fn an_async_case_fails_on_the_failure_line_and_when_done_is_not_called() -> Test
 fn a_case_without_the_flag_has_no_async_judgement() -> TestResult {
     let lines = async_lines()?;
     assert_eq!(async_runs(&lines, "not-async.js"), both_runs("Passed", ""));
-    Ok(())
-}
-
-#[test]
-fn counted_refusals_are_counted_refused() -> TestResult {
-    let (printed, _) = counted_dynamic_refusal("refused-count")?;
-    // Three cases: the grammar error passes, the two counted refusals fail.
-    assert_line(&printed, "test262 language/dynamic-refusal 3 0 0 3 1 2 0");
-    // Two cases, two runs each, every run counted refused once.
-    assert_eq!(printed.errors("test262-refused"), ["test262-refused 4"]);
     Ok(())
 }
 

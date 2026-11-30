@@ -407,3 +407,35 @@ fn many_block_functions_are_charged_as_they_are_read() {
     charged_as_read(&format!("{{ {} }}", functions.join(" ")));
     charged_as_read(&format!("switch (x) {{ {} }}", clauses.join(" ")));
 }
+
+/// Annex B.3.1 (`#sec-labelled-function-declarations`), non-strict code: a labelled function
+/// declaration is the declaration of its level, so it is hoisted to the top of that level: of a
+/// function body, of a block and of a script. In strict code it is a `SyntaxError`.
+#[test]
+fn a_labelled_function_declaration_is_hoisted_to_the_top_of_its_level() {
+    for (source, expected) in [
+        (
+            "function t() { return f(); L: function f() { return 1; } } t()",
+            "1",
+        ),
+        (
+            "function t() { return f(); L: M: function f() { return 2; } } t()",
+            "2",
+        ),
+        ("var r; { r = f(); L: function f() { return 3; } } r", "3"),
+        ("var r = f(); L: function f() { return 4; } r", "4"),
+        (
+            "var r = typeof f; { L: function f() {} } r",
+            "\"undefined\"",
+        ),
+    ] {
+        assert_eq!(run(limits(), source), normal(expected), "{source}");
+    }
+    let (_, strict) = run_both("L: function f() {}");
+    assert_eq!(
+        strict,
+        Outcome::Errors(vec![
+            "labelled function declaration in strict mode code (2:4)".to_string()
+        ]),
+    );
+}
