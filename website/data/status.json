@@ -20,15 +20,15 @@
     ]
   },
   "test262": {
-    "line": "test262 total 53801 8982 7 44812 38779 6032 1",
+    "line": "test262 total 53801 8982 7 44812 38973 5838 1",
     "exist": 53801,
     "excluded": 8982,
     "not_applicable": 7,
     "run": 44812,
-    "passed": 38779,
-    "failed": 6032,
+    "passed": 38973,
+    "failed": 5838,
     "budget": 1,
-    "passed_percent": "86.5"
+    "passed_percent": "86.9"
   },
   "delivery_slices": 19,
   "delivered": [1, 2, 3, 6, 5, 7, 10, 4, 9, 8, 11, 12],
@@ -279,16 +279,16 @@
       "name": "weak-references",
       "delivery": true,
       "delivered": false,
-      "line": "test262-slice 16 82 164 0 0 82 0 82 0",
+      "line": "test262-slice 16 82 164 0 0 82 31 51 0",
       "cases": 82,
       "runs": 164,
       "excluded": 0,
       "not_applicable": 0,
       "run": 82,
-      "passed": 0,
-      "failed": 82,
+      "passed": 31,
+      "failed": 51,
       "budget": 0,
-      "passed_percent": "0.0"
+      "passed_percent": "37.8"
     },
     {
       "slice": "17",
@@ -311,32 +311,32 @@
       "name": "annex-b",
       "delivery": true,
       "delivered": false,
-      "line": "test262-slice 18 1138 1459 0 0 1138 186 952 0",
+      "line": "test262-slice 18 1138 1459 0 0 1138 314 824 0",
       "cases": 1138,
       "runs": 1459,
       "excluded": 0,
       "not_applicable": 0,
       "run": 1138,
-      "passed": 186,
-      "failed": 952,
+      "passed": 314,
+      "failed": 824,
       "budget": 0,
-      "passed_percent": "16.3"
+      "passed_percent": "27.5"
     },
     {
       "slice": "19",
       "name": "staging",
       "delivery": true,
       "delivered": false,
-      "line": "test262-slice 19 1063 1977 0 0 1063 612 450 1",
+      "line": "test262-slice 19 1063 1977 0 0 1063 647 415 1",
       "cases": 1063,
       "runs": 1977,
       "excluded": 0,
       "not_applicable": 0,
       "run": 1063,
-      "passed": 612,
-      "failed": 450,
+      "passed": 647,
+      "failed": 415,
       "budget": 1,
-      "passed_percent": "57.5"
+      "passed_percent": "60.8"
     },
     {
       "slice": "20",
@@ -389,13 +389,13 @@
   ],
   "host_requirements": {
     "total": 228,
-    "test": 214,
-    "pending": 14,
+    "test": 216,
+    "pending": 12,
     "omitted": 0,
     "pending_by_slice": [
       {"slice": 13, "count": 2},
       {"slice": 14, "count": 6},
-      {"slice": 16, "count": 5},
+      {"slice": 16, "count": 3},
       {"slice": 18, "count": 1}
     ]
   },
