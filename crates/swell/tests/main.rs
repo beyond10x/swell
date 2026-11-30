@@ -45,6 +45,8 @@ mod builtins_bigint_json_and_number;
 mod builtins_boolean;
 #[cfg(any(not(test_modules), test_modules = "builtins_data_view"))]
 mod builtins_data_view;
+#[cfg(any(not(test_modules), test_modules = "builtins_disposable_stack"))]
+mod builtins_disposable_stack;
 #[cfg(any(not(test_modules), test_modules = "builtins_error_is_error"))]
 mod builtins_error_is_error;
 #[cfg(any(not(test_modules), test_modules = "builtins_function"))]

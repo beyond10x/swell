@@ -109,6 +109,7 @@ impl<H: Host> Agent<H> {
             ("Iterator", Intrinsic::Iterator),
             ("DataView", Intrinsic::DataView),
             ("ArrayBuffer", Intrinsic::ArrayBuffer),
+            ("DisposableStack", Intrinsic::DisposableStack),
         ] {
             let value = self.intrinsic(realm, which)?;
             let key = self.name_key(name)?;
