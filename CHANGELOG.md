@@ -139,6 +139,20 @@ Every number below comes from the gate, `task check`, on the released commit.
   named `arguments` is not stored when its declaration is evaluated. A real `caller` is not
   built: `f.caller` of a non-strict function is `undefined`, and the 12 cases of
   `test/staging/sm/` that need a value stay in slice 19.
+- The close of slice 15, `iterator-helpers-and-resources`
+  (`story:slice-15-conformance-close`): every case of the slice passes in every run,
+  `test262-slice 15 1304 2589 0 0 1304 1304 0 0`, and `15` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice; the 11 cases
+  that call the methods of two stories pass in their 22 runs. 211 cases (421 runs) of
+  `test/staging/` that failed at the start of the slice and pass now come into slice 15 from
+  slice 19 by 152 lines of the block (`docs/plan/slice-15/close-into-15.tsv`): 164 cases of
+  `sm/Iterator/` and 47 of `explicit-resource-management/` (`await using` 24,
+  `AsyncDisposableStack` 12, `DisposableStack` 7, `using` 3, `Symbol.dispose` 1). The table
+  of section 12 moves by them and by the close of slice 18: slice 15 1,304 cases and 2,589
+  runs, slice 19 649 and 1,171; the sums do not move. The conformance statement gains no
+  omission line for the slice; `Iterator.prototype.join` stays excluded as a stage 3
+  proposal. Four host requirements of the slice, HOST-280 to HOST-283, have a test and none
+  is pending.
 - `Reflect`, the first story of the ninth slice (`#sec-reflect-object`): the global `Reflect`,
   an ordinary object of `%Object.prototype%` with its 13 functions in the order of their
   clauses (`apply`, `construct`, `defineProperty`, `deleteProperty`, `get`,

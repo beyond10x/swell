@@ -32,6 +32,9 @@ fi
 runs=$1
 dir=${2:-docs/plan/slice-15}
 set -- "$dir"/story-*.cases.txt "$dir/close-later.tsv"
+# close-into-15.tsv, the close's file of the cases of later slices that come into slice 15, counts as a
+# list when it exists.
+[ ! -f "$dir/close-into-15.tsv" ] || set -- "$@" "$dir/close-into-15.tsv"
 for f in "$@"; do
   if [ ! -f "$f" ]; then
     echo "lists.sh: $f is not a file" >&2
