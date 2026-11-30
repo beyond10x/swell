@@ -254,12 +254,14 @@ pub fn host_150_hook_cx_cannot_evaluate_a_module() {}
 /// }
 /// ```
 ///
-/// and the same call on the `Agent` compiles:
+/// and the same function, with the same imports and parameters, calling a method a `Cx` has
+/// compiles, so the block above fails for the missing method and for nothing else:
 ///
 /// ```
-/// use swell::{Host, Agent, Job};
-/// fn host<H: Host>(agent: &mut Agent<H>, job: Job) {
-///     let _ = agent.run_job(job);
+/// use swell::{Host, Cx, Job};
+/// fn host_function<H: Host>(cx: &mut Cx<'_, H>, job: Job) {
+///     let _ = cx.perform_microtask_checkpoint();
+///     drop(job);
 /// }
 /// ```
 #[cfg(doctest)]
@@ -275,12 +277,14 @@ pub fn host_88_cx_has_no_run_job() {}
 /// }
 /// ```
 ///
-/// and the same call on the `Agent` compiles:
+/// and the same function, with the same imports and parameters, calling a method a `HookCx` has
+/// compiles, so the block above fails for the missing method and for nothing else:
 ///
 /// ```
-/// use swell::{Host, Agent, Job};
-/// fn host<H: Host>(agent: &mut Agent<H>, job: Job) {
-///     let _ = agent.run_job(job);
+/// use swell::{Host, HookCx, Job};
+/// fn hook<H: Host>(cx: &mut HookCx<'_, H>, job: Job) {
+///     let _ = cx.host_mut();
+///     drop(job);
 /// }
 /// ```
 #[cfg(doctest)]

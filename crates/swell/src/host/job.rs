@@ -129,6 +129,16 @@ impl<H: Host> Agent<H> {
     /// `result`. The entry spends at least that step, so that a budget of 0 ends it in
     /// `Terminated(StepBudget)` with the promise still pending. A promise that is not pending
     /// is a broken invariant (the waiter is settled by this job alone) and faults the agent.
+    ///
+    /// A termination cuts the job where it stands, as it cuts any entry (HOST-151 and HOST-208:
+    /// a builtin async function cut by a budget leaves its promise pending for good). The
+    /// answer is the termination; the token is spent; the agent stays `Alive`; the promise is
+    /// settled or pending, never anything between; the reactions that reached
+    /// `host_enqueue_promise_job` are the first of the promise's list, in its order and each
+    /// once, and the rest of the list is not run (FulfillPromise queues them one by one, each
+    /// charging a step and its bytes); the token's root is released; and the bytes after one
+    /// collection are balanced. A host that needs every reaction gives the job's entry a step
+    /// budget above the count of reactions.
     fn run_generic_job(&mut self, promise: ObjectRef, result: WaitResult) -> Completion<()> {
         self.charge_steps(1)?;
         let text = self.new_string_str(result.text())?;
@@ -147,6 +157,11 @@ impl<H: Host> Agent<H> {
     /// (the host's storage, charged to neither budget: its producer has charged the waiter);
     /// `host_enqueue_generic_job` gets it in a hook scope, truncated after. It runs no script
     /// and spends no step.
+    ///
+    /// One token per promise is the caller's duty: the job fulfils the promise, and
+    /// FulfillPromise asserts it is pending, so a second token of a promise the first one
+    /// fulfilled ends, when the host runs it, in `Terminated(EngineFault)` and faults the
+    /// agent. Atomics.waitAsync makes a promise per waiter and so keeps the duty.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "called by Atomics.waitAsync, a later story")
@@ -212,283 +227,4 @@ impl<H: Host> Agent<H> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::hooks::test_host::limits;
-    use super::super::hooks::{Job, JobKind, WaitResult};
-    use super::super::limits::{Limits, Seeds};
-    use super::{Agent, Host, HostError, Outcome};
-    use crate::host::{HookCx, PromiseState};
-    use crate::value::{ObjectRef, Realm, RealmRef, Root, Value};
-    use crate::{LoadRequest, Termination};
-    use alloc::string::String;
-    use alloc::vec::Vec;
-
-    /// A host whose generic and timeout hooks record every token they receive.
-    #[derive(Default)]
-    struct Recording {
-        generic: Vec<Job>,
-        timeout: Vec<(Job, f64)>,
-    }
-
-    impl Host for Recording {
-        fn host_enqueue_generic_job(cx: &mut HookCx<'_, Self>, job: Job) {
-            cx.host_mut().generic.push(job);
-        }
-        fn host_enqueue_timeout_job(cx: &mut HookCx<'_, Self>, job: Job, milliseconds: f64) {
-            cx.host_mut().timeout.push((job, milliseconds));
-        }
-        fn host_enqueue_finalization_registry_cleanup_job(_cx: &mut HookCx<'_, Self>, _job: Job) {}
-        fn host_load_imported_module(_cx: &mut HookCx<'_, Self>, _request: LoadRequest) {}
-        fn host_system_utc_epoch_nanoseconds(
-            _cx: &mut HookCx<'_, Self>,
-            _global: ObjectRef,
-        ) -> i128 {
-            0
-        }
-    }
-
-    /// An agent with `limits` and a realm made with no setup closure.
-    fn setup_with(limits: Limits) -> (Agent<Recording>, Realm) {
-        let seeds = Seeds {
-            hash_key: [1; 16],
-            random_seed: [2; 32],
-        };
-        let mut agent = Agent::new(Recording::default(), limits, seeds).unwrap();
-        let Ok(Outcome::Normal(realm)) = agent.create_realm(None, None) else {
-            panic!("create_realm refused");
-        };
-        (agent, realm)
-    }
-
-    fn setup() -> (Agent<Recording>, Realm) {
-        setup_with(limits())
-    }
-
-    /// A pending promise of `realm`: a root that keeps it alive, and its handle.
-    fn pending_promise(agent: &mut Agent<Recording>, realm: &Realm) -> (Root, ObjectRef) {
-        agent
-            .with_cx(realm, |cx| {
-                let capability = cx.new_promise_capability().unwrap();
-                let root = cx.root(Value::Object(capability.promise)).unwrap();
-                (root, capability.promise)
-            })
-            .unwrap()
-    }
-
-    /// The scoped handle of `realm`, as a hook receives it.
-    fn realm_ref(agent: &Agent<Recording>, realm: &Realm) -> RealmRef {
-        RealmRef {
-            handle: agent.heap.roots.get_realm(&realm.0).unwrap(),
-        }
-    }
-
-    /// The text a fulfilled promise holds as its value.
-    fn fulfilled_text(agent: &mut Agent<Recording>, realm: &Realm, promise: &Root) -> String {
-        let PromiseState::Fulfilled(result) = agent.promise_state(promise).unwrap() else {
-            panic!("the promise is not fulfilled");
-        };
-        agent
-            .with_cx(realm, |cx| {
-                let Value::String(text) = cx.get(&result).unwrap() else {
-                    panic!("the value is not a String");
-                };
-                cx.to_rust_string_lossy(text).unwrap()
-            })
-            .unwrap()
-    }
-
-    fn is_pending(agent: &mut Agent<Recording>, promise: &Root) -> bool {
-        matches!(agent.promise_state(promise).unwrap(), PromiseState::Pending)
-    }
-
-    /// The records of the object arena that are live.
-    fn live_objects(agent: &Agent<Recording>) -> usize {
-        let mut count = 0;
-        let mut from = 0;
-        while let Some(handle) = agent.heap.objects.next_from(from, |_| true) {
-            count += 1;
-            from = usize::try_from(handle.index).unwrap() + 1;
-        }
-        count
-    }
-
-    /// HostEnqueueGenericJob (`#sec-hostenqueuegenericjob`): the token the host gets is a
-    /// `Generic` job of the realm of the call, and nothing is fulfilled until the host runs it.
-    #[test]
-    fn a_generic_job_fulfils_its_promise_with_the_result_when_the_host_runs_it() {
-        let (mut agent, realm) = setup();
-        let at = realm_ref(&agent, &realm);
-        let (ok, ok_object) = pending_promise(&mut agent, &realm);
-        let (late, late_object) = pending_promise(&mut agent, &realm);
-        agent
-            .enqueue_generic_job(ok_object, WaitResult::Ok, Some(at))
-            .unwrap();
-        agent
-            .enqueue_generic_job(late_object, WaitResult::TimedOut, Some(at))
-            .unwrap();
-        assert!(agent.host().timeout.is_empty());
-        let jobs = core::mem::take(&mut agent.host_mut().generic);
-        assert_eq!(jobs.len(), 2);
-        assert!(
-            is_pending(&mut agent, &ok),
-            "nothing is fulfilled before run_job"
-        );
-        assert!(is_pending(&mut agent, &late));
-        for job in &jobs {
-            assert_eq!(job.kind(), JobKind::Generic);
-            assert_eq!(job.realm(), Some(at));
-        }
-        for job in jobs {
-            let outcome = agent.run_job(job).unwrap();
-            assert!(matches!(outcome, Outcome::Normal(())), "{outcome:?}");
-        }
-        assert_eq!(fulfilled_text(&mut agent, &realm, &ok), "ok");
-        assert_eq!(fulfilled_text(&mut agent, &realm, &late), "timed-out");
-    }
-
-    /// HostEnqueueTimeoutJob (`#sec-hostenqueuetimeoutjob`): the milliseconds reach the hook
-    /// as given; one that is not non-negative and finite (HOST-86) enqueues nothing and ends
-    /// the run in `Terminated(EngineFault)`; the job runs to `Normal(())`, and the promise
-    /// stays pending here (`time_out_waiter` has no waiter list yet).
-    #[test]
-    fn a_timeout_job_carries_finite_milliseconds_and_runs_to_normal() {
-        let (mut agent, realm) = setup();
-        let at = realm_ref(&agent, &realm);
-        let (promise, object) = pending_promise(&mut agent, &realm);
-        agent.enqueue_timeout_job(object, Some(at), 250.5).unwrap();
-        assert!(agent.host().generic.is_empty());
-        let mut jobs = core::mem::take(&mut agent.host_mut().timeout);
-        assert_eq!(jobs.len(), 1);
-        let (job, milliseconds) = jobs.remove(0);
-        assert_eq!(milliseconds, 250.5);
-        assert_eq!(job.kind(), JobKind::Timeout);
-        assert_eq!(job.realm(), Some(at));
-        let outcome = agent.run_job(job).unwrap();
-        assert!(matches!(outcome, Outcome::Normal(())), "{outcome:?}");
-        assert!(is_pending(&mut agent, &promise));
-        agent.enqueue_timeout_job(object, Some(at), 0.0).unwrap();
-        assert_eq!(agent.host().timeout.len(), 1);
-        for bad in [f64::NAN, -1.0, f64::INFINITY] {
-            let (mut agent, realm) = setup();
-            let at = realm_ref(&agent, &realm);
-            let (_promise, object) = pending_promise(&mut agent, &realm);
-            let refused = agent.enqueue_timeout_job(object, Some(at), bad);
-            assert!(
-                matches!(
-                    refused,
-                    Err(crate::host::outcome::Abrupt::Terminated(
-                        Termination::EngineFault
-                    ))
-                ),
-                "{bad}: {refused:?}"
-            );
-            assert!(agent.host().timeout.is_empty(), "{bad} reached the hook");
-        }
-    }
-
-    /// A token dropped unrun drops its root: with the host's own root of the promise gone too,
-    /// the promise is collected, and the heap holds the objects it held before the promise was
-    /// made. While the token lives it keeps the promise alive.
-    #[test]
-    fn a_dropped_job_lets_its_promise_be_collected() {
-        let (mut agent, realm) = setup();
-        let at = realm_ref(&agent, &realm);
-        agent.collect().unwrap();
-        let before = live_objects(&agent);
-        let (root, object) = pending_promise(&mut agent, &realm);
-        agent
-            .enqueue_generic_job(object, WaitResult::Ok, Some(at))
-            .unwrap();
-        drop(root);
-        agent.collect().unwrap();
-        assert!(
-            agent.heap.objects.get(object.handle).is_ok(),
-            "the token keeps the promise alive"
-        );
-        assert!(live_objects(&agent) > before);
-        drop(core::mem::take(&mut agent.host_mut().generic));
-        agent.collect().unwrap();
-        assert!(agent.heap.objects.get(object.handle).is_err());
-        assert_eq!(live_objects(&agent), before);
-    }
-
-    /// HOST-192's released realm, which the interface cannot make (a `Realm` is released only by
-    /// its drop): the realm of a token is collected once its `Realm` is dropped, and `run_job`
-    /// of the token answers `Err(StaleHandle)`, runs nothing and leaves the promise pending;
-    /// the agent answers afterwards.
-    #[test]
-    fn run_job_of_a_released_realm_answers_stale_handle_and_runs_nothing() {
-        let (mut agent, realm) = setup();
-        let (doomed, doomed_realm) = {
-            let Ok(Outcome::Normal(second)) = agent.create_realm(None, None) else {
-                panic!("create_realm refused");
-            };
-            let at = realm_ref(&agent, &second);
-            (at, second)
-        };
-        let (promise, object) = pending_promise(&mut agent, &realm);
-        agent
-            .enqueue_generic_job(object, WaitResult::Ok, Some(doomed))
-            .unwrap();
-        drop(doomed_realm);
-        agent.collect().unwrap();
-        assert!(agent.heap.realms.get(doomed.handle).is_err());
-        let jobs = core::mem::take(&mut agent.host_mut().generic);
-        assert_eq!(jobs.len(), 1);
-        for job in jobs {
-            assert_eq!(agent.run_job(job).unwrap_err(), HostError::StaleHandle);
-        }
-        assert!(is_pending(&mut agent, &promise));
-        let at = realm_ref(&agent, &realm);
-        agent
-            .enqueue_generic_job(object, WaitResult::Ok, Some(at))
-            .unwrap();
-        for job in core::mem::take(&mut agent.host_mut().generic) {
-            assert!(matches!(agent.run_job(job).unwrap(), Outcome::Normal(())));
-        }
-        assert_eq!(fulfilled_text(&mut agent, &realm, &promise), "ok");
-    }
-
-    /// A job, generic or timeout, is an entry that spends at least one step: with
-    /// `steps_per_entry` of 0 it ends in `Terminated(StepBudget)` with its promise pending, and
-    /// the next entry, with a budget of one step, runs to its end and has spent exactly that
-    /// step.
-    #[test]
-    fn a_job_that_meets_a_zero_step_budget_leaves_its_promise_pending() {
-        let (mut agent, realm) = setup();
-        let at = realm_ref(&agent, &realm);
-        let (first, first_object) = pending_promise(&mut agent, &realm);
-        let (second, second_object) = pending_promise(&mut agent, &realm);
-        let (third, third_object) = pending_promise(&mut agent, &realm);
-        agent
-            .enqueue_generic_job(first_object, WaitResult::Ok, Some(at))
-            .unwrap();
-        agent
-            .enqueue_generic_job(second_object, WaitResult::Ok, Some(at))
-            .unwrap();
-        agent
-            .enqueue_timeout_job(third_object, Some(at), 10.0)
-            .unwrap();
-        let mut jobs = core::mem::take(&mut agent.host_mut().generic);
-        let mut timeouts = core::mem::take(&mut agent.host_mut().timeout);
-        agent.limits.steps_per_entry = 0;
-        let stopped = agent.run_job(jobs.remove(0)).unwrap();
-        assert!(
-            matches!(stopped, Outcome::Terminated(Termination::StepBudget)),
-            "{stopped:?}"
-        );
-        assert!(is_pending(&mut agent, &first));
-        let stopped = agent.run_job(timeouts.remove(0).0).unwrap();
-        assert!(
-            matches!(stopped, Outcome::Terminated(Termination::StepBudget)),
-            "{stopped:?}"
-        );
-        assert!(is_pending(&mut agent, &third));
-        agent.limits.steps_per_entry = 1;
-        let ran = agent.run_job(jobs.remove(0)).unwrap();
-        assert!(matches!(ran, Outcome::Normal(())), "{ran:?}");
-        assert_eq!(agent.last_entry_steps(), Ok(1));
-        assert_eq!(fulfilled_text(&mut agent, &realm, &second), "ok");
-        assert!(is_pending(&mut agent, &first));
-    }
-}
+mod tests;
