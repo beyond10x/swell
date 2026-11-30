@@ -177,6 +177,8 @@ global.Iterator.zipKeyed
 global.ArrayBuffer.isView
 global.ArrayBuffer[Symbol(Symbol.species)] get
 global.Int8Array.[[Prototype]]
+global.Uint8Array.fromBase64
+global.Uint8Array.fromHex
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
@@ -452,6 +454,10 @@ global.AsyncDisposableStack.prototype.disposed get
 global.AsyncDisposableStack.prototype.move
 global.AsyncDisposableStack.prototype.use
 global.Int8Array.[[Prototype]][Symbol(Symbol.species)] get
+global.Uint8Array.prototype.setFromBase64
+global.Uint8Array.prototype.setFromHex
+global.Uint8Array.prototype.toBase64
+global.Uint8Array.prototype.toHex
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]
 global.Int8Array.prototype.[[Prototype]].buffer get
