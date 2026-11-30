@@ -11,9 +11,11 @@
 //!
 //! `__lookupGetter__` and `__lookupSetter__` walk the prototype chain for the script: a step per
 //! object, the [[GetOwnProperty]] and [[GetPrototypeOf]] of a Proxy in the chain run its traps,
-//! and each object of the walk is used only by the calls that read it, at once, as the walk of
-//! `isPrototypeOf` does (`ops/objects.rs`). What a builtin holds across a step that may run
-//! code (the object ToObject made of a primitive, a key's atom) is on the agent's kept stack
+//! and each object of the walk is used by two calls with a safe point between them (its
+//! [[GetOwnProperty]], then its [[GetPrototypeOf]]). The current object is therefore held in one
+//! slot of the agent's kept stack, taken before the loop and overwritten at each hop, so the
+//! stack does not grow with the chain. What a builtin holds across a step that may run code
+//! (the object ToObject made of a primitive, a key's atom) is on that stack too
 //! (`builtins/object/mod.rs`).
 
 use crate::builtins::object::{ObjectBuiltin, argument};
@@ -242,7 +244,7 @@ impl<H: Host> Agent<H> {
     ) -> Completion<Value> {
         // 1. Let obj be ? ToObject(this value): new for a primitive, so kept across the walk.
         let mut object = self.to_object(this)?;
-        self.keep(Value::Object(object));
+        let level = self.keep(Value::Object(object));
         // 2. Let propertyKey be ? ToPropertyKey(key): it may run code, so its atom is kept.
         let key = self.to_property_key(argument(args, 0))?;
         self.keep_key(key);
@@ -265,7 +267,12 @@ impl<H: Host> Agent<H> {
             }
             // c. Set obj to ? obj.[[GetPrototypeOf]](). d. If obj is null, return undefined.
             match self.get_prototype_of(object)? {
-                Some(parent) => object = parent,
+                Some(parent) => {
+                    // A Proxy's trap may answer a new object that nothing else holds: the one
+                    // kept slot takes it before the next hop's calls can run code.
+                    self.set_kept(level, Value::Object(parent))?;
+                    object = parent;
+                }
                 None => return Ok(Value::Undefined),
             }
         }

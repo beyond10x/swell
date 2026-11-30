@@ -735,6 +735,52 @@ mod tests {
         }
     }
 
+    /// The walk of `__lookupGetter__` and `__lookupSetter__` holds its current level in one slot of
+    /// the kept stack, whatever the chain: after a lookup of an absent key through a chain of
+    /// 5,000 ordinary objects the capacity of the kept stack, which a push per hop would have
+    /// grown to the chain's length, is the few slots of the callers, and the stack is as long as
+    /// before.
+    #[test]
+    fn a_lookup_holds_its_level_in_one_kept_slot_whatever_the_chain() {
+        const CHAIN: usize = 5_000;
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let prototype = agent.current_intrinsic(Intrinsic::ObjectPrototype).unwrap();
+        let chain = agent.keep(Value::Undefined);
+        let mut head = agent
+            .ordinary_object_create(None, OrdinaryData::Plain)
+            .unwrap();
+        for _ in 1..CHAIN {
+            agent.set_kept(chain, Value::Object(head)).unwrap();
+            head = agent
+                .ordinary_object_create(Some(head), OrdinaryData::Plain)
+                .unwrap();
+        }
+        agent.set_kept(chain, Value::Object(head)).unwrap();
+        let absent = Value::String(agent.new_string_str("absent").unwrap());
+        agent.keep(absent);
+        let length = agent.kept.len();
+        for method in ["__lookupGetter__", "__lookupSetter__"] {
+            let key = agent.name_key(method).unwrap();
+            let function = agent.get(prototype, key).unwrap();
+            assert_eq!(
+                agent.call_value(function, Value::Object(head), &[absent]),
+                Ok(Value::Undefined),
+                "{method}"
+            );
+            assert_eq!(
+                agent.kept.len(),
+                length,
+                "{method}: the kept stack's length"
+            );
+            assert!(
+                agent.kept.capacity() < 64,
+                "{method}: the kept stack grew to {} slots for a chain of {CHAIN}",
+                agent.kept.capacity()
+            );
+        }
+    }
+
     /// `#sec-object.prototype.tostring`, steps 15 and 16: an own @@toStringTag that is a String
     /// replaces the builtinTag, of an ordinary object and of an Array; one that is not a String
     /// does not. A well-known symbol is needed, which the host interface does not hand out.
