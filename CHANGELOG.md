@@ -1593,6 +1593,10 @@ Every number below comes from the gate, `task check`, on the released commit.
   (`swell::array_buffer_limits::host_<n>_*`), and so have `HOST-11` and `HOST-122`. `HOST-122`
   (changed, slice 13) says that after `Handled` from `host_resize_array_buffer` the buffer
   keeps the length it had.
+- `HOST-232` (new, slice 13) has a test (`swell::typed_array_limits::host_232_*`): a typed
+  array constructor whose byte length is over what is left of the memory budget throws a
+  `RangeError` and the agent stays `Alive`; a byte length that fits while a record of the
+  engine does not ends the run in `Terminated(MemoryBudget)`. No public name changes.
 - `ErrorKind::SuppressedError` (new, slice 15): `error_summary` of a `SuppressedError` answers
   this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
   message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is

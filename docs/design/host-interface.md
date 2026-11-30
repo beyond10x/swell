@@ -302,6 +302,8 @@ binds every later allocation of a data block (the `grow` of a shared buffer in s
 
 **HOST-231** (ecma262:sec-createbytedatablock) `resize`, `transfer` and `transferToFixedLength` of a buffer to a length larger than what is left of the memory budget throw a `RangeError` the script can catch, nothing stays charged, the buffer keeps its length, and the agent stays `Alive`. [slice 13]
 
+**HOST-232** (ecma262:sec-allocatetypedarraybuffer) `new Uint8Array(n)`, and every typed array constructor given a length, whose byte length is larger than what is left of the memory budget throws a `RangeError` the script can catch, and the agent stays `Alive`. The room is what is left for the bytes the script sizes (the byte length of the buffer); a record of the engine that does not fit, such as the typed array's own object, which the script does not size, ends the run in `Terminated(MemoryBudget)`. The test holds both sides: a byte length over the room throws the `RangeError`, and a byte length that fits while the record does not ends in `Terminated(MemoryBudget)`. No constant of the engine sets the boundary. [slice 13]
+
 **HOST-12** (swell:D2) With `memory_bytes` 0, `create_realm` answers `Terminated(MemoryBudget)` and the agent stays `Alive`. [slice 1]
 
 **HOST-169** (swell:D2) With `memory_bytes` enough for a flat source's copy and its script record but not for its tree, `parse_script` of that source answers `Parsed::Terminated(MemoryBudget)`, and `heap_bytes()` then reads what it read before the call. [slice 6]
