@@ -2,10 +2,13 @@
 format: aep.planning-md/3
 id: story:the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm
 kind: story
-status: draft
+status: active
 title: The tests that read the realm's room hold at every size of the realm
 summary: 'The lane slow is red on the wave branch: 4 of the 8 runs of test-realm-sizes, 8 failures, and more with each unit that adds to the realm; the tests hold budgets fitted to one size of the realm. One unit makes them read the realm''s share from their own agent.'
-revision: 1
+revision: 3
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T05:20:51Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-11-30T05:20:51Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
 ---
 ## Context
 
