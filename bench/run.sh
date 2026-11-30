@@ -49,6 +49,7 @@ MEMORY_LIMIT_BYTES=4294967296
 LOADED_PER_CPU=1.0
 IDLE_WAIT_S=${BENCH_IDLE_WAIT_S:-600}
 IDLE_POLL_S=${BENCH_IDLE_POLL_S:-10}
+NEIGHBOUR_TRIES=${BENCH_NEIGHBOUR_TRIES:-6}
 
 die() {
   echo "bench: $*" >&2
@@ -633,7 +634,7 @@ wait_idle() {
 # neighbours: [{id, repo, started_ms, ended_ms, command}]}, the command its first 80
 # characters with each /home/<name>/ cut to ~/, an ended_ms of 0 a job that still runs. Without
 # a record of the job, {job: null, neighbours: [], unwatched: <why>}.
-neighbours() {
+neighbours_once() {
   if ! state=$(node_state); then
     jq -n -c '{job: null, neighbours: [], unwatched: "cannot read the node'"'"'s job list after the job"}' > "$6"
     return 0
@@ -653,6 +654,23 @@ neighbours() {
            | {id, repo, started_ms, ended_ms,
               command: ((.argv // []) | join(" ") | gsub("/home/[^/]+/"; "~/") | .[0:80])}]}
       end' > "$6"
+}
+
+# neighbours CONFIG SUITE WORKER ORIGIN SINCE FILE: neighbours_once, read again every IDLE_POLL_S
+# seconds, at most NEIGHBOUR_TRIES times, until the node's list holds the job as ended: the list
+# of a node reaches this machine a few seconds late, and a job of one second is not in it right
+# after it ends.
+neighbours() {
+  tries=0
+  while :; do
+    neighbours_once "$@"
+    if jq -e '.job != null and .job.ended_ms > 0' "$6" > /dev/null 2>&1; then
+      return 0
+    fi
+    tries=$((tries + 1))
+    [ "$tries" -lt "$NEIGHBOUR_TRIES" ] || return 0
+    sleep "$IDLE_POLL_S"
+  done
 }
 
 # all [WORKERS]: one pool job per (config, suite). A job whose log has no rows is run once more
