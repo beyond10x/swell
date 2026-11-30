@@ -58,6 +58,16 @@ const PROBE_ROOM: u64 = if cfg!(feature = "collect-every-safe-point") {
     256 * 1_024
 };
 
+/// The depth of the spread recursion: 500; 12 in the collect mode; the run that is compared to it
+/// has a fifth of the calls. Each call leaks the 31 values of its list when the credit is
+/// missing. A count under 500 does not do: measured, the heap after a collection differs by 7 x
+/// 64 KiB between 250 and 50 calls, with the credit in place.
+const SPREAD_CALLS: u32 = if cfg!(feature = "collect-every-safe-point") {
+    12
+} else {
+    500
+};
+
 /// What the memory test's script itself needs above the frames: its function, its names and its
 /// text.
 const SCRIPT_ROOM: u64 = 8 * 1_024;
@@ -200,8 +210,10 @@ fn interrupt_then_throw(cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Compl
 #[test]
 fn host_228_an_interrupt_ends_a_loop_of_tail_calls() {
     // From another thread.
+    // The step budget bounds the loop: a missing check ends in `StepBudget` and fails the
+    // assertion below, never at the runner's kill.
     let mut limits = limits_with_depth(8);
-    limits.steps_per_entry = 1 << 62;
+    limits.steps_per_entry = 5_000_000;
     let mut agent = agent_with(limits).unwrap();
     let realm = support::host::realm(&mut agent);
     let handle = agent.interrupt_handle();
@@ -413,4 +425,466 @@ fn frames_that_must_not_be_replaced_keep_their_frame() {
                      var it = g(); var a = it.next(); var b = it.next(); \
                      a.value === 7 && a.done === true && b.value === undefined && b.done === true;";
     assert_eq!(run(limits_with_depth(8), generator), normal("true"));
+}
+
+/// The value of every shape of a call in tail position, written by hand from
+/// the draft: a comma, `?:`, `||`, `&&`, `??`, a chain, a tagged template, a call that is no
+/// tail call (`new`, a builtin, a bound function, a Proxy, a direct `eval`), the `this` value,
+/// `super`, `new.target`, a callee that is a generator, an async function or an arrow.
+#[test]
+fn every_shape_of_a_tail_call_answers_what_the_call_would() {
+    let source = "var log = [];\n\
+        function g(x) { return 'g' + x; }\n\
+        function h(x) { return 'h' + x; }\n\
+        function tag(s, v) { return s[0] + '|' + v + '|' + s[1]; }\n\
+        function Ctor(v) { this.v = v; }\n\
+        var o = { m(x) { 'use strict'; return this === o ? 'om' + x : 'bad'; }, n: null };\n\
+        function a1() { 'use strict'; return g(1), 'k'; }\n\
+        function a2() { 'use strict'; return (g(1), g(2)); }\n\
+        function a3(c) { 'use strict'; return c ? g(1) : h(2); }\n\
+        function a4() { 'use strict'; return g(1) || 0; }\n\
+        function a5() { 'use strict'; return 0 || g(3); }\n\
+        function a6() { 'use strict'; return null ?? h(4); }\n\
+        function a7(p) { 'use strict'; return p?.m(5); }\n\
+        function a8(p) { 'use strict'; return p?.(6); }\n\
+        function a9(p) { 'use strict'; return p?.m(1)(2); }\n\
+        function a10() { 'use strict'; return tag`a${1}b`; }\n\
+        function a11() { 'use strict'; return new Ctor(1); }\n\
+        function a12() { 'use strict'; return (0, o.m)(1); }\n\
+        function a13() { 'use strict'; return (o.m)(1); }\n\
+        function a14() { 'use strict'; return o?.m(1); }\n\
+        function a15() { 'use strict'; return o.m.call(o, 2); }\n\
+        function a16() { 'use strict'; return o.m.apply(o, [3]); }\n\
+        class T { static a17(...args) { return g(...args); } }\n\
+        function a17(x) { return T.a17(x); }\n\
+        function a18() { 'use strict'; return o.m(...[8]); }\n\
+        function a19() { 'use strict'; return eval('g(9)'); }\n\
+        function a20() { 'use strict'; return (0, eval)('g(10)'); }\n\
+        function a21() { 'use strict'; var l = 'local'; return eval('l'); }\n\
+        function a22() { 'use strict'; return g(h(1)); }\n\
+        function a23() { 'use strict'; return g(1) + 1; }\n\
+        function a24() { 'use strict'; return typeof g(1); }\n\
+        function a25() { 'use strict'; return !g(1); }\n\
+        function a26() { 'use strict'; return void g(1); }\n\
+        function a28() { 'use strict'; var b = g.bind(null, 'b'); return b(1); }\n\
+        function a29() { 'use strict'; var p = new Proxy(g, {}); return p(11); }\n\
+        function a30() { 'use strict'; return Math.max(1, 2); }\n\
+        class P { who() { return 'P'; } }\n\
+        class C extends P { who() { return 'C'; } m() { return this.n(); } n() { return super.who(); } }\n\
+        function a31() { 'use strict'; return new C().m(); }\n\
+        function nt() { return new.target === undefined ? 'nt-undefined' : 'nt-set'; }\n\
+        function a32() { 'use strict'; return nt(); }\n\
+        function a33() { 'use strict'; return new nt() instanceof nt ? 'obj' : 'other'; }\n\
+        function* gen() { yield 1; yield 2; }\n\
+        function a34() { 'use strict'; return gen(); }\n\
+        async function asy() { return 5; }\n\
+        function a35() { 'use strict'; return asy(); }\n\
+        var arrow = (x) => 'arrow' + x;\n\
+        function a36() { 'use strict'; return arrow(1); }\n\
+        function sloppyThis() { return this === globalThis; }\n\
+        function a37() { 'use strict'; return sloppyThis(); }\n\
+        function a38(c) { 'use strict'; return c ? gen : asy; }\n\
+        var r = [a1(), a2(), a3(true), a3(false), a4(), a5(), a6(), a7(o), a7(null), a8(g), a8(undefined),\n\
+          a9({ m() { return g; } }), a9(null), a10(), a11().v, a12(), a13(), a14(), a15(), a16(), a17(7),\n\
+          a18(), a19(), a20(), a21(), a22(), a23(), a24(), a25(), a26(), a28(), a29(), a30(), a31(),\n\
+          a32(), a33(), a34().next().value, a35() instanceof Promise, a36(), a37(), a38(true) === gen];\n\
+        var s = ''; for (var i = 0; i < r.length; i++) { s += String(r[i]) + ','; } s;";
+    let expected = "k,g2,g1,h2,g1,g3,h4,om5,undefined,g6,undefined,g2,undefined,a|1|b,1,bad,om1,om1,om2,om3,g7,om8,g9,g10,local,gh1,g11,string,false,undefined,gb,g11,2,P,nt-undefined,obj,1,true,arrow1,true,true,";
+    assert_eq!(run(limits(), source), normal(&format!("\"{expected}\"")));
+}
+
+/// The depth of the recursions of the position test: 12, past `frame_depth` 8.
+const DEPTH: u32 = 12;
+
+/// The same shapes under `frame_depth` 8 and a recursion of [`DEPTH`] calls: a
+/// tail position ends in `Normal("0")`, every other position in a `RangeError`.
+#[test]
+fn the_positions_of_a_recursion_end_where_the_draft_says() {
+    let tail: &[(&str, &str)] = &[
+        ("conditional", "return n === 0 ? 0 : f(n - 1);"),
+        ("comma", "return n === 0 ? 0 : (0, f(n - 1));"),
+        ("logical and", "return n && f(n - 1);"),
+        ("logical or", "return !n ? 0 : (0 || f(n - 1));"),
+        ("nullish", "return n === 0 ? 0 : (null ?? f(n - 1));"),
+        ("chain member", "return n === 0 ? 0 : o?.f(n - 1);"),
+        ("chain call", "return n === 0 ? 0 : f?.(n - 1);"),
+        ("chain of members", "return n === 0 ? 0 : o?.p.f(n - 1);"),
+        ("spread", "return n === 0 ? 0 : f(...[n - 1]);"),
+        ("member", "return n === 0 ? 0 : o.f(n - 1);"),
+        ("parenthesized callee", "return n === 0 ? 0 : (f)(n - 1);"),
+        (
+            "eval as the callee value",
+            "return n === 0 ? 0 : eval('f')(n - 1);",
+        ),
+        ("tag", "return n === 0 ? 0 : tag`${n - 1}`;"),
+        (
+            "catch without finally",
+            "if (n === 0) return 0; try { throw 1; } catch (e) { return f(n - 1); }",
+        ),
+        (
+            "finally",
+            "if (n === 0) return 0; try { } finally { return f(n - 1); }",
+        ),
+        (
+            "finally over a throw",
+            "if (n === 0) return 0; try { throw 1; } finally { return f(n - 1); }",
+        ),
+        (
+            "after a try",
+            "if (n === 0) return 0; try { } catch (e) { } return f(n - 1);",
+        ),
+        (
+            "switch",
+            "switch (n) { case 0: return 0; default: return f(n - 1); }",
+        ),
+        ("label", "if (n === 0) return 0; l: { return f(n - 1); }"),
+        (
+            "block with a closure",
+            "if (n === 0) return 0; { let x = n; var c = () => x; return f(n - 1); }",
+        ),
+        (
+            "while",
+            "if (n === 0) return 0; while (true) { return f(n - 1); }",
+        ),
+        (
+            "for let",
+            "if (n === 0) return 0; for (let i = 0; i < 1; i++) { return f(n - 1); }",
+        ),
+    ];
+    let not_tail: &[(&str, &str)] = &[
+        ("add", "return n === 0 ? 0 : 1 + f(n - 1);"),
+        ("comma first", "return n === 0 ? 0 : (f(n - 1), 0);"),
+        ("or left", "return n === 0 ? 0 : (f(n - 1) || 0);"),
+        ("and left", "return n === 0 ? 0 : (f(n - 1) && 0);"),
+        ("nullish left", "return n === 0 ? 0 : (f(n - 1) ?? 0);"),
+        ("typeof", "return n === 0 ? 0 : typeof f(n - 1);"),
+        ("void", "return n === 0 ? 0 : void f(n - 1);"),
+        ("argument", "return n === 0 ? 0 : id(f(n - 1));"),
+        ("test", "return n === 0 ? 0 : f(n - 1) ? 0 : 0;"),
+        (
+            "try block with catch",
+            "try { return n === 0 ? 0 : f(n - 1); } catch (e) { throw e; }",
+        ),
+        (
+            "try block with finally",
+            "try { return n === 0 ? 0 : f(n - 1); } finally { }",
+        ),
+        (
+            "catch with finally",
+            "try { throw 1; } catch (e) { return n === 0 ? 0 : f(n - 1); } finally { }",
+        ),
+        (
+            "catch inside a try block",
+            "try { try { throw 1; } catch (e) { return n === 0 ? 0 : f(n - 1); } } catch (e2) { throw e2; }",
+        ),
+        (
+            "for of",
+            "for (var x of [1]) { return n === 0 ? 0 : f(n - 1); }",
+        ),
+        (
+            "for of in a try",
+            "if (n === 0) return 0; for (var x of [1]) { try { } catch (e) { } return f(n - 1); }",
+        ),
+    ];
+    let prelude = "function id(v) { return v; } function tag(s, v) { return f(v); } \
+                   var o = { f: function (n) { return f(n); }, p: { f: function (n) { return f(n); } } };";
+    for (name, body) in tail {
+        // The shapes that call through `o` reach `f` by a second tail call.
+        let source = format!("\"use strict\"; {prelude} function f(n) {{ {body} }} f({DEPTH});");
+        assert_eq!(
+            run(limits_with_depth(8), &source),
+            normal("0"),
+            "tail: {name}"
+        );
+    }
+    for (name, body) in not_tail {
+        let source = format!("\"use strict\"; {prelude} function f(n) {{ {body} }} f({DEPTH});");
+        assert_eq!(
+            run(limits_with_depth(8), &source),
+            range_error(),
+            "not tail: {name}"
+        );
+    }
+    // An arrow's concise body, a static method and a getter-free class method.
+    let arrow = format!("\"use strict\"; var f = (n) => n === 0 ? 0 : f(n - 1); f({DEPTH});");
+    assert_eq!(run(limits_with_depth(8), &arrow), normal("0"), "arrow");
+    let method = format!(
+        "class A {{ static s(n) {{ return n === 0 ? 0 : A.s(n - 1); }} m(n) {{ return n === 0 ? 0 : this.m(n - 1); }} }} \
+         A.s({DEPTH}) + new A().m({DEPTH});"
+    );
+    assert_eq!(run(limits_with_depth(8), &method), normal("0"), "methods");
+}
+
+/// what the replaced frame held. A closure over the block's `let` lives on, the
+/// `catch` and `finally` blocks leave nothing behind, a sloppy callee's mapped `arguments` and
+/// a callee with more parameters than the caller passed work, `for`-`of` closes its iterator.
+#[test]
+fn the_replaced_frame_leaves_nothing_the_callee_reads() {
+    let source = "var keep, keep2, closed = 0;\n\
+        function store() { return 0; }\n\
+        function s4() { 'use strict'; let x = 1; keep = () => ++x; return store(); }\n\
+        function s5() { 'use strict'; { let y = 'y'; const z = 'z'; class K { static k() { return y + z; } } keep2 = K.k; return store(); } }\n\
+        function mapped(a) { arguments[0] = 'm'; return a; }\n\
+        function unmapped(a) { 'use strict'; arguments[0] = 'm'; return a; }\n\
+        function viaMapped() { 'use strict'; return mapped('x'); }\n\
+        function viaUnmapped() { 'use strict'; return unmapped('x'); }\n\
+        function many(a, b, c, d, e, f) { var u = [a, b, c, d, e, f, arguments.length]; return u.join('-'); }\n\
+        function fewArgs() { 'use strict'; return many(1); }\n\
+        function manyArgs() { 'use strict'; return ((a, b) => a + b)(1, 2, 3, 4, 5, 6, 7, 8); }\n\
+        function viaMany() { 'use strict'; return many(1, 2, 3, 4, 5, 6, 7, 8); }\n\
+        function thrower() { throw 'T'; }\n\
+        function s6() { 'use strict'; try { throw 1; } catch (e) { return thrower(); } }\n\
+        function outer() { try { return s6(); } catch (e) { return 'caught ' + e; } }\n\
+        function ok() { return 'ok'; }\n\
+        function s7() { 'use strict'; try { throw 'pending'; } finally { return ok(); } }\n\
+        function s7b() { 'use strict'; try { return 'a'; } finally { return ok(); } }\n\
+        function s7c() { 'use strict'; try { try { throw 1; } finally { return ok(); } } catch (e) { return 'caught'; } }\n\
+        var it = { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { closed++; return {}; } }; } };\n\
+        function s8() { 'use strict'; for (var v of it) { return ok(); } }\n\
+        function s9() { 'use strict'; var a = 1, b = 2; { let c = 3; return sum(a, b, c); } }\n\
+        function sum(a, b, c) { return a + b + c; }\n\
+        class U { static s10(...rest) { return sum(...rest); } }\n\
+        function s10(a, b, c) { return U.s10(a, b, c); }\n\
+        var r = [s4(), keep(), keep(), s5(), keep2(), viaMapped(), viaUnmapped(), fewArgs(), viaMany(), manyArgs(),\n\
+          outer(), s7(), s7b(), s7c(), s8(), closed, s9(), s10(1, 2, 3)];\n\
+        var s = ''; for (var i = 0; i < r.length; i++) { s += String(r[i]) + ','; } s;";
+    let expected = "0,2,3,0,yz,m,x,1------1,1-2-3-4-5-6-8,3,caught T,ok,ok,ok,ok,1,6,6,";
+    assert_eq!(
+        run(limits_with_depth(8), source),
+        normal(&format!("\"{expected}\""))
+    );
+}
+
+/// The realm. A function of another realm called in tail position runs in its
+/// realm and the caller's realm is current again after it returns; a value that is not callable
+/// throws the `TypeError` of the caller's realm, as the call that is no tail call does.
+#[test]
+fn a_tail_call_across_realms_keeps_each_realm() {
+    let mut agent = agent_with(limits_with_depth(8)).unwrap();
+    let realm = support::host::realm(&mut agent);
+    let other = support::host::realm(&mut agent);
+    assert_eq!(
+        eval_text(
+            &mut agent,
+            &other,
+            "function foreign() { null.x; } function fine() { return 'f'; } \
+             function tg() { return this === globalThis; } var plain = {};"
+        ),
+        normal("undefined")
+    );
+    let realm_global = support::host::global(&mut agent, &realm);
+    let other_global = support::host::global(&mut agent, &other);
+    agent
+        .with_cx(&realm, |cx| {
+            let global = support::host::object(cx, &realm_global);
+            let other_global = support::host::object(cx, &other_global);
+            for name in ["foreign", "fine", "tg", "plain"] {
+                let value = support::host::get(cx, other_global, name);
+                let key = support::host::key(cx, name);
+                cx.set(global, key, value, true).unwrap().unwrap();
+            }
+        })
+        .unwrap();
+    let source = "'use strict';\n\
+        function who(f) { try { f(); } catch (e) { return e instanceof TypeError ? 'here' : 'there'; } return 'none'; }\n\
+        function viaTail() { return foreign(); }\n\
+        function viaCall() { return 1 + foreign(); }\n\
+        function notCallableTail() { return plain(); }\n\
+        function notCallableCall() { return 1 + plain(); }\n\
+        function viaFine() { return fine(); }\n\
+        function after() { var r = viaFine(); try { null.x; } catch (e) { return e instanceof TypeError ? 'here' : 'there'; } }\n\
+        function boom() { viaFine(); (void 0)(); }\n\
+        function viaThis() { return tg(); }\n\
+        [who(viaTail), who(viaCall), who(notCallableTail), who(notCallableCall), after(), who(boom), viaThis()].join();";
+    assert_eq!(
+        eval_text(&mut agent, &realm, source),
+        normal("\"there,there,here,here,here,here,true\"")
+    );
+}
+
+/// `frame_depth` counts the frames that are left: of `a -> b -> c -> a` where
+/// `a` calls `b` in a sum and `b` and `c` call in tail position, a recursion of 18 steps ends
+/// and one of 19 throws a `RangeError`, with `frame_depth` 8. `reentry_depth` still bounds a tail
+/// call through a bound function and a Proxy of a script function, which the replacement leaves
+/// to the call from Rust.
+#[test]
+fn frame_depth_counts_mixed_calls_and_reentry_depth_bounds_wrapped_callees() {
+    let cycle = "\"use strict\"; \
+        function a(n) { return n === 0 ? 0 : 1 + b(n - 1); } \
+        function b(n) { return c(n); } \
+        function c(n) { return a(n - 1); }";
+    // a(n) -> b(n - 1) -> c -> a(n - 2): a cycle takes 2 off n.
+    for (m, outcome) in [(2, normal("1")), (12, normal("6")), (14, range_error())] {
+        assert_eq!(
+            run(limits_with_depth(8), &format!("{cycle} a({m});")),
+            outcome,
+            "m {m}"
+        );
+    }
+    let mut limits = limits_with_depth(1_000);
+    limits.reentry_depth = 8;
+    for wrapper in [
+        "var w = f.bind(null);",
+        "var w = new Proxy(f, {});",
+        "var w = { call: f.bind(null) }.call;",
+    ] {
+        let source = format!(
+            "\"use strict\"; function f(n) {{ return n === 0 ? 0 : w(n - 1); }} {wrapper} f(50);"
+        );
+        assert_eq!(run(limits, &source), range_error(), "{wrapper}");
+    }
+}
+
+/// Set by [`signal_the_loop_started`]: the loop of tail calls has started.
+static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A host function that tells the interrupting thread that the loop of tail calls has started.
+/// It does not set the flag itself: every call of a host function reads the flag when it
+/// returns, and the subject here is the check of the replacement of a frame.
+fn signal_the_loop_started(_cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Completion<Value> {
+    STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(Value::Undefined)
+}
+
+/// HOST-228, bounded: a thread sets the flag 5 ms after the first host call of a function that
+/// tail-calls itself, and nothing but tail calls runs after that call, so the replacement of the
+/// frame is the one check that can end the run: `Terminated(Interrupted)`. A loop of tail calls
+/// without that check ends in the step budget (5,000,000 steps, far over 5 ms) and the case
+/// fails on its assertion, not on the runner's kill.
+#[test]
+fn a_thread_interrupt_ends_a_tail_loop_before_the_step_budget() {
+    for (form, body) in [
+        ("plain", "return f();"),
+        ("spread", "return f(...[]);"),
+        ("member", "return o.f();"),
+        ("chain", "return f?.();"),
+        ("conditional", "return n ? 0 : f();"),
+    ] {
+        STARTED.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mut limits = limits_with_depth(8);
+        limits.steps_per_entry = 5_000_000;
+        let mut agent = agent_with(limits).unwrap();
+        let realm = support::host::realm(&mut agent);
+        define_function(&mut agent, &realm, "h", 0, signal_the_loop_started, false);
+        let handle = agent.interrupt_handle();
+        let from_thread = handle.clone();
+        let interrupter = thread::spawn(move || {
+            while !STARTED.load(std::sync::atomic::Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            thread::sleep(Duration::from_millis(5));
+            from_thread.interrupt();
+        });
+        let source = format!(
+            "\"use strict\"; var n = 0, started = false; var o = {{ f() {{ return f(); }} }}; \
+             function f() {{ if (!started) {{ started = true; h(); }} {body} }} f();"
+        );
+        let outcome = eval_text(&mut agent, &realm, &source);
+        STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
+        interrupter.join().unwrap();
+        assert_eq!(
+            outcome,
+            Outcome::Terminated(Termination::Interrupted),
+            "{form}"
+        );
+        assert!(!handle.is_set(), "{form}");
+        assert_eq!(agent.state(), AgentState::Alive, "{form}");
+    }
+}
+
+/// HOST-227 and the memory budget with two functions of different frame sizes: the callee has
+/// more parameters and locals than the caller and the other way round. A recursion of [`CALLS`]
+/// calls in a room of about [`ROOM_FRAMES`] probe frames ends in `Normal`, and the heap after a
+/// collection is the same after [`CALLS`] and after `CALLS / 5` calls.
+#[test]
+fn a_mutual_tail_recursion_of_unequal_frames_holds_one_frame_of_memory() {
+    let realm_bytes = realm_bytes();
+    let per_frame = frame_cost(realm_bytes);
+    let recursion = |m: u32| {
+        format!(
+            "\"use strict\"; \
+             function a(n, x) {{ return n === 0 ? 0 : b(n - 1, x, 1, 2, 3, 4, 5, 6); }} \
+             function b(n, p, q, r, s, t, u, v) {{ var w = n, z = w + 1, y = z + 1; return a(n, y); }} \
+             a({m:>5}, 0);"
+        )
+    };
+    let mut heap = Vec::new();
+    for m in [CALLS, CALLS / 5] {
+        let (mut agent, realm) = agent_with_room(realm_bytes, ROOM_FRAMES * 3, per_frame);
+        assert_eq!(
+            eval_text(&mut agent, &realm, &recursion(m)),
+            normal("0"),
+            "{m} calls"
+        );
+        agent.collect().unwrap();
+        heap.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(
+        heap[0],
+        heap[1],
+        "heap after {CALLS} calls and after {}",
+        CALLS / 5
+    );
+}
+
+/// A callee that is the global `eval` replaced by a script function is a tail
+/// call like any other (`TailCallEval` and `TailCallEvalSpread` reach the replacement only when
+/// the callee is not `%eval%`), by the plain form and by the spread form.
+#[test]
+fn a_script_function_named_eval_is_replaced_like_any_callee() {
+    let mut agent = agent_with(limits_with_depth(8)).unwrap();
+    let realm = support::host::realm(&mut agent);
+    for (form, call) in [("plain", "eval(n - 1)"), ("spread", "eval(...[n - 1])")] {
+        assert_eq!(
+            eval_text(
+                &mut agent,
+                &realm,
+                "globalThis.eval = function (n) { 'use strict'; return r(n); };"
+            ),
+            normal("object"),
+            "{form}"
+        );
+        let source =
+            format!("\"use strict\"; function r(n) {{ return n === 0 ? 0 : {call}; }} r({DEPTH});");
+        assert_eq!(
+            eval_text(&mut agent, &realm, &source),
+            normal("0"),
+            "{form}"
+        );
+    }
+}
+
+/// The list of a spread call is credited when the frame is replaced: a
+/// recursion of [`SPREAD_CALLS`] spread calls with 30 more arguments each holds the heap it held after
+/// a fifth of them (the room is the test limits' 64 MiB: the arrays the spread makes are
+/// garbage until the collection, so a room of a few frames would end in `MemoryBudget` for any
+/// loop of spread calls).
+#[test]
+fn a_spread_tail_recursion_credits_its_argument_list() {
+    let recursion = |m: u32| {
+        format!(
+            "\"use strict\"; var big = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, \
+             21, 22, 23, 24, 25, 26, 27, 28, 29, 30]; \
+             class T {{ static f(n, ...rest) {{ return n === 0 ? 0 : T.f(n - 1, ...rest); }} }} \
+             T.f({m:>5}, ...big);"
+        )
+    };
+    let mut heap = Vec::new();
+    for m in [SPREAD_CALLS, SPREAD_CALLS / 5] {
+        let mut agent = agent_with(limits_with_depth(8)).unwrap();
+        let realm = support::host::realm(&mut agent);
+        assert_eq!(
+            eval_text(&mut agent, &realm, &recursion(m)),
+            normal("0"),
+            "{m} calls"
+        );
+        agent.collect().unwrap();
+        heap.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(
+        heap[0],
+        heap[1],
+        "heap after {SPREAD_CALLS} calls and after {}",
+        SPREAD_CALLS / 5
+    );
 }

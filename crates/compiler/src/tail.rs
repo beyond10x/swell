@@ -22,9 +22,13 @@
 //! body of a function whose `return` gives the caller its own value: a script, eval code, module
 //! code, a generator, an async function, an async generator, a derived constructor (its return
 //! rule reads the frame), a class field initializer and a static block
-//! ([`Compiler::tail_allowed`]).
+//! ([`Compiler::tail_allowed`]; a sync generator is held by the `Control::Finally` entry of its
+//! body).
+//!
 //! A block that holds a `using` declaration after the declaration is a blocker as well
-//! (15.10.2, Note 3): the compile of `using` calls the same two functions around it.
+//! (15.10.2, Note 3). Nothing compiles `using` on this head: the story that does raises and
+//! lowers the blocker with [`Compiler::tail_blocker_raise`] and
+//! [`Compiler::tail_blocker_lower`]; nothing calls them for it yet.
 
 use swell_syntax::ast::{Expr, ExprId};
 

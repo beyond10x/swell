@@ -826,8 +826,9 @@ pub(crate) struct Compiler<'a, 'm> {
     /// The optional chains being compiled, innermost last.
     chains: Vec<Chain>,
     /// Whether a `return` of the template can end in a tail call (`tail.rs`): true only for a
-    /// function that is no generator, no async function and no derived constructor, and no
-    /// field initializer or static block; false for a script, eval code and module code.
+    /// function that is no async function (an async generator included) and no derived
+    /// constructor, and no field initializer or static block; false for a script, eval code and
+    /// module code. A sync generator stays false by the `Control::Finally` entry of its body.
     pub(crate) tail_allowed: bool,
     /// The regions open in which no call is in tail position ([`Compiler::tail_blocked`]).
     pub(crate) tail_blockers: u32,

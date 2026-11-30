@@ -2599,3 +2599,194 @@ fn a_call_is_a_tail_call_only_where_the_draft_says() {
     let code = compile_module_text("g(); a ? g() : h(); await 0;").unwrap();
     assert_eq!(tail_and_plain_calls(&code.instructions).0, 0, "module");
 }
+
+/// Positions the unit's own table leaves out. Each row is a
+/// source, the function of it, the tail calls of its template and its other calls; the
+/// expectation comes from 15.10.2 of the pinned draft, read by hand.
+#[test]
+fn tail_positions_the_unit_table_leaves_out() {
+    let rows: &[(&str, &str, usize, usize)] = &[
+        // The last call of a chain that is itself called: only the outer call is in tail position.
+        (
+            "function f(a) { 'use strict'; return a?.b()(); }",
+            "f",
+            1,
+            1,
+        ),
+        (
+            "function f(a) { 'use strict'; return (a?.b)(); }",
+            "f",
+            1,
+            0,
+        ),
+        (
+            "function f(a) { 'use strict'; return a?.b?.(); }",
+            "f",
+            1,
+            0,
+        ),
+        (
+            "function f(a) { 'use strict'; return a?.[0](1); }",
+            "f",
+            1,
+            0,
+        ),
+        // The operands of a comma, a conditional and a logical operator, nested.
+        (
+            "function f(a) { 'use strict'; return a ?? (b, g()); }",
+            "f",
+            1,
+            0,
+        ),
+        (
+            "function f(a) { 'use strict'; return a ? (b ? g() : h()) : k(); }",
+            "f",
+            3,
+            0,
+        ),
+        (
+            "function f(a) { 'use strict'; return g(), h(); }",
+            "f",
+            1,
+            1,
+        ),
+        (
+            "function f(a) { 'use strict'; return (g(), h); }",
+            "f",
+            0,
+            1,
+        ),
+        (
+            "function f(a) { 'use strict'; return a && (b || g()); }",
+            "f",
+            1,
+            0,
+        ),
+        (
+            "function f(a) { 'use strict'; return (a ? g : h)(); }",
+            "f",
+            1,
+            0,
+        ),
+        // A construction and a super call of a method.
+        (
+            "function f(a) { 'use strict'; return new g(a); }",
+            "f",
+            0,
+            0,
+        ),
+        ("class A { m() { return super.m(); } }", "m", 1, 0),
+        ("class A { m(a = g()) { return h(a); } }", "m", 1, 1),
+        // A try statement inside a try statement.
+        (
+            "function f(n) { 'use strict'; try { try { g(n); } catch (e) { return h(n); } } catch (e2) { k(n); } }",
+            "f",
+            0,
+            3,
+        ),
+        (
+            "function f(n) { 'use strict'; try { g(n); } catch (e) { try { h(n); } catch (e2) { return k(n); } } }",
+            "f",
+            1,
+            2,
+        ),
+        (
+            "function f(n) { 'use strict'; try { g(n); } catch (e) { try { h(n); } finally { return k(n); } } }",
+            "f",
+            1,
+            2,
+        ),
+        (
+            "function f(n) { 'use strict'; try { try { g(n); } finally { return h(n); } } catch (e) { k(n); } }",
+            "f",
+            0,
+            3,
+        ),
+        // The counter is level again after a break out of a try block and after a loop.
+        (
+            "function f(n) { 'use strict'; a: for (;;) { try { break a; } catch (e) { g(n); } } return h(n); }",
+            "f",
+            1,
+            1,
+        ),
+        (
+            "function f(n) { 'use strict'; switch (n) { case 1: try { g(n); } catch (e) {} default: return h(n); } }",
+            "f",
+            1,
+            1,
+        ),
+        // A function made inside a try block has its own counter.
+        (
+            "function f() { 'use strict'; try { var q = () => g(); } catch (e) {} }",
+            "q",
+            1,
+            0,
+        ),
+        (
+            "function f() { 'use strict'; try { function q() { return g(); } } catch (e) {} }",
+            "q",
+            1,
+            0,
+        ),
+        (
+            "function f() { 'use strict'; try { class A { m() { return g(); } } } catch (e) {} }",
+            "m",
+            1,
+            0,
+        ),
+        // A `return` with no operand and a call as a statement are no tail call.
+        ("function f(n) { 'use strict'; g(n); return; }", "f", 0, 1),
+        ("function f(n) { 'use strict'; g(n); }", "f", 0, 1),
+        // An object method of sloppy code, and one inside strict code.
+        ("var o = { m() { return g(); } };", "m", 0, 1),
+        ("'use strict'; var o = { m() { return g(); } };", "m", 1, 0),
+        // A destructuring default holds a call that is not the returned one.
+        (
+            "function f(o) { 'use strict'; var { a = g() } = o; return h(a); }",
+            "f",
+            1,
+            1,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (text, name, tail, plain) in rows {
+        let code = match compile(text) {
+            Ok(code) => code,
+            Err(e) => {
+                failures.push(format!("{text}: does not compile: {e:?}"));
+                continue;
+            }
+        };
+        let template = match function(&code, name) {
+            Ok(template) => template,
+            Err(e) => {
+                failures.push(format!("{text}: {e}"));
+                continue;
+            }
+        };
+        let (found_tail, found_plain) = tail_and_plain_calls(&template.instructions);
+        if (found_tail, found_plain) != (*tail, *plain) {
+            failures.push(format!(
+                "{text}\n  {name}: {found_tail} tail call(s) and {found_plain} other call(s), expected {tail} and {plain}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    // A sloppy function holds no Tail instruction anywhere, whatever it returns.
+    for text in [
+        "function f(a) { return a ? g() : (h(), k(...a)); }",
+        "function f(a) { with (a) { return g(); } }",
+        "function f(a) { return a?.b(); }",
+        "function f(a) { return eval(a); }",
+        "var f = (a) => g(a);",
+        "var o = { get x() { return g(); }, m() { return h(); } };",
+    ] {
+        let code = compile(text).unwrap();
+        let tails: usize = bodies(&code)
+            .iter()
+            .map(|(_, instructions)| tail_and_plain_calls(instructions).0)
+            .sum();
+        assert_eq!(tails, 0, "{text}");
+    }
+}
