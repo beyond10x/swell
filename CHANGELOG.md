@@ -745,6 +745,36 @@ Every number below comes from the gate, `task check`, on the released commit.
   are held by tests. With this story no script with a BigInt ends in
   `Terminated(EngineFault)` for a part of the slice that is not built.
 
+- `swell-syntax` parses the `using` and `await using` declarations
+  (`#sec-let-and-const-declarations`, `#sec-for-in-and-for-of-statements`,
+  `story:using-declarations-syntax-and-early-errors`): the statement-list item, the head of a
+  `for` and of a for-of or for-await-of, each early error with a message of its own. The
+  construct is held (`using declaration is not supported before slice 15`, `await using
+  declaration is not supported before slice 15`) until the run stories lift it. `DeclKind` gains
+  `Using` and `AwaitUsing`. No public name of the host interface changes.
+- `swell-num` gains `float16` (`f64_to_f16_bits`, `f16_bits_to_f64`, `f16round`: binary16 with
+  one rounding, ties to even, the canonical quiet NaN `0x7e00`) and `element` (`ElementType` and
+  the pure codecs of the twelve typed array element types in either byte order).
+  `Math.f16round` is added to the realm (`story:float16-and-element-codecs`).
+- Script source accepts HTML-like comments (`<!--` anywhere, `-->` at a line start); Module
+  source does not (`#sec-html-like-comments`, `story:annexb-html-like-comments`).
+- The initializer of a for-in head (`for (var a = init in obj)`) and a call as an assignment
+  target (`f() = 1`, a `ReferenceError` when it runs) in non-strict code
+  (`#sec-initializers-in-forin-statement-heads`,
+  `#sec-runtime-errors-for-function-call-assignment-targets`,
+  `story:annexb-for-in-initializer-and-call-targets`). `swell-compiler` gains
+  `Instruction::ThrowReferenceError(u32)`, the syntax tree `ForInTarget::VarInit`.
+- `Object.prototype.__proto__` (accessor), `__defineGetter__`, `__defineSetter__`,
+  `__lookupGetter__` and `__lookupSetter__` (`story:annexb-object-proto-and-accessors`).
+- `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object
+  of `toUTCString` (`story:annexb-date-methods`).
+- An ordinary non-strict function has an own data property `caller` whose value is `undefined`
+  (not writable, not enumerable, configurable); the real caller is not built
+  (`story:annexb-function-caller`).
+- `WeakRef` with `deref()` (`story:weak-ref-and-kept-objects`): a target that `deref()` returns
+  or the constructor receives is kept until the next microtask checkpoint that returns normally
+  with no synchronous execution under way. The test262 runner gains `$262.gc`.
+
 ### Changed
 
 - The test262 count spends about a third fewer CPU seconds
@@ -1129,6 +1159,13 @@ Every number below comes from the gate, `task check`, on the released commit.
   `limits_scripts::min_stack_bytes_is_enough_through_builtins` runs a fifth route, `Math.max`
   through a `valueOf`.
 
+- A [[Set]] of the key `__proto__` on an ordinary object (`Object.assign` among the callers)
+  calls the setter of `Object.prototype.__proto__`: the prototype changes and no own property is
+  made, where an own data property was made before. `JSON.parse`, the spread and a literal's
+  computed key are unchanged.
+- The own keys of an ordinary non-strict function are `length`, `name`, `prototype`, `caller`;
+  a for-in over such a function visits one more key and spends one more step.
+
 ### Fixed
 
 - The lane's background build of the profile collect ends with the lane on the forge too:
@@ -1145,6 +1182,12 @@ Every number below comes from the gate, `task check`, on the released commit.
   every run. Each selftest of `site-data` now writes all its outputs under its own directory,
   and `gate-selftest` fails, naming the files, when its scripts change a tracked file
   (`story:gate-selftests-write-no-tracked-file`).
+
+- A call of a call inside an open optional chain (`a?.()()`, `a?.b()()`) with a nullish `a` is
+  `undefined`; it threw "the value is not a function" (`story:optional-chain-evaluation-defect`).
+- A function declaration named like a destructured parameter of its function no longer ends the
+  parse in `Terminated(EngineFault)`
+  (`story:function-declaration-named-like-a-destructured-parameter`).
 
 ### Host interface
 
@@ -1369,6 +1412,13 @@ Every number below comes from the gate, `task check`, on the released commit.
   `crates/compiler/src/tail.rs` and `replace_frame` in the interpreter. `frame_depth`, the step
   budget, the interrupt, `reentry_depth` and `memory_bytes` hold for them; three requirements,
   `HOST-226`, `HOST-227` and `HOST-228` (new, slice 17), no public name changes.
+
+- `request_collection` (new, slice 16, a method of `Cx`) asks for a collection at the next safe
+  point of the running entry, or at the end of the outermost entry; it never collects inside
+  the call.
+  `HOST-89` and `HOST-131` have tests (`swell::builtins_weak_ref::host_<n>_*`). A microtask
+  checkpoint that a host function makes inside a running script, call or job does not perform
+  ClearKeptObjects.
 
 ## [0.12.0] - 2026-11-25
 
