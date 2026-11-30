@@ -53,7 +53,9 @@ pub(crate) enum FromOfBuiltin {
 /// receiver with `Agent::keep`, which pushes and reserves nothing (the nested builtins such as
 /// `Array.prototype.forEach`, `run_array_iteration_builtin`, and the interpreter's property
 /// reads and calls, `interp/dispatch.rs`): a usual `next` keeps a handful, a `next` that
-/// recurses through `[1].forEach(...)` keeps one more for each level, and no number bounds it
+/// recurses through `'x'.replace('x', ...)` keeps a few more for each level (a builtin that holds a
+/// room of its own, as `forEach` does, is charged for its growth by that room, which gives the
+/// capacity back when it ends), and no number bounds it
 /// (`Limits::reentry_depth` bounds the builtins' re-entries, 256 in the host of the tests, and
 /// each level keeps one or more). A call that keeps more than the margin pushes into a full
 /// stack, which grows by doubling and charges nothing. That growth is charged all the same:
@@ -62,6 +64,14 @@ pub(crate) enum FromOfBuiltin {
 /// the margin: it moves the charge of a growth to before the call, where a usual `next` leaves
 /// it, and the capacity read after the call finds nothing left to pay.
 const LIST_MARGIN: usize = 64;
+
+#[cfg(test)]
+std::thread_local! {
+    /// The slots [`Agent::charge_kept_capacity`] charged in this thread, for the library test that
+    /// holds its call in the loop of `from`: the nested calls that grow the stack charge their own
+    /// rooms while they run, so no memory budget tells the call from its absence.
+    pub(crate) static CAUGHT_UP_SLOTS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
 
 /// The mapper of `from` when mapping is true, and its this value; both are held by the
 /// activation of `from`.
@@ -119,6 +129,8 @@ impl<H: Host> Agent<H> {
         if room.charge.grow(&mut self.heap.accounting, bytes).is_err() {
             return Err(self.terminate(Termination::MemoryBudget));
         }
+        #[cfg(test)]
+        CAUGHT_UP_SLOTS.with(|count| count.set(count.get() + slots));
         Ok(())
     }
 
@@ -347,7 +359,13 @@ mod tests {
     /// An agent with a memory budget of 256 MiB over what its realm holds, its realm entered,
     /// and a kept stack with no room to spare.
     fn roomy() -> (Agent<NoHooks>, Realm) {
+        roomy_with(|_| {})
+    }
+
+    /// [`roomy`] with `adjust` applied to the limits first.
+    fn roomy_with(adjust: impl FnOnce(&mut crate::Limits)) -> (Agent<NoHooks>, Realm) {
         let mut limits = limits();
+        adjust(&mut limits);
         limits.steps_per_entry = u64::MAX;
         limits.memory_bytes = 1 << 30;
         let (mut agent, realm) = agent_with_realm_and(limits);
@@ -389,6 +407,46 @@ mod tests {
         assert_eq!((agent.kept.len(), agent.kept.capacity()), (mark, capacity));
         drop(room);
         assert_eq!(agent.heap.accounting.used(), used);
+    }
+
+    /// The loop of `from` runs `charge_kept_capacity` after each call of `next`: a `next` that
+    /// recurses 100 deep through `'x'.replace('x', ...)`, which holds no room of its own, keeps
+    /// more than `LIST_MARGIN` slots above the list and grows the stack by pushes that charge
+    /// nothing, and the loop charges the growth (the slots counted by `CAUGHT_UP_SLOTS`); a
+    /// `next` that does not recurse grows nothing and charges none. A memory budget cannot tell
+    /// the call from its absence here: the nested calls that grow the stack charge their own
+    /// rooms while they run, and that peak is the one the budget sees. Not run with a collection
+    /// at every safe point, where each level of the nest costs a collection.
+    #[cfg(not(feature = "collect-every-safe-point"))]
+    #[test]
+    fn the_loop_of_from_charges_the_growth_a_call_of_next_made() {
+        use super::CAUGHT_UP_SLOTS;
+        use crate::{Outcome, Parsed, Source};
+        use alloc::format;
+        let caught_up = |depth: u32| {
+            let (mut agent, realm) = roomy_with(|limits| {
+                limits.reentry_depth = 120;
+                limits.frame_depth = 600;
+            });
+            let script = format!(
+                "function deep(d) {{ if (d > 0) 'x'.replace('x', () => {{ deep(d - 1); return ''; }}); }} \
+                 const it = {{ [Symbol.iterator]() {{ let i = 0; const r = {{ done: false, value: 1 }}; \
+                 return {{ next() {{ i++; if (i === 1) deep({depth}); r.done = i > 3; return r; }} }}; }} }}; \
+                 '' + Int8Array.from(it).length"
+            );
+            let Ok(Parsed::Parsed(parsed)) =
+                agent.parse_script(&realm, Source::Utf8(&script), None)
+            else {
+                panic!("{script} did not parse");
+            };
+            CAUGHT_UP_SLOTS.with(|count| count.set(0));
+            let got = agent.evaluate_script(&parsed);
+            assert!(matches!(got, Ok(Outcome::Normal(_))), "{got:?}");
+            CAUGHT_UP_SLOTS.with(|count| count.get())
+        };
+        assert_eq!(caught_up(0), 0, "a next that keeps little grows nothing");
+        let slots = caught_up(100);
+        assert!(slots > super::LIST_MARGIN, "{slots} slots charged");
     }
 
     /// A growth by a push that the budget refuses ends the run in `Terminated(MemoryBudget)`
