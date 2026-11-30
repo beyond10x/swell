@@ -68,10 +68,10 @@ printf '%s\n' '#!/bin/sh' \
   '  pairs=$(printf "%s\n" "$line" | grep -o "binary_id(=[^)]*) & test(=[^)]*)" | sed "s/^binary_id(=//; s/) & test(=/ /; s/)\$//" | tr "\n" "|")' \
   'fi' \
   'all="swell::main deep::on_the_promised_stack|swell::main plain::outside_the_stack|swell::main realm_padding::the_profile_keeps_debug_assertions_and_overflow_checks_on|swell heap::tests::a_unit|swell-num num::tests::rounds|swell-num::main num::adds|swell-test262::main run::at_the_nesting_limit|swell-test262::main run::prints_a_line|swell-syntax::main sources::nests"' \
-  'if [ "$2" = list ] && [ "$fmt" = json-pretty ]; then' \
+  'if [ "$2" = list ] && [ "$fmt" = json-pretty ] && [ -z "$cfg" ]; then' \
   '  printf "{\n  \"test-count\": %s,\n  \"rust-suites\": {\n" "$(printf "%s\n" "$all" | tr "|" "\n" | grep -c " ")"' \
   '  printf "%s\n" "$all" | tr "|" "\n" | while read -r bin test; do' \
-  '    [ "$bin" = "${last:-}" ] || printf "    \"%s\": {\n      \"binary-id\": \"%s\",\n      \"testcases\": {\n" "$bin" "$bin"' \
+  '    if [ "$bin" != "${last:-}" ]; then b=$(printf "%s" "$bin" | tr ":" "_"); mkdir -p target/stub-bins; [ -e "target/stub-bins/$b" ] || : > "target/stub-bins/$b"; printf "    \"%s\": {\n      \"binary-id\": \"%s\",\n      \"binary-path\": \"%s/target/stub-bins/%s\",\n      \"testcases\": {\n" "$bin" "$bin" "$(pwd)" "$b"; fi' \
   '    last=$bin' \
   '    printf "        \"%s\": {\n          \"kind\": \"test\",\n          \"ignored\": false,\n          \"filter-match\": {\n            \"status\": \"matches\"\n          }\n        },\n" "$test"' \
   '  done' \
@@ -91,7 +91,7 @@ printf '%s\n' '#!/bin/sh' \
   '      not) if [ "$one" = no ]; then echo "$bin $test"; fi' \
   '           [ "${STUB_DEFECT:-}" = both ] && [ "$test" = run::prints_a_line ] && echo "$bin $test" ;;' \
   '    esac' \
-  '  done' \
+  '  done | if [ "$fmt" = json-pretty ]; then mkdir -p target/stub-bins && awk -v bindir="$(pwd)/target/stub-bins" -f "$(dirname "$0")/oneline-json.awk"; else cat; fi' \
   '  exit 0' \
   'fi' \
   'printf "run profile %s guard %s config-%s\n" "$profile" "${SWELL_NO_STACK_TESTS:-unset}" "$kind" >> "$STUB_LOG"' \
@@ -106,6 +106,7 @@ printf '%s\n' '#!/bin/sh' \
   'fi' \
   'exit 0' > "$dir/bin/cargo" || fail "cannot write the stub cargo"
 chmod +x "$dir/bin/cargo"
+cp tests/gate/fixtures/oneline-json.awk "$dir/bin/" || fail "cannot copy tests/gate/fixtures/oneline-json.awk"
 
 run="$dir/run"
 mkdir -p "$run/crates/swell/tests/support" "$run/crates/swell/src" "$run/.out" "$run/.config" || fail "cannot make $run"
@@ -128,7 +129,7 @@ printf '#[test]\nfn the_profile_keeps_debug_assertions_and_overflow_checks_on() 
 
 # 1. The split as it is.
 : > "$dir/stub-split.log"
-STUB_LOG="$root/$dir/stub-split.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/split.out" 2>&1 ||
+STUB_LOG="$root/$dir/stub-split.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/split.out" 2>&1 ||
   fail "task test exited non-zero on a split that runs each test once ($dir/split.out)"
 grep -qxF 'test: swell::main 2 at opt-level 1, 1 at opt-level 0' "$dir/split.out" ||
   fail "task test did not print the tests of swell::main at each opt-level, 2 and 1 ($dir/split.out)"
@@ -147,7 +148,7 @@ grep -qxF 'run profile test guard unset config-not' "$dir/stub-split.log" ||
 
 # 2. A test of a moved binary in neither run.
 : > "$dir/stub-neither.log"
-STUB_DEFECT=neither STUB_LOG="$root/$dir/stub-neither.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/neither.out" 2>&1 &&
+STUB_DEFECT=neither STUB_LOG="$root/$dir/stub-neither.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/neither.out" 2>&1 &&
   fail "task test exited 0 with swell-num::main num::adds in neither run ($dir/neither.out)"
 grep -qF 'test: swell-num::main num::adds is in neither run' "$dir/neither.out" ||
   fail "task test did not name the test of a moved binary in neither run ($dir/neither.out)"
@@ -155,7 +156,7 @@ grep -qF 'test: swell-num::main num::adds is in neither run' "$dir/neither.out" 
 
 # 3. A test of a moved binary in both runs.
 : > "$dir/stub-both.log"
-STUB_DEFECT=both STUB_LOG="$root/$dir/stub-both.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/both.out" 2>&1 &&
+STUB_DEFECT=both STUB_LOG="$root/$dir/stub-both.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/both.out" 2>&1 &&
   fail "task test exited 0 with swell-test262::main run::prints_a_line in both runs ($dir/both.out)"
 grep -qF 'test: swell-test262::main run::prints_a_line is in both runs' "$dir/both.out" ||
   fail "task test did not name the test of a moved binary in both runs ($dir/both.out)"
@@ -165,7 +166,7 @@ grep -qF 'test: swell-test262::main run::prints_a_line is in both runs' "$dir/bo
 sed "s/^  TEST_OPT0_TESTS: .*\$/  TEST_OPT0_TESTS: $pair swell-test262::main run::no_such_test/" "$run/Taskfile.yml" > "$run/Taskfile.yml.new" &&
   mv "$run/Taskfile.yml.new" "$run/Taskfile.yml" || fail "cannot plant the pair run::no_such_test"
 : > "$dir/stub-pair.log"
-STUB_LOG="$root/$dir/stub-pair.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/pair.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-pair.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/pair.out" 2>&1 &&
   fail "task test exited 0 with TEST_OPT0_TESTS naming a test the workspace does not hold ($dir/pair.out)"
 grep -qF 'swell-test262::main run::no_such_test' "$dir/pair.out" ||
   fail "task test did not name the pair of TEST_OPT0_TESTS that the workspace does not hold ($dir/pair.out)"
@@ -177,7 +178,7 @@ sed "s/^  TEST_OPT0_TESTS: .*\$/  TEST_OPT0_TESTS: $pair swell-syntax::main sour
   mv "$run/Taskfile.yml.new" "$run/Taskfile.yml" || fail "cannot plant the pairs of binaries that do not move"
 rm -f "$run/.out/test-list-all.json"
 : > "$dir/stub-unmoved.log"
-STUB_LOG="$root/$dir/stub-unmoved.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/unmoved.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-unmoved.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/unmoved.out" 2>&1 &&
   fail "task test exited 0 with TEST_OPT0_TESTS naming tests of binaries that do not move ($dir/unmoved.out)"
 for t in 'swell-syntax::main sources::nests' 'swell::main deep::on_the_promised_stack'; do
   grep -qF "test: TEST_OPT0_TESTS names $t, whose binary is not a moved binary" "$dir/unmoved.out" ||
@@ -192,7 +193,7 @@ sed "s/^  TEST_OPT0_TESTS: .*\$/  TEST_OPT0_TESTS: $pair $pair/" "$run/Taskfile.
   mv "$run/Taskfile.yml.new" "$run/Taskfile.yml" || fail "cannot plant the pair twice"
 rm -f "$run/.out/test-list-all.json"
 : > "$dir/stub-twice.log"
-STUB_LOG="$root/$dir/stub-twice.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test > "$dir/twice.out" 2>&1 &&
+STUB_LOG="$root/$dir/stub-twice.log" PATH="$root/$dir/bin:$PATH" task -d "$run" test-split test > "$dir/twice.out" 2>&1 &&
   fail "task test exited 0 with TEST_OPT0_TESTS naming $pair twice ($dir/twice.out)"
 grep -qF "test: TEST_OPT0_TESTS names $pair a second time: the pair changes nothing" "$dir/twice.out" ||
   fail "task test did not refuse the pair named a second time ($dir/twice.out)"

@@ -1236,13 +1236,35 @@ p(t(function () { return OP.__lookupSetter__.call(Object.create(rv.proxy), "k");
     );
 }
 
+/// Whether the lane `slow` asks for the full count (`SWELL_FULL_COUNTS=1`).
+fn full_counts() -> bool {
+    std::env::var("SWELL_FULL_COUNTS").is_ok_and(|value| value == "1")
+}
+
+/// The levels of the chains of [`a_lookup_through_fresh_proxies_survives_collections`]: 50 in
+/// the lane `slow` (`SWELL_FULL_COUNTS=1`), 10 in the gate. A walk that keeps only its first
+/// levels fails the chain longer than what it keeps: 10 levels show a walk that keeps 5, 50
+/// show one that keeps 10 or 30; with 50 the test took 3.8 s in the gate's collect mode, over
+/// the 2 s of a test of that step.
+fn proxy_levels() -> u32 {
+    if full_counts() { 50 } else { 10 }
+}
+
 /// A walk through fresh Proxies that nothing else holds, each trap making garbage: with a
 /// collection at every safe point (feature `collect-every-safe-point`) every level is still alive
-/// when the walk reads its prototype after its [[GetOwnProperty]] trap ran.
+/// when the walk reads its prototype after its [[GetOwnProperty]] trap ran. A level held by
+/// nothing dies at the first safe point of its walk. The chains have [`proxy_levels`] levels.
 #[test]
 fn a_lookup_through_fresh_proxies_survives_collections() {
+    let levels = proxy_levels();
     expect_script(
-        r#"
+        &format!("var LEVELS = {levels};\n{PROXY_WALK}"),
+        "function,undefined,undefined,function,true,undefined,function",
+    );
+}
+
+/// The script of [`a_lookup_through_fresh_proxies_survives_collections`], after `var LEVELS`.
+const PROXY_WALK: &str = r#"
 function junk() { var j = []; for (var i = 0; i < 6; i++) j.push({ i: i, s: "x" + i, a: [i] }); return j.length; }
 function make(n) {
   return new Proxy({}, {
@@ -1250,15 +1272,15 @@ function make(n) {
     getPrototypeOf: function () { junk(); return n > 0 ? make(n - 1) : { get k() { return 1; } }; }
   });
 }
-p(typeof OP.__lookupGetter__.call(make(50), "k"));
-p(typeof OP.__lookupSetter__.call(make(50), "k"));
+p(typeof OP.__lookupGetter__.call(make(LEVELS), "k"));
+p(typeof OP.__lookupSetter__.call(make(LEVELS), "k"));
 function make2(n) {
   return new Proxy({}, {
     getOwnPropertyDescriptor: function (tg, k) { junk(); return undefined; },
     getPrototypeOf: function () { junk(); return n > 0 ? make2(n - 1) : null; }
   });
 }
-p(OP.__lookupGetter__.call(make2(50), "k"));
+p(OP.__lookupGetter__.call(make2(LEVELS), "k"));
 p(typeof (1).__lookupGetter__({ toString: function () { junk(); return "__proto__"; } }));
 Object.defineProperty(Number.prototype, "zz", { get: gf, configurable: true });
 p((1).__lookupGetter__({ toString: function () { junk(); return "zz"; } }) === gf);
@@ -1266,10 +1288,7 @@ p((1).__defineGetter__({ toString: function () { junk(); return "q"; } }, functi
 var pd = new Proxy({}, { defineProperty: function (tg, k, d) { junk(); return Reflect.defineProperty(tg, k, d); } });
 pd.__defineSetter__({ toString: function () { junk(); return "w"; } }, function () { junk(); });
 p(typeof Object.getOwnPropertyDescriptor(pd, "w").set);
-"#,
-        "function,undefined,undefined,function,true,undefined,function",
-    );
-}
+"#;
 
 /// An endless chain ends in the step budget, never in a hang.
 #[test]
