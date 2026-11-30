@@ -429,6 +429,28 @@ global.Iterator.prototype[Symbol(Symbol.dispose)]
 global.DataView.prototype.buffer get
 global.DataView.prototype.byteLength get
 global.DataView.prototype.byteOffset get
+global.DataView.prototype.getBigInt64
+global.DataView.prototype.getBigUint64
+global.DataView.prototype.getFloat16
+global.DataView.prototype.getFloat32
+global.DataView.prototype.getFloat64
+global.DataView.prototype.getInt8
+global.DataView.prototype.getInt16
+global.DataView.prototype.getInt32
+global.DataView.prototype.getUint8
+global.DataView.prototype.getUint16
+global.DataView.prototype.getUint32
+global.DataView.prototype.setBigInt64
+global.DataView.prototype.setBigUint64
+global.DataView.prototype.setFloat16
+global.DataView.prototype.setFloat32
+global.DataView.prototype.setFloat64
+global.DataView.prototype.setInt8
+global.DataView.prototype.setInt16
+global.DataView.prototype.setInt32
+global.DataView.prototype.setUint8
+global.DataView.prototype.setUint16
+global.DataView.prototype.setUint32
 global.ArrayBuffer.prototype.byteLength get
 global.ArrayBuffer.prototype.detached get
 global.ArrayBuffer.prototype.maxByteLength get
