@@ -121,6 +121,8 @@ mod date_clock;
 mod date_setters;
 #[cfg(any(not(test_modules), test_modules = "date_text"))]
 mod date_text;
+#[cfg(any(not(test_modules), test_modules = "date_year"))]
+mod date_year;
 #[cfg(any(not(test_modules), test_modules = "date_zone"))]
 mod date_zone;
 #[cfg(any(not(test_modules), test_modules = "derived_classes"))]

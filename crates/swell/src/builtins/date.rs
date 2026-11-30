@@ -919,27 +919,29 @@ impl<H: Host> Agent<H> {
         Ok(Value::Number(v))
     }
 
-    /// `Date.prototype.setYear ( year )` (`#sec-date.prototype.setyear`): 1. Let dateObj be the
-    /// this value. 2. Perform ? RequireInternalSlot(dateObj, [[DateValue]]). 3. Let time be
-    /// dateObj.[[DateValue]]. 4. If time is NaN, set time to +0; else set time to
-    /// LocalTime(time) (2 hook calls), before `year` is read. 5. Let fullYear be
-    /// MakeFullYear(? ToNumber(year)). 6. Let day be MakeDay(fullYear, MonthFromTime(time),
-    /// DateFromTime(time)). 7. Let date be MakeDate(day, TimeWithinDay(time)). 8. Let
-    /// utcTimestamp be TimeClip(UTC(date)). 9. Set dateObj.[[DateValue]] to utcTimestamp. 10.
-    /// Return utcTimestamp. The Date is held by this builtin's activation while ToNumber runs
-    /// code and while the hooks are called, and the result is stored last.
+    /// `Date.prototype.setYear ( year )` (`#sec-date.prototype.setyear`), in the order the
+    /// test262 cases of the clause quote: 1. Let dateObj be the this value. 2. Perform ?
+    /// RequireInternalSlot(dateObj, [[DateValue]]). 3. Let t be dateObj.[[DateValue]]. 4. Let y
+    /// be ? ToNumber(year), so that a year whose conversion throws makes no hook call and a
+    /// `valueOf` that sets the Date does not change the `t` already read. 5. If t is NaN, set t
+    /// to +0; else set t to LocalTime(t) (2 hook calls). 6. Let yyyy be MakeFullYear(y). Then
+    /// MakeDay(yyyy, MonthFromTime(t), DateFromTime(t)), MakeDate(day, TimeWithinDay(t)),
+    /// TimeClip(UTC(date)), stored into dateObj.[[DateValue]] last and returned. The Date is
+    /// held by this builtin's activation while ToNumber runs code and while the hooks are
+    /// called.
     #[inline(never)]
     fn date_prototype_set_year(&mut self, this: Value, args: &[Value]) -> Completion<Value> {
         let tv = self.this_time_value(this, "Date.prototype.setYear")?;
         let Value::Object(date) = this else {
             return Err(self.fault());
         };
+        let year = self.to_number(argument(args, 0))?;
         let time = if tv.is_nan() {
             0.0
         } else {
             self.local_time_of(tv)?
         };
-        let year = make_full_year(self.to_number(argument(args, 0))?);
+        let year = make_full_year(year);
         let [_, month, day, hour, minute, second, millisecond] = fields_of_time(time);
         let new_date = make_date(
             make_day(year, month, day),
