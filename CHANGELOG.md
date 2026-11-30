@@ -1191,6 +1191,14 @@ Every number below comes from the gate, `task check`, on the released commit.
   The answer is the same for every value without the [[IsHTMLDDA]] slot; a loop spends fewer
   steps (`o ?? 0` 22 per turn where it spent 24, `o?.a?.b` 25 where it spent 31,
   `o?.a?.b ?? 0` 27 where it spent 35).
+- The gate no longer runs the planted-defect scripts of `tests/gate/` as a timed test step: its
+  step `gate-selftest-check` compares a committed digest of their sources
+  (`tests/gate/sources.txt`, `tests/gate/selftest.digest`, written only by
+  `task gate-selftest-digest` after all of them pass), and the lane `slow` runs them in its new
+  part `gate-selftest` when a change touches one of those sources, and on every push to `main`.
+  The collector's pass after marking reads one list of the kinds it serves (`AfterMark`), so a
+  collection skips the pass in a heap with no Map, Set, WeakMap, WeakSet or WeakRef.
+
 
 ### Fixed
 
