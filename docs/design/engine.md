@@ -3690,8 +3690,8 @@ The mechanism:
    program as a box of its own: the instructions, the flags of [[RegExpRecord]], the number of
    capturing groups and their names. Its tag for the dispatch is a `KindTag` of its own that
    every internal method takes by its ordinary arm. Kind site of the collector: the two
-   Strings; the program holds no handle. Not kept: [[LegacyFeaturesEnabled]] and the [[Realm]]
-   of RegExpAlloc, which only `legacy-regexp` (excluded) and `RegExp.prototype.compile` read.
+   Strings; the program holds no handle. [[LegacyFeaturesEnabled]] and the [[Realm]] of
+   RegExpAlloc are kept since slice 18 (item 4); the [[Realm]] handle is not traced.
    Rejected: a variant of `OrdinaryData` that holds a handle into an arena of programs, a
    seventh arena with its two sites of the collector for a record that one object names.
 2. Charges. The compile step charges the program through the trait as it grows; when the
@@ -3706,6 +3706,21 @@ The mechanism:
    RegExpInitialize on an object that exists, so the three slots of the record are replaced in
    place, the new program charged before it is made and the old one credited when it is
    replaced, with the bytes the record owns changed by the difference.
+   Built by `story:annexb-regexp-compile` (2026-11-30). The record (`object/regexp.rs`) keeps
+   [[Realm]], the current realm when the object is made, and [[LegacyFeaturesEnabled]], true
+   when RegExpAlloc's `newTarget` is that realm's `%RegExp%` (`RegExp ( )` called as a
+   function, a literal and RegExpCreate are true; an instance of a subclass is false).
+   `compile` throws a `TypeError` when [[Realm]] is not the current realm or the slot is
+   false, makes the new program before it touches the object (a refusal of a budget leaves
+   the object as it was), then stores source, flags and program at once, credits the replaced
+   program and sets the owned bytes of the record to those of the new program
+   (`Arena::set_owned`). The [[Realm]] handle is only compared with the current realm's and
+   never dereferenced, and a handle carries the generation of its slot, so the record does
+   not trace it: a RegExp does not keep the realm it was made in alive. Steps 3 and 4 of
+   `compile` (the realm and the legacy slot) are not in the pinned draft's B.2.4.1; they come
+   from the legacy RegExp features, whose two cases of test262 carry the excluded feature
+   `legacy-regexp`, so the unit's tests are their check. The static properties of `RegExp`
+   of that feature stay excluded.
 
 **A regular expression literal: checked at parse time, compiled at each evaluation.** Added on
 2026-11-23 for slice 5. What a script sees, the standard's: a pattern that is not valid with its
