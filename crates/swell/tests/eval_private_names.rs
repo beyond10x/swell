@@ -1216,9 +1216,14 @@ fn step_budget_in_the_run_of_the_eval_code_keeps_nothing() {
     });
 }
 
-/// 500 direct evals in a loop, each walking a class of 100 private names, leave `heap_bytes()`
+/// 500 direct evals in a loop, each walking a class of 100 private names, leave `live_bytes()`
 /// after a collection where it was before the loop (the default build; the collect build's
-/// loop is `an_eval_loop_reading_a_private_field_ends_at_the_step_budget`).
+/// loop is `an_eval_loop_reading_a_private_field_ends_at_the_step_budget`). The live reading,
+/// not `heap_bytes()`: the evals' garbage between two collections the threshold starts grows an
+/// arena where the realm leaves it full, at one size of the realm in the second loop and not
+/// in the first (114,688 bytes at 11 host functions of `task test-realm-sizes`), and the arenas
+/// keep their capacity (`docs/design/engine.md`, decision 4). What an eval keeps, a record or a
+/// charge, is in the live reading.
 #[test]
 fn a_loop_of_500_evals_with_100_names_keeps_nothing() {
     if cfg!(feature = "collect-every-safe-point") {
@@ -1235,7 +1240,7 @@ fn a_loop_of_500_evals_with_100_names_keeps_nothing() {
     let mut readings = Vec::new();
     for _ in 0..2 {
         assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
-        readings.push(agent.heap_bytes().unwrap());
+        readings.push(agent.live_bytes().unwrap());
         let outcome = agent.evaluate_script(&run).unwrap();
         assert_eq!(
             support::script::describe(&mut agent, &r, outcome),
@@ -1243,11 +1248,43 @@ fn a_loop_of_500_evals_with_100_names_keeps_nothing() {
         );
     }
     assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
-    readings.push(agent.heap_bytes().unwrap());
+    readings.push(agent.live_bytes().unwrap());
     assert_eq!(
         readings[1], readings[2],
         "500 evals kept bytes: {readings:?}"
     );
+}
+
+/// The loop of `a_loop_of_500_evals_with_100_names_keeps_nothing`, 100 evals a run, six runs of
+/// one parsed script: once the first runs have grown the arenas to what a run's garbage needs, a
+/// run takes the slots the one before freed, so `heap_bytes()` after a collection is the same
+/// after the third run and the sixth. A heap that frees a slot and never hands it out again grows
+/// an arena every few runs: `live_bytes()` leaves the free slots out and does not see it. No
+/// reading is fitted to the realm.
+#[test]
+fn a_loop_of_evals_reuses_the_slots_it_frees() {
+    if cfg!(feature = "collect-every-safe-point") {
+        return;
+    }
+    let setup = sweep_setup();
+    let mut agent = agent().unwrap();
+    let r = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &r, &setup),
+        Outcome::Normal("0".to_string())
+    );
+    let run = parse(&mut agent, &r, "c = new C(); c.loop(100);");
+    let mut heap = Vec::new();
+    for _ in 0..6 {
+        let outcome = agent.evaluate_script(&run).unwrap();
+        assert_eq!(
+            support::script::describe(&mut agent, &r, outcome),
+            Outcome::Normal("100".to_string())
+        );
+        assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
+        heap.push(agent.heap_bytes().unwrap());
+    }
+    assert_eq!(heap[2], heap[5], "the runs grew the heap: {heap:?}");
 }
 
 /// No private name exists outside a class body, so a direct `eval("1")` in a
