@@ -896,8 +896,8 @@ fn the_twelve_constructors_have_the_properties_the_spec_gives() {
                eq(n + ' prototype', [d3.writable, d3.enumerable, d3.configurable].join(), 'false,false,false');
                var d4 = Object.getOwnPropertyDescriptor(C.prototype, 'constructor');
                eq(n + ' constructor', [d4.writable, d4.enumerable, d4.configurable].join(), 'true,false,true');
-               eq(n + ' own names', Object.getOwnPropertyNames(C).sort().join(), 'BYTES_PER_ELEMENT,length,name,prototype');
-               eq(n + ' proto own names', Object.getOwnPropertyNames(C.prototype).sort().join(), 'BYTES_PER_ELEMENT,constructor');
+               eq(n + ' own names', Object.getOwnPropertyNames(C).sort().join(), n === 'Uint8Array' ? 'BYTES_PER_ELEMENT,fromBase64,fromHex,length,name,prototype' : 'BYTES_PER_ELEMENT,length,name,prototype');
+               eq(n + ' proto own names', Object.getOwnPropertyNames(C.prototype).sort().join(), n === 'Uint8Array' ? 'BYTES_PER_ELEMENT,constructor,setFromBase64,setFromHex,toBase64,toHex' : 'BYTES_PER_ELEMENT,constructor');
                eq(n + ' length', [C.length, C.name].join(), '3,' + n);
                var dl = Object.getOwnPropertyDescriptor(C, 'length'); eq(n + ' length desc', [dl.writable, dl.enumerable, dl.configurable].join(), 'false,false,true');
              });
