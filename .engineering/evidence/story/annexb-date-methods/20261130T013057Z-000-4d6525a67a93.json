@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T01:30:57Z",
+  "actor": "human:operator",
+  "artifact": "story:annexb-date-methods",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:adversary-datemeth-pass-1",
+    "review": "review-result:adversary-datemeth-pass-1",
+    "outcome": "fixed"
+  }
+}

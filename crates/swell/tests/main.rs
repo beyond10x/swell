@@ -121,6 +121,8 @@ mod date_clock;
 mod date_setters;
 #[cfg(any(not(test_modules), test_modules = "date_text"))]
 mod date_text;
+#[cfg(any(not(test_modules), test_modules = "date_year"))]
+mod date_year;
 #[cfg(any(not(test_modules), test_modules = "date_zone"))]
 mod date_zone;
 #[cfg(any(not(test_modules), test_modules = "derived_classes"))]
@@ -165,6 +167,8 @@ mod host_objects;
 mod host_overrides;
 #[cfg(any(not(test_modules), test_modules = "host_types"))]
 mod host_types;
+#[cfg(any(not(test_modules), test_modules = "html_comments"))]
+mod html_comments;
 #[cfg(any(not(test_modules), test_modules = "import_meta"))]
 mod import_meta;
 #[cfg(any(not(test_modules), test_modules = "index_stores"))]
@@ -250,6 +254,8 @@ mod super_property;
 mod support;
 #[cfg(any(not(test_modules), test_modules = "tagged_templates"))]
 mod tagged_templates;
+#[cfg(any(not(test_modules), test_modules = "tail_calls"))]
+mod tail_calls;
 #[cfg(any(not(test_modules), test_modules = "template_literals"))]
 mod template_literals;
 #[cfg(any(not(test_modules), test_modules = "termination"))]

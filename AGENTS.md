@@ -1195,7 +1195,7 @@ session coordinates; this section is its procedure, taken from how surf is run
   (`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`): `task test262` with
   `TEST262_YARDSTICK=1` (which `slow-test262` sets) builds the release runner and runs the
   count through `taskfiles/slow-yardstick.sh`, which runs `swell-test262 yardstick` of the
-  same binary in a loop beside it (one run, then 4 s of sleep, one core at most). The
+  same binary in a loop beside it (one run, then 12 s of sleep, one core at most). The
   yardstick is a fixed computation of the runner's crate (`crates/test262/src/yardstick.rs`:
   integer mixing over a table of 1 MiB, 500 rounds, about half a CPU second on the build
   node) that calls nothing of `swell` or of any engine crate, so a slower engine moves the

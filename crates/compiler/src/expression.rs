@@ -1711,6 +1711,15 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     t.push(Task::Expr(callee))?;
                 }
             },
+            // The callee is a call in the chain that is open (`a?.()()`): its `?.` jumps to the
+            // end of the chain with its own values on the stack only, so the this value of this
+            // call goes under the function after it (`#sec-optional-chaining-evaluation`: a
+            // short-circuit skips the rest of the chain, this call included).
+            Expr::Call { .. } | Expr::OptionalCall { .. } if !self.chains.is_empty() => {
+                t.push(Task::Expr(callee))?;
+                t.push(Task::Emit(Instruction::Undefined, span))?;
+                t.push(Task::Emit(Instruction::Bury(1), span))?;
+            }
             _ => {
                 t.push(Task::Emit(Instruction::Undefined, span))?;
                 t.push(Task::Expr(callee))?;

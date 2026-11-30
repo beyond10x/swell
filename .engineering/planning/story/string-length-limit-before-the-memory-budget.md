@@ -12,7 +12,7 @@ scope:
   path: crates/test262/src/run.rs
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:20:53Z", actor: "human:operator", revision: 5, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:20:53Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
@@ -57,3 +57,27 @@ test262, the part run (never the full run): with `CHECKOUT` the directory `.cach
 ## Out of scope
 
 The length-before-allocation computation in `regexp/symbol.rs` and `string/replace.rs` (the other option, taken only if the guard fails); `bigint_bits`; the memory footprint of the parse tree (`story:a-script-of-millions-of-statements-fits-the-memory-budget`); a change of any engine file; any other case of slice 19.
+
+## As delivered
+
+Delivered on 2026-11-29 by the unit `strlimit` (`impl/strlimit`, commits `596620b7` and
+`f896343d` on the base `db0886e9`), read by one adversary pass and by the coordinator.
+
+- `LIMITS.string_length` of the runner (`crates/test262/src/run.rs`) is 2^26 code units;
+  `memory_bytes` stays 512 MiB and `bigint_bits` is untouched. The comment above the table
+  states the relation and the cost of a String of 2^26 units (128 MiB in the 16-bit form,
+  64 MiB in the Latin-1 form; the builder charges two bytes a unit).
+- Tests in `crates/test262/tests/run.rs`:
+  `the_runner_limits_keep_a_string_error_before_the_memory_budget` (the relation of the
+  two limits), `a_doubled_string_under_the_runner_limits_is_printed_as_a_range_error` and
+  the control `a_doubled_string_under_a_string_length_of_two_to_the_30_is_printed_as_budget`,
+  with the fixture `crates/test262/tests/fixtures/string-limit/`. The lane reads 90 tests
+  (87 before).
+- The part run of the story's 403 files: `passed 403 bound 403 B 402 F 1 R 0`;
+  `staging/sm/String/replace-math.js` passes in both modes; no run ends as `Budget`.
+- The fallback of the story (the length of the substitution computed first in
+  `replace.rs`) was not needed.
+- Not in this unit: the sentence for decision 11 of `docs/design/engine.md` (the
+  coordinator's), the regenerated expected file (the join).
+- Found and left: `replaceAll` lists its matches before it knows the result is too long,
+  and the shell's default limits do not keep the ratio; both are drafts in the backlog.

@@ -239,6 +239,61 @@ fn an_endless_case_is_printed_as_budget() -> TestResult {
 }
 
 #[test]
+fn the_runner_limits_keep_a_string_error_before_the_memory_budget() {
+    // HOST-20's premise: with `memory_bytes` at least 8 x `string_length`, a String too long
+    // for the memory budget is refused with a RangeError before the memory budget ends the run.
+    let memory: u64 = run::LIMITS.memory_bytes;
+    let string: u64 = run::LIMITS.string_length;
+    assert!(
+        memory >= 8 * string,
+        "memory_bytes {memory} is under 8 x string_length {string}"
+    );
+}
+
+/// The run line of the one case of `tests/fixtures/string-limit/` (a script that doubles a String
+/// until the engine refuses it and demands a `RangeError`) under `limits`, through the functions
+/// `count` calls.
+fn doubling_line(limits: &Limits) -> Result<String, Box<dyn Error>> {
+    let design = std::fs::read_to_string(fixture("design.md"))?;
+    let (rules, problems) = slices::read(&design);
+    assert_eq!(problems, Vec::<String>::new());
+    let (listed, problems) =
+        features::read_listed(&std::fs::read_to_string(fixture("features.txt"))?);
+    assert_eq!(problems, Vec::<String>::new());
+    let tree = std::path::PathBuf::from(fixture("string-limit"));
+    let mut loaded = count::load(&tree)?;
+    let ran = count::run_cases(
+        &tree,
+        &mut loaded,
+        &rules,
+        &listed,
+        NonZeroUsize::MIN,
+        limits,
+    )?;
+    assert_eq!(ran.runs.len(), 1, "{:?}", ran.runs);
+    Ok(ran.runs.concat())
+}
+
+#[test]
+fn a_doubled_string_under_the_runner_limits_is_printed_as_a_range_error() -> TestResult {
+    let line = doubling_line(&run::LIMITS)?;
+    assert!(line.contains("\tPassed"), "{line}");
+    Ok(())
+}
+
+#[test]
+fn a_doubled_string_under_a_string_length_of_two_to_the_30_is_printed_as_budget() -> TestResult {
+    // The control: the runner's table before the limit was lowered.
+    let limits = Limits {
+        string_length: 1 << 30,
+        ..run::LIMITS
+    };
+    let line = doubling_line(&limits)?;
+    assert!(line.contains("\tBudget"), "{line}");
+    Ok(())
+}
+
+#[test]
 fn twenty_most_expensive_runs_are_printed() -> TestResult {
     let printed = counted()?;
     let lines = printed.errors("test262-steps");
@@ -351,7 +406,7 @@ fn counted_refused() -> Result<Printed, Box<dyn Error>> {
 #[test]
 fn a_refused_negative_parse_case_is_counted_failed() -> TestResult {
     let printed = counted_refused()?;
-    // negative.js expects a SyntaxError at parse and gets one, but it is the refusal of `<!--`:
+    // negative.js expects a SyntaxError at parse and gets one, but it is the refusal of an if-clause function:
     // it fails. positive.js (refused, no negative) and include.js (a refused include)
     // fail as well.
     assert_line(&printed, "test262 language/refused 3 0 0 3 0 3 0");
@@ -369,10 +424,11 @@ fn an_early_error_of_the_es5_grammar_passes_a_negative_parse_case() -> TestResul
 
 #[test]
 fn refused_runs_are_printed() -> TestResult {
-    // The three cases of refused/ have two runs each, every one ended by a refusal; the nesting
-    // limit and the early error are not refusals.
+    // The three cases of refused/ have one run each (`noStrict`: the refused construct is one
+    // of non-strict code), every one ended by a refusal; the nesting limit and the early error
+    // are not refusals.
     let printed = counted_refused()?;
-    assert_eq!(printed.errors("test262-refused"), ["test262-refused 6"]);
+    assert_eq!(printed.errors("test262-refused"), ["test262-refused 3"]);
     assert_eq!(counted()?.errors("test262-refused"), ["test262-refused 0"]);
     Ok(())
 }
@@ -506,7 +562,7 @@ fn runs_file_has_one_line_per_run() -> TestResult {
 fn runs_file_names_the_refusal_and_the_thrown_error() -> TestResult {
     let (_, refused) = counted_runs("refused", "refusal", &[])?;
     let positive = runs_of(&refused, "test/language/refused/positive.js");
-    assert_eq!(positive.len(), 2, "{refused:?}");
+    assert_eq!(positive.len(), 1, "{refused:?}");
     for line in positive {
         assert_eq!(field(line, 5), "Failed", "{line:?}");
         let detail = field(line, 6);
@@ -622,8 +678,8 @@ fn eval_script_cases_declare_throw_answer_and_fail_on_a_refusal_and_the_nesting_
         // the mark of evalScript.
         assert_eq!(
             field(line, 6),
-            "evalScript: refused: HTML-like comment is not supported before slice 18 (1:1); \
-             counted refusal: 1 refusal(s)",
+            "evalScript: refused: function declaration as an if clause is not supported \
+             before slice 18 (1:8); counted refusal: 1 refusal(s)",
             "{line:?}"
         );
     }

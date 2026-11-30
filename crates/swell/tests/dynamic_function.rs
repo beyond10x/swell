@@ -367,6 +367,35 @@ fn dynamic_function_scope_is_the_global_environment() {
     );
 }
 
+/// B.1.1 (`#sec-html-like-comments`) through CreateDynamicFunction (`#sec-createdynamicfunction`):
+/// the source text puts a line feed after the parameter text and around the body, so `<!--` in
+/// either part, `-->` at the start of the body, and `-->` after a line terminator of the
+/// parameter text are comments; `-->` after other parameter text is a SyntaxError. None of
+/// them is a refusal.
+#[test]
+fn function_reads_html_like_comments_in_its_parts() {
+    let mut agent = agent_with(limits()).unwrap();
+    let realm = realm(&mut agent);
+    for (source, expected) in [
+        ("Function(\"<!--\", \"\"); 1", Outcome::Normal("1".into())),
+        ("Function(\"\\n-->\", \"\"); 1", Outcome::Normal("1".into())),
+        ("Function(\"<!--\"); 2", Outcome::Normal("2".into())),
+        ("Function(\"\\n-->\"); 3", Outcome::Normal("3".into())),
+        ("Function(\"-->\"); 4", Outcome::Normal("4".into())),
+        (
+            "Function(\"a <!-- b\", \"return 5\")(); ",
+            Outcome::Normal("5".into()),
+        ),
+        (
+            "try { Function(\"-->\", \"\"); } catch (e) { e.name }",
+            Outcome::Normal("\"SyntaxError\"".into()),
+        ),
+    ] {
+        assert_eq!(eval_text(&mut agent, &realm, source), expected, "{source}");
+    }
+    assert_eq!(agent.refusals(), 0);
+}
+
 /// `%GeneratorFunction%`, which no global names: the `constructor` of
 /// `%GeneratorFunction.prototype%`, the [[Prototype]] of a generator function.
 const GENERATOR_FUNCTION: &str = "var GF = Object.getPrototypeOf(function* () {}).constructor;\n";
@@ -916,7 +945,9 @@ fn async_function_constructor_charges_its_parse_and_reads_the_interrupt() {
     let handle = agent.interrupt_handle();
     let set_by_hook = agent.interrupt_handle();
     agent.host_mut().state_mut::<CompileHost>().interrupt = Some(set_by_hook);
-    let source = format!("{ASYNC_FUNCTION}try {{ AF(\"a\", \"<!-- x\"); }} catch (e) {{}}");
+    let source = format!(
+        "{ASYNC_FUNCTION}try {{ AF(\"a\", \"if (a) function f() {{}}\"); }} catch (e) {{}}"
+    );
     let Parsed::Parsed(script) = agent
         .parse_script(&compile_realm, Source::Utf8(&source), None)
         .unwrap()
@@ -1346,8 +1377,9 @@ fn async_generator_function_constructor_charges_its_parse_and_reads_the_interrup
     let handle = agent.interrupt_handle();
     let set_by_hook = agent.interrupt_handle();
     agent.host_mut().state_mut::<CompileHost>().interrupt = Some(set_by_hook);
-    let source =
-        format!("{ASYNC_GENERATOR_FUNCTION}try {{ AGF(\"a\", \"<!-- x\"); }} catch (e) {{}}");
+    let source = format!(
+        "{ASYNC_GENERATOR_FUNCTION}try {{ AGF(\"a\", \"if (a) function f() {{}}\"); }} catch (e) {{}}"
+    );
     let Parsed::Parsed(script) = agent
         .parse_script(&compile_realm, Source::Utf8(&source), None)
         .unwrap()

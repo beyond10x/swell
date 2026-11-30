@@ -18,7 +18,7 @@ scope:
   path: crates/num/tests/element_codecs.rs
 - confidence: cited
   path: crates/swell/src/builtins/math.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:39:19Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:39:20Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -60,3 +60,28 @@ The runner passes every run, in every mode, of the 5 cases of the list, with `gu
 ## Out of scope
 
 The typed array and DataView builtins that call the codecs (their stories); `Float16Array` itself (`story:typed-array-ground`); `DataView.prototype.getFloat16` (`story:data-view-get-and-set`); the design text (the coordinator's).
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `float16` (`impl/float16`, two commits `dfe3876a`
+and `b4d2bfca` on the base `46146a3f`), read by one adversary pass and by the
+coordinator.
+
+- `swell_num::float16`: `f64_to_f16_bits` (one rounding, ties to even, every NaN to
+  `0x7e00`), `f16_bits_to_f64` (exact), `f16round`. `swell_num::element`: `ElementType`
+  with the twelve element types and `to_element_number`, `encode_number`,
+  `encode_bigint`, `decode_number`, `decode_bigint_bits` in either byte order. The
+  functions are pure, charge no step and allocate nothing.
+- `Math.f16round` is in the realm (`global.Math.f16round`, length 1).
+- `decode_bigint_bits` answers `Option<u64>`; the caller casts to `i64` for `BigInt64`.
+  `to_element_number` answers the Number unchanged for the two BigInt types.
+- `decode_number` keeps the payload and the sign of a NaN's bytes. The typed-array
+  stories carry the test that `Object.is`, a Set, `includes` and a Map key treat such a
+  value as NaN.
+- Tests: `crates/num/tests/element_codecs.rs` (13 tests, ten of them from the pass,
+  against oracles that share no code with the modules), three language scripts
+  (`math-f16round-values.js`, `math-f16round-shape.js`,
+  `math-f16round-conversion-throws.js`), and `f16round` in the two tables of
+  `crates/swell/tests/builtins_math.rs` (12 functions, 768 calls). `swell-num` runs 251
+  tests.
+- The part run of the story: `passed 744 bound 744 B 739 F 5 R 0`.

@@ -46,7 +46,7 @@ tasks:
       that the count's CPU seconds hold no compile, and runs it through
       taskfiles/slow-yardstick.sh, which runs "swell-test262 yardstick" of the same binary (a
       fixed computation that calls nothing of the engine) in a loop beside the count (one run,
-      then 4 s of sleep: one core at most) and writes TEST262_OUT/yardstick, the CPU seconds
+      then 12 s of sleep: one core at most) and writes TEST262_OUT/yardstick, the CPU seconds
       of the count and of a run of the yardstick (task slow-yardstick-check of
       taskfiles/gate-time.yml reads it). With TEST262_FROM_PARTS or a TEST262_RUN other than
       all it runs the count as without the variable and writes "slow-yardstick not read: ..."

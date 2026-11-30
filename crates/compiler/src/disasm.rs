@@ -474,6 +474,8 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::ArrayLength(n) => format!("ArrayLength {n}"),
         I::Call(n) => format!("Call {n}"),
         I::CallEval(n) => format!("CallEval {n}"),
+        I::TailCall(n) => format!("TailCall {n}"),
+        I::TailCallEval(n) => format!("TailCallEval {n}"),
         I::New(n) => format!("New {n}"),
         I::SuperCall(n) => format!("SuperCall {n}"),
         I::SuperCallKept(n) => format!("SuperCallKept {n}"),

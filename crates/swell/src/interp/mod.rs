@@ -55,6 +55,7 @@ mod regexp;
 mod spread;
 mod super_ref;
 pub(crate) mod suspend;
+mod tail;
 mod template;
 mod templates;
 mod yield_star;
@@ -224,6 +225,17 @@ impl<H: Host> Agent<H> {
     pub(crate) fn push_frame(&mut self, frame: Frame) {
         self.set_realm_slot(Some(frame.realm));
         self.interp.frames.push(frame);
+    }
+
+    /// Put `frame`, the frame of a call in tail position (`interp/tail.rs`), where the running
+    /// frame is: the running frame is popped and what it was charged credited, so its operand
+    /// stack, its locals and the entries of the call go with it, then `frame` is pushed at the
+    /// same index of the frame stack (its realm becomes the current realm). The number of frames
+    /// does not change, so the frame the run loop returns to is the same one.
+    pub(crate) fn replace_frame(&mut self, frame: Frame) -> Completion<()> {
+        self.pop_frame()?;
+        self.push_frame(frame);
+        Ok(())
     }
 
     /// Pop the running frame and credit what it was charged.

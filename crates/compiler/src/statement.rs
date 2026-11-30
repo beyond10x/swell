@@ -471,7 +471,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Stmt::Return(e) => {
                 match e {
                     Some(e) => {
-                        t.push(Task::Expr(*e))?;
+                        if self.is_tail_return() {
+                            t.push(Task::TailExpr(*e))?;
+                        } else {
+                            t.push(Task::Expr(*e))?;
+                        }
                         if let (Some(_), Some(slot)) = (self.generator, self.asynchronous) {
                             self.await_value(slot, span, &mut t)?;
                         }
@@ -1100,6 +1104,12 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 closes: false,
             }))?;
         }
+        // The catch block sees what a call in the try block throws, so no call there is in tail
+        // position (`tail.rs`); a `finally` block is a `Control::Finally` entry already.
+        let blocks_tail = finalizer.is_none();
+        if blocks_tail {
+            t.push(Task::TailBlocker(true))?;
+        }
         let record = self.enter_scope(ScopeKey::Try(id), span, t)?;
         self.block_functions(block, t)?;
         t.extend(block.iter().map(|s| Task::Stmt(*s)))?;
@@ -1114,6 +1124,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             let catch_end = self.label();
             t.push(Task::Goto(normal, span))?;
             t.push(Task::Bind(block_end))?;
+            if blocks_tail {
+                t.push(Task::TailBlocker(false))?;
+            }
             // The exception is on top: it initializes the parameter, in an environment of its
             // own when a function inside the clause uses it. A `catch` without a parameter
             // drops it and makes no environment (`Catch : catch Block`).
@@ -1177,6 +1190,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             catch_end
         } else {
             t.push(Task::Bind(block_end))?;
+            if blocks_tail {
+                t.push(Task::TailBlocker(false))?;
+            }
             block_end
         };
         match finalizer {

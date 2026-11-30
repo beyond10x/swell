@@ -14,7 +14,7 @@ scope:
   path: crates/swell/src/interp/dispatch.rs
 - confidence: inferred
   path: crates/swell/tests/language/optional-chain-evaluation-defect.js
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 6, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:20:49Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
@@ -66,3 +66,20 @@ test262, the part run (the unit runs the runner on a part, never the full run): 
 ## Out of scope
 
 Annex B and the other slices' features that the 448 later cases need; the `delete` of a super reference and other cases of `test/language` that pass; the optional chain in `eval` code or a class field beyond what the probe finds; any other case of slice 19.
+
+## As delivered
+
+Delivered on 2026-11-30 by the unit `optchain` (`impl/optchain`, two commits `b05e7c03` and
+`2f068cc2` on the base `db0886e9`), read by one adversary pass and by the coordinator.
+
+- One new arm in `callee()` of `crates/compiler/src/expression.rs`: a callee that is a
+  call or an optional call, while an optional chain is open, is evaluated first, then
+  `Undefined` and `Bury(1)` put the this value under the function. With no chain open
+  the code of a call of a call is the code of the base.
+- One language script,
+  `crates/swell/tests/language/optional-chain-call-of-a-short-circuited-call.js` (17
+  comparisons), and one golden source of the compiler,
+  `crates/compiler/tests/sources/call-of-a-call-outside-a-chain.js` with its
+  disassembly, which fails when the arm is taken outside a chain.
+- No other golden changed.
+- The part run of the story's 241 cases: `passed 241 bound 241 B 240 F 1 R 0`.
