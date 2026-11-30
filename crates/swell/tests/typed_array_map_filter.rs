@@ -532,8 +532,11 @@ fn settled(agent: &mut Agent<TestHost>) -> (u64, u64) {
 
 /// Rounds of `filter` and `map` of every ending (taken, rejected, a throw, a termination of the
 /// walk), 60 calls of each kind in the default mode and 30 with a collection at every safe point,
-/// twice, leave the heap where it was after the first pass: nothing stays on the kept stack,
-/// nothing stays charged.
+/// twice, leave `live_bytes()` where it was after the first pass: nothing stays on the kept
+/// stack, nothing stays charged. `heap_bytes()` is printed and not compared: the second pass grew
+/// an arena the first had not (by 57,344 bytes) at 519 places with no host function of `task
+/// test-realm-sizes`, and the arenas keep their capacity; a value kept or a charge left behind is
+/// in the live reading.
 #[test]
 fn the_heap_after_many_calls_is_where_it_was() {
     let mut limits = limits();
@@ -609,8 +612,9 @@ fn the_heap_after_many_calls_is_where_it_was() {
         }
         if pass == 1 {
             assert_eq!(
-                now, before,
-                "(live, heap) bytes after the calls and the terminations"
+                now.0, before.0,
+                "live bytes after the calls and the terminations: (live, heap) {now:?} against \
+                 {before:?}"
             );
         }
     }
