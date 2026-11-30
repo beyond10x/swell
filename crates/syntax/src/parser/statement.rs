@@ -149,7 +149,6 @@ impl<'a, 'm> Parser<'a, 'm> {
     pub(super) fn body(&mut self, top: bool) -> R<(Vec<StmtId>, bool)> {
         self.enter()?;
         let script = core::mem::take(&mut self.script_pending);
-        let outer = core::mem::replace(&mut self.script_body, script);
         let mut body = Vec::new();
         let mut prologue = true;
         let mut use_strict = false;
@@ -162,7 +161,6 @@ impl<'a, 'm> Parser<'a, 'm> {
             self.push_item(&mut body, stmt)?;
             prologue = self.directive_end(stmt, directive, &mut use_strict);
         }
-        self.script_body = outer;
         self.leave();
         Ok((body, use_strict))
     }

@@ -99,9 +99,6 @@ pub(crate) struct Parser<'a, 'm> {
     /// Set by [`Parser::script`] for the next [`Parser::body`], which takes it: that body is the
     /// top level of a Script, where no `using` declaration stands.
     script_pending: bool,
-    /// Whether the body being read is the top level of a Script, which `body` sets for its own
-    /// statements and puts back.
-    script_body: bool,
     /// The end offset of the token before `tok`.
     prev_end: u32,
     ast: Ast,
@@ -466,7 +463,6 @@ impl<'a, 'm> Parser<'a, 'm> {
             peeked_second: None,
             direct: statement::Direct::Plain,
             script_pending: false,
-            script_body: false,
             prev_end: 0,
             ast: Ast::default(),
             max,
