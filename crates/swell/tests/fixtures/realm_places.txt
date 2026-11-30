@@ -30,6 +30,7 @@ global.WeakMap
 global.WeakSet
 global.WeakRef
 global.BigInt
+global.Iterator
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
@@ -149,6 +150,7 @@ global.Reflect.set
 global.Reflect.setPrototypeOf
 global.BigInt.asIntN
 global.BigInt.asUintN
+global.Iterator.from
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
@@ -363,4 +365,9 @@ global.WeakRef.prototype.deref
 global.BigInt.prototype.toLocaleString
 global.BigInt.prototype.toString
 global.BigInt.prototype.valueOf
+global.Iterator.prototype.constructor get
+global.Iterator.prototype.constructor set
+global.Iterator.prototype[Symbol(Symbol.iterator)]
+global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
+global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
