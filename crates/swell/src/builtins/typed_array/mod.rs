@@ -15,6 +15,8 @@
 //! builtins, its `run_*_builtin` and its `install`, which this file calls in the order of the
 //! walk of the realm.
 
+#[cfg(test)]
+mod adversary_create;
 pub(crate) mod accessors;
 pub(crate) mod base64;
 pub(crate) mod callbacks;
