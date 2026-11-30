@@ -695,4 +695,43 @@ pub(crate) mod test_host {
     pub(crate) fn agent_with_realm() -> (Agent<NoHooks>, Realm) {
         agent_with_realm_and(limits())
     }
+
+    /// What `run` takes of the budgets of `agent`, read the way the integration tests read a
+    /// realm's room (`tests/support/host.rs`, `realm_room`), with the readings only the library
+    /// has: after a collection, the charged reading is the base (`bytes`); the most `run` holds
+    /// above it at once is `peak` (the accounting's high-water mark), and the steps it spends are
+    /// `steps`. A test that fits a budget to its realm runs the work once with no budget first
+    /// (the run that grows an arena or the atom table once where the realm leaves it full), then
+    /// reads its need here and takes both ends of its sweep from `peak`, so that a realm that
+    /// grows moves the base and no bar (story
+    /// `the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm`).
+    pub(crate) fn room_of<T>(
+        agent: &mut Agent<NoHooks>,
+        run: impl FnOnce(&mut Agent<NoHooks>) -> T,
+    ) -> (T, Room) {
+        if let Err(error) = agent.collect() {
+            panic!("the collection answered {error:?}");
+        }
+        let bytes = agent.heap.accounting.used();
+        let steps = agent.steps;
+        agent.heap.accounting.reset_high_water();
+        let answer = run(agent);
+        let room = Room {
+            bytes,
+            peak: agent.heap.accounting.high_water().saturating_sub(bytes),
+            steps: agent.steps.saturating_sub(steps),
+        };
+        (answer, room)
+    }
+
+    /// A reading of [`room_of`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct Room {
+        /// The charged reading after the collection: the base of a limit.
+        pub(crate) bytes: u64,
+        /// The most bytes the run held above `bytes` at once.
+        pub(crate) peak: u64,
+        /// The steps the run spent.
+        pub(crate) steps: u64,
+    }
 }

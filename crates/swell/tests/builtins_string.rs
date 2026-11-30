@@ -1122,17 +1122,24 @@ fn an_html_method_of_a_long_string_throws_the_limit_error_and_not_a_fault() {
     ]
     .join(" && ");
     let probe = support::script::parse(&mut agent, &realm, &format!("{probes};"));
+    // The probe runs twice and the reading is taken after the first run and its collection: the
+    // first run's errors and Strings grow an arena once where the realm leaves it full (114,688
+    // bytes at 4 host functions of `task test-realm-sizes`), and the arenas keep their capacity.
+    // A charge a run leaves held is in the reading once and shows again after the second run.
+    let mut readings = Vec::new();
+    for _ in 0..2 {
+        assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+        readings.push(agent.heap_bytes().unwrap());
+        let outcome = agent.evaluate_script(&probe).unwrap();
+        let answer = support::script::describe(&mut agent, &realm, outcome);
+        assert_eq!(
+            answer,
+            support::script::Outcome::Normal("true".to_string()),
+            "a result past string_length is a RangeError"
+        );
+    }
     assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
-    let before = agent.heap_bytes().unwrap();
-    let outcome = agent.evaluate_script(&probe).unwrap();
-    let answer = support::script::describe(&mut agent, &realm, outcome);
-    assert_eq!(
-        answer,
-        support::script::Outcome::Normal("true".to_string()),
-        "a result past string_length is a RangeError"
-    );
-    assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
-    assert_eq!(agent.heap_bytes().unwrap(), before);
+    assert_eq!(agent.heap_bytes().unwrap(), readings[1], "{readings:?}");
     // The length is asked before a unit is written: the entry pays for the units it reads (500
     // of `wide`, 400 of `quotes`) and not for the up to 1,000 it would write before the limit
     // stopped it.

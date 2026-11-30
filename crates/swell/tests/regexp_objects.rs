@@ -776,9 +776,12 @@ fn compile_replaces_the_program_and_moves_the_bytes_by_the_difference() {
 
 /// A `compile` whose program the memory budget refuses ends the entry as every refusal of the
 /// budget does, before anything of the object is replaced: `source`, `flags` and `exec` answer
-/// as before, `lastIndex` is as it was, and a collection leaves `heap_bytes()` at the reading
+/// as before, `lastIndex` is as it was, and a collection leaves `live_bytes()` at the reading
 /// before the call. The pattern is a String of 160,000 code units that fits the budget; its
-/// program does not (8 MiB).
+/// program does not (8 MiB). The reading is `live_bytes()`, not `heap_bytes()`: the refused
+/// entry may take the last free slot of an arena the realm leaves full and grow it (by 57,344
+/// bytes at 64 host functions of `task test-realm-sizes`), and the arenas keep their capacity
+/// (`docs/design/engine.md`, decision 4); a charge the refusal leaves held is in both readings.
 #[test]
 fn a_compile_the_budget_refuses_leaves_the_object_as_it_was() {
     let mut limits = limits();
@@ -799,7 +802,7 @@ fn a_compile_the_budget_refuses_leaves_the_object_as_it_was() {
     let outcome = agent.evaluate_script(&setup).unwrap();
     drop(outcome);
     agent.collect().unwrap();
-    let before = agent.heap_bytes().unwrap();
+    let before = agent.live_bytes().unwrap();
     let outcome = agent.evaluate_script(&refused).unwrap();
     assert!(
         matches!(outcome, HostOutcome::Terminated(Termination::MemoryBudget)),
@@ -807,7 +810,7 @@ fn a_compile_the_budget_refuses_leaves_the_object_as_it_was() {
     );
     drop(outcome);
     agent.collect().unwrap();
-    assert_eq!(agent.heap_bytes().unwrap(), before);
+    assert_eq!(agent.live_bytes().unwrap(), before);
     assert_eq!(
         eval_text(
             &mut agent,
@@ -1035,22 +1038,7 @@ fn a_budget_near_the_base_ends_a_compile_loop_as_a_new_regexp_loop_does() {
     let (long, literal) = long_pattern();
     let program = program_bytes(&long, "g");
     let n = mode_count(400, 40);
-    let measure = |script: &str| -> u64 {
-        let (mut agent, realm) = agent_and_realm(limits());
-        let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); {script}");
-        assert_eq!(
-            eval_text(&mut agent, &realm, &setup),
-            Outcome::Normal("0".to_string())
-        );
-        agent.collect().unwrap();
-        agent.heap_bytes().unwrap()
-    };
-    let with_short = measure("0");
-    let room = with_short + 3 * program;
-    let mut bounded = limits();
-    bounded.memory_bytes = room;
-    bounded.steps_per_entry = 1 << 30;
-    let overflow = format!("var big = \"x\".repeat({}); big.length", 4 * room);
+    let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); var i = 0; 0");
     let loops = [
         format!("for (var i = 0; i < {n}; i++) {{ r.compile(i % 2 ? \"a\" : lp, \"g\"); }} 0"),
         format!("for (var i = 0; i < {n}; i++) {{ r = new RegExp(i % 2 ? \"a\" : lp, \"g\"); }} 0"),
@@ -1058,10 +1046,35 @@ fn a_budget_near_the_base_ends_a_compile_loop_as_a_new_regexp_loop_does() {
             "for (var i = 0; i < {n}; i++) {{ r.compile(lp, \"g\"); r = new RegExp(lp, \"g\"); }} 0"
         ),
     ];
+    let mut bounded = limits();
+    bounded.steps_per_entry = 1 << 30;
+    // The readings `heap_bytes()` and `live_bytes()` of a probe that ran `scripts` and collected.
+    let reading = |scripts: &[&String]| -> (u64, u64) {
+        let (mut agent, realm) = agent_and_realm(bounded);
+        for script in scripts {
+            assert_eq!(
+                eval_text(&mut agent, &realm, script),
+                Outcome::Normal("0".to_string())
+            );
+        }
+        agent.collect().unwrap();
+        (agent.heap_bytes().unwrap(), agent.live_bytes().unwrap())
+    };
+    // The base is the reading with the short program after the setup, plus the free room the
+    // compile loop (which ends on the short program) left in the arenas: its records may grow an
+    // arena the realm leaves full (by 57,344 bytes at 64 host functions of `task
+    // test-realm-sizes`, more than the room of three programs), and the arenas keep their
+    // capacity. Only the free room is taken (`heap_bytes()` less `live_bytes()`): a byte the loop
+    // failed to credit is in both readings and raises no base.
+    let (with_short, live_short) = reading(&[&setup]);
+    let (after_loop, live_after_loop) = reading(&[&setup, &loops[0]]);
+    let grown = (after_loop - live_after_loop).saturating_sub(with_short - live_short);
+    let room = with_short + grown + 3 * program;
+    bounded.memory_bytes = room;
+    let overflow = format!("var big = \"x\".repeat({}); big.length", 4 * room);
     let mut ends = Vec::new();
     for body in &loops {
         let (mut agent, realm) = agent_and_realm(bounded);
-        let setup = format!("var lp = {literal}; var r = new RegExp(\"a\", \"g\"); 0");
         assert_eq!(
             eval_text(&mut agent, &realm, &setup),
             Outcome::Normal("0".to_string())
@@ -1095,15 +1108,13 @@ fn a_memory_refusal_at_every_limit_near_the_need_leaves_the_object() {
             "r.compile(lp)",
         )
     };
-    let (mut agent, realm) = agent_and_realm(limits());
-    let setup =
-        format!("var lp = {literal}; var r = new RegExp(\"a(b)\", \"g\"); r.lastIndex = 1; 0");
-    assert_eq!(
-        eval_text(&mut agent, &realm, &setup),
-        Outcome::Normal("0".to_string())
-    );
-    agent.collect().unwrap();
-    let mut low = agent.heap_bytes().unwrap();
+    // The least limit is the reading of a probe brought to the reading before the compile as
+    // every attempt is: its four parses and its setup may grow an arena the realm leaves full (by
+    // 114,688 bytes at 128 host functions of `task test-realm-sizes`, more than the 64 KiB of the
+    // search), which a probe that only ran the setup did not.
+    let (probe, _realm, _scripts) =
+        attempt_ready(attempt_limits(|_| {}), &literal, "r.compile(lp)").unwrap();
+    let mut low = probe.heap_bytes().unwrap();
     let mut high = low + (1 << 16);
     assert_eq!(attempt(high), Ok(None));
     assert!(attempt(low) != Ok(None));
@@ -1173,20 +1184,42 @@ fn step_sweep(call: &str) {
     }
 }
 
-/// One attempt of the compile `call` with the limits `adjust` makes: `None` when it ended
-/// `Normal`, else the termination, after the object was read back as it was.
-fn attempt_compile(
-    adjust: impl Fn(&mut Limits),
-    literal: &str,
-    call: &str,
-) -> Result<Option<Termination>, Termination> {
+/// The setup of [`attempt_compile`]: `lp`, the literal, and `r`, a RegExp with `lastIndex` 1;
+/// then the check's `exec` on a RegExp of its own, whose match, Strings and object are garbage at
+/// the reading before the call. That run grows an arena once where the realm leaves it full, so
+/// the check after a refusal at a limit just under the need takes free slots (at 17 host
+/// functions of `task test-realm-sizes` the check needed a growth of the arena of objects that
+/// the limit did not hold).
+fn attempt_setup(literal: &str) -> String {
+    format!(
+        "var lp = {literal}; var r = new RegExp(\"a(b)\", \"g\"); r.lastIndex = 1; \
+         (function () {{ var w = new RegExp(\"a(b)\", \"g\"), m = w.exec(\"xxab\"); \
+         return w.source === \"a(b)\" && w.flags === \"g\" && w.lastIndex === 4 && m[0] === \"ab\" \
+         && m[1] === \"b\" && m.index === 2; }})(); 0"
+    )
+}
+
+/// The limits of an attempt: the test limits with a step budget of 2^30, then `adjust`.
+fn attempt_limits(adjust: impl Fn(&mut Limits)) -> Limits {
     let mut limits = limits();
     limits.steps_per_entry = 1 << 30;
     adjust(&mut limits);
+    limits
+}
+
+/// An agent with `limits` brought to the reading before the compile `call` of an attempt: the
+/// setup, the compile, the check and the read parsed, the setup run, and a collection; with its
+/// realm and the four scripts, in that order. `Err` when a parse or the setup ended in a
+/// termination.
+fn attempt_ready(
+    limits: Limits,
+    literal: &str,
+    call: &str,
+) -> Result<(Agent<TestHost>, Realm, Vec<swell::Script>), Termination> {
     let (mut agent, realm) = agent_and_realm(limits);
     let mut scripts = Vec::new();
     for source in [
-        format!("var lp = {literal}; var r = new RegExp(\"a(b)\", \"g\"); r.lastIndex = 1; 0"),
+        attempt_setup(literal),
         format!("{call}; 0"),
         "var m = r.exec(\"xxab\"); r.source === \"a(b)\" && r.flags === \"g\" && r.lastIndex === 4 && m[0] === \"ab\" && m[1] === \"b\" && m.index === 2".to_string(),
         "r.flags + \":\" + r.lastIndex".to_string(),
@@ -1209,10 +1242,22 @@ fn attempt_compile(
         "setup: {outcome:?}"
     );
     drop(outcome);
+    agent.collect().unwrap();
+    Ok((agent, realm, scripts))
+}
+
+/// One attempt of the compile `call` with the limits `adjust` makes: `None` when it ended
+/// `Normal`, else the termination, after the object was read back as it was.
+fn attempt_compile(
+    adjust: impl Fn(&mut Limits),
+    literal: &str,
+    call: &str,
+) -> Result<Option<Termination>, Termination> {
+    let limits = attempt_limits(adjust);
+    let (mut agent, realm, mut scripts) = attempt_ready(limits, literal, call)?;
     let read = scripts.pop().unwrap();
     let check = scripts.pop().unwrap();
     let compile = scripts.pop().unwrap();
-    agent.collect().unwrap();
     let before = agent.heap_bytes().unwrap();
     let live = agent.live_bytes().unwrap();
     let outcome = agent.evaluate_script(&compile).unwrap();

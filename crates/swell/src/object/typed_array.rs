@@ -26,6 +26,7 @@ use swell_num::element::ElementType;
 
 use super::property::{Descriptor, Key, Property};
 use super::{KeyList, ObjectKind, ObjectRecord};
+use crate::builtins::bigint::BigIntValue;
 use crate::heap::collect::Mark;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
@@ -273,13 +274,34 @@ impl<H: Host> Agent<H> {
     ) -> Completion<()> {
         let array = self.engine_typed_array(object)?;
         // 1. If obj.[[ContentType]] is bigint, let number be ? ToBigInt(value). 2. Else, let
-        // number be ? ToNumber(value). The BigInt is used before any code can run.
-        let number = if array.element.is_bigint() {
-            Value::BigInt(self.to_bigint(value)?)
-        } else {
-            Value::Number(self.to_number(value)?)
-        };
-        // 3. If IsValidIntegerIndex(obj, index) is true, then perform SetValueInBuffer(...).
+        // number be ? ToNumber(value). The BigInt is used before any code can run. A BigInt
+        // made of a Boolean or a String has no record (`to_bigint_value`): a loop over the
+        // elements runs no collection, and a record for each element would pile up.
+        if array.element.is_bigint() {
+            let bigint = self.to_bigint_value(value)?;
+            // 3. If IsValidIntegerIndex(obj, index) is true, then perform SetValueInBuffer(...).
+            if self.is_valid_integer_index(object, index)? {
+                let byte_index = self.element_byte_index(array, index)?;
+                match bigint {
+                    BigIntValue::Record(record) => self.set_value_in_buffer(
+                        array.buffer,
+                        byte_index,
+                        array.element,
+                        Value::BigInt(record),
+                        true,
+                    )?,
+                    BigIntValue::Owned(owned) => self.set_bigint_value_in_buffer(
+                        array.buffer,
+                        byte_index,
+                        array.element,
+                        &owned,
+                        true,
+                    )?,
+                }
+            }
+            return Ok(());
+        }
+        let number = Value::Number(self.to_number(value)?);
         if self.is_valid_integer_index(object, index)? {
             let byte_index = self.element_byte_index(array, index)?;
             self.set_value_in_buffer(array.buffer, byte_index, array.element, number, true)?;
@@ -453,6 +475,13 @@ impl<H: Host> Agent<H> {
     /// [[OwnPropertyKeys]] ( ) of a TypedArray (`#sec-typedarray-ownpropertykeys`): a step per
     /// key, counted from the length of the array and of the property list before anything is
     /// allocated, then the list's bytes before it is reserved (`object/mod.rs`).
+    ///
+    /// An index key is a `u32` ([`Key::Index`]), so the list can name at most the 2^32 - 1
+    /// indices below `u32::MAX`. No limit of the engine keeps a typed array's length under 2^32:
+    /// the buffer's byte length is capped at 2^53 - 1 (`MAX_BYTE_LENGTH` in
+    /// `object/array_buffer.rs`) and the host sets the memory budget. A length of 2^32 or more
+    /// ends the run in `Terminated(EngineFault)` before anything is charged, never in a list
+    /// that names too few indices.
     pub(crate) fn typed_array_own_property_keys(
         &mut self,
         object: ObjectRef,
@@ -462,13 +491,15 @@ impl<H: Host> Agent<H> {
         // TypedArrayLength(taRecord).
         let witness = self.make_typed_array_witness(object)?;
         let length = witness.length();
+        let Ok(to) = u32::try_from(length) else {
+            return Err(self.fault());
+        };
         let listed = self.engine_object(object)?.properties.len();
         let count = length.saturating_add(listed);
         self.charge_steps(u64::try_from(count).unwrap_or(u64::MAX))?;
         // 3.b. For each integer i such that 0 ≤ i < length, in ascending order, append !
         // ToString(𝔽(i)) to keys. 4 and 5. The String keys that are not integer indices, then
         // the Symbol keys, each in creation order.
-        let to = u32::try_from(length).unwrap_or(u32::MAX);
         self.own_key_list(count, |agent, keys| {
             keys.extend((0..to).map(Key::Index));
             agent.push_own_keys(object, 0, keys)
