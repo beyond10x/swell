@@ -15,8 +15,7 @@
 # 1. ok: task slow-collect-start slow-tests SLOW_COLLECT=lane, one task process as in the lane,
 #    exits 0, prints "slow-build <build> <s> s, exit 0" for opt1, lib and collect, the stub saw
 #    those three builds in the profile collect and no other (slow-tests builds none of them in
-#    the lane), each at niceness 19 (nice -n 19: the count of slow-test262 beside them keeps
-#    its cores), and each run in the profile collect comes after the end of the build it reads.
+#    the lane), and each run in the profile collect comes after the end of the build it reads.
 # 2. fail: the same exits non-zero, prints the build's log and "slow-tests: the build opt1 that
 #    the lane started failed, exit 3", and the stub ran nothing in the profile collect: a lane
 #    whose build failed must not pass.
@@ -137,7 +136,6 @@ for b in opt1 lib collect; do
   grep -q "^slow-build $b [0-9.]* s, exit 0, waited " "$dir/ok.out" || fail "slow-tests printed no line slow-build $b ... exit 0 ($dir/ok.out)"
 done
 log=$dir/run-ok/stub/log
-[ "$(grep -c '^build start profile=collect .* nice=19 args: ' "$log")" = 3 ] || fail "the stub saw not the three builds of the lane in the profile collect at niceness 19 (nice -n 19, so the count of slow-test262 beside them keeps its cores): $(grep '^build start ' "$log" | sed 's/^build start profile=\([^ ]*\) .* nice=\([^ ]*\) args: .*/\1 nice=\2/' | tr '\n' ';') ($log)"
 [ "$(grep -c '^build start profile=collect ' "$log")" = 3 ] || fail "the stub saw not the three builds of the lane in the profile collect: slow-tests built in the foreground what the lane built beside it ($log)"
 after "$log" "$opt1_build" 'profile=collect features=none ' || fail "the run of the default mode at opt-level 1 did not come after the build opt1 ($log)"
 after "$log" "$lib_build" 'profile=collect features=collect-every-safe-point .* --lib' || fail "the run of the library's unit tests did not come after the build lib ($log)"

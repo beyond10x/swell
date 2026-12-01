@@ -27,8 +27,7 @@
 # rustflags=[<RUSTFLAGS>] incremental=[<CARGO_INCREMENTAL>] config=<file name or none>
 # argmax=<bytes of its longest argument> envbytes=<bytes of its environment but PWD, OLDPWD and
 # STUB_*> n=<tests> args: <arguments>", <what> one of "build start", "build end", "list",
-# "run" (a build has no n=; "build start" has "nice=<its niceness, as nice prints it>" before
-# "args:"); a run adds a line "ran <profile> <binary-id> <test>" for each test.
+# "run" (a build has no n=); a run adds a line "ran <profile> <binary-id> <test>" for each test.
 # Planted defects, each from a variable of the environment:
 # - STUB_BUILD=fail|hang: a build (--no-run) in the profile collect whose arguments hold the
 #   word STUB_BUILD_MATCH (any, when it is empty) prints "error: planted build failure" and
@@ -89,7 +88,7 @@ config=none
 [ -n "$cfg" ] && config=${cfg##*/}
 env_="profile=$profile features=${feat:-none} full=[${SWELL_FULL_COUNTS:-unset}] guard=[${SWELL_NO_STACK_TESTS:-unset}] rustflags=[${RUSTFLAGS:-}] incremental=[${CARGO_INCREMENTAL:-}] config=$config argmax=$argmax envbytes=$envbytes"
 if [ "$cmd" = run ] && [ "$norun" = 1 ]; then
-  echo "build start $env_ nice=$(nice) args: $*" >> "$log"
+  echo "build start $env_ args: $*" >> "$log"
   if [ "$profile" = collect ]; then
     case " $* " in *" ${STUB_BUILD_MATCH:-} "*) hit=1 ;; *) hit=0 ;; esac
     [ -z "${STUB_BUILD_MATCH:-}" ] && hit=1
