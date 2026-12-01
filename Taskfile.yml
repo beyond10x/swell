@@ -510,7 +510,9 @@ tasks:
       the guard (none does). The tests of those modules not printed "other" (the stack tests,
       and a test a
       macro writes, which the rule does not see and which may run on a bounded stack) run in
-      the test profile at opt-level 0; the tests of those modules printed "other" run in the
+      the test profile at opt-level 0, with --test main: every term of the collect filter
+      names binary_id(swell::main), so the run builds that binary and not the library's
+      unit-test binary in that profile, whose tests it would not run; the tests of those modules printed "other" run in the
       profile collect at opt-level 1 (--test main), the build test-realm-sizes runs its collect
       mode on after this task, where a test of this mode runs about ten times faster. The
       names reach nextest as test-realm-sizes hands its list over: in a copy of
@@ -682,7 +684,7 @@ tasks:
         swell=$(cat .out/slow-tests-collect.filter)
         [ -n "$swell" ] || exit 0
         status=0
-        SWELL_FULL_COUNTS=1 cargo nextest run --locked -p swell --features collect-every-safe-point --config-file "$(pwd)/.out/slow-tests-collect-not-other-nextest.toml" --profile default -E "$swell" > .out/slow-tests-collect.log 2>&1 || status=$?
+        SWELL_FULL_COUNTS=1 cargo nextest run --locked -p swell --features collect-every-safe-point --test main --config-file "$(pwd)/.out/slow-tests-collect-not-other-nextest.toml" --profile default -E "$swell" > .out/slow-tests-collect.log 2>&1 || status=$?
         echo "$status" > .out/slow-tests-collect.status
       - task: nextest-report
         if: '[ -f .out/slow-tests-collect.status ]'

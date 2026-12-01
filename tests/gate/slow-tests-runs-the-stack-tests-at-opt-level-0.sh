@@ -23,7 +23,7 @@
 #    test(s) of those modules are not in the collect build; 2 test(s) ... in other modules run
 #    in neither" and "slow-tests collect-every-safe-point library: 1 tests at opt-level 1, 0 at
 #    opt-level 0"; its five runs are, in order: the stack test in the test profile with the
-#    feature (the work of the test profile first, while the lane's builds of the profile
+#    feature and --test main, so no unit-test binary of the library is built there (the work of the test profile first, while the lane's builds of the profile
 #    collect still run), the default mode at opt-level 1 (the profile collect, the library's
 #    test, the two tests of deep printed "other" and the profile test), at opt-level 0 (the test
 #    profile, the stack test), the library's unit tests in the profile collect with the
@@ -146,6 +146,11 @@ cmp -s "$dir/split.want" "$dir/split.runs" || fail "the runs of slow-tests are n
 for part in 'slow-tests opt-level 1: 2 test binaries: 4 passed' 'slow-tests opt-level 0: 1 test binaries: 1 passed' 'slow-tests collect-every-safe-point library: 1 test binaries: 1 passed' 'slow-tests collect-every-safe-point opt-level 1: 1 test binaries: 1 passed'; do
   grep -q "^$part" "$dir/split.out" || fail "slow-tests printed no count \"$part\" ($dir/split.out)"
 done
+stackrun=$(grep '^run profile=test features=collect-every-safe-point .* config=slow-tests-collect-not-other-nextest.toml ' "$dir/stub-split.log")
+case " $stackrun " in
+  *' --test main '*) ;;
+  *) fail "the collect mode's run at opt-level 0 does not take --test main, so it builds the library's unit-test binary of the test profile with the feature, which it does not run: $stackrun ($dir/stub-split.log)" ;;
+esac
 
 # 2. The planted defect: no test reaches stack_with_room.
 plant none
