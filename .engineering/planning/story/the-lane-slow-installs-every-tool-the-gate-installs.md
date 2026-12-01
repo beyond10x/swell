@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The lane slow installs every tool the gate installs
 summary: 'The lane slow is red on the forge in its planted scripts: one of them calls ess, and the lane''s workflow does not install it. The workflow gains the step, and a static check of the gate holds the install steps of the two workflows equal.'
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -53,3 +53,22 @@ the change that makes the local gate catch the same failure.
 - The planted script passes, and with the check's comparison removed it fails.
 - On the forge, the lane's line `gate-selftest: <n> passed, 0 failed` on the head of the
   pull request that holds the unit.
+
+## As delivered
+
+Delivered on 2026-12-01 by the unit `slowess` (`impl/slowess`: `516c45bd`, on the base
+`fd78b986`), read by the coordinator (`review-result:slowess-coordinator-read`).
+
+- `.github/workflows/slow.yml` has the step `Install ess` of the gate's workflow, after
+  `Install cargo-nextest`.
+- `workflow-tools-check` is a task of `taskfiles/forge.yml` and a part of `forge-check`,
+  which `check` calls. Its passing line: `workflow-tools-check: 3 install step(s) of
+  .github/workflows/check.yml are in .github/workflows/slow.yml with the same name, env and
+  run`. It compares the name, `env` and `run` of a step; `if` may differ.
+- The planted script is
+  `tests/gate/workflow-tools-check-refuses-a-lane-without-a-tool-of-the-gate.sh`. It refuses
+  three copies, where the text above names two: without the step, with another
+  `ESS_VERSION`, with another command in the step.
+- No line is added to `tests/gate/sources.txt`: it names the three directories already.
+- No adversary pass was run.
+- The lane's line on the forge follows the push of the wave branch.
