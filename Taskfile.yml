@@ -197,7 +197,7 @@ tasks:
       - task: gate-time-sum
 
   slow:
-    desc: The lane slow, its two jobs one after the other (slow-job-test262, slow-job-tests). The full runs the gate does not make; the forge runs each job when a source of the expected file changed.
+    desc: The lane slow, its three jobs one after the other (slow-job-tests, slow-job-realm-sizes, slow-job-test262). The full runs the gate does not make; the forge runs each job when a source of the expected file changed.
     summary: |
       The lane slow: the full runs the gate does not make, each compared with the committed file
       the gate reads in their place, or the full counts of tests the gate runs a part of. Six:
@@ -218,23 +218,34 @@ tasks:
       tests/gate/sources.txt names and whose digest tests/gate/selftest.digest holds, run on
       the forge when the change touches a source or is a push, the digest compared in any case
       (the gate compares only the digest, gate-selftest-check). The workflow
-      .github/workflows/slow.yml runs its two jobs on a push to main and on a pull request, each only
+      .github/workflows/slow.yml runs its three jobs on a push to main and on a pull request, each only
       when it changes a path of the workflow's list (a source of the digest, the expected file
       or the digest file among them, and each line of tests/gate/sources.txt, which
       gate-selftest-check holds), and on a run started by hand on a branch.
-      The lane runs as two jobs (the operator's choice of 2026-12-01, story
+      The lane runs as three jobs (the operator's choices of 2026-12-01, story
       the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices: the forge's lane
-      read 1050.7 s of its 900 with every part passing): slow-job-test262 runs the release
-      runner's build (build-test262-runner) and slow-test262; slow-job-tests runs the background
-      builds at opt-level 1 (slow-collect-start), slow-tests, slow-test-collect,
-      test-realm-sizes, test-stack-profiles and slow-gate-selftest. The workflow runs each job
-      task in a job of its own, on a runner of its own; this task runs the two one after the
-      other, in one task process, so a run here makes the same jobs and prints both jobs' lines.
-      Each job opens with the same steps (slow-open: the refusals below, gate-time-start,
-      slow-runner), so each starts its own clock (.out/gate-time/start, written anew by its
-      gate-time-start), and the second job's sum holds none of the first job's lines.
-      slow-jobs-check (taskfiles/forge.yml, a step of forge-check) holds that the jobs of
-      .github/workflows/slow.yml run, together, each part of this task exactly once.
+      read 1050.7 s of its 900 with every part passing as one job, and the job of the tests
+      about 971 s as the second of two), each job only with the builds it reads:
+        - slow-job-test262: the release runner's build (build-test262-runner), slow-test262,
+          test-stack-profiles (which builds its two profiles itself) and slow-gate-selftest
+          (the planted scripts build in trees of their own);
+        - slow-job-tests: the background builds at opt-level 1 (slow-collect-start: opt1, and
+          lib and collect in one cargo call), slow-tests (which builds opt0, the workspace in
+          the test profile) and slow-test-collect;
+        - slow-job-realm-sizes: slow-realm-sizes-build (build-realm-sizes: swell::main in the
+          test profile, TEST_OPT1_ARGS with --test main and COLLECT_MAIN; not the library's
+          unit tests, which test-realm-sizes runs only when a file under crates/swell/src reads
+          SWELL_TEST_REALM_FUNCTIONS, and none does) and test-realm-sizes.
+      The workflow runs each job task in a job of its own, on a runner of its own; this task
+      runs the three one after the other (the tests, the realm sizes, then test262 with the
+      planted scripts, so that a run here before their digest is written runs every other part
+      first), in one task process, so a run here makes the same
+      jobs and prints each job's lines. Each job opens with the same steps (slow-open: the
+      refusals below, gate-time-start, slow-runner), so each starts its own clock
+      (.out/gate-time/start, written anew by its gate-time-start), and a job's sum holds none
+      of an earlier job's lines. slow-jobs-check (taskfiles/forge.yml, a step of forge-check)
+      holds that the jobs of .github/workflows/slow.yml run, together, each part of this task
+      exactly once.
 
       Prints "slow-time <part> <seconds>" after each part. Last in each job, slow-time-sum
       (taskfiles/gate-time.yml) with SLOW_JOB naming the job prints "slow-job <job>, parts
@@ -244,8 +255,8 @@ tasks:
       realm-size-lane-within-its-share; since 2026-12-01 the 900 s bound each job's), naming
       the part and its seconds, the job's sum or the clock's seconds, so a step without its own
       time line is bounded too. A part that fails stops its job there, as before, and that
-      job's slow-time-sum does not run; here, it stops task slow too, so the job of the tests
-      does not run after the job of test262 failed.
+      job's slow-time-sum does not run; here, it stops task slow too, so no job runs after a job
+      that failed.
 
       Right after gate-vars, before anything is built, the lane refuses a caller's value of
       TEST_OPT1_ARGS, NO_STACK_TESTS, TEST_OPT1_PROFILE_TEST and TEST_OPT0_TESTS
@@ -263,27 +274,30 @@ tasks:
       release runner of test262 (build-test262-runner), the build slow-test262 needs before its
       count, alone, and slow-test262 finds it built (story
       slow-test262-keeps-room-under-its-bound-on-the-slower-runner). The job of the tests starts
-      the three builds at opt-level 1 that slow-tests and test-realm-sizes run on
+      the three builds at opt-level 1 that slow-tests and slow-test-collect run on
       (slow-collect-start: opt1 with TEST_OPT1_ARGS, lib with the library's unit tests in the
       collect mode, collect with COLLECT_MAIN, each with SWELL_FULL_COUNTS=1 and
       COLLECT_RUSTFLAGS): they run one after the other in the background while slow-tests does
       the work of the test profile first. slow-tests is called with SLOW_COLLECT=lane and waits
-      for each where it first needs it; test-realm-sizes runs after it and finds them built; a
-      part run alone builds what it needs itself. The parts' slow-time lines stay each part's
-      own wall time; the builds' own seconds are on the lines "slow-build <build> ..." that
-      slow-tests prints. Whatever way the job ends (a part that fails, the end, an interrupt),
-      no build outlives it: the deferred slow-collect-stop ends them, and the builds' own
-      watcher ends them when the job's task process is gone.
+      for each where it first needs it; slow-test-collect runs after it and finds collect
+      built; a part run alone builds what it needs itself. The parts' slow-time lines stay each
+      part's own wall time; the builds' own seconds are on the lines "slow-build <build> ..."
+      that slow-tests prints. Whatever way the job ends (a part that fails, the end, an
+      interrupt), no build outlives it: the deferred slow-collect-stop ends them, and the
+      builds' own watcher ends them when the job's task process is gone. The job of the realm
+      sizes builds in a part of its own, slow-realm-sizes-build, with a slow-time line of its
+      own, so test-realm-sizes' line holds its runs alone.
     silent: true
     cmds:
-      - task: slow-job-test262
       - task: slow-job-tests
+      - task: slow-job-realm-sizes
+      - task: slow-job-test262
 
   slow-open:
     desc: Internal, the first step of each job of the lane slow. Refuse a caller's value of the runs at opt-level 1, start the job's clock and print the machine it runs on.
     summary: |
-      Internal, called first by slow-job-test262 and slow-job-tests, the two jobs of the lane
-      slow, in the job's own task process (a task: call), so that the clock gate-time-start
+      Internal, called first by slow-job-test262, slow-job-tests and slow-job-realm-sizes, the
+      three jobs of the lane slow, in the job's own task process (a task: call), so that the clock gate-time-start
       starts is the one slow-time-sum of the same job reads. Runs gate-vars, then
       test-opt1-vars-check and test-opt1-profile-check with STEP slow (the refusals of a
       caller's value that task slow's summary names), then gate-time-start, which starts the
@@ -297,8 +311,9 @@ tasks:
       In the job of the tests the first calls were the background builds of slow-collect-start
       and the foreground cargo of slow-tests, started within a second: two proxies downloaded
       the same component at once and the job failed 14 s after its start with "could not
-      rename 'downloaded' file" (forge run 46600822757; before the lane was two jobs, the
-      first cargo call was build-test262-runner, alone). The call is alone, so the download
+      rename 'downloaded' file" (forge run 46600822757; before the lane was several jobs, the
+      first cargo call was build-test262-runner, alone; the job of the realm sizes starts two
+      builds at once too, in build-realm-sizes). The call is alone, so the download
       happens once, before any job step starts a build, and a download that fails stops the
       job there with the proxy's own message. It makes no network request when the toolchain
       is complete, as on the build node and here. slow-proxy-check (taskfiles/forge.yml, a
@@ -318,15 +333,20 @@ tasks:
       - task: slow-runner
 
   slow-job-test262:
-    desc: The lane slow's job of test262 (a job of .github/workflows/slow.yml); the release runner's build and slow-test262, on a clock of its own.
+    desc: The lane slow's job of test262 (a job of .github/workflows/slow.yml); the release runner's build, slow-test262, the stack profiles and the planted scripts, on a clock of its own.
     summary: |
-      The first of the two jobs of the lane slow (task slow says why the lane is two jobs and
-      what each runs). Runs slow-open (the refusals, the job's clock, slow-runner), then
+      One of the three jobs of the lane slow (task slow says why the lane is three jobs
+      and what each runs). Runs slow-open (the refusals, the job's clock, slow-runner), then
       build-test262-runner and slow-test262, then gate-time's line "slow-time slow-test262
-      <seconds>" (the runner's build inside it), then slow-time-sum with SLOW_JOB test262:
-      "slow-job test262, parts slow-test262" and "slow-time lane <sum> of 900, longest part
-      ...". The workflow's job runs this task; task slow runs it first. A part that fails stops
-      the job there.
+      <seconds>" (the runner's build inside it), then test-stack-profiles (which builds the
+      profiles release and stack-debug first) and slow-gate-selftest, each followed by its line
+      "slow-time <part> <seconds>", then slow-time-sum with SLOW_JOB test262: "slow-job test262,
+      parts slow-test262 stack-profiles gate-selftest" and "slow-time lane <sum> of 900, longest
+      part ...". The builds it makes: the release runner of test262 and the two stack profiles;
+      the planted scripts build in trees of their own under .out/gate-tests/. The workflow's
+      job runs this task, with SLOW_EVENT and SLOW_BASE for slow-gate-selftest; task slow runs
+      it last (a run here whose digest of the planted scripts' sources is not written yet runs
+      every other part first). A part that fails stops the job there.
     silent: true
     cmds:
       - task: slow-open
@@ -334,22 +354,29 @@ tasks:
       - task: slow-test262
       - task: gate-time
         vars: {STEP: slow-test262, LABEL: slow-time}
+      - task: test-stack-profiles
+      - task: gate-time
+        vars: {STEP: stack-profiles, LABEL: slow-time}
+      - task: slow-gate-selftest
+      - task: gate-time
+        vars: {STEP: gate-selftest, LABEL: slow-time}
       - task: slow-time-sum
         vars: {SLOW_JOB: test262}
 
   slow-job-tests:
-    desc: The lane slow's job of the tests (a job of .github/workflows/slow.yml); the builds at opt-level 1, slow-tests, slow-test-collect, test-realm-sizes, the stack profiles and the planted scripts, on a clock of its own.
+    desc: The lane slow's job of the tests (a job of .github/workflows/slow.yml); the builds at opt-level 1, slow-tests and slow-test-collect, on a clock of its own.
     summary: |
-      The second of the two jobs of the lane slow (task slow says why the lane is two jobs and
-      what each runs). Runs slow-open (the refusals, the job's clock, slow-runner), defers
+      One of the three jobs of the lane slow (task slow says why the lane is three jobs
+      and what each runs). Runs slow-open (the refusals, the job's clock, slow-runner), defers
       slow-collect-stop, starts the background builds at opt-level 1 (slow-collect-start), then
-      the parts slow-tests and slow-test-collect (both with SLOW_COLLECT=lane), test-realm-sizes,
-      test-stack-profiles and slow-gate-selftest, each followed by its line "slow-time <part>
-      <seconds>" (slow-tests' holds slow-runner and slow-collect-start), then slow-time-sum with
-      SLOW_JOB tests: "slow-job tests, parts ..." and "slow-time lane <sum> of 900, longest part
-      ...". The workflow's job runs this task, with SLOW_EVENT and SLOW_BASE for
-      slow-gate-selftest; task slow runs it after slow-job-test262. A part that fails stops the
-      job there, and no build at opt-level 1 outlives it.
+      the parts slow-tests and slow-test-collect (both with SLOW_COLLECT=lane), each followed by
+      its line "slow-time <part> <seconds>" (slow-tests' holds slow-runner and
+      slow-collect-start), then slow-time-sum with SLOW_JOB tests: "slow-job tests, parts
+      slow-tests slow-test-collect" and "slow-time lane <sum> of 900, longest part ...". The
+      builds it makes: opt1 and lib+collect in the background (the profile collect), opt0 in
+      slow-tests (the workspace in the test profile). The workflow's job runs this task; task
+      slow runs it first. A part that fails stops the job there, and no build
+      at opt-level 1 outlives it.
     silent: true
     cmds:
       - task: slow-open
@@ -363,17 +390,53 @@ tasks:
         vars: {SLOW_COLLECT: lane}
       - task: gate-time
         vars: {STEP: slow-test-collect, LABEL: slow-time}
+      - task: slow-time-sum
+        vars: {SLOW_JOB: tests}
+
+  slow-job-realm-sizes:
+    desc: The lane slow's job of the realm sizes (a job of .github/workflows/slow.yml); the builds test-realm-sizes reads and test-realm-sizes, on a clock of its own.
+    summary: |
+      One of the three jobs of the lane slow (task slow says why the lane is three jobs
+      and what each runs). Runs slow-open (the refusals, the job's clock, slow-runner), then
+      slow-realm-sizes-build (build-realm-sizes: the three builds test-realm-sizes reads) and
+      test-realm-sizes, each followed by its line "slow-time <part> <seconds>", then
+      slow-time-sum with SLOW_JOB realm-sizes: "slow-job realm-sizes, parts
+      slow-realm-sizes-build test-realm-sizes" and "slow-time lane <sum> of 900, longest part
+      ...". test-realm-sizes calls build-realm-sizes too; that task runs once in a task
+      process (run: once), so in this job its builds are made in the part
+      slow-realm-sizes-build alone and test-realm-sizes' line holds its runs. The builds it
+      makes: swell::main in the test profile, TEST_OPT1_ARGS with --test main and COLLECT_MAIN
+      (build-realm-sizes says which run reads which); no library's unit tests (test-realm-sizes
+      runs them only when a file under crates/swell/src reads SWELL_TEST_REALM_FUNCTIONS, and
+      none does), no release build and no background build. The workflow's job runs this
+      task; task slow runs it second. A part that fails stops the job there.
+    silent: true
+    cmds:
+      - task: slow-open
+      - task: slow-realm-sizes-build
+      - task: gate-time
+        vars: {STEP: slow-realm-sizes-build, LABEL: slow-time}
       - task: test-realm-sizes
       - task: gate-time
         vars: {STEP: test-realm-sizes, LABEL: slow-time}
-      - task: test-stack-profiles
-      - task: gate-time
-        vars: {STEP: stack-profiles, LABEL: slow-time}
-      - task: slow-gate-selftest
-      - task: gate-time
-        vars: {STEP: gate-selftest, LABEL: slow-time}
       - task: slow-time-sum
-        vars: {SLOW_JOB: tests}
+        vars: {SLOW_JOB: realm-sizes}
+
+  slow-realm-sizes-build:
+    desc: Internal, the first part of the job slow-job-realm-sizes. Build what test-realm-sizes runs (build-realm-sizes), on a slow-time line of its own.
+    summary: |
+      Internal, called by slow-job-realm-sizes after slow-open. Runs build-realm-sizes, the
+      three builds test-realm-sizes reads, so that the job's line "slow-time
+      slow-realm-sizes-build <seconds>" holds them and the line of test-realm-sizes, whose own
+      call of build-realm-sizes the task runs no second time in the job's task process (run:
+      once), holds its runs alone: each stays under the part's bound of 600 s (on the forge's
+      AMD EPYC 7763 the job of the tests read 332.2 s for the runs of test-realm-sizes, and its
+      builds opt1 246.4 s and lib+collect 128.9 s). A task of its own, not build-realm-sizes
+      itself, so that slow-jobs-check counts each part once: build-realm-sizes is called by
+      test-realm-sizes too.
+    silent: true
+    cmds:
+      - task: build-realm-sizes
 
   slow-runner:
     desc: Internal, called by slow and by check after gate-time-start. Print one line that names the machine the lane or the gate runs on; it never fails.
@@ -413,7 +476,7 @@ tasks:
         echo "$label: $cores, $cpu, $mem, sh is $sh"
 
   slow-collect-start:
-    desc: Internal, called by the job slow-job-tests of the lane slow after its opening. Start the three builds at opt-level 1 that slow-tests and test-realm-sizes run on, one after the other in the background, and return.
+    desc: Internal, called by the job slow-job-tests of the lane slow after its opening. Start the three builds at opt-level 1 that slow-tests and slow-test-collect run on, one after the other in the background, and return.
     summary: |
       Internal, called by slow-job-tests, the job of the tests of the lane slow, after slow-open
       (gate-time-start, slow-runner). Starts three builds at
@@ -421,14 +484,14 @@ tasks:
       (story slow-lane-holds-its-bound-on-the-slower-runner, step 2). Each is "cargo nextest run
       --no-run <arguments>" with SWELL_FULL_COUNTS=1, which the library's unit tests read when
       they are compiled, and RUSTFLAGS=COLLECT_RUSTFLAGS (the variables at the top of this file,
-      which the runs at opt-level 1 of slow-tests and test-realm-sizes and build-realm-sizes
+      which the runs at opt-level 1 of slow-tests, slow-test-collect and build-realm-sizes
       read too, so that each build and its runs are one build for cargo and no crate is
       compiled twice for a flag):
-        - opt1, with TEST_OPT1_ARGS: the default mode of slow-tests and of test-realm-sizes;
+        - opt1, with TEST_OPT1_ARGS: the default mode of slow-tests;
         - lib, the library's unit tests in the collect mode, which slow-tests runs with
           COLLECT_MAIN with --lib in place of --test main, and collect, COLLECT_MAIN: the
-          collect mode's tests of slow-tests printed "other" and the collect runs of
-          test-realm-sizes. Both are one cargo call, COLLECT_MAIN with --lib added (named
+          collect mode's tests of slow-tests printed "other" and the tests of
+          slow-test-collect. Both are one cargo call, COLLECT_MAIN with --lib added (named
           lib+collect where the call is made): the two binaries have the same package,
           features, profile and environment, so cargo builds each as the run that reads it
           does, and one call compiles the library's test binary beside the library and main
@@ -606,8 +669,9 @@ tasks:
       and a test a
       macro writes, which the rule does not see and which may run on a bounded stack) run in
       the test profile at opt-level 0; the tests of those modules printed "other" run in the
-      profile collect at opt-level 1 (--test main), the build test-realm-sizes runs its collect
-      mode on after this task, where a test of this mode runs about ten times faster. The
+      profile collect at opt-level 1 (--test main), the build slow-test-collect runs on after
+      this task and test-realm-sizes runs its collect mode on, where a test of this mode runs
+      about ten times faster. The
       names reach nextest as test-realm-sizes hands its list over: in a copy of
       .config/nextest.toml with one default-filter line,
       .out/slow-tests-collect-not-other-nextest.toml (not the tests printed "other") for the
@@ -940,7 +1004,7 @@ tasks:
         awk -v status="$status" -v label='slow-test-collect doc' -f taskfiles/doc-tests.awk "$log"
 
   build-realm-sizes:
-    desc: Build, without running them, the binaries test-realm-sizes runs, the test profile, TEST_OPT1_ARGS and the profile collect with the feature collect-every-safe-point; in the lane they are built already.
+    desc: Build, without running them, the binaries test-realm-sizes runs, the test profile, TEST_OPT1_ARGS and the profile collect with the feature collect-every-safe-point; the test profile beside the other two; once in a task process.
     summary: |
       The build step of test-realm-sizes, which counts a cargo Compiling line in a run as a
       failure: "cargo nextest run --no-run --locked -p swell --profile default --test main" (the
@@ -949,21 +1013,28 @@ tasks:
       slow-lane-holds-its-bound-on-the-slower-runner, step 2) and "cargo nextest run --no-run
       --locked -p swell --features collect-every-safe-point --config .cargo/collect-profile.toml
       --cargo-profile collect --profile default --test main" (COLLECT_MAIN, the collect mode),
-      with RUSTFLAGS="-D warnings" (COLLECT_RUSTFLAGS), into .out/realm-sizes-build.log; with
-      "--lib" beside "--test main" when a file under crates/swell/src reads
-      SWELL_TEST_REALM_FUNCTIONS (none does: the padding lies in
-      crates/swell/tests/support/host.rs). In the lane the second and the third are the builds
-      opt1 and collect of slow-collect-start, made with SWELL_FULL_COUNTS=1, which only the
-      library's unit tests read (when they are compiled; they are not built here), so for the
-      test binaries of swell, swell-num and swell-test262 and the executable swell-test262 they
-      are the same build and compile nothing new; the first is the test profile that slow-tests
-      builds for its run at opt-level 0 (story realm-size-lane-within-its-share). The build of
-      the profile collect took 3 min 33 s on the forge on 2026-11-26 and 3 min 53 s on the
-      build node (cold, 2026-11-27), before the test binary had three host types in place of 19
-      (step 1 of the story above: 55 s on the build node). The library's unit-test binary is
-      not built: its build reads SWELL_FULL_COUNTS, which slow-tests sets, so building it here
-      would compile it again. Prints "build-realm-sizes: <cargo's Finished line>" for each;
-      when cargo fails it prints the log and fails.
+      with RUSTFLAGS="-D warnings" (COLLECT_RUSTFLAGS); with "--lib" beside "--test main" when a
+      file under crates/swell/src reads SWELL_TEST_REALM_FUNCTIONS (none does: the padding lies
+      in crates/swell/tests/support/host.rs). The build of the profile collect took 3 min 33 s
+      on the forge on 2026-11-26 and 3 min 53 s on the build node (cold, 2026-11-27), before
+      the test binary had three host types in place of 19 (step 1 of story
+      realm-size-lane-within-its-share: 55 s on the build node). The library's unit-test binary
+      is not built: test-realm-sizes does not run it.
+
+      The first build (the test profile, target/debug) runs in the background beside the other
+      two (the profile collect, target/collect, one after the other: cargo holds a profile's
+      build directory locked, so the two of one profile cannot run at once), and the task waits
+      for it (story the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices: in
+      the lane's job of the realm sizes these builds are a part of their own, and the
+      compilation of swell runs on one core for a long stretch of each build, so two builds
+      side by side keep more of the runner's cores busy). The logs are
+      .out/realm-sizes-build-opt0.log and .out/realm-sizes-build-collect.log, then both in
+      .out/realm-sizes-build.log. The task runs once in a task process (run: once): in the
+      lane's job of the realm sizes, slow-realm-sizes-build runs it and test-realm-sizes' own
+      call finds it done; run alone, test-realm-sizes runs it first. Prints
+      "build-realm-sizes: <cargo's Finished line>" for each, the test profile's first; when a
+      build fails it prints the logs and fails, naming the exit status of each side.
+    run: once
     env:
       RUSTFLAGS: '{{.COLLECT_RUSTFLAGS}}'
     silent: true
@@ -972,16 +1043,33 @@ tasks:
       - |
         targets="--test main"
         if grep -rqs SWELL_TEST_REALM_FUNCTIONS crates/swell/src; then targets="--lib --test main"; fi
+        rm -f .out/realm-sizes-build.log .out/realm-sizes-build-opt0.log .out/realm-sizes-build-collect.log .out/realm-sizes-build-opt0.status
         status=0
-        {
-          # shellcheck disable=SC2086
-          cargo nextest run --no-run --locked -p swell --profile default $targets &&
-          # shellcheck disable=SC2086
-          cargo nextest run --no-run {{.TEST_OPT1_ARGS}} $targets &&
-          # shellcheck disable=SC2086
-          cargo nextest run --no-run {{.COLLECT_MAIN}} ${targets%--test main}
-        } > .out/realm-sizes-build.log 2>&1 || status=$?
-        if [ "$status" -ne 0 ]; then cat .out/realm-sizes-build.log; echo "build-realm-sizes: cargo nextest run --no-run failed, exit $status"; exit 1; fi
+        sh -c '
+          targets=$1 opt1=$2 collect=$3
+          {
+            st=0
+            # shellcheck disable=SC2086
+            cargo nextest run --no-run --locked -p swell --profile default $targets > .out/realm-sizes-build-opt0.log 2>&1 || st=$?
+            echo "$st" > .out/realm-sizes-build-opt0.status
+          } &
+          opt0=$!
+          st=0
+          {
+            # shellcheck disable=SC2086
+            cargo nextest run --no-run $opt1 $targets &&
+            # shellcheck disable=SC2086
+            cargo nextest run --no-run $collect ${targets%--test main}
+          } > .out/realm-sizes-build-collect.log 2>&1 || st=$?
+          wait "$opt0"
+          st0=$(cat .out/realm-sizes-build-opt0.status 2>/dev/null) || st0=
+          cat .out/realm-sizes-build-opt0.log .out/realm-sizes-build-collect.log > .out/realm-sizes-build.log 2>/dev/null
+          if [ "$st0" != 0 ] || [ "$st" != 0 ]; then
+            echo "build-realm-sizes: the test profile exited ${st0:-without a status}, the profile collect $st"
+            exit 1
+          fi
+        ' build-realm-sizes "$targets" {{shellQuote .TEST_OPT1_ARGS}} {{shellQuote .COLLECT_MAIN}} > .out/realm-sizes-build-status.txt 2>&1 || status=$?
+        if [ "$status" -ne 0 ]; then cat .out/realm-sizes-build.log .out/realm-sizes-build-status.txt; echo "build-realm-sizes: cargo nextest run --no-run failed, exit $status"; exit 1; fi
         esc=$(printf '\033')
         LC_ALL=C sed "s/$esc\[[0-9;]*[A-Za-z]//g" .out/realm-sizes-build.log | awk '/^ *Finished / { sub(/^ */, ""); print "build-realm-sizes: " $0 }'
 
@@ -995,10 +1083,10 @@ tasks:
       realm a test makes through support::host::create_realm or support::host::realm is padded
       by k host functions (crates/swell/tests/support/host.rs, pad_realm), so that a test that
       compares with a room or a heap_bytes() reading fitted to one size of the realm goes red
-      here (story tests-hold-at-any-size-of-the-realm). A part of the lane slow after
-      slow-tests, not a step of check. A unit that adds anything to the realm (a builtin, an
-      intrinsic, a property of one) runs "slot task test-realm-sizes" before it reports and
-      names every red test with its k and mode.
+      here (story tests-hold-at-any-size-of-the-realm). A part of the lane slow, in its
+      job slow-job-realm-sizes, not a step of check. A unit that adds anything to the realm (a
+      builtin, an intrinsic, a property of one) runs "slot task test-realm-sizes" before it
+      reports and names every red test with its k and mode.
 
       The tests (story realm-size-lane-within-its-share, point 3): those of the integration-test
       binary swell::main that taskfiles/realm-room-tests.awk does not print as "other", read
@@ -1707,9 +1795,9 @@ tasks:
       forge's runner that build has no compile cache and no target directory built before;
       here both hide it. It sets no RUSTFLAGS, as the task test262 sets none, so that the
       cargo run of those scripts finds the same build fresh; gate-time-sum fails a run whose
-      test steps wrote into a target directory. The lane slow calls it too, after slow-runner
-      and before slow-collect-start, inside slow-test262's clock, so that the release build
-      does not share its cores with the lane's background builds (story
+      test steps wrote into a target directory. The lane slow calls it too, in its job of
+      test262 (slow-job-test262) after slow-runner, inside slow-test262's clock, so that the
+      release build does not share its cores with another build (story
       slow-test262-keeps-room-under-its-bound-on-the-slower-runner); slow-test262 then finds it
       fresh.
       tests/gate/slow-collect-builds-beside-the-lane-and-ends-with-it.sh holds that order.
@@ -2317,8 +2405,9 @@ tasks:
       46609860831): two planted scripts read the pinned test262 checkout at
       .cache/test262/<commit>, which a runner has only after a task fetched it. Before the lane
       was two jobs, slow-test262 fetched it ahead of the scripts in the same job; the job of the
-      tests ran them without it and they failed. Any run of the scripts has the checkout now,
-      here, by hand, in the digest task and in any job of the lane; slow-fetch-check
+      tests ran them without it and they failed (the job of test262 runs them again now, after
+      slow-test262). Any run of the scripts has the checkout now, here, by hand, in the digest
+      task and in any job of the lane; slow-fetch-check
       (taskfiles/forge.yml) holds that this first step stays.
 
       Each GATE_SELFTEST_DIR/<name>.sh (default tests/gate) runs with sh from the root and

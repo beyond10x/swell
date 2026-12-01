@@ -256,17 +256,17 @@ tasks:
   slow-time-sum:
     desc: Internal, the last step of each job of the lane slow. Print the job's seconds and its longest part; fail when a part ran over SLOW_PART_BUDGET (600 s) or the job over SLOW_LANE_BUDGET (900 s).
     summary: |
-      Internal, the last step of each job of the lane slow (slow-job-test262 and
-      slow-job-tests, which task slow runs one after the other; story
+      Internal, the last step of each job of the lane slow (slow-job-test262, slow-job-tests
+      and slow-job-realm-sizes, which task slow runs one after the other; story
       realm-size-lane-within-its-share, point 4). It reads the lines "slow-time <part>
       <seconds>" that gate-time writes with LABEL slow-time to .out/gate-time/steps after each
       part of the job (its gate-time-start emptied the file), and prints "slow-time lane <sum>
       of <lane bound>, longest part <part> <seconds> of <part bound>". With SLOW_JOB (the job's
-      name: test262, tests) it prints right before that line "slow-job <job>, parts <part> ...",
-      the parts in the order they ran, so a log of both jobs tells which line is whose; without
+      name: test262, tests, realm-sizes) it prints right before that line "slow-job <job>, parts <part> ...",
+      the parts in the order they ran, so a log of the jobs tells which line is whose; without
       it, nothing more. The bounds are the operator's of 2026-11-26: SLOW_LANE_BUDGET, 900
-      seconds for the lane on the forge, since 2026-12-01 for each of its two jobs (the
-      operator's choice, story the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices),
+      seconds for the lane on the forge, since 2026-12-01 for each of its jobs (the
+      operator's choices, story the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices),
       and SLOW_PART_BUDGET, 600 seconds for each of its
       parts. The defaults of this task are the one place that holds them; a value given on the
       command line or in the environment replaces one, and gate-vars prints it on the lane's
