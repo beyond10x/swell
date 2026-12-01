@@ -1220,6 +1220,16 @@ session coordinates; this section is its procedure, taken from how surf is run
   `Math.random` to every realm without that run, and two tests that made a String between
   two readings of `heap_bytes()`, or read an answer as a String in a room of 39,310 bytes,
   met the arena of Strings growing by 53,248 bytes. The same command failed here.
+  On 2026-12-01 the pull request of wave big-4 was pushed with a green gate and the parts
+  `slow-test-collect` and `test-realm-sizes`, without `slow-tests`: on the forge that part
+  ended `1452 passed, 2 failed` in the collect build at opt-level 1, two tests of slice 13
+  killed at 60 s at a full count that only the default mode fits
+  (`story:nine-tests-of-binary-data-fit-the-time-bound-at-full-count-in-the-collect-build`).
+  On the build node the two took 40.58 and 32.72 CPU seconds alone, under the kill and over
+  the 2.5 of the rule. So the hand-over of a wave branch quotes the line `slow-time lane` of
+  one `slot --timeout 30m task slow` run on the head it pushes, or the count line of every
+  part of the lane on that head, and a test of the lane's log over 10 s of wall time holds
+  the push; a part that was not run is a push that is not made.
   The rule for such a test (2026-11-30): a test whose budget, heap reading or sweep depends
   on what the realm holds takes its base from a probe that ran the same setup and parsed
   every script the agent parses later (`support::host::realm_room` in

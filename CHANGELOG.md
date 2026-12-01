@@ -1455,6 +1455,18 @@ Every number below comes from the gate, `task check`, on the released commit.
   Richards -1.13 %, DeltaBlue -1.67 %. No answer and no charge of steps or bytes moves.
   The timed rows of the benchmark files are not measured again for this change.
 
+- Ten tests of slice 13 take at most 2.5 CPU seconds alone at their full count in the build with
+  a collection at every safe point
+  (`story:nine-tests-of-binary-data-fit-the-time-bound-at-full-count-in-the-collect-build`).
+  Nine tests of `typed_array_slice_subarray.rs` and `uint8_array_base64.rs` and one of
+  `typed_array_from_of.rs` ran the default mode's full count there, 7.65 to 40.58 CPU seconds
+  each, and the lane `slow` killed two of them at 60 s on the forge. Each has a fourth count
+  that holds only with `collect-every-safe-point` and `SWELL_FULL_COUNTS=1` (1.25 to 2.11 CPU
+  seconds), shown red there with a defect planted; the default mode and the gate keep their
+  counts.
+- The workflow of the shared source gates (`.github/workflows/shared-gates.yml`) is pinned at
+  the revision of the gates that scans a candidate in batches; the earlier one refused the
+  pull request of the wave for its size.
 ### Fixed
 
 - The lane's background build of the profile collect ends with the lane on the forge too:
