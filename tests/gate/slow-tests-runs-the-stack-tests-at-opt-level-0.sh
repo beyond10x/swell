@@ -22,19 +22,22 @@
 #    ... run at opt-level 0, the 1 others at opt-level 1 with the unit tests of the library; 1
 #    test(s) of those modules are not in the collect build; 2 test(s) ... in other modules run
 #    in neither" and "slow-tests collect-every-safe-point library: 1 tests at opt-level 1, 0 at
-#    opt-level 0"; its five runs are, in order: the default mode at opt-level 1 (the profile
-#    collect, the library's test, the two tests of deep printed "other" and the profile test),
-#    at opt-level 0 (the test profile, the stack test), the library's unit tests in the profile
-#    collect with the feature, the stack test in the test profile with the feature, and the test
-#    of deep printed "other" in the profile collect with the feature (a test the rule does not
+#    opt-level 0"; its five runs are, in order: the stack test in the test profile with the
+#    feature (the work of the test profile first, while the lane's builds of the profile
+#    collect still run), the default mode at opt-level 1 (the profile collect, the library's
+#    test, the two tests of deep printed "other" and the profile test), at opt-level 0 (the test
+#    profile, the stack test), the library's unit tests in the profile collect with the
+#    feature, and the test of deep printed "other" in the profile collect with the feature (a
+#    test the rule does not
 #    print, one a macro writes, may run on a bounded stack, so it runs at opt-level 0 only);
 #    each with SWELL_FULL_COUNTS=1, the runs at opt-level 1 with SWELL_NO_STACK_TESTS=1 (the
 #    guard that fails a stack test the rule missed) and no other run with it.
 # 2. The planted defect: no test reaches stack_with_room (the module names it in a function no
 #    test calls), so the rule prints no test "stack" and every test of the module would run at
 #    opt-level 1 only: the task fails, saying it finds no test that runs on a bounded stack,
-#    and the stub ran no run of the collect mode; the default mode ran its part at opt-level 1
-#    alone (its part at opt-level 0 has no test).
+#    and the stub ran no run at all: the rule is read before the first run, and a task that
+#    goes on to the default mode would have passed its stack test at opt-level 1 had the
+#    module's stack test been missed.
 # Run from the repository root: sh tests/gate/slow-tests-runs-the-stack-tests-at-opt-level-0.sh
 unset CI GITHUB_ACTIONS FORCE_COLOR CLICOLOR_FORCE CARGO_TARGET_DIR SWELL_FULL_COUNTS SWELL_NO_STACK_TESTS
 export NO_COLOR=1 CARGO_TERM_COLOR=never
@@ -134,10 +137,10 @@ for line in \
 done
 runs "$dir/stub-split.log" > "$dir/split.runs"
 printf '%s\n' \
+  'test collect-every-safe-point full=1 guard=unset config=slow-tests-collect-not-other-nextest.toml: swell::main/deep::runs_on_the_promised_stack' \
   "collect none full=1 guard=1 config=slow-tests-opt1-nextest.toml: swell/unit::reads_full_counts swell::main/deep::runs_on_any_stack swell::main/deep::runs_in_the_default_mode_only swell::main/$profile" \
   'test none full=1 guard=unset config=slow-tests-opt0-nextest.toml: swell::main/deep::runs_on_the_promised_stack' \
   'collect collect-every-safe-point full=1 guard=1 config=none: swell/unit::reads_full_counts' \
-  'test collect-every-safe-point full=1 guard=unset config=slow-tests-collect-not-other-nextest.toml: swell::main/deep::runs_on_the_promised_stack' \
   'collect collect-every-safe-point full=1 guard=1 config=slow-tests-collect-only-other-nextest.toml: swell::main/deep::runs_on_any_stack' > "$dir/split.want"
 cmp -s "$dir/split.want" "$dir/split.runs" || fail "the runs of slow-tests are not the five runs of $dir/split.want: $(tr '\n' ';' < "$dir/split.runs") ($dir/stub-split.log)"
 for part in 'slow-tests opt-level 1: 2 test binaries: 4 passed' 'slow-tests opt-level 0: 1 test binaries: 1 passed' 'slow-tests collect-every-safe-point library: 1 test binaries: 1 passed' 'slow-tests collect-every-safe-point opt-level 1: 1 test binaries: 1 passed'; do
@@ -173,7 +176,7 @@ grep -qF 'slow-tests: taskfiles/realm-room-tests.awk -v rule=stack finds no test
   fail "slow-tests did not say it finds no test on a bounded stack ($dir/none.out)"
 runs "$dir/stub-none.log" > "$dir/none.runs"
 ! grep -q ' collect-every-safe-point ' "$dir/none.runs" || fail "the stub ran a run of the collect mode although no test runs on a bounded stack ($dir/none.runs)"
-[ "$(grep -c . "$dir/none.runs")" = 1 ] && grep -q '^collect none full=1 guard=1 ' "$dir/none.runs" ||
-  fail "the default mode did not run its part at opt-level 1 alone, with no test at opt-level 0 ($dir/none.runs)"
+[ "$(grep -c . "$dir/none.runs")" = 0 ] ||
+  fail "the stub ran a run although the stack rule, read before the first run, found no test on a bounded stack ($dir/none.runs)"
 
 echo "$name: ok"
