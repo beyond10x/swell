@@ -2,10 +2,15 @@
 format: aep.planning-md/3
 id: story:the-gate-holds-the-instruction-count-of-two-short-scripts
 kind: story
-status: draft
+status: active
 title: The gate holds the instruction count of two short scripts
 summary: The wave head runs 2 to 5 % more instructions than a commit 43 engine merges before it and no merge was held. A gate step counts the instructions of two short scripts under cachegrind and is red when a count rises more than 1 % above a committed file.
-revision: 1
+relations:
+- decomposes: epic:foundation
+revision: 4
+transitions:
+- {from: "draft", to: "proposed", at: "2026-12-01T00:05:17Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
+- {from: "proposed", to: "active", at: "2026-12-01T00:05:17Z", actor: "human:operator", revision: 4, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -73,3 +78,5 @@ non-zero. With a count in the file raised and no reason line the check of the fi
 non-zero. `task check` runs the step; the forge's run of the pull request shows the same
 two counts as the local gate, or the per-environment file the unit wrote holds both. The
 step's wall time, printed by the gate, is under 60 s.
+The file of the counts changes only in a commit whose message says why a count moved; the
+check of the file reads the reason line that the same commit adds.
