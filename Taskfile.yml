@@ -252,8 +252,8 @@ tasks:
       built. Then it starts the three builds at opt-level 1 that slow-tests and test-realm-sizes run on (slow-collect-start: opt1 with
       TEST_OPT1_ARGS, lib with the library's unit tests in the collect mode, collect with
       COLLECT_MAIN, each with SWELL_FULL_COUNTS=1 and COLLECT_RUSTFLAGS): they run one after the
-      other in the background beside slow-test262, whose run keeps 4 workers busy while a
-      build runs mostly on one core. slow-tests is called with SLOW_COLLECT=lane and waits for
+      other in the background beside slow-test262, niced (nice -n 19), so the count's 4 workers
+      keep their cores and the builds take what the count leaves. slow-tests is called with SLOW_COLLECT=lane and waits for
       each where it first needs it; test-realm-sizes runs after it and finds them built; a part
       run alone builds what it needs itself. The parts' slow-time lines stay each part's own
       wall time; the builds' own seconds are on the lines "slow-build <build> ..." that
@@ -337,8 +337,13 @@ tasks:
       Internal, called by the lane slow after gate-time-start, slow-runner and
       build-test262-runner. Starts three builds at
       opt-level 1 (the profile collect), one after the other, in the background, and returns
-      (story slow-lane-holds-its-bound-on-the-slower-runner, step 2). Each is "cargo nextest run
-      --no-run <arguments>" with SWELL_FULL_COUNTS=1, which the library's unit tests read when
+      (story slow-lane-holds-its-bound-on-the-slower-runner, step 2). Each is "nice -n 19 cargo
+      nextest run --no-run <arguments>" with SWELL_FULL_COUNTS=1: niced, so the count of
+      slow-test262 beside them keeps its 4 workers' cores and the builds take what the count
+      leaves (on 4 cores of the build node, at the same priority, the builds took about 488 of
+      the 1,334.5 CPU seconds of the count's window, story
+      the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices);
+      SWELL_FULL_COUNTS, which the library's unit tests read when
       they are compiled, and RUSTFLAGS=COLLECT_RUSTFLAGS (the variables at the top of this file,
       which the runs at opt-level 1 of slow-tests and test-realm-sizes and build-realm-sizes
       read too, so that each build and its runs are one build for cargo and no crate is
@@ -383,7 +388,7 @@ tasks:
             while [ "$#" -ge 2 ]; do
               name=$1 args=$2; shift 2
               date +%s.%N > "$dir/$name.start"
-              SWELL_FULL_COUNTS=1 cargo nextest run --no-run $args > "$dir/$name.log" 2>&1 < /dev/null &
+              SWELL_FULL_COUNTS=1 nice -n 19 cargo nextest run --no-run $args > "$dir/$name.log" 2>&1 < /dev/null &
               build=$!
               while kill -0 "$build" 2>/dev/null; do
                 if ! kill -0 "$lane" 2>/dev/null; then
