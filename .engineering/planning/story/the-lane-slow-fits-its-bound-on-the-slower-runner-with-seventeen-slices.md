@@ -7,7 +7,7 @@ title: The lane slow fits its bound on the slower runner with seventeen slices
 summary: On the forge's slower runner model the lane slow reads over its 900 s after waves big-3 and big-4. Its CPU seconds on 4 cores are measured by part, build and run, and work is cut until the lane, scaled to that model, reads at most 800 s.
 relations:
 - depends_on: story:the-lane-slow-installs-every-tool-the-gate-installs
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -124,6 +124,32 @@ acceptance is not reached; the story stays active.
 - What stands against the acceptance: the lane needs about 2,630 CPU seconds, 657 s at 4
   fully busy CPUs of the node, and its ceiling there is 599 s with the smaller factor. The
   cuts the text above allows do not close that; what follows is the operator's choice.
+
+Second round, on the operator's choice, delivered on 2026-12-01 by the unit `lanesplit`
+(`impl/lanesplit` at `087f29be`, on the base `08c3989c`), read by the coordinator
+(`review-result:lanesplit-coordinator-read`):
+
+- Beyond the brief: slow-collect-start builds lib and collect in one cargo call
+  (`COLLECT_MAIN --lib`, named lib+collect, files written for both names). Without it the job
+  of the tests read 614.9 s on 4 CPUs (821.5 s with 1.336, over 800): its foreground cargo
+  calls waited on the profile's build lock behind lib (61.1 s) and collect (99.1 s). With it,
+  98.2 s for both and the job 529.5 s (707.4 s).
+- "Each job has its own clock file": each job's gate-time-start (in slow-open) writes
+  .out/gate-time/start, steps and cpu anew; the path is the same file for both jobs, run one
+  after the other here and on runners of their own on the forge.
+- The job word: slow-time-sum with SLOW_JOB prints "slow-job <job>, parts ..." on the line
+  right before "slow-time lane ...".
+- The job of test262 was measured before the lib+collect change (that change touches no task
+  the job runs).
+- Both measurements ran with a digest of the planted scripts' sources written to
+  .out/lanesplit.digest (GATE_SELFTEST_DIGEST), not the committed digest, so the job of the
+  tests ran its planted scripts to the end.
+- A part, for slow-jobs-check, is the task called right before a gate-time call with LABEL
+  slow-time: slow-test262, slow-tests, slow-test-collect, test-realm-sizes,
+  test-stack-profiles, slow-gate-selftest. build-test262-runner and slow-collect-start are
+  not parts.
+- On 4 CPUs of the build node, with the factor 1.336: the job of test262 279.4 s, the job of
+  the tests 707.4 s, both under 800. The forge's lines follow with the push.
 
 ## The operator's choice
 
