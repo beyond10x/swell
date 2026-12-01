@@ -105,6 +105,19 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
     }
 }
 
+/// The bytes `entry` holds besides its place on the operand stack, which leave the frame's
+/// `charged` and are credited when it leaves: an enumerator's key list, the box of an Iterator
+/// Record or of a scope's resource list; none for any other entry.
+#[inline]
+fn entry_held_bytes(entry: &Entry) -> u64 {
+    match entry {
+        Entry::Enumerator(enumerator) => enumerator.bytes,
+        Entry::Iterator(_) => for_of::record_bytes(),
+        Entry::Resources(_) => using::resources_bytes(),
+        _ => 0,
+    }
+}
+
 impl<H: Host> Agent<H> {
     /// Where the current realm is read: the realm of the innermost activation, or the realm of
     /// the entry.
@@ -448,18 +461,25 @@ impl<H: Host> Agent<H> {
     /// drops).
     pub(crate) fn truncate_stack(&mut self, len: usize) -> Completion<()> {
         let frame = self.top_frame()?;
-        let Some(removed) = frame.stack.get(len..) else {
+        if len > frame.stack.len() {
             return Err(self.fault());
-        };
-        let held = removed.iter().fold(0u64, |held, entry| match entry {
-            Entry::Enumerator(enumerator) => held.saturating_add(enumerator.bytes),
-            Entry::Iterator(_) => held.saturating_add(for_of::record_bytes()),
-            Entry::Resources(_) => held.saturating_add(using::resources_bytes()),
-            _ => held,
-        });
-        frame.stack.truncate(len);
-        frame.charged = frame.charged.saturating_sub(held);
-        self.heap.accounting.credit(held);
+        }
+        // One pass from the top: an entry that is a value is dropped with no drop of a variant it
+        // cannot hold and no look at the bytes it holds.
+        let mut held = 0u64;
+        while frame.stack.len() > len {
+            match frame.stack.pop() {
+                Some(Entry::Value(_)) | None => {}
+                Some(entry) => {
+                    held = held.saturating_add(entry_held_bytes(&entry));
+                    drop(entry);
+                }
+            }
+        }
+        if held != 0 {
+            frame.charged = frame.charged.saturating_sub(held);
+            self.heap.accounting.credit(held);
+        }
         Ok(())
     }
 

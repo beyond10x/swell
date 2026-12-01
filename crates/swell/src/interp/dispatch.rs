@@ -50,11 +50,8 @@ pub(crate) enum Flow {
 /// does not call it in the library for every replace.
 #[inline]
 fn held_bytes(entries: &[Entry]) -> u64 {
-    entries.iter().fold(0u64, |held, entry| match entry {
-        Entry::Enumerator(enumerator) => held.saturating_add(enumerator.bytes),
-        Entry::Iterator(_) => held.saturating_add(super::for_of::record_bytes()),
-        Entry::Resources(_) => held.saturating_add(super::using::resources_bytes()),
-        _ => held,
+    entries.iter().fold(0u64, |held, entry| {
+        held.saturating_add(super::entry_held_bytes(entry))
     })
 }
 
@@ -331,24 +328,40 @@ impl<H: Host> Agent<H> {
 
     /// The work of [`Agent::replace`] for `count` of one or more.
     fn replace_entries(&mut self, count: usize, value: Value) -> Completion<()> {
+        // An entry that is a value leaves with no call of the drop of an entry and no look at the
+        // bytes it holds; only another entry goes through them.
         let held = match self.interp.frames.last_mut() {
-            Some(frame) => {
-                let at = frame.stack.len().checked_sub(count);
-                match at.and_then(|at| frame.stack.get_mut(at..)) {
-                    Some(removed) => {
-                        let held = held_bytes(removed);
-                        if let Some(lowest) = removed.first_mut() {
-                            *lowest = Entry::Value(value);
+            Some(frame) => match frame.stack.len().checked_sub(count) {
+                Some(at) => {
+                    let mut held = 0u64;
+                    while frame.stack.len() > at.saturating_add(1) {
+                        match frame.stack.pop() {
+                            Some(Entry::Value(_)) | None => {}
+                            Some(entry) => {
+                                held = held.saturating_add(super::entry_held_bytes(&entry));
+                                drop(entry);
+                            }
                         }
-                        for _ in 1..count {
-                            frame.stack.pop();
-                        }
-                        frame.charged = frame.charged.saturating_sub(held);
-                        Some(held)
                     }
-                    None => None,
+                    match frame.stack.get_mut(at) {
+                        Some(Entry::Value(lowest)) => {
+                            *lowest = value;
+                            if held != 0 {
+                                frame.charged = frame.charged.saturating_sub(held);
+                            }
+                            Some(held)
+                        }
+                        Some(lowest) => {
+                            held = held.saturating_add(super::entry_held_bytes(lowest));
+                            *lowest = Entry::Value(value);
+                            frame.charged = frame.charged.saturating_sub(held);
+                            Some(held)
+                        }
+                        None => None,
+                    }
                 }
-            }
+                None => None,
+            },
             None => None,
         };
         match held {
