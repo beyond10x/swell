@@ -4,8 +4,8 @@ id: story:a-requested-collection-costs-the-safe-point-no-second-flag-read
 kind: story
 status: active
 title: A requested collection costs the safe point no second flag read
-summary: The safe point of the interpreter loop reads a second flag since the WeakRef story; that read costs 4.8 % on a short list of are-we-fast-yet. The request of the host reaches the safe point through the flag it read before.
-revision: 3
+summary: The safe point of the interpreter loop gained a second flag read with the WeakRef story; at that merge the function left the inlined form of the run loop (4.8 % on a short list of are-we-fast-yet there, 0.3 % of the instructions at the wave head). The request of the host reaches the safe point through the flag it read before.
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T23:22:32Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-30T23:22:33Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -38,8 +38,20 @@ added `|| self.collect_requested` for `Cx::request_collection` (`$262.gc` of the
 host). `collect_pending` is written in one place, where a run ends in
 `Terminated(MemoryBudget)`, and read in `safe_point` alone.
 
-The rest of the head's slowdown is spread over later merges, none over 2 % on the short
-list, and is the subject of another story.
+What the step is, read after the story was filed (2026-12-01). In the binaries of `3efb58d3`
+and of the 12 merges after it `Agent::safe_point` is a function of its own (260 bytes of
+code); before that merge, and from the merge `67d0e132` on, the binary holds no such
+function: the run loop has it inlined. At `3efb58d3` a single process ran 2.7 to 3.6 % more
+instructions than at `802c1b50` (are-we-fast-yet Bounce, Richards, Towers and bench-v8
+Richards, DeltaBlue), and with the read taken back the counts of `802c1b50` to within
+0.03 %. So the 4.8 % is the cost of the call the read caused at that merge, and holds
+there alone. At the head `59831bb4`, where the function is inlined again, the same change
+takes 0.27 to 0.34 % of the instructions away on those five scripts, and a full timed run
+with it read 434.8 ms for are-we-fast-yet and 281.9 ms for bench-v8, against 437.4 and
+283.1.
+
+The head runs 2.1 to 4.9 % more instructions than `edc4ae6c` on those five scripts, with
+this change 1.8 to 4.6 %. The merges that add them are the subject of another story.
 
 ## Domain relations
 
@@ -63,8 +75,10 @@ and the heap's due test. A request of the host reaches it through `collect_pendi
 
 Another form with the same reads in `safe_point` is the unit's to choose; it says why.
 The doc comment of `safe_point` gains the rule and its measurement: a new trigger of a
-collection sets `collect_pending` where it arises and adds no read to the safe point; a
-second flag read there cost 4.8 % on the short list of are-we-fast-yet on 2026-11-30.
+collection sets `collect_pending` where it arises and adds no read to the safe point. A
+second flag read made the function leave the inlined form of the run loop at the merge
+`3efb58d3` (4.8 % on the short list of are-we-fast-yet there on 2026-11-30); at the head
+of the wave the read costs 0.3 % of the instructions.
 
 Tests, in `crates/swell/src/object/weak_ref.rs` beside the test that reads "the request
 was served", or where the unit finds the better home, each in the default mode and with a
@@ -93,3 +107,24 @@ passes in the default mode and with the feature `collect-every-safe-point`; `car
 -p swell --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check` exit 0;
 `sh taskfiles/test-main.sh check` exits 0. The benchmark figures of the head are read by
 the coordinator on the benchmark node and are no part of the unit's acceptance.
+
+## As delivered
+
+Delivered on 2026-12-01 by the unit `safepoint` (`impl/safepoint`: `e1afd213`, `0b3104b7`
+and `ebf1bac7`, on the base `3c6d587e`), read by the coordinator.
+
+- `Agent::safe_point` reads `collect_pending` and the heap's due test and no other flag.
+  `Cx::request_collection` sets `collect_requested` and `collect_pending`;
+  `Agent::end_entry` clears both when it serves the request.
+- Three tests in the library test module of `crates/swell/src/object/weak_ref.rs` hold the
+  behaviour, with the names the story gives; they pass on the base and on the head in both
+  modes. Three mutants each fail one of them.
+- `one_request_for_a_collection_makes_one_collection` sets both flags, the state a request
+  makes now.
+- The measurement, corrected: the read cost 4.8 % of the time and 2.7 to 3.6 % of the
+  instructions at the merge that added it, where the function left the inlined form of
+  the run loop. At the head of the wave the unit takes 0.27 to 0.34 % of the instructions
+  away on five scripts.
+- The slowdown of the wave head against `edc4ae6c` stays: 1.8 to 4.6 % more instructions
+  on those scripts with the unit.
+- No adversary pass was run.
