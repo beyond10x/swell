@@ -1497,6 +1497,16 @@ Every number below comes from the gate, `task check`, on the released commit.
   the forge two cargo calls that started together installed them at once and the job of the
   tests failed before any test. `forge-check` refuses a job of the lane whose first cargo
   call has no such call before it (`slow-proxy-check`).
+- The lane's planted scripts and `slow-test262` fetch the pinned test262 checkout first
+  (`test262-fetch`), so a job of the lane that does not run test262 has it; on the forge two
+  planted scripts failed for want of it. `forge-check` refuses a job of the lane that runs a
+  task reading the checkout before it is fetched (`slow-fetch-check`).
+- The lane `slow` runs as three jobs, on the operator's second choice after the forge's job
+  of the tests read about 971 s: `slow-job-test262` with the stack profiles and the planted
+  scripts, `slow-job-tests` with the collect mode, and `slow-job-realm-sizes` with its own
+  builds as a part of their own; each job makes only the builds it reads, and
+  `build-realm-sizes` builds the test profile beside the profile `collect` and runs once in a
+  task process. `forge-check` holds the three jobs.
 
 ### Fixed
 

@@ -1243,7 +1243,7 @@ session coordinates; this section is its procedure, taken from how surf is run
   killed at 60 s at a full count that only the default mode fits
   (`story:nine-tests-of-binary-data-fit-the-time-bound-at-full-count-in-the-collect-build`).
   On the build node the two took 40.58 and 32.72 CPU seconds alone, under the kill and over
-  the 2.5 of the rule. So the hand-over of a wave branch quotes the two lines `slow-time lane` (one per job) of
+  the 2.5 of the rule. So the hand-over of a wave branch quotes the line `slow-time lane` of each job of
   one `slot --timeout 30m task slow` run on the head it pushes, or the count line of every
   part of the lane on that head, and a test of the lane's log over 10 s of wall time holds
   the push; a part that was not run is a push that is not made.
@@ -1257,18 +1257,24 @@ session coordinates; this section is its procedure, taken from how surf is run
   it takes only the free room that work grew (`heap_bytes()` less `live_bytes()`). `task
   test-realm-sizes` proves the test at every size of the lane.
   The lane states its bound (the operator, 2026-11-26): 900 s for `task slow` on the forge
-  and 600 s for each of its parts. Since 2026-12-01 the lane runs as two jobs of
-  `.github/workflows/slow.yml` (the operator's choice, an exception to the organization's
+  and 600 s for each of its parts. Since 2026-12-01 the lane runs as three jobs of
+  `.github/workflows/slow.yml` (the operator's choices, an exception to the organization's
   rule that adding shards is no fix, after the forge's lane read 1050.7 s of its 900 with
-  every part passing, run 46588737286): `slow-job-test262` (the release runner's build and
-  `slow-test262`) and `slow-job-tests` (the background builds at opt-level 1, `slow-tests`,
-  `slow-test-collect`, `test-realm-sizes`, the stack profiles and the planted scripts); the
-  900 s hold for each job, the 600 s for each part. `task slow` runs the two job tasks one
-  after the other in one task process, so a run here makes the forge's jobs and prints both
-  jobs' lines; a job that fails stops it. Each job opens with `slow-open` (the refusals of a
-  caller's value, `gate-time-start`, `slow-runner`), so each has its own clock, and ends with
-  its own `slow-time-sum` (`taskfiles/gate-time.yml`, whose defaults `SLOW_LANE_BUDGET` and
-  `SLOW_PART_BUDGET` are the one place of both), which prints `slow-job <job>, parts ...`
+  every part passing, run 46588737286, and then its job of the tests about 971 s, run
+  46609860831): `slow-job-test262` (the release runner's build, `slow-test262`, the stack
+  profiles and the planted scripts, with `SLOW_EVENT` and `SLOW_BASE`), `slow-job-tests` (the
+  background builds at opt-level 1, `slow-tests`, `slow-test-collect`) and
+  `slow-job-realm-sizes` (`slow-realm-sizes-build`, the three builds `test-realm-sizes` reads,
+  as a part of its own, then `test-realm-sizes`); each job makes only the builds it reads,
+  and the 900 s hold for each job, the 600 s for each part. `task slow` runs the three job
+  tasks one after the other in one task process (the tests, the realm sizes, then test262
+  with the planted scripts, so a run before their digest is written runs every other part
+  first), so a run here makes the forge's jobs and prints each job's lines; a job that fails
+  stops it. Each job opens with `slow-open` (`rustc --version` alone, so the toolchain's
+  proxy installs what `rust-toolchain.toml` names before any cargo call; then the refusals of
+  a caller's value, `gate-time-start`, `slow-runner`), so each has its own clock, and ends
+  with its own `slow-time-sum` (`taskfiles/gate-time.yml`, whose defaults `SLOW_LANE_BUDGET`
+  and `SLOW_PART_BUDGET` are the one place of both), which prints `slow-job <job>, parts ...`
   and right after it `slow-time lane <sum> of 900, longest part <part> <s> of 600` and fails
   the job over either bound, naming the part and its seconds or the sum and its three
   slowest parts; it reads the job's clock as well (`.out/gate-time/start`, which
@@ -1277,16 +1283,25 @@ session coordinates; this section is its procedure, taken from how surf is run
   without its own `slow-time` line is bounded too. The background builds of the job
   `slow-job-tests` are two cargo calls one after the other (`opt1`; `lib` and `collect` in
   one call, so the library's test binary compiles beside `main` and not after it under the
-  profile's build lock). `forge-check` holds the split: `slow-jobs-check`
+  profile's build lock). `build-realm-sizes` builds the test profile in the background beside
+  its two builds of the profile `collect` and runs once in a task process (`run: once`), so
+  in the job of the realm sizes the line of `test-realm-sizes` holds its runs alone; it
+  builds no library's unit tests. `gate-selftest` and `slow-test262` start with
+  `test262-fetch`. `forge-check` holds the split: `slow-jobs-check`
   (`taskfiles/slow-jobs.awk`) refuses a `slow.yml` whose jobs do not run, together, each
   part of `task slow` exactly once (a part is a task called right before a `gate-time` call
-  with `LABEL: slow-time`), naming the part and the job(s), and `workflow-tools-check`
-  refuses a job of `slow.yml` that lacks an install step of `check.yml`
+  with `LABEL: slow-time`), naming the part and the job(s); `slow-proxy-check` refuses a job
+  whose first cargo call comes before `rustc --version`; `slow-fetch-check` a job that runs
+  `slow-test262` or `gate-selftest` before the checkout is fetched; and
+  `workflow-tools-check` a job of `slow.yml` that lacks an install step of `check.yml`
   (`tests/gate/slow-jobs-check-refuses-a-part-in-neither-job.sh`,
   `tests/gate/slow-jobs-check-refuses-a-part-in-both-jobs.sh`,
+  `tests/gate/slow-proxy-check-refuses-a-job-whose-first-cargo-call-has-no-proxy-call-before-it.sh`,
+  `tests/gate/slow-fetch-check-refuses-a-job-that-runs-a-task-reading-the-checkout-before-it-is-fetched.sh`,
   `tests/gate/workflow-tools-check-refuses-a-lane-without-a-tool-of-the-gate.sh`,
-  `tests/gate/slow-time-sums-each-job-on-its-own-clock.sh`). Right after `gate-time-start`
-  each job of the lane prints the machine it runs on,
+  `tests/gate/slow-time-sums-each-job-on-its-own-clock.sh`,
+  `tests/gate/slow-collect-builds-beside-the-lane-and-ends-with-it.sh`). Right after
+  `gate-time-start` each job of the lane prints the machine it runs on,
   `slow-runner: <n> cores, <model name>, <MemTotal> kB, sh is <sh>` (task `slow-runner`;
   "cpu not read" when `/proc/cpuinfo` is missing or has no model name; it never fails the
   lane; `check` calls the same task with the label `gate-runner`), so that two runs on the
