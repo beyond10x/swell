@@ -7,7 +7,7 @@ title: The lane slow fits its bound on the slower runner with seventeen slices
 summary: On the forge's slower runner model the lane slow reads over its 900 s after waves big-3 and big-4. Its CPU seconds on 4 cores are measured by part, build and run, and work is cut until the lane, scaled to that model, reads at most 800 s.
 relations:
 - depends_on: story:the-lane-slow-installs-every-tool-the-gate-installs
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -101,3 +101,26 @@ reading of the engine.
 - For each run taken out of the lane: the defect it caught, planted, red in a kept run.
 - On the forge, the lane's line `slow-time lane <s> of 900` on the head of the pull request
   that holds the unit, with the runner's model; on an AMD EPYC 7763 it is under 900.
+
+## As delivered
+
+Partly delivered on 2026-12-01 by the unit `lanefit` (`impl/lanefit` at `b1baaa54`, on the
+base `0f168d2d`), read by the coordinator (`review-result:lanefit-coordinator-read`). The
+acceptance is not reached; the story stays active.
+
+- Item 1, the table: the lane on 4 CPUs of the build node reads 674.2 to 839.9 s on the
+  base and 709.1 s on the head (five parts), with 2,369 to 2,633 CPU seconds; the planted
+  scripts add 46.0 s and 100.6 CPU seconds. The node is shared, so the same code reads
+  286.1 to 423.6 s in the test262 part, and the factor to the forge's AMD EPYC 7763 is 1.336
+  to 1.978.
+- Item 2, two cuts merged: `slow-tests` does the test profile's work before it waits for
+  the builds of the profile collect (172.6 to 134.7 s), and `build-stack-profiles` builds
+  its two profiles at once (23.0 to 31.3 s before, 19.9 to 21.2 s after). Two more were
+  tried and reverted on the branch.
+- Item 3, no run taken out: the collect run at size 128 is the only one that shows one
+  known defect.
+- Item 4: a run of an empty case costs 1.22 ms with the harness files and 0.53 ms without,
+  against 9.65 ms for the count's average run.
+- What stands against the acceptance: the lane needs about 2,630 CPU seconds, 657 s at 4
+  fully busy CPUs of the node, and its ceiling there is 599 s with the smaller factor. The
+  cuts the text above allows do not close that; what follows is the operator's choice.
