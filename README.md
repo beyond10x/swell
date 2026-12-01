@@ -8,18 +8,18 @@
 
 # swell
 
-swell runs JavaScript. It parses a script, compiles it to bytecode and interprets it. Modules
-are the eleventh of its nineteen delivery slices and are not parsed yet. It is written to be
-embedded by [surf](https://github.com/beyond10x/surf), a browser built
+swell runs JavaScript. It parses a script or a module, compiles it to bytecode and interprets
+it. It is written to be embedded by [surf](https://github.com/beyond10x/surf), a browser built
 from scratch. It is a project of its own: any program that runs JavaScript it does not trust
 can use it.
 
 ## State
 
-swell runs scripts of the ES5 grammar and of the bindings and iteration of ES2015 in both
-modes, with regular expressions, under a step budget and a memory budget.
-Its gate holds the test262 counts: 38,370 of the 44,812 cases that run pass (85.6 %), measured on 2026-11-29.
-Eleven of nineteen delivery slices are delivered:
+swell runs scripts and modules of the ECMA-262 draft it pins, with Annex B, in both modes,
+under a step budget and a memory budget.
+Its gate holds the test262 counts: 44,310 of the 44,812 cases that run pass (98.9 %), measured
+on 2026-12-01.
+Seventeen of nineteen delivery slices are delivered:
 
 | slice | what it holds | cases |
 |---|---|---|
@@ -34,38 +34,55 @@ Eleven of nineteen delivery slices are delivered:
 | 9 | collections, proxies and reflection: `Map`, `Set` with the set methods, `WeakMap`, `WeakSet`, `Proxy`, `Reflect`, and the host's overrides of the internal methods | 1,858, every one passes |
 | 10 | promises and `async`: `Promise` with its statics, `async` functions and methods, `await`, `for await`, async generators and `Array.fromAsync` | 3,759, every one passes |
 | 11 | modules: `import` and `export` declarations, module records with loading, linking and evaluation through the host's load hook, namespace objects, top-level `await`, `import.meta`, JSON modules and `import()` | 1,294, every one passes |
+| 12 | BigInt: values and literals, the operators, comparison with Numbers, `BigInt` and its methods | 391, every one passes |
+| 13 | binary data: `ArrayBuffer` with resize, transfer and detach, the twelve typed arrays with their methods, `Float16Array`, `DataView`, base64 and hex of `Uint8Array` | 3,206, every one passes |
+| 15 | iterator helpers and resources: `Iterator` with its helper methods, `Iterator.concat`, `zip` and `zipKeyed`, `chunks` and `windows`; `using` and `await using`, `DisposableStack` and `AsyncDisposableStack` | 1,304, every one passes |
+| 16 | weak references: `WeakRef` and `FinalizationRegistry`, with cleanup jobs the host runs | 97, every one passes |
+| 17 | tail calls: a call in tail position of strict code replaces its frame | 35, every one passes |
+| 18 | Annex B: `__proto__`, the legacy accessors of `Object.prototype`, functions in blocks of non-strict code, HTML-like comments, `escape` and `unescape`, the HTML methods of `String`, `RegExp.prototype.compile`, the [[IsHTMLDDA]] slot | 1,201, every one passes |
+
+Two slices are not delivered: slice 14, shared memory and `Atomics` (598 cases, none of the
+479 that run passes yet), and slice 19, the staging tests of test262 (612 of 634 cases pass).
+`Temporal`, ECMA-402 (`Intl`) and the stage 3 proposals are excluded by recorded decision
+and come later.
 
 A delivered slice passes the test262 cases it holds, but for an exception the design states.
 The slices are not delivered in the order of their numbers, and a case is counted in the slice
 delivered last among the parts it needs: a `RegExp` case that uses `Symbol` counts in slice 5.
 
-What exists, measured on 2026-11-24:
+What exists, measured on 2026-12-01:
 
 - The design, [`docs/design/engine.md`](docs/design/engine.md): what swell targets, how it is
   built, how it is measured, and the order in which it is delivered.
 - The host interface, specified before its code:
-  [`docs/design/host-interface.md`](docs/design/host-interface.md) has 215 numbered
-  requirements, and 148 of them have a test. An ESS model under [`spec/`](spec/) has 60
-  scenarios. All 60 pass on ESS's interpreter. The gate runs them against the engine too, and
-  18 pass there.
+  [`docs/design/host-interface.md`](docs/design/host-interface.md) has 236 numbered
+  requirements, and 233 of them have a test; the 3 others wait for slice 14. An ESS model
+  under [`spec/`](spec/) has 60 scenarios. All 60 pass on ESS's interpreter. The gate runs
+  them against the engine too, and 24 pass there; the engine's target does not support the
+  36 others yet.
 - The gate, `task check`: test262 pinned by commit and checksum, the Unicode 17.0.0 data
-  pinned by checksum, both specifications checked, and 66 planted defects that the gate must
-  refuse. Its test steps have a budget of 120 seconds and a test is ended at 60.
+  pinned by checksum, both specifications checked, and 162 planted scripts, each a defect
+  that the gate must refuse. Its test steps have a budget of 120 seconds and a test is ended
+  at 60.
 - The test262 runner, `swell-test262`. It reads all 53,801 cases, excludes 8,982 by recorded
   decision and runs the rest in both modes under budgets. It counts them per directory, per
-  delivery slice and per section of ECMA-262 (42). Its 287 lines are compared
+  delivery slice and per section of ECMA-262 (43). Its 288 lines are compared
   with a committed file on every run.
-- Refusals. A construct the parser does not have yet is refused, and a refusal never counts
+- Refusals. A construct the parser does not have is refused, and a refusal never counts
   as a pass, also when the script catches its `SyntaxError`. The engine counts its refusals:
-  23,324 of the 85,556 runs meet one.
-- The first parts of the engine:
+  none of the 85,556 runs meets one.
+- The parts of the engine:
 
   | part | crate |
   |---|---|
-  | a parser for the ES5 grammar with strict mode | `crates/syntax` |
-  | a compiler to bytecode | `crates/compiler` |
-  | the heap, the values, objects, realms, the interpreter, the builtins the test262 harness calls, and the host entry points that parse and evaluate a script | `crates/swell` |
-  | number parsing and printing | `crates/num` |
+  | the parser for scripts and modules | `crates/syntax` |
+  | the compiler to bytecode | `crates/compiler` |
+  | the heap with its collector, the values, objects, realms, the interpreter, the builtins and the host interface | `crates/swell` |
+  | number parsing and printing, the math functions, date arithmetic, BigInt arithmetic, the element codecs of the typed arrays | `crates/num` |
+  | the regular expression compiler and matcher | `crates/regexp` |
+  | the Unicode tables and their generator | `crates/unicode`, `crates/unicode-gen` |
+  | the `swell` shell binary | `crates/cli` |
+  | the test262 runner | `crates/test262` |
 
 Releases are listed in [`CHANGELOG.md`](CHANGELOG.md), each with what works and its limits.
 [`docs/releasing.md`](docs/releasing.md) says how one is cut.
@@ -82,9 +99,11 @@ the iterator protocol, `for`-`of`, function declarations in blocks and `Array.fr
 there. Slice 5, regular expressions, and slice 7, generators, were delivered on 2026-11-24:
 all 2,724 cases of slice 5 pass in all 5,441 runs and all 1,472 cases of slice 7 in all
 2,801 runs. Slice 10, promises and `async` functions, was delivered on 2026-11-24 too: all
-3,759 of its cases pass in all 7,258 runs; it is in release `0.9.0`. Slice 4, numbers and dates, was
-delivered on 2026-11-26: all 1,681 of its cases pass in all 3,320 runs. The slices are taken in the order the first
-user, a browser, needs them: 6, 5, 7, 10, 4, 9.
+3,759 of its cases pass in all 7,258 runs; it is in release `0.9.0`. Slice 4, numbers and
+dates, was delivered on 2026-11-26: all 1,681 of its cases pass in all 3,320 runs. Slices 9
+and 8 were delivered on 2026-11-27, slices 11 and 12 on 2026-11-29, slices 17, 13, 18 and
+15 on 2026-11-30, and slice 16 on 2026-12-01. The slices are taken in the order the first user,
+a browser, needs them: 6, 5, 7, 10, 4, 9.
 
 ## What swell is
 

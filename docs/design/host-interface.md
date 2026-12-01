@@ -2346,7 +2346,8 @@ decision 4, the host's roots and the agent's [[KeptAlive]] list. When a collecti
 cell of a FinalizationRegistry, the engine calls `host_enqueue_finalization_registry_cleanup_job`
 at most once for that registry in that collection, after the sweep. Collections at other
 times start only at safe points, triggered by bytes allocated, never by time.** The timing
-of `WeakRef` clearing beyond what the draft fixes is completed by slice 16.
+of `WeakRef` clearing beyond what the draft fixes is stated by the five requirements marked
+`[slice 16]`, which slice 16 delivered.
 
 Why: the draft leaves the choice open: "Let enqueueCleanup be an implementation-defined choice
 of either true or false." (`ecma262:sec-weakref-execution`); choosing true each time keeps
