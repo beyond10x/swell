@@ -1620,8 +1620,11 @@ impl<H: Host> Agent<H> {
     ///
     /// It reads `collect_pending` and the heap's due test and no other flag: a new trigger of a
     /// collection sets `collect_pending` where it arises (`Cx::request_collection` does, with
-    /// `collect_requested` for the end of the entry) and adds no read here. A second flag read in
-    /// this function cost 4.8 % on the short list of are-we-fast-yet on 2026-11-30.
+    /// `collect_requested` for the end of the entry) and adds no read here. The read of a second
+    /// flag made this function leave the inlined form of the run loop at the merge that added it
+    /// (`3efb58d3`): the short list of are-we-fast-yet read 4.8 % more time there and 2.7 to 3.6 %
+    /// more instructions (2026-11-30), and the counts were back with the read removed. At the head
+    /// of the wave, where the function is inlined again, the read cost 0.3 % of the instructions.
     pub(crate) fn safe_point(&mut self) -> Result<(), Stale> {
         self.heap.roots.drain();
         if cfg!(feature = "collect-every-safe-point")
