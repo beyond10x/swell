@@ -792,6 +792,9 @@ tasks:
       bound; a run of the yardstick that exited non-zero fails it too. A reading the machine
       cannot make, or a count that is no whole run, prints "slow-yardstick slow-test262: not
       read (<reason>); no bound decides" and passes.
+      Its first step is test262-fetch (the task test262 has it as a dependency too, and finds
+      the checkout there), so that slow-fetch-check (taskfiles/forge.yml) sees in the task's
+      own steps that the checkout is fetched before anything reads it.
     silent: true
     vars:
       TEST262_EXPECTED: '{{.TEST262_EXPECTED | default "conformance/test262/expected.txt"}}'
@@ -799,6 +802,7 @@ tasks:
       TEST262_OUT: '{{.TEST262_OUT | default ".out/test262"}}'
       TEST262_RUN: '{{.TEST262_RUN | default "all"}}'
     cmds:
+      - task: test262-fetch
       - task: test262
         vars: {TEST262_YARDSTICK: '1'}
       - task: test262-sources
