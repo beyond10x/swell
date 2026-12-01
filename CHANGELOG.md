@@ -1491,6 +1491,12 @@ Every number below comes from the gate, `task check`, on the released commit.
   `workflow-tools-check` holds every install step in each job. The lane builds `lib` and
   `collect` of the profile collect in one cargo call. On 4 CPUs of the build node the jobs
   read 209.1 and 529.5 s.
+- Each job of the lane `slow` calls the toolchain's proxy alone (`rustc --version` in
+  `slow-open`) before its first cargo call, and both jobs' toolchain steps install the
+  component `llvm-tools` and the target `x86_64-unknown-none` of `rust-toolchain.toml`: on
+  the forge two cargo calls that started together installed them at once and the job of the
+  tests failed before any test. `forge-check` refuses a job of the lane whose first cargo
+  call has no such call before it (`slow-proxy-check`).
 
 ### Fixed
 
