@@ -1,4 +1,4 @@
-# swell 0.12.0
+# swell 0.13.0
 ALL pub const ALL: [ErrorKind; 7] = [ErrorKind::Error, ErrorKind::EvalError, ErrorKind::RangeError, ErrorKind::ReferenceError, ErrorKind::SyntaxError, ErrorKind::TypeError, ErrorKind::UriError]
 Abrupt #[derive(Clone, Copy, Debug, PartialEq)] pub enum Abrupt
 Abrupt::Terminated Terminated(Termination)
@@ -8,19 +8,29 @@ Agent::call pub fn call(&mut self, realm: &Realm, function: &Root, this: &Root, 
 Agent::construct pub fn construct(&mut self, realm: &Realm, function: &Root, args: &[&Root], new_target: Option<&Root>) -> Result<Outcome<Root>, HostError>
 Agent::duplicate pub fn duplicate(&mut self, root: &Root) -> Result<Root, HostError>
 Agent::error_summary pub fn error_summary(&self, value: &Root) -> Result<Option<ErrorSummary>, HostError>
+Agent::evaluate_module pub fn evaluate_module(&mut self, module: &Module) -> Result<Outcome<Root>, HostError>
 Agent::evaluate_script pub fn evaluate_script(&mut self, script: &Script) -> Result<Outcome<Root>, HostError>
+Agent::finish_loading_imported_module pub fn finish_loading_imported_module(&mut self, request: LoadRequest, result: Result<&Module, &Root>) -> Result<Outcome<()>, FinishError>
 Agent::host pub fn host(&self) -> &H
 Agent::host_mut pub fn host_mut(&mut self) -> &mut H
+Agent::link pub fn link(&mut self, module: &Module) -> Result<Outcome<()>, HostError>
 Agent::mark_promise_as_handled pub fn mark_promise_as_handled(&mut self, promise: &Root) -> Result<(), HostError>
+Agent::module_evaluation_error pub fn module_evaluation_error(&mut self, module: &Module) -> Result<Option<Root>, HostError>
+Agent::module_host_defined pub fn module_host_defined(&self, module: &Module) -> Result<Option<HostDefined>, HostError>
+Agent::module_status pub fn module_status(&self, module: &Module) -> Result<ModuleStatus, HostError>
+Agent::module_terminated pub fn module_terminated(&self, module: &Module) -> Result<bool, HostError>
+Agent::parse_json_module pub fn parse_json_module(&mut self, realm: &Realm, source: Source<'_>) -> Result<Outcome<Module>, HostError>
+Agent::parse_module pub fn parse_module(&mut self, realm: &Realm, source: Source<'_>, host_defined: Option<HostDefined>) -> Result<Parsed<Module>, HostError>
 Agent::parse_script pub fn parse_script(&mut self, realm: &Realm, source: Source<'_>, host_defined: Option<HostDefined>) -> Result<Parsed<Script>, HostError>
 Agent::perform_microtask_checkpoint pub fn perform_microtask_checkpoint(&mut self) -> Result<Outcome<CheckpointReport>, HostError>
 Agent::promise_is_handled pub fn promise_is_handled(&self, promise: &Root) -> Result<bool, HostError>
 Agent::promise_state pub fn promise_state(&mut self, promise: &Root) -> Result<PromiseState, HostError>
 Agent::queue_microtask pub fn queue_microtask(&mut self, realm: &Realm, task: Microtask<H>) -> Result<(), HostError>
+Agent::requested_modules pub fn requested_modules(&self, module: &Module) -> Result<Vec<(Vec<u16>, Vec<ImportAttribute>)>, HostError>
 AgentState #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum AgentState
 AgentState::Alive Alive
 AgentState::Faulted Faulted
-BINDINGS_REALM_HEAP_BYTES pub const BINDINGS_REALM_HEAP_BYTES: u64 = 506_112
+BINDINGS_REALM_LIVE_BYTES pub const BINDINGS_REALM_LIVE_BYTES: u64 = 330_240
 BigIntRef #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct BigIntRef
 Brand #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct Brand(pub u32)
 CheckpointReport #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)] pub struct CheckpointReport
@@ -47,7 +57,10 @@ CreateError::AgentKeysExhausted AgentKeysExhausted
 Cx pub struct Cx<'a, H: Host>
 Cx::call pub fn call(&mut self, function: Value, this: Value, args: &[Value]) -> Result<Completion<Value>, HostError>
 Cx::construct pub fn construct(&mut self, function: Value, args: &[Value], new_target: Option<Value>) -> Result<Completion<Value>, HostError>
+Cx::evaluate_module pub fn evaluate_module(&mut self, module: ModuleRef) -> Result<Completion<Value>, HostError>
 Cx::evaluate_script pub fn evaluate_script(&mut self, script: ScriptRef) -> Result<Completion<Value>, HostError>
+Cx::link pub fn link(&mut self, module: ModuleRef) -> Result<Completion<()>, HostError>
+Cx::parse_json_module pub fn parse_json_module(&mut self, realm: RealmRef, source: Source<'_>) -> Result<Completion<ModuleRef>, HostError>
 Cx::parse_script pub fn parse_script(&mut self, realm: RealmRef, source: Source<'_>, host_defined: Option<HostDefined>) -> Result<Parsed<ScriptRef>, HostError>
 Cx::perform_microtask_checkpoint pub fn perform_microtask_checkpoint(&mut self) -> Completion<CheckpointReport>
 Cx::queue_microtask pub fn queue_microtask(&mut self, task: Microtask<H>) -> Result<(), HostError>
@@ -72,7 +85,18 @@ ErrorSummary::message pub message: Option<Vec<u16>>
 FaultPoint #[cfg(feature = "fault-injection")] #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum FaultPoint
 FaultPoint::Collect Collect
 FaultPoint::CreateRealm CreateRealm
+FaultPoint::Link Link
+FaultPoint::ParseModule ParseModule
 FaultPoint::ParseScript ParseScript
+FinishError #[derive(Debug)] pub struct FinishError
+FinishError::error pub error: FinishErrorKind
+FinishError::request pub request: LoadRequest
+FinishErrorKind #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum FinishErrorKind
+FinishErrorKind::Faulted Faulted
+FinishErrorKind::ForeignHandle ForeignHandle
+FinishErrorKind::ModuleMismatch ModuleMismatch
+FinishErrorKind::NotJsonModule NotJsonModule
+FinishErrorKind::StaleHandle StaleHandle
 GlobalObjects #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct GlobalObjects
 GlobalObjects::global pub global: ObjectRef
 GlobalObjects::this pub this: Option<ObjectRef>
@@ -95,15 +119,15 @@ HOST-111 c1f7f9444e56d728ac7fbe8d709ccd8b2b858ee09a98779128709b8114761c77
 HOST-112 0dedd0c20fd85c59b662e1cb2f7b7e5815cb54768e425bf168fd93de300e06dc
 HOST-113 10fd6421f0066eebbc2f60bf9edf81696b01e3e89a22806e3f209c0904af5b5a
 HOST-114 25a3f34207168e62e1273f2ae5ac8fe107ad56b9268e74b073e1caefaf116ea8
-HOST-115 b45ab23091d17a59f2eae9c28dac6d7a435b53cf643a847f267b54a98adf2700
+HOST-115 d4137c11ea6d4187ed5394198968f63fc9dbb85280265fafd8280ede59942bde
 HOST-116 0291de4297423226671d2077f601bff040c36ab5f6adc3bf15c9e3971becee1b
 HOST-117 0e3d0d7427e49fde8f785cb9fe14e0d16ce72286d71f75d0dddb647a7b2b4224
 HOST-118 325760a511d53abca621f6de78c5bce78bd0a393c93895ca4fbc8d3f4e7753d8
-HOST-119 c145088bdeff67e483cfc6e47a3c49e98bd228d6ed80c648ee941bfce7cdac67
+HOST-119 cdf58eedd1250e8e0436be02eb26778d2bf63969aabb89a2dbf2e6ee0783d908
 HOST-12 08255fd85e9262ce69a3db2a908ef6a1ab4a7cb2bf1df9631e2135fb1f8ec79f
 HOST-120 7ccffd8110c3892f969f2bc6babcb68592b17bb68cc393d25156357cabc2d143
 HOST-121 4b0176e97f11fde4b7a7b42b5c78a13123c4b42124dcfbb45c5eda431b1dc9a3
-HOST-122 6b7032d5f218a722e294cbe6e9783ad62a83ffa9ab54655a4d8980d6913aa3bf
+HOST-122 ccd58e7bce5c647e584b6f5bbf0a5cbeea9c12a97d55c18c45d3a9e77459187f
 HOST-123 77622dc2818586fdc3c2f16b6fcbaa4b2c1825692ab64be58ef768109df52e0b
 HOST-124 74b32fc9801b8b763c14a70e07d5dd8849dde3587dd5187980ca4ce50476cff8
 HOST-125 e90625cab5879b6e7149483abdf83748ca90ad092cd1ab557a818bfa8b22f8df
@@ -112,7 +136,7 @@ HOST-127 df5e8f52f3809aba135b49bbe7ddaee9ca69fc252ed061ebe91599d7988a959b
 HOST-128 ddf0191415b6daec52b0b6191535c4f532c334f6c485dcf39a6caf45ee029bc5
 HOST-129 f7650745d6223e45e595b7c84d3a07f43b84792980718b4b468a8b9ed82b41d6
 HOST-13 5a30537492382fbd994b7b65e3cbd315f20e36f0f5de74acfe0387dba453c915
-HOST-130 a43c6053aee5d182996edfdfdf68c5ce4748d3082f06fce00069846d7e61534e
+HOST-130 c7c824110240343547250ae1c72e1e29cd9fd9e4dbf99b653eabb4b19f054dcf
 HOST-131 f13ebc7ed450333f158eadcc8a17fe9f2632b6fb7d5903c15599b164cbc561e2
 HOST-132 245664b59ca7476ea5ef107cc6b24b2e917a1f9f421d54d65dc6bf77ca32407e
 HOST-133 1fd8b31e2982f46832d342b42f0fea098b78c78453333471a0470eb511b22f82
@@ -174,7 +198,7 @@ HOST-183 ca1098024f8e81ac0c7f4e73f83a04e818b5e817dc71520213469478687ffb2d
 HOST-184 7b28e916004af3420da89743781726dc3ea67d26b49cf1dccc26017e3236b198
 HOST-185 33d6f2db4165429fae43c17482f5243ae031e9832273687c80cc80dee53acd46
 HOST-186 20dc05deb68fd5c9e94bbb55c653e2d3ccf6ee342c7c25a5aee132bc0163d677
-HOST-187 248d14fb155c1281df28cd4a95a74102319bd6da37c87737000797adf97a1bad
+HOST-187 885bdb7a33620935d9273c1d718e5e525c3d106269b07f4ef0e1b25453142f8d
 HOST-188 f9494b2565f5f53037a641d41bf1f020f348ba1e76cac1543a4a7b2d42bae09f
 HOST-189 0b22020b8fa65ae62bb8eb567e5e1c49444d16a9432c53743aa35df30e926ed6
 HOST-19 75b6d6a5883befe3c7d7ca6f90331d6319edf12c6bbfd46a05f9b29495b70db3
@@ -188,7 +212,7 @@ HOST-196 9bc9ce676fe0ec52b799819a064655ec099225657cdc615f440daa3d1e8cc3d0
 HOST-197 401c66f99b46b0d00d06b4d023528dad96a97bbe08b5552248887152ec537fc6
 HOST-198 d215c89dabf80b83e50b6e0081ac18a48a479ca13b4e665fe7814769155af2dd
 HOST-199 9fb0fffc27e20571976494cd5b2268eb5424af77155d8376ce8d4d04af409116
-HOST-2 382b52faa3b8527c2c65e8a028a9206f99ef5ec685434c57157135f64b6a53ed
+HOST-2 1902a1252543934e4bef5e9b8fbb78a926db635ec7bcd1ee9fdebf464bee89f7
 HOST-20 991e8f3d2ae0435180893a18f448210e522443bad335bcaf3063881b00e8509e
 HOST-200 f4a8df743de774bbb979749aff18b25e31ded0521f82217a9f9ec4734d706ddf
 HOST-201 1539ce9107bcf0c8cda941127285a621e60e013af0de0da40c1785efbe12419b
@@ -214,17 +238,32 @@ HOST-219 916f5fa35e9beb5e1ba1bc26cf8e75e43f533b3985149a83d32fa4877af6af15
 HOST-22 95197a02ba327c26e76877386b398cabf467c74cb48872b6188b1fbacde03626
 HOST-220 fd4de6a590df20d335210ae43b4ea2a26ce431d65973192c3f74adbc24697ffd
 HOST-221 dd056592b411500fb84c5c7025c5d681f0ae0eaf750612d2b84a4b7926c5491b
+HOST-222 4eec161b1eb6939699ab3bdec937788c8ed5fe311a9f32ab65c07adfc43595dc
+HOST-223 df5cd47050d1838ad34793d6de4541e924547a1fbeeaa51654ea29b7af216f7d
+HOST-224 3c2e2202651dc789ee61f064a8692ecde42d66fd210f47edc81585c68582c4c1
+HOST-225 61ad53e60c1bf9296dbda3d959c6e1524ed1b8293b08c30a34dd1896ca159b2a
+HOST-226 40a23081ecb39520fc9dfa41aa2784cb8bb927187e02c7359b6856ec9d4b9718
+HOST-227 b168eccb8e6efe51cff876f2b41e8760a0954ffa084cf0c8297f574662aec861
+HOST-228 a0d32884395e247caf6b3aa7291cbd472154beb3f1fdd7bf85cc9be96598bc20
 HOST-23 37462ae323b6b890cd622433f01a0ceb7dc99df1b82c87f1c95eba223f44e19b
+HOST-230 3ce6acc15a8decb5e84c7c7f4741c08a889c183b8831490a3e3c92ba4f0288b3
+HOST-231 ee69d024c2503da0d80cb559a314ec24e34ce8f4255a2b9256a86d620f76fa1d
+HOST-232 7f25d741a361d961b19f189c9a3fa9f578714c47237df5ad3d26e5102daf270f
 HOST-24 0314f239198d2a75fd223009fa147b68b2448e28bdf3ab93ce1e67cae519bbc7
 HOST-25 f271a8f7d14fcad2e7fbaf903c134b22c51de87da7bd5ff4a320c3cdd3cc6da5
 HOST-26 825855225a3063ed79c3a41f7a5569f73e862143f9a5ddd773939553b0ef576f
 HOST-27 2dbf912b085f027070fcd84e4158147641859d83e916ee0e667683f172944c65
 HOST-28 eb39f1ff421b105e92845be86c7b2b174e14f3a8a01fd215f96a71dfe237619a
+HOST-280 5c1b1a790119cbc01e72986db6b36bc4ad33cb0c1c6475d7516438d6ea3d04cc
+HOST-281 d9d9bc384b5836c87184c83d56523a5f8b3a9948bab01cf8854f6e0efe1ab774
+HOST-282 601cb94476df99d4931e0b3561f8933cac04b49c772aa47bad035fa96ea2dfd0
+HOST-283 1da081c74ffde8c5bb77612d7e9052b44282bb92476f106bdb4f93779cb42516
 HOST-29 5849ce92688184b899561c1e79796ea5c89a9542ab54fc9ec19a55d9a8a2e089
 HOST-3 5dba0033f7dff528071a22613c876c700334c5b761244ac5ad3f92e3fd2e5661
 HOST-30 e86010661401c543772f8377fba706badd986605859d99a564df79ff59135310
 HOST-31 52ffce5d4561ffb5b12d67e71dcdc3bd8f38af4e480ac3008d06ffd224082a37
 HOST-32 80970fd719de0de77a5dd28d74beb2240a035d70af3d6e5af3e90d60ea83b63c
+HOST-320 1debe1a83b4f7734bf59e32cc68ca864567740aa898ce7eb4d9fe8fd49229865
 HOST-33 633a6ad3908f5d97700349b2342abca0f8416fb33b48bb90ffa279ffe9b846d0
 HOST-34 a960d7739fe1ec66bd5a13feb7124f4e2d616bcb93128c8e999f8c26c45c0567
 HOST-35 8108964a679a214d66b997f064d60817c63b69e00812641edb3dbc3bab8059fd
@@ -253,7 +292,7 @@ HOST-55 c18424cf3da2e42435e15a8114084f9d810aa48c875468c9f614c06cb0ee01cc
 HOST-56 27a04d2038c81dce09f7fc811260aa657e0064561a8f3e0f20bb5035232633c2
 HOST-57 f90b9ca399d1060796f5004c82320dcc2650cb2d31d4c20fd7ceff3d4646c5d7
 HOST-58 f77d5d540c62cbcb06fdbf6319b94b78b051c278dbeb6b0395fcfaed18a5fe62
-HOST-59 3eba21951bc2fe6dccfe78afb068bb04390573fed3006404c478e5441cb27791
+HOST-59 a1a84dc0d10492992bed6b5f6c34dc3d2a9f4d5f55e6a8ad4e8b7f79a104c8ff
 HOST-6 71450cf06fb2b47a8ce8beabb1f9e211c87f553d52e3deeda26dca06a63f1e6c
 HOST-60 90b67005dcbca7dc906687af77864f49dcdb2f73f28c6521a9c3dab1388e5893
 HOST-61 6bbff844640de90aa4fbfd11e72677180a45484af8d671022e2fa0329ae0c561
@@ -270,7 +309,7 @@ HOST-70 fafd01cc9965fd304f61e52786b4179e3e182cd6494f8cb875f4b2439f4c3c5f
 HOST-71 35b9d5bd56fab25f92b31c7af0e42c56d8f86cd6225c557790b0042d2428b2ef
 HOST-72 2dae6f67af0c4d14d47edca07b4c5d4c256e2e5c697891f479f6b8e0483877e9
 HOST-73 7c4531441a58411e816dbeac54851aee621c0997f29f78567a2965f10b3797a6
-HOST-74 1112fcbcd28bf5ce4b5c11250e54098f59b0fa2ee3cd722c62164d85cdedfce3
+HOST-74 7f02e4884370cd4ee07203754626d292fbfa4ae923e4856168b2af774953f1b1
 HOST-75 b90b846a5c22f54efee04bac1d255788e7e43cbb5b84d731d424d289c120f0c1
 HOST-76 634920f45724b45a6fd415716a6d806acf4902cf357a654f03ee94a4d06b2c02
 HOST-77 9700db1a14627e3c00c8f6a18659b80a7e8715f683d492b22c881edf0925b0dc
@@ -304,6 +343,7 @@ Handled #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Handled
 Handled::Handled Handled
 Handled::Unhandled Unhandled
 HookCx pub struct HookCx<'a, H: Host>
+HookCx::parse_json_module pub fn parse_json_module(&mut self, realm: RealmRef, source: Source<'_>) -> Result<Completion<ModuleRef>, HostError>
 Host pub trait Host: Sized + 'static
 HostBytes pub struct HostBytes
 HostCall #[derive(Clone, Copy, Debug)] pub struct HostCall<'c>
@@ -331,10 +371,11 @@ HostIntrinsic::ArrayPrototypeValues ArrayPrototypeValues
 HostIntrinsic::ErrorPrototype ErrorPrototype
 HostIntrinsic::FunctionPrototype FunctionPrototype
 HostIntrinsic::ObjectPrototype ObjectPrototype
-HostObjectSpec pub struct HostObjectSpec
+HostObjectSpec pub struct HostObjectSpec<H: Host>
 HostObjectSpec::brand pub brand: Brand
 HostObjectSpec::data pub data: Option<Box<dyn HostData>>
 HostObjectSpec::error_kind pub error_kind: Option<ErrorKind>
+HostObjectSpec::overrides pub overrides: Option<&'static Overrides<H>>
 HostObjectSpec::prototype pub prototype: Prototype
 ImportAttribute #[derive(Clone, Debug, PartialEq, Eq, Hash)] pub struct ImportAttribute
 ImportAttribute::key pub key: Vec<u16>
@@ -350,7 +391,7 @@ IsoDateTime::month pub month: u8
 IsoDateTime::nanosecond pub nanosecond: u16
 IsoDateTime::second pub second: u8
 IsoDateTime::year pub year: i32
-Job #[derive(Debug)] pub struct Job
+Job pub struct Job
 JobKind #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum JobKind
 JobKind::FinalizationRegistryCleanup FinalizationRegistryCleanup
 JobKind::Generic Generic
@@ -365,7 +406,7 @@ Limits::steps_per_entry pub steps_per_entry: u64
 Limits::string_length pub string_length: u64
 LoadRequest pub struct LoadRequest
 Microtask pub type Microtask<H> = Box<dyn FnOnce(&mut Cx<'_, H>)>
-Module #[derive(Debug)] pub struct Module(#[expect(dead_code, reason = "modules: slice 11")] Root)
+Module #[derive(Debug)] pub struct Module(pub(crate) Root)
 ModuleRef #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub struct ModuleRef
 ModuleStatus #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum ModuleStatus
 ModuleStatus::Evaluated Evaluated
@@ -380,6 +421,18 @@ Outcome #[derive(Debug)] pub enum Outcome<T>
 Outcome::Normal Normal(T)
 Outcome::Terminated Terminated(Termination)
 Outcome::Throw Throw(Root)
+Overrides pub struct Overrides<H: Host>
+Overrides::define_own_property pub define_own_property: Option<fn(&mut Cx<'_, H>, ObjectRef, PropertyKey, PropertyDescriptor) -> Completion<bool>>
+Overrides::delete pub delete: Option<fn(&mut Cx<'_, H>, ObjectRef, PropertyKey) -> Completion<bool>>
+Overrides::get pub get: Option<fn(&mut Cx<'_, H>, ObjectRef, PropertyKey, Value) -> Completion<Value>>
+Overrides::get_own_property pub get_own_property: Option< fn(&mut Cx<'_, H>, ObjectRef, PropertyKey) -> Completion<Option<PropertyDescriptor>>, >
+Overrides::get_prototype_of pub get_prototype_of: Option<fn(&mut Cx<'_, H>, ObjectRef) -> Completion<Option<ObjectRef>>>
+Overrides::has_property pub has_property: Option<fn(&mut Cx<'_, H>, ObjectRef, PropertyKey) -> Completion<bool>>
+Overrides::is_extensible pub is_extensible: Option<fn(&mut Cx<'_, H>, ObjectRef) -> Completion<bool>>
+Overrides::own_property_keys pub own_property_keys: Option<fn(&mut Cx<'_, H>, ObjectRef) -> Completion<Vec<PropertyKey>>>
+Overrides::prevent_extensions pub prevent_extensions: Option<fn(&mut Cx<'_, H>, ObjectRef) -> Completion<bool>>
+Overrides::set pub set: Option<fn(&mut Cx<'_, H>, ObjectRef, PropertyKey, Value, Value) -> Completion<bool>>
+Overrides::set_prototype_of pub set_prototype_of: Option<fn(&mut Cx<'_, H>, ObjectRef, Option<ObjectRef>) -> Completion<bool>>
 PROPERTY_LIVE_BYTES pub const PROPERTY_LIVE_BYTES: u64 = 448
 Parsed #[derive(Debug)] pub enum Parsed<T>
 Parsed::Errors Errors(Vec<Root>)
@@ -472,8 +525,10 @@ create_realm pub fn create_realm(&mut self, setup: Option<GlobalSetup<'_, H>>, h
 credit_host_bytes pub fn credit_host_bytes(&mut self, charge: HostBytes) -> Result<u64, HostError>
 define_property_or_throw pub fn define_property_or_throw(&mut self, object: ObjectRef, key: PropertyKey, descriptor: PropertyDescriptor) -> Result<Completion<()>, HostError>
 delete_property_or_throw pub fn delete_property_or_throw(&mut self, object: ObjectRef, key: PropertyKey) -> Result<Completion<()>, HostError>
+detach_array_buffer pub fn detach_array_buffer(&mut self, buffer: ObjectRef) -> Result<Completion<()>, HostError>
 duplicate pub fn duplicate(&mut self, root: &Root) -> Result<Root, HostError>
 error_summary pub fn error_summary(&self, value: Value) -> Result<Option<ErrorSummary>, HostError>
+finish_loading_imported_module pub fn finish_loading_imported_module(&mut self, request: LoadRequest, result: Result<ModuleRef, Value>) -> Result<Completion<()>, FinishError>
 get pub fn get(&mut self, root: &Root) -> Result<Value, HostError>
 get_named_time_zone_epoch_nanoseconds fn get_named_time_zone_epoch_nanoseconds(_cx: &mut HookCx<'_, Self>, _id: &str, local: IsoDateTime) -> Vec<i128>
 get_named_time_zone_offset_nanoseconds fn get_named_time_zone_offset_nanoseconds(_cx: &mut HookCx<'_, Self>, _id: &str, _epoch_ns: i128) -> i128
@@ -516,17 +571,25 @@ kind pub fn kind(&self) -> JobKind
 last_entry_error_site pub fn last_entry_error_site(&self) -> Result<Option<ErrorSite>, HostError>
 last_entry_steps pub fn last_entry_steps(&self) -> Result<u64, HostError>
 live_bytes pub fn live_bytes(&self) -> Result<u64, HostError>
+load_requested_modules pub fn load_requested_modules(&mut self, module: &Module, host_defined: Option<HostDefined>) -> Result<Outcome<Root>, HostError>
 mark_promise_as_handled pub fn mark_promise_as_handled(&mut self, promise: &Root) -> Result<(), HostError>
 min_stack_bytes pub const fn min_stack_bytes(&self) -> usize
+module_evaluation_error pub fn module_evaluation_error(&mut self, module: ModuleRef) -> Result<Option<Root>, HostError>
+module_host_defined pub fn module_host_defined(&self, module: ModuleRef) -> Result<Option<HostDefined>, HostError>
+module_ref pub fn module_ref(&self, module: &Module) -> Result<ModuleRef, HostError>
+module_status pub fn module_status(&self, module: ModuleRef) -> Result<ModuleStatus, HostError>
+module_terminated pub fn module_terminated(&self, module: ModuleRef) -> Result<bool, HostError>
 name pub fn name(self) -> &'static str
 new pub fn new(host: H, limits: Limits, seeds: Seeds) -> Result<Agent<H>, CreateError>
 new_error pub fn new_error(&mut self, realm: RealmRef, kind: ErrorKind, message: &str) -> Result<Completion<ObjectRef>, HostError>
 new_host_function pub fn new_host_function(&mut self, realm: RealmRef, name: &str, length: u32, steps: HostFn<H>, constructor: bool, data: Option<Box<dyn HostData>>) -> Result<Completion<ObjectRef>, HostError>
-new_host_object pub fn new_host_object(&mut self, spec: HostObjectSpec) -> Result<Completion<ObjectRef>, HostError>
+new_host_object pub fn new_host_object(&mut self, spec: HostObjectSpec<H>) -> Result<Completion<ObjectRef>, HostError>
+new_html_dda_function pub fn new_html_dda_function(&mut self, realm: RealmRef, name: &str, length: u32, steps: HostFn<H>, data: Option<Box<dyn HostData>>) -> Result<Completion<ObjectRef>, HostError>
 new_promise_capability pub fn new_promise_capability(&mut self) -> Completion<PromiseCapability>
 new_string pub fn new_string(&mut self, text: &str) -> Completion<StringRef>
 new_string_utf16 pub fn new_string_utf16(&mut self, units: &[u16]) -> Completion<StringRef>
 object pub fn object(&mut self, object: ObjectRef)
+parse_module pub fn parse_module(&mut self, realm: RealmRef, source: Source<'_>, host_defined: Option<HostDefined>) -> Result<Parsed<ModuleRef>, HostError>
 pending_microtasks pub fn pending_microtasks(&self) -> Result<usize, HostError>
 promise_is_handled pub fn promise_is_handled(&self, promise: &Root) -> Result<bool, HostError>
 promise_state pub fn promise_state(&mut self, promise: &Root) -> Result<PromiseState, HostError>
@@ -535,8 +598,11 @@ realm_host_defined pub fn realm_host_defined(&self, realm: &Realm) -> Result<Opt
 realm_ref pub fn realm_ref(&self, realm: &Realm) -> Result<RealmRef, HostError>
 referrer pub fn referrer(&self) -> Referrer
 refusals pub fn refusals(&self) -> u64
+request_collection pub fn request_collection(&mut self)
+requested_modules pub fn requested_modules(&self, module: ModuleRef) -> Result<Vec<(Vec<u16>, Vec<ImportAttribute>)>, HostError>
 resize_host_bytes pub fn resize_host_bytes(&mut self, charge: &mut HostBytes, bytes: u64) -> Result<Completion<()>, HostError>
 root pub fn root(&mut self, value: Value) -> Result<Root, HostError>
+run_job pub fn run_job(&mut self, job: Job) -> Result<Outcome<()>, HostError>
 script_host_defined pub fn script_host_defined(&self, script: &Script) -> Result<Option<HostDefined>, HostError>
 set pub fn set(&mut self, object: ObjectRef, key: PropertyKey, value: Value, throw: bool) -> Result<Completion<bool>, HostError>
 set_prototype_of pub fn set_prototype_of(&mut self, object: ObjectRef, prototype: Option<ObjectRef>) -> Result<Completion<bool>, HostError>
