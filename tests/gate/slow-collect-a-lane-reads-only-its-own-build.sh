@@ -18,12 +18,13 @@
 # 2. bound: SLOW_COLLECT_WAIT=1 and builds that hang. The same exits non-zero within 8 s,
 #    prints "wrote no status within 1 s of waiting", and the builds' process group is gone
 #    within 3 s after: the wait is bounded by SLOW_COLLECT_WAIT.
-# 3. same: each of the three background builds (opt1, lib, collect) and the run at opt-level 1
+# 3. same: each of the background builds (opt1; lib and collect, one call) and each run at opt-level 1
 #    that reads it have the same RUSTFLAGS, CARGO_INCREMENTAL and SWELL_FULL_COUNTS, and the
-#    same arguments but --no-run on one side and --config-file <file> -E <filter> on the other;
-#    otherwise cargo builds again in the foreground and the build beside slow-test262 is lost,
-#    with every run green. SWELL_FULL_COUNTS counts: the library's unit tests read it when they
-#    are compiled.
+#    same arguments but --no-run on one side and --config-file <file> -E <filter> on the other,
+#    the targets (--lib, --test <name>) left out of that comparison: the run's targets are
+#    among the build's, which is one call for lib and collect. Otherwise cargo builds again in
+#    the foreground and the build beside the job's other work is lost, with every run green.
+#    SWELL_FULL_COUNTS counts: the library's unit tests read it when they are compiled.
 # 4. sum: SLOW_COLLECT_WAIT=6, a build opt1 of 5 s and a build lib that hangs. slow-tests
 #    fails naming the build lib, "within 6 s of waiting for the lane's builds in sum, <t> s
 #    waited, <l> s of them for the build lib", with t the wait for opt1 (at least 2 s: the build
@@ -134,15 +135,29 @@ grep -qF 'the build opt1 that the lane started failed, exit 3' "$dir/stale.out" 
 plant same || { echo "$name: FAIL cannot plant run-same"; exit 1; }
 go same ok slow-collect-start slow-tests SLOW_COLLECT=lane || fail "the lane exited non-zero on builds that passed ($dir/same.out)"
 # key <line>: the profile, feature, RUSTFLAGS, CARGO_INCREMENTAL, SWELL_FULL_COUNTS and the
-# arguments of a stub line, without --no-run, --config-file <file> and -E <filter> (last).
+# arguments of a stub line, without --no-run, --config-file <file>, -E <filter> (last) and the
+# targets --lib and --test <name>.
 key() {
   printf '%s\n' "$1" | awk '{
     k = ""
     n = split("profile features full rustflags incremental", f, " ")
     for (i = 1; i <= n; i++) if (match($0, " " f[i] "=(\\[[^]]*\\]|[^ ]*)")) k = k substr($0, RSTART, RLENGTH)
     a = $0; sub(/^.* args: /, "", a); sub(/ -E .*$/, "", a); sub(/ --config-file [^ ]*/, "", a); sub(/^--no-run /, "", a); sub(/ --no-run /, " ", a)
-    gsub(/  +/, " ", a)
+    n = split(a, w, " "); a = ""
+    for (i = 1; i <= n; i++) {
+      if (w[i] == "--lib") continue
+      if (w[i] == "--test") { i++; continue }
+      a = a (a == "" ? "" : " ") w[i]
+    }
     print k " args: " a
+  }'
+}
+# targets <line>: the targets of a stub line, one per line ("lib", "test:<name>").
+targets() {
+  printf '%s\n' "$1" | awk '{
+    a = $0; sub(/^.* args: /, "", a); sub(/ -E .*$/, "", a)
+    n = split(a, w, " ")
+    for (i = 1; i <= n; i++) { if (w[i] == "--lib") print "lib"; if (w[i] == "--test" && i < n) print "test:" w[i + 1] }
   }'
 }
 log=$dir/run-same/stub/log
@@ -155,6 +170,11 @@ for pair in "opt1|features=none .* -p swell-num " "lib|features=collect-every-sa
   kb=$(key "$bl")
   kr=$(key "$rl")
   [ -n "$kb" ] && [ "$kb" = "$kr" ] || fail "the background build $b and the run at opt-level 1 that reads it differ for cargo, so cargo builds again in the foreground: build [$kb], run [$kr]"
+  tb=$(targets "$bl")
+  for tr in $(targets "$rl"); do
+    printf '%s\n' "$tb" | grep -qxF "$tr" || fail "the run at opt-level 1 of the build $b runs the target $tr, which its background build does not build: build [$bl], run [$rl]"
+  done
+  [ -n "$(targets "$rl")" ] || [ "$b" = opt1 ] || fail "the run of the build $b names no target ($rl)"
 done
 
 # 2, read: at most 8 s after its start.

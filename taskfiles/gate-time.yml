@@ -9,7 +9,7 @@ tasks:
       Internal. Starts the clock of the gate's test steps (.out/gate-time/mark, and
       .out/gate-time/start, written here only, whose modification time gate-time-sum compares
       the files of the cargo target directories with, and whose time slow-time-sum reads as the
-      clock of the lane slow, which runs this task first) and writes to .out/gate-time/cpu the PID
+      clock of each job of the lane slow, whose first step slow-open runs this task) and writes to .out/gate-time/cpu the PID
       of this task process and the CPU time, user and system, of every process it has waited
       for: fields cutime and cstime of /proc/<pid>/stat, in clock ticks, and the same ticks to
       .out/gate-time/cpu-mark. A child counts there once it has ended and been waited for, with
@@ -254,14 +254,20 @@ tasks:
         exit "$bad"
 
   slow-time-sum:
-    desc: Internal, the last step of the lane slow. Print the lane's seconds and its longest part; fail when a part ran over SLOW_PART_BUDGET (600 s) or the lane over SLOW_LANE_BUDGET (900 s).
+    desc: Internal, the last step of each job of the lane slow. Print the job's seconds and its longest part; fail when a part ran over SLOW_PART_BUDGET (600 s) or the job over SLOW_LANE_BUDGET (900 s).
     summary: |
-      Internal, the last step of the lane slow (task slow; story
+      Internal, the last step of each job of the lane slow (slow-job-test262 and
+      slow-job-tests, which task slow runs one after the other; story
       realm-size-lane-within-its-share, point 4). It reads the lines "slow-time <part>
       <seconds>" that gate-time writes with LABEL slow-time to .out/gate-time/steps after each
-      part, and prints "slow-time lane <sum> of <lane bound>, longest part <part> <seconds> of
-      <part bound>". The bounds are the operator's of 2026-11-26: SLOW_LANE_BUDGET, 900 seconds
-      for the lane on the forge, and SLOW_PART_BUDGET, 600 seconds for each of its
+      part of the job (its gate-time-start emptied the file), and prints "slow-time lane <sum>
+      of <lane bound>, longest part <part> <seconds> of <part bound>". With SLOW_JOB (the job's
+      name: test262, tests) it prints right before that line "slow-job <job>, parts <part> ...",
+      the parts in the order they ran, so a log of both jobs tells which line is whose; without
+      it, nothing more. The bounds are the operator's of 2026-11-26: SLOW_LANE_BUDGET, 900
+      seconds for the lane on the forge, since 2026-12-01 for each of its two jobs (the
+      operator's choice, story the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices),
+      and SLOW_PART_BUDGET, 600 seconds for each of its
       parts. The defaults of this task are the one place that holds them; a value given on the
       command line or in the environment replaces one, and gate-vars prints it on the lane's
       first line. It fails, after printing every line, with "slow-time: the part <part> ran
@@ -275,8 +281,8 @@ tasks:
 
       The lane's clock. The sum holds only the parts that have a slow-time line; a step of slow
       without one (added after stack-profiles, or a wait between two parts) is in no sum. So it
-      reads the lane's clock too: .out/gate-time/start, the time gate-time-start wrote as the
-      first step of slow, and prints "slow-time clock <seconds> of <lane bound>, from the lane's
+      reads the lane's clock too: .out/gate-time/start, the time gate-time-start wrote as a
+      first step of the job (slow-open), and prints "slow-time clock <seconds> of <lane bound>, from the lane's
       start in .out/gate-time/start", its seconds from that start to now. It fails with
       "slow-time: the lane ran <clock> s by its clock, over its bound of <lane bound> s; its
       timed parts sum to <sum> s, <clock - sum> s of it in no part's slow-time line" when the
@@ -297,6 +303,7 @@ tasks:
     vars:
       SLOW_LANE_BUDGET: '{{.SLOW_LANE_BUDGET | default "900"}}'
       SLOW_PART_BUDGET: '{{.SLOW_PART_BUDGET | default "600"}}'
+      SLOW_JOB: '{{.SLOW_JOB | default ""}}'
     cmds:
       - |
         [ -f .out/gate-time/steps ] || { echo "slow-time: no file .out/gate-time/steps; gate-time-start and gate-time write it"; exit 1; }
@@ -306,7 +313,7 @@ tasks:
         why=""
         start=$(cat .out/gate-time/start 2>/dev/null) || start=""
         if [ ! -f .out/gate-time/start ]; then
-          why="slow-time: no lane clock .out/gate-time/start; gate-time-start writes it as the first step of task slow"
+          why="slow-time: no lane clock .out/gate-time/start; gate-time-start writes it in the first step of each job of task slow (slow-open)"
         elif ! printf '%s\n' "$start" | grep -Eqx '[0-9]+(\.[0-9]+)?'; then
           why="slow-time: the lane clock .out/gate-time/start holds \"$start\", not a time in seconds"
         else
@@ -318,7 +325,7 @@ tasks:
             clock=$(awk -v a="$start" -v b="$now" 'BEGIN { printf "%.1f", b - a }')
           fi
         fi
-        awk -v lane='{{.SLOW_LANE_BUDGET}}' -v part='{{.SLOW_PART_BUDGET}}' -v clock="$clock" -v why="$why" '
+        awk -v lane='{{.SLOW_LANE_BUDGET}}' -v part='{{.SLOW_PART_BUDGET}}' -v clock="$clock" -v why="$why" -v job={{shellQuote .SLOW_JOB}} '
           BEGIN {
             if (lane !~ /^[0-9]+(\.[0-9]+)?$/) { print "slow-time: SLOW_LANE_BUDGET " lane " is not a number of seconds"; bad = 1 }
             if (part !~ /^[0-9]+(\.[0-9]+)?$/) { print "slow-time: SLOW_PART_BUDGET " part " is not a number of seconds"; bad = 1 }
@@ -331,6 +338,11 @@ tasks:
           END {
             if (bad) exit 1
             if (!n) { print "slow-time: no part was timed in .out/gate-time/steps"; exit 1 }
+            if (job != "") {
+              parts = ""
+              for (i = 1; i <= n; i++) parts = parts " " step[i]
+              printf "slow-job %s, parts%s\n", job, parts
+            }
             printf "slow-time lane %.1f of %s, longest part %s %.1f of %s\n", s, lane, step[longest], secs[longest], part
             if (clock != "") printf "slow-time clock %s of %s, from the lane'\''s start in .out/gate-time/start\n", clock, lane
             for (i = 1; i <= n; i++) {

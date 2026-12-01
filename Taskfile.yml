@@ -197,7 +197,7 @@ tasks:
       - task: gate-time-sum
 
   slow:
-    desc: The lane slow. The full runs the gate does not make; the forge runs it when a source of the expected file changed.
+    desc: The lane slow, its two jobs one after the other (slow-job-test262, slow-job-tests). The full runs the gate does not make; the forge runs each job when a source of the expected file changed.
     summary: |
       The lane slow: the full runs the gate does not make, each compared with the committed file
       the gate reads in their place, or the full counts of tests the gate runs a part of. Six:
@@ -218,18 +218,34 @@ tasks:
       tests/gate/sources.txt names and whose digest tests/gate/selftest.digest holds, run on
       the forge when the change touches a source or is a push, the digest compared in any case
       (the gate compares only the digest, gate-selftest-check). The workflow
-      .github/workflows/slow.yml runs it on a push to main and on a pull request, each only
+      .github/workflows/slow.yml runs its two jobs on a push to main and on a pull request, each only
       when it changes a path of the workflow's list (a source of the digest, the expected file
       or the digest file among them, and each line of tests/gate/sources.txt, which
       gate-selftest-check holds), and on a run started by hand on a branch.
-      Prints "slow-time <part> <seconds>" after each part. Last, slow-time-sum
-      (taskfiles/gate-time.yml) prints "slow-time lane <sum> of 900, longest part <part>
-      <seconds> of 600" and fails the lane when a part ran over 600 s, or the sum of the parts
-      or the lane's clock (.out/gate-time/start, written by the lane's first step) over 900 s,
-      the operator's bounds of 2026-11-26 (story realm-size-lane-within-its-share), naming the
-      part and its seconds, the lane's sum or the clock's seconds, so a step without its own
-      time line is bounded too. A part that fails stops the lane there, as before, and
-      slow-time-sum does not run.
+      The lane runs as two jobs (the operator's choice of 2026-12-01, story
+      the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices: the forge's lane
+      read 1050.7 s of its 900 with every part passing): slow-job-test262 runs the release
+      runner's build (build-test262-runner) and slow-test262; slow-job-tests runs the background
+      builds at opt-level 1 (slow-collect-start), slow-tests, slow-test-collect,
+      test-realm-sizes, test-stack-profiles and slow-gate-selftest. The workflow runs each job
+      task in a job of its own, on a runner of its own; this task runs the two one after the
+      other, in one task process, so a run here makes the same jobs and prints both jobs' lines.
+      Each job opens with the same steps (slow-open: the refusals below, gate-time-start,
+      slow-runner), so each starts its own clock (.out/gate-time/start, written anew by its
+      gate-time-start), and the second job's sum holds none of the first job's lines.
+      slow-jobs-check (taskfiles/forge.yml, a step of forge-check) holds that the jobs of
+      .github/workflows/slow.yml run, together, each part of this task exactly once.
+
+      Prints "slow-time <part> <seconds>" after each part. Last in each job, slow-time-sum
+      (taskfiles/gate-time.yml) with SLOW_JOB naming the job prints "slow-job <job>, parts
+      <part> ..." and right after it "slow-time lane <sum> of 900, longest part <part>
+      <seconds> of 600", and fails the job when a part ran over 600 s, or the sum of the job's
+      parts or the job's clock over 900 s, the operator's bounds of 2026-11-26 (story
+      realm-size-lane-within-its-share; since 2026-12-01 the 900 s bound each job's), naming
+      the part and its seconds, the job's sum or the clock's seconds, so a step without its own
+      time line is bounded too. A part that fails stops its job there, as before, and that
+      job's slow-time-sum does not run; here, it stops task slow too, so the job of the tests
+      does not run after the job of test262 failed.
 
       Right after gate-vars, before anything is built, the lane refuses a caller's value of
       TEST_OPT1_ARGS, NO_STACK_TESTS, TEST_OPT1_PROFILE_TEST and TEST_OPT0_TESTS
@@ -243,23 +259,35 @@ tasks:
 
       Right after gate-time-start the lane prints the machine it runs on, one line
       "slow-runner: ..." (slow-runner), so that two runs of the lane on the same code whose
-      seconds differ can be read against their machines. Then it builds the release runner of
-      test262 (build-test262-runner), the build slow-test262 needs before its count, alone: on
-      the forge's 4 cores the builds below took a share of that build's cores when they ran
-      beside it, inside slow-test262's clock, and they have room to start later, since
-      slow-tests waits for none of them (story
-      slow-test262-keeps-room-under-its-bound-on-the-slower-runner); slow-test262 finds it
-      built. Then it starts the three builds at opt-level 1 that slow-tests and test-realm-sizes run on (slow-collect-start: opt1 with
-      TEST_OPT1_ARGS, lib with the library's unit tests in the collect mode, collect with
-      COLLECT_MAIN, each with SWELL_FULL_COUNTS=1 and COLLECT_RUSTFLAGS): they run one after the
-      other in the background beside slow-test262, whose run keeps 4 workers busy while a
-      build runs mostly on one core. slow-tests is called with SLOW_COLLECT=lane and waits for
-      each where it first needs it; test-realm-sizes runs after it and finds them built; a part
-      run alone builds what it needs itself. The parts' slow-time lines stay each part's own
-      wall time; the builds' own seconds are on the lines "slow-build <build> ..." that
-      slow-tests prints. Whatever way the lane ends (a part that fails, the end, an interrupt),
+      seconds differ can be read against their machines. Then the job of test262 builds the
+      release runner of test262 (build-test262-runner), the build slow-test262 needs before its
+      count, alone, and slow-test262 finds it built (story
+      slow-test262-keeps-room-under-its-bound-on-the-slower-runner). The job of the tests starts
+      the three builds at opt-level 1 that slow-tests and test-realm-sizes run on
+      (slow-collect-start: opt1 with TEST_OPT1_ARGS, lib with the library's unit tests in the
+      collect mode, collect with COLLECT_MAIN, each with SWELL_FULL_COUNTS=1 and
+      COLLECT_RUSTFLAGS): they run one after the other in the background while slow-tests does
+      the work of the test profile first. slow-tests is called with SLOW_COLLECT=lane and waits
+      for each where it first needs it; test-realm-sizes runs after it and finds them built; a
+      part run alone builds what it needs itself. The parts' slow-time lines stay each part's
+      own wall time; the builds' own seconds are on the lines "slow-build <build> ..." that
+      slow-tests prints. Whatever way the job ends (a part that fails, the end, an interrupt),
       no build outlives it: the deferred slow-collect-stop ends them, and the builds' own
-      watcher ends them when the lane's task process is gone.
+      watcher ends them when the job's task process is gone.
+    silent: true
+    cmds:
+      - task: slow-job-test262
+      - task: slow-job-tests
+
+  slow-open:
+    desc: Internal, the first step of each job of the lane slow. Refuse a caller's value of the runs at opt-level 1, start the job's clock and print the machine it runs on.
+    summary: |
+      Internal, called first by slow-job-test262 and slow-job-tests, the two jobs of the lane
+      slow, in the job's own task process (a task: call), so that the clock gate-time-start
+      starts is the one slow-time-sum of the same job reads. Runs gate-vars, then
+      test-opt1-vars-check and test-opt1-profile-check with STEP slow (the refusals of a
+      caller's value that task slow's summary names), then gate-time-start, which starts the
+      job's clock, and slow-runner.
     silent: true
     cmds:
       - task: gate-vars
@@ -269,12 +297,45 @@ tasks:
         vars: {STEP: slow}
       - task: gate-time-start
       - task: slow-runner
+
+  slow-job-test262:
+    desc: The lane slow's job of test262 (a job of .github/workflows/slow.yml); the release runner's build and slow-test262, on a clock of its own.
+    summary: |
+      The first of the two jobs of the lane slow (task slow says why the lane is two jobs and
+      what each runs). Runs slow-open (the refusals, the job's clock, slow-runner), then
+      build-test262-runner and slow-test262, then gate-time's line "slow-time slow-test262
+      <seconds>" (the runner's build inside it), then slow-time-sum with SLOW_JOB test262:
+      "slow-job test262, parts slow-test262" and "slow-time lane <sum> of 900, longest part
+      ...". The workflow's job runs this task; task slow runs it first. A part that fails stops
+      the job there.
+    silent: true
+    cmds:
+      - task: slow-open
       - task: build-test262-runner
-      - defer: {task: slow-collect-stop}
-      - task: slow-collect-start
       - task: slow-test262
       - task: gate-time
         vars: {STEP: slow-test262, LABEL: slow-time}
+      - task: slow-time-sum
+        vars: {SLOW_JOB: test262}
+
+  slow-job-tests:
+    desc: The lane slow's job of the tests (a job of .github/workflows/slow.yml); the builds at opt-level 1, slow-tests, slow-test-collect, test-realm-sizes, the stack profiles and the planted scripts, on a clock of its own.
+    summary: |
+      The second of the two jobs of the lane slow (task slow says why the lane is two jobs and
+      what each runs). Runs slow-open (the refusals, the job's clock, slow-runner), defers
+      slow-collect-stop, starts the background builds at opt-level 1 (slow-collect-start), then
+      the parts slow-tests and slow-test-collect (both with SLOW_COLLECT=lane), test-realm-sizes,
+      test-stack-profiles and slow-gate-selftest, each followed by its line "slow-time <part>
+      <seconds>" (slow-tests' holds slow-runner and slow-collect-start), then slow-time-sum with
+      SLOW_JOB tests: "slow-job tests, parts ..." and "slow-time lane <sum> of 900, longest part
+      ...". The workflow's job runs this task, with SLOW_EVENT and SLOW_BASE for
+      slow-gate-selftest; task slow runs it after slow-job-test262. A part that fails stops the
+      job there, and no build at opt-level 1 outlives it.
+    silent: true
+    cmds:
+      - task: slow-open
+      - defer: {task: slow-collect-stop}
+      - task: slow-collect-start
       - task: slow-tests
         vars: {SLOW_COLLECT: lane}
       - task: gate-time
@@ -293,6 +354,7 @@ tasks:
       - task: gate-time
         vars: {STEP: gate-selftest, LABEL: slow-time}
       - task: slow-time-sum
+        vars: {SLOW_JOB: tests}
 
   slow-runner:
     desc: Internal, called by slow and by check after gate-time-start. Print one line that names the machine the lane or the gate runs on; it never fails.
@@ -332,10 +394,10 @@ tasks:
         echo "$label: $cores, $cpu, $mem, sh is $sh"
 
   slow-collect-start:
-    desc: Internal, called by slow after gate-time-start and the release runner's build. Start the three builds at opt-level 1 that slow-tests and test-realm-sizes run on, one after the other in the background, and return.
+    desc: Internal, called by the job slow-job-tests of the lane slow after its opening. Start the three builds at opt-level 1 that slow-tests and test-realm-sizes run on, one after the other in the background, and return.
     summary: |
-      Internal, called by the lane slow after gate-time-start, slow-runner and
-      build-test262-runner. Starts three builds at
+      Internal, called by slow-job-tests, the job of the tests of the lane slow, after slow-open
+      (gate-time-start, slow-runner). Starts three builds at
       opt-level 1 (the profile collect), one after the other, in the background, and returns
       (story slow-lane-holds-its-bound-on-the-slower-runner, step 2). Each is "cargo nextest run
       --no-run <arguments>" with SWELL_FULL_COUNTS=1, which the library's unit tests read when
@@ -344,21 +406,30 @@ tasks:
       read too, so that each build and its runs are one build for cargo and no crate is
       compiled twice for a flag):
         - opt1, with TEST_OPT1_ARGS: the default mode of slow-tests and of test-realm-sizes;
-        - lib, with COLLECT_MAIN with --lib in place of --test main: the library part of the
-          collect mode of slow-tests;
-        - collect, with COLLECT_MAIN: the collect mode's tests of slow-tests printed "other" and
-          the collect runs of test-realm-sizes.
+        - lib, the library's unit tests in the collect mode, which slow-tests runs with
+          COLLECT_MAIN with --lib in place of --test main, and collect, COLLECT_MAIN: the
+          collect mode's tests of slow-tests printed "other" and the collect runs of
+          test-realm-sizes. Both are one cargo call, COLLECT_MAIN with --lib added (named
+          lib+collect where the call is made): the two binaries have the same package,
+          features, profile and environment, so cargo builds each as the run that reads it
+          does, and one call compiles the library's test binary beside the library and main
+          instead of after them. Run one after the other, each waited on the profile's build
+          lock that the job's foreground cargo calls take too (the job of the tests read
+          61.1 s and 99.1 s one after the other on 4 CPUs of the build node, the foreground
+          blocked behind them).
       The order is the order slow-tests needs them in. A build that fails does not stop the
       next. Its files are under .out/slow-collect (emptied first, so a status an earlier lane
-      left is never read): <build>.log, the build's output; launch, what the start of the
+      left is never read), written for each name of a call: <build>.log, the build's output
+      (the call's, copied to each name after its end); <build>.args, the arguments of its
+      call, which the line slow-build of slow-tests prints; launch, what the start of the
       process group printed; pid, the process that runs and watches them, the leader of a
       process group of its own (setsid) that holds the builds, whose command line names this
       tree's .out/slow-collect by its absolute path; <build>.start and <build>.end, the clock at
-      both ends; <build>.status, the build's exit status, written after its end; done, written
-      after the last. The watcher ends the builds' process group when the process of the task
+      both ends of its call; <build>.status, the call's exit status, written after its end;
+      done, written after the last. The watcher ends the builds' process group when the process of the task
       that called slow-collect-start (the lane's go-task) is gone, so an interrupted lane leaves
       no build; slow-collect-stop ends it when the lane ends another way. Prints
-      "slow-collect-start: the builds at opt-level 1 (opt1, lib, collect) run in the background
+      "slow-collect-start: the builds at opt-level 1 (opt1, then lib and collect in one cargo call) run in the background
       one after the other, process <pid>, logs .out/slow-collect/<build>.log"; fails with
       "slow-collect-start: setsid is not on PATH ..." when there is no setsid, and with "...
       did not start ..." and the launch's output when the process did not start. A part run
@@ -381,13 +452,14 @@ tasks:
             dir=$1 lane=$2; shift 2
             echo $$ > "$dir/pid.tmp" && mv "$dir/pid.tmp" "$dir/pid"
             while [ "$#" -ge 2 ]; do
-              name=$1 args=$2; shift 2
-              date +%s.%N > "$dir/$name.start"
-              SWELL_FULL_COUNTS=1 cargo nextest run --no-run $args > "$dir/$name.log" 2>&1 < /dev/null &
+              names=$(echo "$1" | tr + " ") first=${1%%+*} args=$2; shift 2
+              now=$(date +%s.%N)
+              for name in $names; do echo "$now" > "$dir/$name.start"; echo "$args" > "$dir/$name.args"; done
+              SWELL_FULL_COUNTS=1 cargo nextest run --no-run $args > "$dir/$first.log" 2>&1 < /dev/null &
               build=$!
               while kill -0 "$build" 2>/dev/null; do
                 if ! kill -0 "$lane" 2>/dev/null; then
-                  echo "slow-collect: the lane (process $lane) is gone; the build ends with it" >> "$dir/$name.log"
+                  echo "slow-collect: the lane (process $lane) is gone; the build ends with it" >> "$dir/$first.log"
                   kill -TERM "-$$" 2>/dev/null
                   exit 1
                 fi
@@ -395,21 +467,25 @@ tasks:
               done
               wait "$build"
               st=$?
-              date +%s.%N > "$dir/$name.end"
-              echo "$st" > "$dir/$name.status.tmp" && mv "$dir/$name.status.tmp" "$dir/$name.status"
+              now=$(date +%s.%N)
+              for name in $names; do
+                [ "$name" = "$first" ] || cp "$dir/$first.log" "$dir/$name.log"
+                echo "$now" > "$dir/$name.end"
+                echo "$st" > "$dir/$name.status.tmp" && mv "$dir/$name.status.tmp" "$dir/$name.status"
+              done
             done
             : > "$dir/done"
           '\'' slow-collect "$dir" "$lane" "$@" > "$dir/launch" 2>&1 < /dev/null &
-        ' slow-collect-start "$(pwd)/$dir" opt1 '{{.TEST_OPT1_ARGS}}' lib '{{trimSuffix " --test main" .COLLECT_MAIN}} --lib' collect '{{.COLLECT_MAIN}}'
+        ' slow-collect-start "$(pwd)/$dir" opt1 '{{.TEST_OPT1_ARGS}}' lib+collect '{{.COLLECT_MAIN}} --lib'
         n=0
         while [ ! -s "$dir/pid" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
         [ -s "$dir/pid" ] || { cat "$dir/launch" 2>/dev/null; echo "slow-collect-start: the builds at opt-level 1 did not start (no $dir/pid after 5 s; $dir/launch above)"; exit 1; }
-        echo "slow-collect-start: the builds at opt-level 1 (opt1, lib, collect) run in the background one after the other, process $(cat "$dir/pid"), logs $dir/<build>.log"
+        echo "slow-collect-start: the builds at opt-level 1 (opt1, then lib and collect in one cargo call) run in the background one after the other, process $(cat "$dir/pid"), logs $dir/<build>.log"
 
   slow-collect-stop:
-    desc: Internal, deferred by slow. End the background builds of slow-collect-start when they still run, by their process group.
+    desc: Internal, deferred by slow-job-tests. End the background builds of slow-collect-start when they still run, by their process group.
     summary: |
-      Internal, deferred by the lane slow, so it runs when the lane ends, whether a part failed
+      Internal, deferred by slow-job-tests, so it runs when that job of the lane ends, whether a part failed
       or not. When .out/slow-collect/pid names a process and .out/slow-collect/done does not
       exist (a build still runs or waits for its turn), it sends TERM to that process's group
       (the builds and their watcher; never by name), waits up to 10 s for the group to be gone,
@@ -544,13 +620,13 @@ tasks:
       RUSTFLAGS from COLLECT_RUSTFLAGS, the definitions the lane's background builds
       (slow-collect-start) read too. Run alone, this task builds them itself (the run of the
       collect mode's tests printed "other" builds its own, as before). In the lane
-      (SLOW_COLLECT=lane) the three builds were started beside slow-test262, one after the
+      (SLOW_COLLECT=lane, the job slow-job-tests) the three builds were started before it, one after the
       other; the task waits for each where it first needs it, for .out/slow-collect/<build>.status,
       at most SLOW_COLLECT_WAIT seconds for the three in sum (400, under the part's 600; the sum
       in .out/slow-tests-waited, which the task removes at its start), then prints
       "slow-build <build> <seconds> s, exit <status>, waited <s> s: ..." (the build's own wall
       time, a line of its own, not a slow-time line: its seconds lie inside those of
-      slow-test262 and slow-tests). It fails with "slow-tests: the build <build> that the lane
+      slow-tests, in the job slow-job-tests). It fails with "slow-tests: the build <build> that the lane
       started failed, exit <n> (.out/slow-collect/<build>.log)" after the log, with "... wrote
       no status within <bound> s of waiting for the lane's builds in sum, <w> s waited, <s> s of
       them for the build <build> ..." when the bound passes, and with "... no build
@@ -580,7 +656,8 @@ tasks:
           [ -f "$dir/$1.status" ] || { echo "slow-tests: the build $1 that the lane started wrote no status within $bound s of waiting for the lane's builds in sum, $((used + waited)) s waited, $waited s of them for the build $1 ($dir/$1.log)"; exit 1; }
           st=$(cat "$dir/$1.status")
           secs=$(awk -v a="$(cat "$dir/$1.start" 2>/dev/null)" -v b="$(cat "$dir/$1.end" 2>/dev/null)" 'BEGIN { printf "%.1f", b - a }')
-          echo "slow-build $1 $secs s, exit $st, waited $waited s: SWELL_FULL_COUNTS=1 cargo nextest run --no-run $2, in the background from the lane's start (slow-collect-start), inside the slow-time lines of slow-test262 and slow-tests"
+          bargs=$(cat "$dir/$1.args" 2>/dev/null) || bargs=$2
+          echo "slow-build $1 $secs s, exit $st, waited $waited s: SWELL_FULL_COUNTS=1 cargo nextest run --no-run $bargs, in the background from the job's start (slow-collect-start), inside the slow-time line of slow-tests"
           if [ "$st" != 0 ]; then
             cat "$dir/$1.log"
             echo "slow-tests: the build $1 that the lane started failed, exit $st ($dir/$1.log)"
