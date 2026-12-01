@@ -84,6 +84,89 @@ Every number below comes from the gate, `task check`, on the released commit.
   `typeof` guards of `harness/deepEqual.js`. The table of section 12 moves by them: slice 8
   9,339 cases and 18,529 runs, slice 9 1,858 and 3,678, slice 12 381 and 760, slice 19 1,233
   and 2,299; the sums do not move.
+- The close of slice 11, `modules` (`story:slice-11-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 11 1294 1846 0 0 1294 1294 0 0`, and `11` is in
+  `conformance/slices-delivered.txt` since the last story of the slice, the command-line
+  loader, is merged. No case of the slice needs a later slice, so no case moves and
+  `conformance/test262/moves.tsv` gains no line. 13 cases of `test/staging/` that failed at
+  the start of the slice and pass now come
+  into slice 11 from slice 19 by lines of the block (`docs/plan/slice-11/close-into-11.tsv`):
+  12 module cases (`sm/module/` 5, `sm/fields/` 3, `sm/async-functions/` 2, `sm/expressions/`
+  1, `top-level-await/` 1), which failed because no module run was made before the slice, and
+  `sm/misc/future-reserved-words`, which evaluates `import` and `export` as names. The table
+  of section 12 moves by them: slice 11 1,294 cases and 1,846 runs, slice 19 1,072 and 1,994;
+  the sums do not move. The comments of the Map and Set modules name slice 9, their slice.
+  The ESS conformance target has three tests of `import()` requests: a request of a script,
+  which the model does not state, stays recorded and pending while the await of a module load
+  answers the module's own request, also with one such request before and one after it; and
+  a request made by a module's body is answered with that module as its referrer. The whole
+  run reads `test262 total 53801 8982 7 44812 38370 6440 2`: 38,370 of the 44,812 cases that
+  run pass.
+- The close of slice 12, `bigint` (`story:slice-12-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 12 391 779 0 0 391 391 0 0`, and `12` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 10 cases (19
+  runs) that failed at the start of the slice and pass now come in, 1 from slice 15 and 9 of
+  `test/staging/` from slice 19 (`docs/plan/slice-12/close-into-12.tsv`). No host requirement
+  is pending for the slice.
+- The close of slice 17, `tail-calls` (`story:slice-17-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 17 35 35 0 0 35 35 0 0`, and `17` is in
+  `conformance/slices-delivered.txt`. No case moves to a later slice and none comes in. The
+  conformance statement has two omission lines for `sec-tail-position-calls`: a builtin as
+  the callee of a tail call, and a tail call in a frame made by `new`.
+- The close of slice 13, `binary-data` (`story:slice-13-conformance-close`): every case of
+  the slice passes in every run, `test262-slice 13 3206 6361 0 0 3206 3206 0 0`, and `13` is
+  in `conformance/slices-delivered.txt`. No case of the slice needs a later slice, so
+  `conformance/test262/moves.tsv` gains no line. 140 cases (273 runs) of `test/staging/` that
+  failed at the start of the slice and pass now come into slice 13 from slice 19 by 134
+  lines of the block (`docs/plan/slice-13/close-into-13.tsv`): the cases of
+  `test/staging/sm/ArrayBuffer/` and `test/staging/sm/DataView/` and 132 single files, whose
+  features name `TypedArray`, the float arrays, `uint8array-base64` and `Symbol` only. The
+  table of section 12 moves by them: slice 13 3,206 cases and 6,361 runs, slice 19 923 and
+  1,704; the sums do not move. The conformance statement gains no omission line for the
+  slice. Two host requirements of the slice, HOST-11 and HOST-122, are delivered and none is
+  pending.
+- The close of slice 18, `annex-b` (`story:slice-18-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 18 1201 1571 0 0 1201 1201 0 0`, and `18` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 63 cases (112
+  runs) of `test/staging/sm/` that failed at the start of the slice and pass now come into
+  slice 18 from slice 19, each by a file line of the block
+  (`docs/plan/slice-18/close-into-18.tsv`); by the part of the slice they use: `__proto__`
+  26, an Annex B method 17, a block function, `if` or label 14, `IsHTMLDDA` 6. The table of
+  section 12 moves by them: slice 18 1,201 cases and 1,571 runs, slice 19 860 and 1,592; the
+  sums do not move. The conformance statement loses the omission
+  `var-binding-of-block-functions` and gains one,
+  `arguments-named-block-function-in-arrow-function`: in an arrow function a block function
+  named `arguments` is not stored when its declaration is evaluated. A real `caller` is not
+  built: `f.caller` of a non-strict function is `undefined`, and the 12 cases of
+  `test/staging/sm/` that need a value stay in slice 19.
+- The close of slice 15, `iterator-helpers-and-resources`
+  (`story:slice-15-conformance-close`): every case of the slice passes in every run,
+  `test262-slice 15 1304 2589 0 0 1304 1304 0 0`, and `15` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice; the 11 cases
+  that call the methods of two stories pass in their 22 runs. 211 cases (421 runs) of
+  `test/staging/` that failed at the start of the slice and pass now come into slice 15 from
+  slice 19 by 152 lines of the block (`docs/plan/slice-15/close-into-15.tsv`): 164 cases of
+  `sm/Iterator/` and 47 of `explicit-resource-management/` (`await using` 24,
+  `AsyncDisposableStack` 12, `DisposableStack` 7, `using` 3, `Symbol.dispose` 1). The table
+  of section 12 moves by them and by the close of slice 18: slice 15 1,304 cases and 2,589
+  runs, slice 19 649 and 1,171; the sums do not move. The conformance statement gains no
+  omission line for the slice; `Iterator.prototype.join` stays excluded as a stage 3
+  proposal. Four host requirements of the slice, HOST-280 to HOST-283, have a test and none
+  is pending.
+- The close of slice 16, `weak-references` (`story:slice-16-conformance-close`): every case
+  of the slice passes in every run, `test262-slice 16 97 192 0 0 97 97 0 0`, and `16` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 15 cases (28
+  runs) of `test/staging/sm/` that call `$262.gc` come into slice 16 from slice 19 by the
+  lines of the block (`docs/plan/slice-16/close-into-16.tsv`). The table of section 12 moves
+  by them: slice 16 97 cases and 192 runs, slice 19 634 and 1,143; the sums do not move. The
+  conformance statement gains no omission line for the slice (`sec-weak-ref-objects`
+  `complete 29 29 0`, `sec-finalization-registry-objects` `complete 47 47 0`), and no host
+  requirement is pending for it. The determinism corpus
+  (`crates/swell/tests/determinism.rs`) gains two entries about `WeakRef` and
+  `FinalizationRegistry`: the hook keeps each cleanup job, the driver runs it, and two runs
+  of the corpus compare the held values, `deref()` after a collection, `unregister` and the
+  jobs. The room of the entries is read by a probe, so the test holds at any size of the
+  realm (read at 20 sizes from 1 to 1,024 functions).
 - `Reflect`, the first story of the ninth slice (`#sec-reflect-object`): the global `Reflect`,
   an ordinary object of `%Object.prototype%` with its 13 functions in the order of their
   clauses (`apply`, `construct`, `defineProperty`, `deleteProperty`, `get`,
@@ -412,9 +495,570 @@ Every number below comes from the gate, `task check`, on the released commit.
   slot and per text compared past the first 8; `eval("'#'")` in a non-strict function of
   1,000 `var`s spends 995 steps more than `eval("1")` there
   (`story:private-names-in-eval-code`).
+- The Module goal in `swell-syntax`, the first story of the eleventh slice
+  (`story:module-syntax-and-early-errors`). `parse_module` and `parse_module_with` parse a
+  `Module`: strict code with import and export declarations of every form (default,
+  namespace, named and side-effect imports, `with` attributes, string export names, `export
+  default`, `export { a as b }`, `export * from`, `export * as ns from`), the lists of
+  ParseModule (module requests, each once and with its attributes sorted by key; import
+  entries; local, indirect and star export entries), the flag for a top-level `await`, and
+  the module early errors. In a module `<!--` and `-->` are no comment. An import or export
+  declaration in a Script is a `SyntaxError` of the grammar, where it was a refusal (two
+  cases of `test/language/global-code/` pass by it). A namespace import,
+  `export * as` and a top-level `await` are held until their stories (`HOLDS`); `import()`
+  and `import.meta` stay refused. Nothing compiles or runs a module yet.
+- `import(...)` and `import.meta` are parsed whole (`story:import-call-and-import-meta-syntax`):
+  `swell_syntax::ast::Expr::ImportCall` with its specifier and its optional second argument,
+  and `Expr::ImportMeta`. Their errors are answered: no argument, a spread argument or a
+  third argument in an ImportCall, `new import(...)`, `import` or `meta` written with an
+  escape, `import.meta` outside the Module goal (a Script, eval code, the parameters and
+  the body of a `Function`), and either as a target of an assignment, an update, a
+  for-in/of head or a destructuring pattern. Both are held until the stories that run them
+  (`HOLDS` gains `dynamic import` and `import.meta`), so a source with an error beside one
+  of them answers that error, where it answered the refusal. By it the 152 cases of the
+  story's list pass in their 291 runs, 130 of the cases anew (the story's part run). One
+  level of a nest of `import(` counts as 7 levels of `parser_nesting`, a level of a call
+  as 6.
+- `swell-compiler` compiles a module (`story:module-code-compiles`): `compile_module` and
+  `compile_module_with` (charged to a ledger as `compile_script_with` is) turn a
+  `swell_syntax::Module` into a `Code` whose new field `module` (`ModuleCode`) holds the
+  layout of the module environment (one slot per top-level name: the import bindings first,
+  then the `var` names in the order of their first declaration, then the lexically declared
+  names in source order, a function declaration and `*default*` among them at their place;
+  each slot with its kind `ModuleSlot`), the module requests, the slot each import entry
+  fills and each local export names, the indirect and star exports, the functions
+  InitializeEnvironment instantiates, and `async_slot` ([[HasTLA]], `None` for every module
+  until top-level `await` is compiled). Every top-level name of a module resolves to its slot
+  of the module environment, never to the global object; a read of an import is checked, and
+  an assignment to an import binding compiles to the `TypeError` of a `const` binding, thrown
+  after the right-hand side is evaluated; `this` at the top level compiles to `undefined`;
+  `export default` of an expression stores into `*default*`, and a nameless default function,
+  generator, async function or class, and an anonymous function definition exported by
+  default, are named `default`. Import and `export ... from` declarations compile to nothing.
+  The disassembly of a module starts with `module locals <n> strict tla -` and one line per
+  slot (`slot <i> <kind> "<name>"` and the mark `plain`, `lexical` or `const`), request and
+  entry. No case of test262 moves: a module runs from
+  `story:module-records-loading-and-module-runs` and `story:module-linking-and-evaluation` on.
+- `swell-test262` runs a case with the flag `module`
+  (`story:module-records-loading-and-module-runs`): the case is parsed by `parse_module` and
+  judged on its parse when its `negative` is a parse error (a refusal of a held construct
+  does not pass one); otherwise its graph is loaded through the runner's loader, which
+  resolves `./` and `../` against the referring module's file inside the case's directory,
+  keeps one module for each path and finishes every load inside the hook. The 193 cases of
+  the story's list, module cases with a parse negative, pass.
+- `swell-test262` runs a module case to its end (`story:module-linking-and-evaluation`):
+  after the load the graph is linked and evaluated, the microtask checkpoint runs, and the
+  case is judged on the promise of the evaluation. A `resolution` negative is judged at the
+  load's rejection or at the throw of the link, by the error's name; a `runtime` negative on
+  a rejected promise, and a fulfilled promise fails it; a case with the flag `async` is
+  judged as a script's asynchronous case is. The 121 cases of the story's list pass: module
+  code without a top-level `await`, a namespace, `import.meta`, `import()` or a JSON module.
+- Module namespace objects (`#sec-module-namespace-exotic-objects`,
+  `story:module-namespace-objects`): `import * as ns from`, `import a, * as ns from` and
+  `export * as ns from` parse and run, and the parser no longer holds `namespace import`.
+  GetModuleNamespace makes one object per module, kept in the module record's
+  [[Namespace]]; the record keeps the object alive and the object its module. [[Exports]]
+  is sorted by code units, and each export's resolution is kept with its name, so a read
+  looks the name up by binary search and reads the binding from the module's environment
+  at each access; a binding that is not initialised throws a `ReferenceError`. The object
+  has a null prototype, is not extensible, and has one own Symbol property,
+  `%Symbol.toStringTag%` with the value `"Module"`; its own keys are the exports in that
+  order, an index-like name not moved to the front, then the symbol. [[Set]],
+  [[DefineOwnProperty]] that would change an export, and [[Delete]] of an export answer
+  false. The list and the object's box are charged to the memory budget, the sort spends n
+  steps a pass, [[OwnPropertyKeys]] one step for each export and a lookup one for each
+  probe. A module record grows from 192 to 208 bytes. The 71 cases of the story's list
+  pass.
+- `import.meta` in module code (`#sec-meta-properties-runtime-semantics-evaluation`,
+  `story:import-meta`): the parser no longer holds `import.meta`. In a Script, eval code
+  and a `Function` body it stays the early error "import.meta outside a module". The compiler
+  emits the instruction `ImportMeta` (no operand; `Instruction` stays 12 bytes). The first
+  evaluation in a module makes an object with a null prototype, asks the host for its
+  properties and lets the host finish it; the object is kept in the module record, and
+  every later evaluation in that module answers it and calls no hook. Nothing is kept
+  unless the whole sequence ended: a `Throw` of the properties hook, a budget or an
+  interrupt at any step, also an interrupt set inside either hook, leaves the module
+  without an object, and the next evaluation calls both hooks again. A module record grows
+  to 224 bytes. The 6 cases of the story's list pass, 5 of them anew.
+- Top-level `await` and the asynchronous part of module evaluation
+  (`#sec-execute-async-module`, `#sec-async-module-execution-fulfilled`,
+  `#sec-async-module-execution-rejected`, `#sec-gather-available-ancestors`,
+  `story:top-level-await`): the parser no longer holds `top-level await`, and
+  `swell_syntax::HOLDS` keeps one line, `dynamic import`. A module whose body has an
+  `await` or a `for await` at its top level ([[HasTLA]], `ModuleCode::async_slot`) is
+  compiled as an `async` body and runs with a capability whose two reactions, built-in
+  closures that hold the module, are attached before the body runs; a replaced
+  `Promise.prototype.then` reaches none of them. A module that has top-level `await` or
+  waits for one reads `EvaluatingAsync` after `evaluate_module` and `Evaluated` after the
+  checkpoint that settles it; the graph's promise settles from that job. Ancestors run in
+  [[AsyncEvaluationOrder]]; a rejection reaches every ancestor with the same error, and a
+  later `evaluate_module` answers it. The walk spends one step for each parent visited, for
+  each comparison of its sort and for each module rejected. A termination that cuts a
+  resumed body or a settling job leaves the modules not yet run at `EvaluatingAsync` and
+  their promises pending, and no later checkpoint runs them; a resumption refused at the
+  re-entry bound ends its job with a `RangeError` that `host_clean_up_after_job` gets. A
+  module record grows to 280 bytes. The story's list has 240 cases.
+- JSON modules (`#sec-parse-json-module`, `story:json-modules`): `parse_json_module` makes
+  a JSON module of a text, a module record of the synthetic kind, `New`, with no request
+  and no [[HostDefined]], whose one export `default` is the value ParseJSON makes of the
+  text, as `JSON.parse` without a reviver makes it, with its charges (a step per code unit
+  and per value, every value and open entry to the memory budget; for a UTF-8 text the
+  copy is charged before the steps). No script code runs. A text that is not JSON throws a
+  `SyntaxError` of the realm given, at the code unit where `JSON.parse` throws, with the
+  message `JSON module: the text is not JSON at code unit N`. A request asks for a JSON
+  module by the import attribute `type: "json"`, which reaches the load hook of a host
+  whose `SUPPORTED_IMPORT_ATTRIBUTES` names `type`; one specifier with and without the
+  attribute is two requests and two modules. Linking makes the module's environment once
+  and the module `Linked`; evaluation sets `default` and makes it `Evaluated`; a named
+  import of a JSON module is a `SyntaxError` of `link`. A `link` that ends in `Terminated`
+  sets a JSON module it made `Linked` back to `Unlinked` with the rest of the graph, and
+  the module keeps its environment; after a `link` that throws it stays `Linked`. The
+  test262 runner finishes a request with `type: "json"` with `parse_json_module` of the
+  file, one with another `type` with a thrown `TypeError`, and one without it with the file
+  parsed as source text, one module per path and kind. A module record grows to 296 bytes.
+  The story's list has 10 cases.
+- The ESS conformance target runs the module commands of the model over the Rust interface
+  (`story:ess-target-module-commands`, `conformance/ess/src/target.rs`): `ParseModule`,
+  `LoadRequestedModules`, `FinishLoadingImportedModule`, `LinkModule` and `EvaluateModule`,
+  and the awaited `HostLoadImportedModule` and `AsyncModuleExecutionSettled`. `task
+  conform-engine` reads `60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported` (18
+  and 42 before); its floor is 24 passed and `ESS_UNSUPPORTED_MAX` is 36, and the step
+  checks a third planted defect, a target whose link does nothing
+  (`a_target_whose_link_does_nothing_fails_a_scenario`). Of the 36, 27 are synthesized
+  module scenarios that parse in a realm of another agent, which the interface refuses
+  (HOST-31) and the model does not state. A handle the scenario holds, named with another
+  agent, is unsupported for a module and a load as for a script (HOST-153); a faulted
+  agent answers `faulted` first; the conformance host names the import attribute `type`.
+  No scenario of the suite runs the load hook or the finish of a load: unit tests of the
+  target hold them, and the await of the settle makes a checkpoint of its own, since the
+  authored scenario states none.
+- The emulated host of the tests loads modules from memory
+  (`story:module-determinism-and-emulated-loading`, `crates/swell/tests/emulated_host.rs`):
+  a map from specifier to source, parsed on the hook's context and finished inside the
+  hook, one module per specifier for the life of the host. A cycle, a module that imports
+  itself and two importers of one module load, link and evaluate with each body run once;
+  a second root gets the module an earlier load parsed. A specifier the map lacks is
+  finished with a `TypeError` the host makes, a source that does not parse with its
+  `SyntaxError`, and the graph's promise rejects. The host keeps the modules its hook
+  parsed as handles and reads one before it answers with it (HOST-196).
+- `import()` (`#sec-import-call-runtime-semantics-evaluation`,
+  `#sec-ContinueDynamicImport`), a story of the eleventh slice (`story:dynamic-import`):
+  the parser no longer holds the ImportCall (`swell_syntax::HOLDS` is empty), the compiler
+  emits one instruction, `ImportCall`, and the interpreter runs EvaluateImportCall: a
+  pending promise of the intrinsic %Promise% made with no call, and the specifier's
+  `ToString` and every error of reading the options a rejection. An options value that is
+  not an object, a `with` value that is not an object and an attribute value that is not a
+  String reject with a `TypeError`, and so does an attribute key the host does not list in
+  `SUPPORTED_IMPORT_ATTRIBUTES`, with no hook call (the draft; a static request with such
+  a key is a `SyntaxError`, HOST-58). The load hook gets a request whose `is_dynamic()` is
+  true and whose `host_defined()` is `None`. Its referrer is the active script or module:
+  GetActiveScriptOrModule over the frames, where eval code and a `Function` body take the
+  script or module that was active when they were made, then the ScriptOrModule of the
+  running promise job, which is the one active when the job was queued; with none, the
+  current realm. The requests of an `import()` are kept in the [[LoadedModules]] of their
+  referrer: the realm's, the script's or the module's past its static requests, a list
+  that goes with its script or module and gives its bytes back. A second `import()` of one
+  request from one referrer gets the same module with no hook call, and a finish with
+  another module answers `ModuleMismatch` (HOST-63). A finish loads the module's graph,
+  links and evaluates it and settles the promise with the namespace through the steps of
+  a promise resolve function, so a namespace that exports `then` settles through it; a
+  load, link or evaluation error rejects it, and a request the host keeps leaves the
+  promise pending. A request with `type: "json"` takes only a JSON module, as a static
+  one (HOST-64). A script record is 80 bytes, 8 more than before, for the pointer of its
+  list. The test262 runner resolves a request of a script or of a realm against the
+  case's path, and its clock answers 0 at the first read of a run and 1 ms more at every
+  read after, so a case that waits for the clock ends and the lines the runner prints do
+  not depend on when it runs. Not held by a test: the sorting of several attributes of
+  one `import()`. The story's list has 485 cases.
+- `swell --module <file>`, a story of the eleventh slice (`story:cli-module-loader`): the
+  shell runs a module file and its static imports from disk. Its load hook resolves a `./`
+  or `../` specifier against the directory of the importing module's file, whose canonical
+  path is the module's [[HostDefined]], loads each file once a run (a cycle, two spellings
+  of one path and a symbolic link give one module) and finishes every static load inside
+  the hook; top-level `await` runs through the checkpoint after the evaluation, and an
+  evaluation still pending after it exits 1 with "swell: the module's evaluation did not
+  settle". An `import()` without an attribute stays pending; one with an attribute rejects
+  with a `TypeError`; a static import with an attribute is refused with a `SyntaxError`
+  (the shell lists no supported attribute). The loader opens only a regular file: a FIFO,
+  a device or a directory an import names is refused with the `TypeError` "cannot load
+  "<specifier>": not a regular file", and nothing of it is read. The length of an imported
+  file is charged to the memory budget before it is read: a file longer than the budget
+  has left ends the run with `Terminated(MemoryBudget)`, exit 4, unread. The read stops
+  one byte past that length, and a file that holds more than its length says (a file under
+  `/proc`, one that grew after its length was read) is refused with the `TypeError` "the
+  file is longer than its length says", nothing of it parsed. Exit statuses: a file an
+  import names that cannot be loaded (another specifier, a specifier that is not
+  well-formed Unicode, a missing or unreadable file, one that is not a regular file,
+  longer than its length says or not UTF-8) rejects with a `TypeError` and the run exits
+  1; one that does not parse rejects with its first `SyntaxError` and exits 1; a budget
+  that ends its load gives that budget's status. Status 5 is that of an uncaught
+  `RangeError` or `SyntaxError` that ends the run and whose message is a limit's:
+  `frame_depth` or `reentry_depth` exceeded, or the parse error of `parser_nesting`, now
+  also from an imported file or `eval` code (an uncaught nesting error of `eval` exited 1
+  before); the shell has no other mark of a limit's error, so a script that throws those
+  words gets 5 too. A promise job that throws ends no run and changes no status. Statuses
+  2 and 64 are of the file the command line names. `--module` with `-e` or a second file
+  is a usage error, exit 64. The page `website/docs/embedding.md` carries the statuses.
+- `swell_num::bigint`, the signed integer of any length on which the BigInt stories of the
+  twelfth slice compute (`story:swell-num-bigint-core`): a sign on the magnitude of slice 4
+  (64-bit limbs, `u128` intermediates), addition, subtraction, schoolbook and Karatsuba
+  multiplication (from `KARATSUBA_THRESHOLD`, 24 limbs, the length at which Karatsuba's count
+  of limb operations first falls below schoolbook's), division by Knuth's algorithm D, the text
+  in every radix from 2 to 36 both ways (divide and conquer from 24 chunks of digits),
+  `StringToBigInt` and the value of a BigInt literal, each read in two calls (a scan that
+  allocates nothing, and the value of its significant digits), the Number of a BigInt rounded
+  to nearest, `NumberToBigInt` and the exact comparison with a Number. Every buffer is
+  reserved first and a refusal is a value (`Alloc`); every operation takes a counter of its
+  limb operations and of the limbs it holds at once, and has a cost of its operands' lengths
+  alone and bit bounds of its result, for the engine to charge and check before it computes.
+  The engine does not use it yet, and no case of test262 moves.
+- In `swell_num::bigint`, the powers, shifts and bit operations of a BigInt
+  (`story:swell-num-bigint-powers-shifts-and-bits`): `pow` (a negative exponent is
+  `Power::NegativeExponent`, `0n ** 0n` is `1n`, a base of 0, 1 or −1 costs one limb operation
+  whatever the exponent, any other base is raised by left-to-right binary exponentiation);
+  `shl` and `shr` (a negative count shifts the other way, a negative value shifted right
+  rounds toward −∞); `and`, `or`, `xor` and `not` on the infinite two's complement in one pass,
+  with no complemented copy of an operand; and `as_int_n` and `as_uint_n`, the arithmetic of
+  `BigInt.asIntN` and `BigInt.asUintN`. Each has its cost (`pow_cost`, `shift_cost`,
+  `bitwise_cost`, `as_n_cost`) and its bit bounds (`pow_bits`, `shift_bits`, `bitwise_bits`,
+  `as_n_bits`). A power, a left shift and `as_uint_n` of a negative value have results far
+  longer than their operands and no limit of their own: the engine compares the lower bit
+  bound with its limit before it calls. A power multiplies untrimmed operands so that its
+  count of limb operations equals its cost; for a base of 2 that is about twice the limbs of
+  the value. The engine does not use these operations yet, and no case of test262 moves.
+- BigInt values and literals, a story of the twelfth slice
+  (`story:bigint-values-and-literals`). The lexer reads `1n`, `0x1Fn`, `0o17n`, `0b101n` and
+  `1_000n`. The compiler keeps each literal's value once in a new constant pool
+  (`Code::bigints`, `Instruction::BigInt`). When `eval` or a `Function` constructor compiles
+  a literal at run time, the steps of its conversion are charged before it runs. The heap
+  has a BigInt arena, which the collector traces and sweeps. These work on BigInts:
+  `typeof`, `!`, `String()` and template literals; property keys (`{ 0x10n: 1 }` names
+  `"16"`); `===`, `Object.is`, `switch` and unary `-`; `Map` and `Set` keys. A negation over
+  `bigint_bits` throws a `RangeError`, and so does a decimal text over `string_length`. A
+  literal is not limited by `bigint_bits`: its source text bounds it, and its conversion is
+  paid in steps. HOST-219 has its test.
+- BigInts in the relational operators and in loose equality
+  (`story:bigint-comparison-and-loose-equality`): IsLessThan (`#sec-islessthan`) compares a
+  BigInt with a BigInt, with a Number exactly (NaN answers undefined, so every relational
+  operator answers false; -∞ and +∞ lie below and above every BigInt) and with a String
+  through StringToBigInt (a String that is no `StringIntegerLiteral` answers undefined);
+  IsLooselyEqual (`#sec-islooselyequal`) compares a BigInt with a String through
+  StringToBigInt, with a Number by its mathematical value (NaN and ±∞ are not equal) and with
+  a Boolean through ToNumber, and an Object through ToPrimitive as before. An order of two
+  BigInts, or of a BigInt and a finite Number, charges a step per limb read past the first
+  (against a Number the upper bound of `cmp_f64_cost`, at most 15, also when the signs or
+  the bit lengths decide) before it reads them. StringToBigInt charges a step per code unit
+  before it reads them, reads the form first, then checks the lower bound of the value's bit
+  length against `bigint_bits` (a RangeError whose message names `bigint_bits`; the clause
+  words none, decision 3 of the host interface governs), then charges the steps and the
+  bytes of `from_radix_digits_cost` before it computes the value, and after it checks the
+  value's exact bit length against `bigint_bits` with the same RangeError, crediting the
+  temporary's charge (with `bigint_bits` 1,000 the String of 10^302, 1,004 bits, throws;
+  10^301, 1,000 bits, compares). The value is a temporary of `swell-num`, not a record of
+  the heap, held charged until the comparison returns. `1n == 1`, `1n == '1'` and
+  `1n == true` answer true, and `1n < 2n` and `1n <= 2` no longer throw a TypeError.
+- The BigInt operators (`story:bigint-arithmetic-and-bitwise-operators`): the twelve binary
+  operators (`+`, `-`, `*`, `/`, `%`, `**`, `<<`, `>>`, `>>>`, `&`, `|`, `^`) through
+  ApplyStringOrNumericBinaryOperator (`#sec-applystringornumericbinaryoperator`), `~`, `++`
+  and `--` and the compound assignments on BigInts. A BigInt beside a Number is a TypeError
+  ("Cannot mix BigInt and other types, use explicit conversions"); `+` with a String
+  concatenates through ToString; `>>>` of two BigInts is a TypeError; a zero divisor and a
+  negative exponent are RangeErrors. Each operation is the one of `swell_num::bigint`, and
+  before it computes the engine compares the lower bound of its result's bit length with the
+  host's `bigint_bits` (a RangeError above it), then charges its limb operations as steps,
+  then its result and its scratch as one temporary of the memory budget, which is given back
+  when the record is made; the record's exact length is compared with `bigint_bits` again, so
+  with `bigint_bits` 64 `2n ** 63n + 2n ** 63n` throws and `2n ** 63n + 1n` does not. A
+  reservation the allocator refuses ends the run in `Terminated(MemoryBudget)`. HOST-23 and
+  HOST-24 have their tests
+  (`limits_scripts::host_23_a_power_too_large_is_refused_before_computing`,
+  `limits_scripts::host_24_bigint_bits_zero_allows_only_zero`); no public name of the host
+  interface changes.
+- `BigInt`, `BigInt.asIntN`, `BigInt.asUintN` and `BigInt.prototype` with `toLocaleString`,
+  `toString`, `valueOf`, `constructor` and `@@toStringTag` (`#sec-bigint-objects`), and the
+  BigInt object (`story:bigint-constructor-and-prototype`): ToObject of a BigInt makes an
+  ordinary object whose [[BigIntData]] is the BigInt and whose prototype is
+  `%BigInt.prototype%`, so a method called on a BigInt primitive in sloppy code,
+  `Object(1n)` and a property read of a BigInt work. The constructor converts by
+  ToPrimitive with hint number, then NumberToBigInt (a RangeError for a Number that is not
+  integral) or ToBigInt (a TypeError for undefined, null, a Number and a Symbol, 0n or 1n
+  for a Boolean, StringToBigInt for a String, a SyntaxError for a String that is no
+  `StringIntegerLiteral`); called with a NewTarget it throws a TypeError, and IsConstructor
+  of it is true. NumberToBigInt, StringToBigInt, `asIntN` and `asUintN` are limited by
+  `bigint_bits` before they compute where the lower bound of the result's bit length is
+  above it (a RangeError that names `bigint_bits`), and charge their steps and temporaries
+  by the cost functions of `swell-num` before the work; StringToBigInt charges a step per
+  code unit before it reads the String and reads its form first, so a String that is no
+  `StringIntegerLiteral` is a SyntaxError whatever its length. `toString` takes its radix by
+  SnapToInteger(radix, truncate, 2, 36) and converts in every radix in the order of
+  ToString of a BigInt; `toLocaleString` is `toString` with radix 10. Six places of the
+  realm (`global.BigInt`, `global.BigInt.asIntN`, `global.BigInt.asUintN`,
+  `global.BigInt.prototype.toLocaleString`, `global.BigInt.prototype.toString`,
+  `global.BigInt.prototype.valueOf`) are in `crates/swell/tests/fixtures/realm_places.txt`.
+- `JSON.stringify` and `Number` of a BigInt (`#sec-serializejsonproperty`,
+  `#sec-number-constructor-number-value`; `story:bigint-json-number-and-joined-cases`).
+  SerializeJSONProperty reads the `toJSON` of a BigInt through GetV, which looks it up from
+  a wrapper of the running realm and passes the BigInt as the receiver, and calls it with
+  the BigInt itself as `this` (step 2); a BigInt object of any realm gives its
+  [[BigIntData]] after the replacer, without calling `valueOf` or `toString` (step 4); a
+  BigInt that reaches step 10 is the TypeError "Do not know how to serialize a BigInt" of
+  the realm of the `JSON.stringify` that runs, thrown before a later member is read.
+  `Number ( value )` gives the Number nearest to a BigInt, ties to even, and ±Infinity from
+  ±(2^1024 − 2^970) on (`swell_num::bigint::BigInt::to_f64`), a step per limb read charged
+  before the limbs are read; `new Number(1n)` keeps that Number. The joined cases of slice
+  12, a BigInt object or an object whose `valueOf` answers a BigInt given to an operator,
+  are held by tests. With this story no script with a BigInt ends in
+  `Terminated(EngineFault)` for a part of the slice that is not built.
+
+- `swell-syntax` parses the `using` and `await using` declarations
+  (`#sec-let-and-const-declarations`, `#sec-for-in-and-for-of-statements`,
+  `story:using-declarations-syntax-and-early-errors`): the statement-list item, the head of a
+  `for` and of a for-of or for-await-of, each early error with a message of its own. The
+  construct is held (`using declaration is not supported before slice 15`, `await using
+  declaration is not supported before slice 15`) until the run stories lift it (both are
+  lifted, see `story:using-declarations-run` and `story:await-using-declarations-run`
+  below). `DeclKind` gains
+  `Using` and `AwaitUsing`. No public name of the host interface changes.
+- `swell-num` gains `float16` (`f64_to_f16_bits`, `f16_bits_to_f64`, `f16round`: binary16 with
+  one rounding, ties to even, the canonical quiet NaN `0x7e00`) and `element` (`ElementType` and
+  the pure codecs of the twelve typed array element types in either byte order).
+  `Math.f16round` is added to the realm (`story:float16-and-element-codecs`).
+- Script source accepts HTML-like comments (`<!--` anywhere, `-->` at a line start); Module
+  source does not (`#sec-html-like-comments`, `story:annexb-html-like-comments`).
+- The initializer of a for-in head (`for (var a = init in obj)`) and a call as an assignment
+  target (`f() = 1`, a `ReferenceError` when it runs) in non-strict code
+  (`#sec-initializers-in-forin-statement-heads`,
+  `#sec-runtime-errors-for-function-call-assignment-targets`,
+  `story:annexb-for-in-initializer-and-call-targets`). `swell-compiler` gains
+  `Instruction::ThrowReferenceError(u32)`, the syntax tree `ForInTarget::VarInit`.
+- A function declaration as the clause of an `if` and after a label, in non-strict code:
+  `if (c) function f() {}` and `L: function f() {}` are no syntax errors
+  (`#sec-functiondeclarations-in-ifstatement-statement-clauses`,
+  `#sec-labelled-function-declarations`, `story:annexb-if-and-labelled-functions`).
+- `Object.prototype.__proto__` (accessor), `__defineGetter__`, `__defineSetter__`,
+  `__lookupGetter__` and `__lookupSetter__` (`story:annexb-object-proto-and-accessors`).
+- `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object
+  of `toUTCString` (`story:annexb-date-methods`).
+- `String.prototype.anchor`, `big`, `blink`, `bold`, `fixed`, `fontcolor`, `fontsize`,
+  `italics`, `link`, `small`, `strike`, `sub`, `sup`, `substr`, `trimLeft` (the function of
+  `trimStart`) and `trimRight` (the function of `trimEnd`), and the global functions `escape`
+  and `unescape` (ECMA-262 Annex B.2.1 and B.2.2,
+  `story:annexb-string-and-escape-functions`).
+- `RegExp.prototype.compile` (ECMA-262 Annex B.2.4.1): a `TypeError` for a RegExp of another
+  realm or of a subclass; a pattern that is refused leaves the object as it was
+  (`story:annexb-regexp-compile`).
+- An ordinary non-strict function has an own data property `caller` whose value is `undefined`
+  (not writable, not enumerable, configurable); the real caller is not built
+  (`story:annexb-function-caller`).
+- `WeakRef` with `deref()` (`story:weak-ref-and-kept-objects`): a target that `deref()` returns
+  or the constructor receives is kept until the next microtask checkpoint that returns normally
+  with no synchronous execution under way. The test262 runner gains `$262.gc`.
+- `FinalizationRegistry` (`story:finalization-registry-and-cleanup-jobs`): the constructor,
+  `register`, `unregister` and `@@toStringTag`. A collection empties the cells whose target
+  died and hands the host one cleanup job for each such registry; the host runs it when it
+  chooses. A cleanup job is one entry with one step budget, and the cells that a dropped job,
+  a throw or a budget left are offered again by a later collection.
+- The [[IsHTMLDDA]] internal slot (B.3.6, `story:annexb-html-dda`): a host function made by
+  `Cx::new_html_dda_function` is `"undefined"` to `typeof`, `false` to ToBoolean and equal to
+  `null` and `undefined` by `==`; every other operation sees an ordinary function. The test262
+  runner gains `$262.IsHTMLDDA`.
+- `ArrayBuffer` (`story:array-buffer`): the constructor with `maxByteLength`, `isView`,
+  `@@species`, the accessors `byteLength`, `maxByteLength`, `resizable` and `detached`,
+  `slice`, `resize`, `transfer` and `transferToFixedLength`, and detaching. A data block that
+  the memory budget or the allocator refuses is a `RangeError` the script can catch, with the
+  agent `Alive`; a zero-fill and a copy of bytes charge one step per 64 bytes. A resizable
+  buffer charges its length, not its `maxByteLength`. The test262 runner gains
+  `$262.detachArrayBuffer`.
+- `DataView` (`story:data-view-ground`): the constructor with the out-of-bounds and
+  length-tracking rules of `GetViewByteLength` and `IsViewOutOfBounds`, the accessors `buffer`,
+  `byteLength` and `byteOffset`, `@@toStringTag`, and `ArrayBuffer.isView` for a DataView.
+- The `get` and `set` methods of `DataView` (`story:data-view-get-and-set`): `getInt8` to
+  `getBigUint64` and `setInt8` to `setBigUint64`, eleven of each, with `getFloat16` and
+  `setFloat16`. Each call charges one step.
+- The typed arrays (`story:typed-array-ground`): `%TypedArray%`, the twelve constructors
+  (`Int8Array` to `Float64Array`, with `Float16Array`, `BigInt64Array` and `BigUint64Array`)
+  and their prototypes, the internal methods of an integer-indexed object (ECMA-262 10.4.5)
+  over a fixed, a length-tracking and a resizable buffer, the accessors `buffer`,
+  `byteLength`, `byteOffset`, `length` and `@@toStringTag`, `@@species`, and `entries`,
+  `keys` and `values`. A typed array whose buffer the memory budget or the allocator refuses
+  throws a `RangeError` the script can catch, with the agent `Alive` (HOST-232).
+- `%TypedArray%.from` and `of` (`story:typed-array-from-and-of`).
+- The methods of `%TypedArray%.prototype`, each walk charging a step per element:
+  `at`, `includes`, `indexOf`, `lastIndexOf`, `join`, `toLocaleString` and `toString`
+  (`story:typed-array-search-and-join`; on `BigInt64Array` and `BigUint64Array` the four
+  searching and joining methods make no BigInt per element);
+  `every`, `some`, `forEach`, `reduce` and `reduceRight`
+  (`story:typed-array-callback-methods`);
+  `find`, `findIndex`, `findLast` and `findLastIndex` (`story:typed-array-find-methods`);
+  `filter` and `map` (`story:typed-array-map-and-filter`);
+  `slice` and `subarray` (`story:typed-array-slice-and-subarray`);
+  `set` (`story:typed-array-set`);
+  `copyWithin`, `fill` and `reverse` (`story:typed-array-fill-copywithin-reverse`; a copy of
+  bytes charges a step per 64 bytes);
+  `sort`, `toReversed`, `toSorted` and `with` (`story:typed-array-sort-and-copies`; the sort
+  is stable).
+  A method reads the length again after the conversions of its arguments and throws a
+  `TypeError` for an array that went out of bounds or was detached, where the clause says so.
+- `Uint8Array.fromBase64` and `fromHex`, and `setFromBase64`, `setFromHex`, `toBase64` and
+  `toHex` of `Uint8Array.prototype` (`story:uint8-array-base64-and-hex`), built to the pinned
+  draft. A result longer than `Limits.string_length` is a `RangeError`.
+- The generic built-ins take a typed array with no change (`story:typed-arrays-in-other-builtins`):
+  the methods of `Array.prototype`, `for`-`of`, a class that extends a typed array,
+  `Object.seal`, `defineProperty` and `freeze`, the Array Iterator, `with` and `for`-`in`.
+- `Iterator` (`story:iterator-constructor-helper-objects-and-from`): the constructor (a call
+  and `new Iterator()` throw a `TypeError`; a subclass constructs), the accessors `constructor`
+  and `@@toStringTag` of `%Iterator.prototype%`, and `Iterator.from` with its wrapper objects.
+  The helper methods follow in later stories of the slice.
+- `Symbol.dispose`, `Symbol.asyncDispose` and `SuppressedError`
+  (`story:resources-symbols-suppressed-error-and-disposal-core`), with
+  `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]`.
+  `await using` follows in a later story of the slice.
+- `DisposableStack` (`story:disposable-stack`): the constructor and the methods `use`,
+  `adopt`, `defer`, `move` and `dispose`, the accessor `disposed`, `@@dispose` (the function
+  object of `dispose`) and `@@toStringTag`. A `use` whose `[Symbol.dispose]` getter moves the
+  stack appends to the list the new stack holds, as the draft's record does.
+- `using` declarations run (`story:using-declarations-run`): in a block, a function body, a
+  `for` head, a for-of body, the blocks of a `try` statement and a module body. The resources
+  are disposed in reverse order at every exit of the scope, and a throw of a dispose method
+  over a pending throw makes a `SuppressedError`. The hold `using declaration is not supported
+  before slice 15` is lifted; the one of `await using` is lifted by the story below. A scope
+  with a `using` declaration
+  has no tail call inside it.
+- `await using` declarations run (`story:await-using-declarations-run`): in the places of a
+  `using` declaration, in the head of a for-of and a for-await-of, in an async function, an
+  async arrow, an async generator and the top level of a module. The resources are disposed in
+  reverse order at every exit of the scope with the awaits the draft asks for: the result of
+  each method is awaited in turn, a resource of null or undefined costs one await, a sync
+  `[Symbol.dispose]` stands in for a missing `[Symbol.asyncDispose]`, and a rejection (or a
+  throw of the await itself) is chained into the pending error as a `SuppressedError`. A
+  disposal of n resources costs steps and CPU in n. The hold `await using declaration is not
+  supported before slice 15` is lifted; `swell_syntax::HOLDS` is empty. A scope with an `await
+  using` declaration has no tail call inside it.
+- `AsyncDisposableStack` (`story:async-disposable-stack`): the constructor and the methods `use`,
+  `adopt`, `defer`, `move` and `disposeAsync`, the accessor `disposed`, `@@asyncDispose` (the
+  function object of `disposeAsync`) and `@@toStringTag`. `disposeAsync` is a built-in async
+  function: the methods run in reverse order and each result is awaited.
+- `Iterator.prototype.map`, `filter`, `take`, `drop` and `flatMap` (`story:iterator-lazy-helpers`):
+  lazy helpers on `%IteratorHelperPrototype%`, built to the pinned draft. The limit of `take` and
+  `drop` is a RangeError for NaN, a negative integer and a finite value above 2^53 - 1.
+- `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `Iterator.prototype.chunks` and
+  `Iterator.prototype.windows` (`story:iterator-concat-zip-chunks-and-windows`), built to the
+  pinned draft: `windows(windowSize [, undersized])` takes `"only-full"` or `"allow-partial"`.
+- The seven consuming methods of `%Iterator.prototype%` (`#sec-iteratorprototype.every`,
+  `.find`, `.foreach`, `.includes`, `.reduce`, `.some`, `.toarray`; `includes` is the feature
+  `iterator-includes`), in `builtins/iterator/consumers.rs`: each reads the iterator to its end
+  or to the first decisive value and makes no helper. A this that is no Object, and a callback
+  that is not callable, throw a `TypeError`, the second after IteratorClose of the this value;
+  `some`, `every` and `find` close the iterator on the first decisive value and on a throw of
+  the callback, `forEach`, `reduce` and `toArray` on a throw of the callback only (`toArray`
+  takes none); `reduce` of an empty iterator with no initial value throws a `TypeError`;
+  `includes` validates `skippedElements` (undefined is 0; a value that is not `+Infinity`,
+  `-Infinity` or an integral Number is a `TypeError`; a negative one and a finite one above
+  2^53 - 1 a `RangeError`, each after the close) and skips that many values before it compares
+  by SameValueZero. Every round charges one step beside the steps of the calls of `next` and of
+  the callback; `toArray` defines each element with CreateDataPropertyOrThrow, so an endless
+  iterator ends in `Terminated(MemoryBudget)`; a termination out of a callback or of `next`
+  calls no `return`. Seven places are added to the walk of the realm
+  (`story:iterator-consumers`).
+- Block functions of non-strict function code get the `var` binding of Annex B, B.3.2.1
+  (`story:annexb-function-code-hoisting`), assigned when the declaration is evaluated, and a
+  block of non-strict code may declare a function twice (B.3.2.4). Script code
+  (`story:annexb-global-code-hoisting`, B.3.2.2) and eval code
+  (`story:annexb-eval-code-hoisting`, B.3.2.3) get the binding in their declaration
+  instantiation, after the checks of the global environment or of the walk to the
+  VariableEnvironment; the walk of an eval passes over the record of a Catch clause whatever the
+  form of its parameter. A block function named `arguments` in an arrow function
+  is not stored. The compiler gains `Instruction::AnnexBStore`, `Code::annex_b` and
+  `AnnexBEntry`, and `SlotName::catch_parameter` with `is_catch_parameter`; the syntax crate
+  gains `Scope::annex_b` and `AnnexBFunction`.
+
+
+- `bench/`: the measurement harness of K2 to K5 and its first result
+  (`story:bench-image-and-first-measurements`).
+  - `bench/run.sh` (POSIX sh, jq and awk) runs one pool job per (configuration, suite) on the
+    build node, one at a time: 11 configurations of 8 engines (`bench/image/configs.tsv`) times
+    bench-v8 version 7, are-we-fast-yet and the start workloads. `bench/tool` times one process
+    and reads its peak RSS (`ru_maxrss` of `getrusage(RUSAGE_CHILDREN)`); it is the one crate
+    of the repository that takes a crate from outside (`nix`), and no engine crate depends on
+    it. The engines and suite files are pinned by sha256 and downloaded into one directory on
+    the node; no container is used. Each measured process runs without network
+    (`unshare -rn`), on two named CPUs (`taskset -c`) and under a data limit of 4 GiB
+    (`prlimit --data`). No measurement runs on the machine that starts the run.
+  - A job and `prepare` refuse an inner iteration count the suite does not verify, and a
+    failed benchmark's row is `not-measured` with the engine's own message as its reason.
+  - The run waits before each job until the build node runs no pool job (at most 600 s),
+    needs `BENCH_NODE_STATE` (a command that prints the node's job list) or
+    `BENCH_ALLOW_UNWATCHED=1`, and records the pool jobs that ran beside each job. Every row
+    measured beside another job, under a load over 1.0 per CPU, or without a record of the
+    node is `loaded: true` with `loaded_reason` (`neighbour`, `load`, `unwatched`, or a list).
+  - The result format `swell-bench/1` (`bench/schema/swell-bench-1.json`).
+    `task bench-schema-check`, a step of `task check`, refuses a result file with a row
+    without `version` or `runs`, a loaded row without its reason and a reason on a row that
+    is not loaded. `task bench-run` (manual) makes a run through the pool.
+  - The first result: `bench/results/2026-11-27-1d9989f.json`, 33 jobs, 314 rows. 214 rows
+    are `loaded: true` (`neighbour`: 23 of the 33 jobs had another pool job on the node), 94
+    are measured alone. 12 rows are `not-measured` with a reason: swell's 6 (swell gets its
+    configuration with `story:swell-in-the-benchmarks`), `are-we-fast-yet/DeltaBlue` of boa
+    0.20 and of hermes, `bench-v8/Crypto` of quickjs-ng, and the geomean of each of those
+    three suites.
+  - The compare page marks a figure measured while another job ran on the build node:
+    `site-data` copies a result row's `loaded` (and `loaded_reason`) into the figure's cell of
+    `website/data/engines.json`, and a geomean's cell is loaded when it or any row it is made
+    of is. A loaded figure does not rank: every figure of a result file carries `ranks`, and
+    the page marks no figure of a comparison "best of the picked" when one of its figures has
+    `ranks: false`. A geomean reads as "geometric mean of the benchmark medians, n
+    benchmarks, each the median of r runs", without runs, min and max of its own.
+  - The KPI page says where the result files are, what `loaded` means, that no container is
+    used, and that K4 reads `ru_maxrss`.
 
 ### Changed
 
+- The gate's test steps end far under their budget on a loaded build node
+  (story the-gate-test-steps-end-within-their-budget-on-a-loaded-node): 145.4 s of 120
+  before at a load of 39 on 32 cores; 27.6, 40.4 and 31.0 s at loads of 22 to 35; 17.5,
+  16.2 and 16.0 s on a node that was not loaded. What changed:
+  - `test-collect` runs the tests the rule `COLLECT_GATE_FILTER` keeps
+    (`taskfiles/collect-mode.yml`; 651 of the tests of `swell`) and fails when fewer than
+    `COLLECT_GATE_COUNT` pass; `task collect-gate-count` writes the count. Nine of ten
+    planted collector faults fail a test the rule keeps.
+  - The lane `slow` has a new part, `slow-test-collect`: every test of `swell::main` in the
+    collect mode that `slow-tests` does not run, each bounded at 20 s, and the doc tests of
+    `swell` in that mode. The lane's parts together run every test of the mode.
+  - `build-tests` takes the three lists of the step `test` before the clock starts;
+    `test-split-check` refuses a list whose binary differs in size or time of change.
+  - Inside the clock a step calls cargo in three named forms only
+    (`tests/gate/fixtures/clock.awk`).
+  - `builtins_object::a_lookup_through_fresh_proxies_survives_collections` walks 10 Proxy
+    levels in the gate and 50 under `SWELL_FULL_COUNTS=1` in the lane.
+- The test262 count spends about a third fewer CPU seconds
+  (story slow-test262-keeps-room-under-its-bound-on-the-slower-runner): the whole count with
+  4 workers, base and head at the same time on the build node, 1,479.2 CPU seconds against
+  963.8; slice 05, the property-escape cases, 1,077.3 s of summed run time against 522.8. No
+  step count, heap reading or answer changes, and the run lines of test262 are the same byte
+  for byte. The cuts:
+  - The interpreter runs the instructions of the running frame that touch only its operand
+    stack, its local slots and its index (Number constants, local reads and writes, Pop, Dup,
+    ToNumeric, Increment, Decrement, comparisons and strict equality of two Numbers, jumps
+    on a Boolean, Jump, LoopJump) in one borrow of the frame (`interp/plain.rs`). It enters
+    this plain loop only at such an instruction that another follows; every other
+    instruction goes to the dispatch as before.
+  - The plain loop stores an element at an array index of an Array in place, into a hole or
+    at the end within the room of its dense storage (`codePoints[length++] = codePoint`),
+    with the steps of the prototype walk charged as before. Growth of the storage, a full
+    kept stack, a step budget the walk would pass and a set interrupt go to the dispatch.
+  - A string concatenation copies both strings once into the new record
+    (`Heap::new_string_concat`) and charges the same bytes.
+  - `swell-regexp` runs a greedy loop with no upper bound over one class (`\p{L}+`) in one
+    call and stores the two backtrack entries of a character in the room of one, counted
+    and charged as two: its backtrack list holds half the bytes.
+- The lane `slow` reads its test262 run against a fixed computation of the runner that calls
+  nothing of the engine (`swell-test262 yardstick`), run beside it, and fails, on the CPU
+  model the bound was read on, when the run takes more than 1839.5 runs of its CPU seconds
+  (`slow-yardstick-check`); on other models it prints the ratio and leaves the decision to
+  the part's seconds; a failed run of the yardstick fails on every model. The code the forge
+  read at 624.0 s of its 600 reads 1913.1 to 2310.4 on the build node, the head with the
+  cuts 1217.4 to 1454.3. On that head the lane read 381.3 s of 900 on the build node,
+  `slow-test262` 209.4 of 600.
 - The gate's step `test` runs each test once in two runs
   (story gate-test-steps-hold-the-budget-on-the-slower-runner): the tests of swell's
   integration-test binary (`swell::main`) that `taskfiles/realm-room-tests.awk -v rule=stack`
@@ -545,7 +1189,8 @@ Every number below comes from the gate, `task check`, on the released commit.
   bytes, before 393,818; `live_bytes()` 282,792, before 281,115 (the test
   `realm_padding::a_padded_realm_holds_k_functions_more`, k = 0; at k = 200 645,964 and 428,053,
   before 645,031 and 426,376). The reading of HOST-187 is 398,621 bytes, unchanged, its bound
-  `BINDINGS_REALM_HEAP_BYTES` (506,112) unchanged; `heap_bytes()` in `host_187` after the build
+  `BINDINGS_REALM_HEAP_BYTES` (506,112; removed later in this version, see "Host interface")
+  unchanged; `heap_bytes()` in `host_187` after the build
   793,372 and 795,036 (792,439 and 794,103), after the scripts 799,499 in the default mode and
   790,919 in the collect mode (798,566 and 789,986). `host_186` unchanged: a host function
   512, a host object 208, with 4,096 bytes of data 4,624 and 4,304, 300 definitions 107,816.
@@ -579,7 +1224,8 @@ Every number below comes from the gate, `task check`, on the released commit.
   counts objects rises by 8 bytes per object, over the readings of the next entry:
   `heap_bytes()` after `create_realm` reads 393,818 bytes (389,722 without the field),
   `live_bytes()` 281,115 (277,947); the reading of HOST-187 is 398,621 bytes (394,525), its
-  bound `BINDINGS_REALM_HEAP_BYTES` (506,112) unchanged; a host function reads 512 live bytes
+  bound `BINDINGS_REALM_HEAP_BYTES` (506,112; removed later in this version, see "Host
+  interface") unchanged; a host function reads 512 live bytes
   (504) and a host object 208 (200), with 4,096 bytes of host data 4,624 (4,616) and 4,304
   (4,296) (`host_186`, `host_187`). `JSON.parse` of 100,000 nested brackets, which returned
   its result under a memory budget of 64 MiB, needs 66,304 KiB now
@@ -593,7 +1239,8 @@ Every number below comes from the gate, `task check`, on the released commit.
   277,947, before 237,374 (the test `realm_padding::a_padded_realm_holds_k_functions_more`
   prints both, in the default mode). The reading of HOST-187, a realm with 300 host functions
   and 40 host objects, is 394,525 bytes, before 386,781; its bound `BINDINGS_REALM_HEAP_BYTES`
-  (506,112) is unchanged (`story:weak-map-and-weak-set`).
+  (506,112; removed later in this version, see "Host interface") is unchanged
+  (`story:weak-map-and-weak-set`).
 
 - A Proxy method called directly by a builtin no longer counts one re-entry more than code
   that the builtin calls: the builtin's activation is that re-entry, as in
@@ -745,8 +1392,9 @@ Every number below comes from the gate, `task check`, on the released commit.
   comparison or shift in it and at the `)` after a parameter. A test host of the emulated kind in
   the `std` test binary of `swell` (`crates/swell/tests/emulated_host.rs`: a clock that stands
   still, fixed seeds, no system API and no output macro of the `std` prelude) reads `Date.now()`
-  twice and gets the fixed time, and two agents of it draw the same `Math.random` values; module
-  loading from memory is slice 11 and not delivered. Step 4 of `story:core-builds-without-std`.
+  twice and gets the fixed time, and two agents of it draw the same `Math.random` values; its
+  module loading from memory is the entry of `story:module-determinism-and-emulated-loading`
+  under the additions. Step 4 of `story:core-builds-without-std`.
 - The engine crate lists the methods that reserve room in a `Vec`, `VecDeque` or `String`
   (`with_capacity`, `reserve`, `reserve_exact`, `try_reserve`, `try_reserve_exact`) as
   disallowed in `crates/swell/clippy.toml`. Each of the 58 calls clippy found (54 in the
@@ -767,6 +1415,99 @@ Every number below comes from the gate, `task check`, on the released commit.
   `limits_scripts::min_stack_bytes_is_enough_through_builtins` runs a fifth route, `Math.max`
   through a `valueOf`.
 
+- A [[Set]] of the key `__proto__` on an ordinary object (`Object.assign` among the callers)
+  calls the setter of `Object.prototype.__proto__`: the prototype changes and no own property is
+  made, where an own data property was made before. `JSON.parse`, the spread and a literal's
+  computed key are unchanged.
+- The own keys of an ordinary non-strict function are `length`, `name`, `prototype`, `caller`;
+  a for-in over such a function visits one more key and spends one more step.
+- `a ?? b`, `a ??= b` and each `?.` test their value with the new instruction
+  `JumpIfNullish` (strict, for `undefined` and `null`) where they compiled `== null` before.
+  The answer is the same for every value without the [[IsHTMLDDA]] slot; a loop spends fewer
+  steps (`o ?? 0` 22 per turn where it spent 24, `o?.a?.b` 25 where it spent 31,
+  `o?.a?.b ?? 0` 27 where it spent 35).
+- The gate no longer runs the planted-defect scripts of `tests/gate/` as a timed test step: its
+  step `gate-selftest-check` compares a committed digest of their sources
+  (`tests/gate/sources.txt`, `tests/gate/selftest.digest`, written only by
+  `task gate-selftest-digest` after all of them pass), and the lane `slow` runs them in its new
+  part `gate-selftest` when a change touches one of those sources, and on every push to `main`.
+  The collector's pass after marking reads one list of the kinds it serves (`AfterMark`), so a
+  collection skips the pass in a heap with no Map, Set, WeakMap, WeakSet or WeakRef.
+- A flat script of millions of statements fits the memory budget: the frontend holds 80 bytes
+  per empty block of a flat list where it held 232 (the statement node is 56 bytes where it was
+  144; the early errors, the resolver and the compile step walk a flat list one statement at a
+  time). `test/staging/sm/regress/regress-610026.js` (4,194,303 blocks) passes under the 512 MiB
+  of the test262 runner (`story:a-script-of-millions-of-statements-fits-the-memory-budget`).
+
+
+- The run loop runs the instructions it ran 43 engine merges earlier in the unreleased work
+  (`story:the-run-loop-runs-no-more-instructions-than-before-the-waves-merges`,
+  `story:a-requested-collection-costs-the-safe-point-no-second-flag-read`). With the
+  entries of the operand stack that hold a box (`using`), the drop of an entry became a
+  function of its own, called for every value that left the stack; the branch ran 1.82 to
+  4.56 % more instructions on five benchmark scripts than 43 engine merges before (one
+  process each under valgrind's cachegrind, "I refs", release build of the shell). A
+  value now leaves the stack, or is written over, with no such call
+  (`Agent::truncate_stack`, `Agent::replace_entries`, the plain loop), and
+  `Agent::safe_point` reads one flag: a request of the host for a collection
+  (`Cx::request_collection`) sets `collect_pending`. Against the commit before those
+  merges: are-we-fast-yet Towers +0.29 %, Richards -0.82 %, Bounce -1.42 %; bench-v8
+  Richards -1.13 %, DeltaBlue -1.67 %. No answer and no charge of steps or bytes moves.
+  The timed rows of the benchmark files are not measured again for this change.
+
+- Ten tests of slice 13 take at most 2.5 CPU seconds alone at their full count in the build with
+  a collection at every safe point
+  (`story:nine-tests-of-binary-data-fit-the-time-bound-at-full-count-in-the-collect-build`).
+  Nine tests of `typed_array_slice_subarray.rs` and `uint8_array_base64.rs` and one of
+  `typed_array_from_of.rs` ran the default mode's full count there, 7.65 to 40.58 CPU seconds
+  each, and the lane `slow` killed two of them at 60 s on the forge. Each has a fourth count
+  that holds only with `collect-every-safe-point` and `SWELL_FULL_COUNTS=1` (1.25 to 2.11 CPU
+  seconds), shown red there with a defect planted; the default mode and the gate keep their
+  counts.
+- The workflow of the shared source gates (`.github/workflows/shared-gates.yml`) is pinned at
+  the revision of the gates that scans a candidate in batches; the earlier one refused the
+  pull request of the wave for its size.
+- The lane `slow` installs `ess` on the forge, as the gate does
+  (`story:the-lane-slow-installs-every-tool-the-gate-installs`): the planted script
+  `suite-refuses-a-refusal-count-above-the-ceiling` calls it, and since the planted scripts
+  run in the lane its workflow lacked the step, so the lane ended `gate-selftest: 161 passed,
+  1 failed` on the forge and passed on the build node. A new static check of the gate,
+  `workflow-tools-check` (a part of `forge-check`), fails when a step `Install ...` of
+  `.github/workflows/check.yml` is not a step of `.github/workflows/slow.yml` with the same
+  name, `env` and `run`.
+- Two parts of the lane `slow` take less wall time on 4 cores
+  (`story:the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices`, which
+  stays open): `slow-tests` does the work of the test profile before it waits for the
+  background builds of the profile collect, so its lists no longer wait for that build's lock
+  (172.6 to 134.7 s on 4 CPUs of the build node), and `build-stack-profiles` builds its two
+  profiles at once. No run and no count of the lane changes. Measured there, the lane needs
+  about 2,630 CPU seconds; on the forge's slower runner model it is still over its 900 s.
+- The lane `slow` runs as two jobs of `.github/workflows/slow.yml`
+  (`story:the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices`, the
+  operator's choice): `slow-job-test262`, test262 with the build of its runner, and
+  `slow-job-tests`, every other part; each has its own clock and line `slow-time lane <s> of
+  900`, and `task slow` runs both one after the other. `forge-check` refuses a `slow.yml`
+  whose jobs do not run each part of `task slow` once (`slow-jobs-check`), and
+  `workflow-tools-check` holds every install step in each job. The lane builds `lib` and
+  `collect` of the profile collect in one cargo call. On 4 CPUs of the build node the jobs
+  read 209.1 and 529.5 s.
+- Each job of the lane `slow` calls the toolchain's proxy alone (`rustc --version` in
+  `slow-open`) before its first cargo call, and both jobs' toolchain steps install the
+  component `llvm-tools` and the target `x86_64-unknown-none` of `rust-toolchain.toml`: on
+  the forge two cargo calls that started together installed them at once and the job of the
+  tests failed before any test. `forge-check` refuses a job of the lane whose first cargo
+  call has no such call before it (`slow-proxy-check`).
+- The lane's planted scripts and `slow-test262` fetch the pinned test262 checkout first
+  (`test262-fetch`), so a job of the lane that does not run test262 has it; on the forge two
+  planted scripts failed for want of it. `forge-check` refuses a job of the lane that runs a
+  task reading the checkout before it is fetched (`slow-fetch-check`).
+- The lane `slow` runs as three jobs, on the operator's second choice after the forge's job
+  of the tests read about 971 s: `slow-job-test262` with the stack profiles and the planted
+  scripts, `slow-job-tests` with the collect mode, and `slow-job-realm-sizes` with its own
+  builds as a part of their own; each job makes only the builds it reads, and
+  `build-realm-sizes` builds the test profile beside the profile `collect` and runs once in a
+  task process. `forge-check` holds the three jobs.
+
 ### Fixed
 
 - The lane's background build of the profile collect ends with the lane on the forge too:
@@ -783,6 +1524,12 @@ Every number below comes from the gate, `task check`, on the released commit.
   every run. Each selftest of `site-data` now writes all its outputs under its own directory,
   and `gate-selftest` fails, naming the files, when its scripts change a tracked file
   (`story:gate-selftests-write-no-tracked-file`).
+
+- A call of a call inside an open optional chain (`a?.()()`, `a?.b()()`) with a nullish `a` is
+  `undefined`; it threw "the value is not a function" (`story:optional-chain-evaluation-defect`).
+- A function declaration named like a destructured parameter of its function no longer ends the
+  parse in `Terminated(EngineFault)`
+  (`story:function-declaration-named-like-a-destructured-parameter`).
 
 ### Host interface
 
@@ -805,10 +1552,86 @@ Every number below comes from the gate, `task check`, on the released commit.
   holds a stale handle or a handle of another agent ends the run with
   `Terminated(EngineFault)`. It was the start gate of `story:host-object-overrides`, which
   holds it with a test.
-- `HOST-224` (new, slice 11) is pending: a `host_get_import_meta_properties` whose `Ok`
-  vector holds a key or a value with a stale handle or a handle of another agent ends the
-  evaluation of `import.meta` with `Terminated(EngineFault)`. No public item of `value.rs`
-  or of `host/*.rs` is added or changed; the requirement is text until slice 11 builds it.
+- `HOST-224` (new, slice 11): a `host_get_import_meta_properties` whose `Ok` vector holds a
+  key or a value with a stale handle or a handle of another agent ends the evaluation of
+  `import.meta` with `Terminated(EngineFault)`, and `state()` reads `Faulted`. No public
+  item of `value.rs` or of `host/*.rs` is added or changed. `story:import-meta` holds it
+  with a test
+  (`swell::import_meta::host_224_a_stale_or_foreign_handle_from_import_meta_properties_faults_the_agent`).
+- `HOST-68` and `HOST-158` (slice 11) have tests. The first evaluation of `import.meta` in
+  a module charges a step and calls `host_get_import_meta_properties` with the module,
+  defines each returned property as CreateDataPropertyOrThrow does (a step each, its room
+  charged to the memory budget), charges a step and calls `host_finalize_import_meta`;
+  every later evaluation in that module (a function, an arrow, a class field initializer, a
+  job of the module, a function called after the evaluation ended) calls no hook
+  (`swell::import_meta::host_68_the_first_import_meta_calls_both_hooks_once`). A budget
+  that ends at the step before `host_finalize_import_meta` ends the evaluation before the
+  hook is called. An interrupt set inside either hook ends the run before any script code
+  runs, on a `Throw` of the properties hook too. The two hooks left as provided answer
+  `Ok(vec![])` and nothing: `import.meta` is then an empty object, one per module
+  (`swell::hooks::host_158_import_meta_hooks_left_as_provided_give_the_defaults`).
+- `HOST-225` (new, slice 11): a host function called by module code during
+  `evaluate_module` that calls `cx.perform_microtask_checkpoint` gets `Normal` with both
+  counts 0 at once; no job runs, no step is counted for it, and the checkpoint the host
+  makes after `evaluate_module` returned runs the queued jobs in their order. A resumed
+  module body and a body that a settling job runs are inside a checkpoint, where `HOST-81`
+  answers the same. No public item of `value.rs` or of `host/*.rs` is added or changed
+  (`swell::top_level_await::host_225_a_checkpoint_inside_evaluate_module_takes_no_job`).
+- `HOST-99` (slice 11) has a test: a module with a top-level `await` reads
+  `EvaluatingAsync` after `evaluate_module` and `Evaluated` after the checkpoint that
+  settles it
+  (`swell::top_level_await::host_99_a_module_with_top_level_await_reads_evaluating_async_then_evaluated`).
+- `Agent::parse_json_module` (new, `docs/design/host-interface.md` section 9), `pub fn
+  parse_json_module(&mut self, realm: &Realm, source: Source<'_>) ->
+  Result<Outcome<Module>, HostError>`: an outermost entry whose current realm is `realm`; a
+  safe point.
+- `Cx::parse_json_module` (new), `pub fn parse_json_module(&mut self, realm: RealmRef,
+  source: Source<'_>) -> Result<Completion<ModuleRef>, HostError>`: inside the running
+  entry, on its steps (an outermost `Cx` call starts its step count, as other `Cx` calls
+  that spend steps do); `realm` is the current realm while the text is parsed, also from a
+  host function of another realm.
+- `HookCx::parse_json_module` (new), with the signature of `Cx::parse_json_module`: the
+  same inside the entry that runs the hook, on its steps, without starting a count; the
+  load hook makes with it the module it finishes a `type: "json"` request with.
+- `HOST-64` (slice 11) has a test: a request with `type: "json"` finished with a module of
+  `parse_module` answers `FinishError { error: NotJsonModule, request }` through `Agent`,
+  `Cx` and inside the hook, nothing changed; with a module of `parse_json_module` it
+  answers `Normal(())`. The check comes after the handles and the sticky termination,
+  before the check of `HOST-63`
+  (`swell::json_modules::host_64_a_json_request_takes_only_a_json_module`).
+- `HOST-75` (slice 11) holds for a JSON module: a `link` that ends in `Terminated` sets a
+  JSON module the call made `Linked` back to `Unlinked`, and one that another graph
+  linked before the call stays `Linked`
+  (`swell::json_modules::host_75_a_terminated_link_leaves_a_json_module_unlinked`).
+- `HOST-159` (slice 11) has a test: a fixed corpus of eight module graphs, each run as
+  `parse_module`, `load_requested_modules`, `link`, `evaluate_module` and a checkpoint by
+  two agents of one process with their calls interleaved and by two child processes, gives
+  the same transcript byte for byte. The graphs: a cycle of five modules with named and
+  namespace imports and `export * as`; a module with a top-level `await` that four modules
+  wait for; four modules waiting for one, gathered in an order other than their evaluation
+  order; `import.meta` read twice, with two properties; a JSON module imported by name and
+  as a namespace; a request with `type: "json"` on a host that supports no attribute; a
+  graph whose `link` throws; a graph whose load the host refuses once and makes again. The
+  transcript holds the hook calls with what of their arguments is printable (the load hook
+  with each request's specifier, attributes and referrer), the outcomes, the statuses of
+  the modules the host keeps, `last_entry_steps()`, `heap_bytes()` and the collection
+  reports. The corpus asks for its JSON modules without the attribute `type`, so it does
+  not reach the check of `HOST-64` or a load hook call with attributes. No public item is
+  added or changed
+  (`swell::determinism::host_159_a_corpus_of_modules_makes_the_same_calls_in_one_process_and_across_two`).
+- `HOST-55`, `HOST-65` and `HOST-66` (slice 11) have their tests: the value given to
+  `parse_script` and `parse_module` is the one `script_host_defined` and
+  `module_host_defined` return, the same `Rc`, and the referrer of an `import()` in that
+  script is that script and of one in that module the module, whose value the hook reads
+  as the same `Rc`
+  (`swell::dynamic_import::host_55_host_defined_is_the_same_rc_and_the_referrer_is_that_script_or_module`);
+  an `import()` in a script calls the load hook with that script as the referrer,
+  `is_dynamic()` true and `host_defined()` `None`
+  (`swell::dynamic_import::host_65_import_in_a_script_has_a_script_referrer_and_no_host_defined`);
+  an `import()` evaluated by a host function called with no script or module on the stack
+  calls it with the current realm
+  (`swell::dynamic_import::host_66_import_from_a_host_function_without_a_script_has_a_realm_referrer`).
+  No public item is added or changed.
 - `Overrides`: the override table of a host object, generic over the host type
   (`Overrides<H>`), with one optional function per internal method:
   `Overrides::get_prototype_of`, `Overrides::set_prototype_of`,
@@ -851,6 +1674,172 @@ Every number below comes from the gate, `task check`, on the released commit.
     breaks it keeps the elements added before the refusal, in source order; an accessor whose
     second half stands after the refused element keeps only its first half.
 - Requirements delivered: HOST-41, HOST-112, HOST-113, HOST-114, HOST-119, HOST-222, HOST-223.
+- Module records and their loading (slice 11, `docs/design/host-interface.md` section 9,
+  `story:module-records-loading-and-module-runs`): `Agent::parse_module`,
+  `Agent::load_requested_modules`, `Agent::finish_loading_imported_module`,
+  `Agent::module_host_defined`, `Agent::requested_modules` and `Agent::module_status`; on
+  `Cx` and `HookCx` the forms `parse_module`, `finish_loading_imported_module`,
+  `module_host_defined`, `requested_modules`, `module_status` and `module_ref`
+  (`load_requested_modules` is the agent's alone); `Module`, the handle of a module record; `FinishError`
+  with `FinishError::error` and `FinishError::request`, which hands the unfinished
+  `LoadRequest` back, and `FinishErrorKind` with `FinishErrorKind::Faulted`,
+  `FinishErrorKind::StaleHandle`, `FinishErrorKind::ForeignHandle`,
+  `FinishErrorKind::ModuleMismatch` and `FinishErrorKind::NotJsonModule`;
+  `FaultPoint::ParseModule`.
+  - A graph loads on a work stack of the agent: one step for each module visited, one for
+    each request read and one for each module that becomes `Unlinked`, each charged before
+    it is spent, and the stack, the graph's record and each list charged to the memory
+    budget.
+  - The promise of a graph is made and settled without a call: `load_requested_modules`
+    answers no `Throw` at any `reentry_depth` (HOST-39), and a call that a budget ends
+    leaves the graph whole (every module `Unlinked`, the promise fulfilled) or untouched
+    (every module `New`, the promise pending, HOST-76).
+  - A load finished by host code that the loader's walk called (the hook, and what it runs)
+    continues the graph when that code returns to the walk, the finishes of one call in
+    their order and before the next request of the same module; a load finished with no
+    walk below continues before the finish returns. Nothing nests on the Rust stack, and
+    `reentry_depth` changes nothing a host sees of a load.
+  - `HOST-59` changed: its words were "continues the graph's loading before the hook
+    returns", for every finish inside the hook. It now says the two cases above. A host
+    that finishes several requests in one hook call, or reads the graph after its finish in
+    the same call, sees the hook calls and the effects of those finishes after its call
+    returns.
+  - `HOST-39`, `HOST-56` to `HOST-63`, `HOST-67`, `HOST-76`, `HOST-138` and `HOST-153` have
+    tests (`swell::modules::*`, `swell::misuse::*`, a `compile_fail` doc test for `HOST-62`).
+- Module linking and evaluation (slice 11, `docs/design/host-interface.md` section 9,
+  `story:module-linking-and-evaluation`): `Agent::link` and `Agent::evaluate_module`,
+  `Cx::link` and `Cx::evaluate_module` from a host function (`HookCx` has neither,
+  HOST-150), `FaultPoint::Link`, and the two reads `Agent::module_terminated` and
+  `Agent::module_evaluation_error`, with the forms `module_terminated` and
+  `module_evaluation_error` on `Cx` and `HookCx`, which take a `ModuleRef` as
+  `module_status` does there.
+  - `link` links a module whose graph is loaded (Link() of the draft). It answers
+    `ModuleStatus` for a module that is `New`, `Linking` or `Evaluating`. A link error (an
+    import of a missing or ambiguous export) is a `SyntaxError` of the current realm and
+    leaves every module of the stack `Unlinked`; a `link` that a budget ends leaves every
+    module the call changed `Unlinked`, and a later call with a larger budget links
+    (HOST-75).
+  - `evaluate_module` evaluates a linked module (Evaluate() of the draft) and answers its
+    promise, never a `Throw` (HOST-38); a second call answers the same promise. It checks
+    the handle, then `EvaluationInProgress` inside an evaluation (HOST-44, of any module),
+    then the status: `ModuleStatus` for a `New`, `Unlinked` or `Linking` module, whatever
+    it imports (HOST-43). The promise is made and settled without a call, so no budget, no
+    `reentry_depth` and no `Promise` a script patched changes it.
+  - An evaluation that ends in `Terminated` leaves each module of the graph `Linked` with
+    no promise kept, `Evaluating` with `module_terminated` true, or `Evaluated`; no promise
+    is left pending. `evaluate_module` of a module left `Evaluating`, or of a `Linked`
+    module whose graph reaches one, answers `ModuleTerminated` and runs no code. The walk
+    that finds it runs only after a termination in the agent, enters `Linked` modules only
+    and spends one step for each module and each request. `link` never answers
+    `ModuleTerminated`: `link` of a module left `Evaluating` answers `ModuleStatus`, and a
+    module that imports one links.
+  - `HOST-74` changed: its words were "`evaluate_module` of it or of a module importing it
+    answers `Err(HostError::ModuleTerminated)`". It now says "of it, or of a `Linked`
+    module whose graph reaches it", and that an importer that is `New` or `Unlinked`
+    answers as HOST-43 says and `link` of it links it.
+  - `module_terminated` reads whether a terminated evaluation left the module `Evaluating`;
+    `module_evaluation_error` reads [[EvaluationError]] of the module's evaluation as a new
+    root, `None` while there is none.
+  - An import binding is read through its target's binding at every read, every write to
+    one is a `TypeError`, and a read before the target is initialised a `ReferenceError`.
+    A module body entered past `reentry_depth` does not run: its module is evaluated with
+    a `RangeError` as its error.
+  - `HOST-38`, `HOST-40`, `HOST-42`, `HOST-43`, `HOST-44`, `HOST-74`, `HOST-75`, `HOST-97`
+    and `HOST-98` have tests (`swell::modules::host_<n>_*`); `HOST-150` has a
+    `compile_fail` doc test and `HOST-157` a test of the fault points `ParseModule` and
+    `Link` (`swell::faults::*`).
+- Tail calls (`#sec-tail-position-calls`, `story:tail-calls-replace-the-frame`): a `return` of a
+  call in tail position of strict function code replaces the running frame. Four instructions
+  (`TailCall`, `TailCallEval`, `TailCallSpread`, `TailCallEvalSpread`), the compiler's rule in
+  `crates/compiler/src/tail.rs` and `replace_frame` in the interpreter. `frame_depth`, the step
+  budget, the interrupt, `reentry_depth` and `memory_bytes` hold for them; three requirements,
+  `HOST-226`, `HOST-227` and `HOST-228` (new, slice 17), no public name changes.
+
+- `request_collection` (new, slice 16, a method of `Cx`) asks for a collection at the next safe
+  point of the running entry, or at the end of the outermost entry; it never collects inside
+  the call.
+  `HOST-89` and `HOST-131` have tests (`swell::builtins_weak_ref::host_<n>_*`). A microtask
+  checkpoint that a host function makes inside a running script, call or job does not perform
+  ClearKeptObjects.
+
+- `new_html_dda_function` (new, slice 18, a method of `Cx`) makes a host function with the
+  [[IsHTMLDDA]] internal slot. `HostObjectSpec` loses its field `is_html_dda`: a host object
+  never has the slot. `HOST-115` (changed, slice 18) is worded for a host function and has a
+  test; `HOST-320` (new, slice 18) has a test (`swell::host_objects::host_<n>_*`).
+
+- `detach_array_buffer` (new, slice 13, a method of `Cx`) detaches an `ArrayBuffer` whose
+  detach key is `undefined`; a value that is not an `ArrayBuffer` is a `Throw` of a
+  `TypeError`. `HOST-230` and `HOST-231` (new, slice 13) have tests
+  (`swell::array_buffer_limits::host_<n>_*`), and so have `HOST-11` and `HOST-122`. `HOST-122`
+  (changed, slice 13) says that after `Handled` from `host_resize_array_buffer` the buffer
+  keeps the length it had.
+- `HOST-232` (new, slice 13) has a test (`swell::typed_array_limits::host_232_*`): a typed
+  array constructor whose byte length is over what is left of the memory budget throws a
+  `RangeError` and the agent stays `Alive`; a byte length that fits while a record of the
+  engine does not ends the run in `Terminated(MemoryBudget)`. No public name changes.
+- `BINDINGS_REALM_HEAP_BYTES` (removed), `BINDINGS_REALM_LIVE_BYTES` (new, 330,240) and `HOST-187`
+  (changed). The fourth ceiling of decision 14 bounded the rise of `heap_bytes()` when a realm of
+  300 host functions and 40 host objects with 600 definitions is added to the realm
+  `create_realm` made, and the free room of the arenas moved it with the size of that realm: an
+  arena doubles when it is full, so the room the last doublings leave is set by what the arena
+  held before. Read on 2026-11-30 at a realm of 440 places, the same bindings raised
+  `heap_bytes()` by 398,621 on the realm alone and by 534,941 with the realm padded by 200 host
+  functions (records of that day, not claims about a later engine). The new ceiling bounds the
+  rise of `live_bytes()` from the reading after `create_realm` and two collections to the reading
+  after the bindings and two collections, with every binding rooted: 287,232 at k = 0 and 293,504
+  at every other padding read (to 1,024), plus an eighth, rounded up to a multiple of 64. It is
+  the ceiling of one spread of the definitions (287 members over 13 interface prototype objects,
+  at most 24 definitions on one; 273 properties over 27 other host objects; 14 definitions on
+  the global) and of a window of the global: a property list and its index map grow by doubling,
+  so a list that passes 64, 128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or 50,176
+  bytes, each step twice the one before. The ceiling covers the steps up to 256 and the global's
+  list up to 512 entries: it holds while the global has fewer than 499 own properties at the
+  first reading (at 499 to 512 the rise reads 337,408, over it by 7,168), and an object that
+  takes more than 24 definitions follows `PROPERTY_LIVE_BYTES` and the doubling (the 287 members
+  on one object, or the 273 properties on one other, read 337,540 to 343,812). The constant
+  bounds `live_bytes()`; the rise of `heap_bytes()` has no constant, and no bound of it can be
+  computed from two readings. A host that sets `memory_bytes` for its bindings reads
+  `heap_bytes()` once after it built them, in an agent without that budget, and claims no ratio
+  to `live_bytes()`. The test is
+  `host_objects::host_187_a_realm_of_300_host_functions_and_40_host_objects`, with
+  `host_187_the_ceiling_covers_the_global_up_to_512_own_properties` and
+  `host_187_the_ceiling_is_of_the_spread_of_the_definitions_over_the_objects` for the window and
+  the spread. The entries of this version that call `BINDINGS_REALM_HEAP_BYTES` unchanged were
+  written before this change
+  (`story:the-bindings-realm-ceiling-counts-records-and-holds-at-every-size-of-the-realm`).
+- `ErrorKind::SuppressedError` (new, slice 15): `error_summary` of a `SuppressedError` answers
+  this kind, and `new_error` with it makes the object `new SuppressedError(undefined, undefined,
+  message)` makes, without running code. `ErrorKind::ALL` does not hold it. `ErrorKind` is
+  `#[non_exhaustive]`, so the variant is no break.
+- `run_job` (new, slice 16, a method of `Agent`) runs a `Job` the host was handed and answers
+  `Outcome<()>`: `Throw` when the callback of a cleanup job threw.
+  It also runs a `Job` that the engine handed to `host_enqueue_generic_job` or
+  `host_enqueue_timeout_job` (slice 14), in the job's realm with the whole step budget, from one
+  step. A generic job fulfils its promise with "ok" or "timed-out"; a job whose realm was
+  released answers `Err(HostError::StaleHandle)` and runs nothing. `Cx` and `HookCx` have no
+  such method: no job runs while code runs.
+- `Job` (changed, slice 16): a job carries its work, so `Debug` is written by hand and
+  prints no value; `kind` of a cleanup job answers `FinalizationRegistryCleanup`.
+- `HOST-87`, `HOST-130` and `HOST-134` (slice 16) have tests
+  (`swell::finalization_registry::host_<n>_*`). `HOST-130` (changed, slice 16) says "at most
+  once, and exactly once when the host holds no job of that registry", and that the cells a
+  dropped or cut job left are offered again by the next collection.
+- `HOST-280` (new, slice 15): a termination that ends a call to an Iterator helper's `next` or
+  `return` runs no `return` method of an underlying iterator. It has a test
+  (`swell::builtins_iterator_lazy::host_280_*`). No public name changes.
+- `HOST-281` (new, slice 15): a termination inside `DisposableStack.prototype.dispose`, or
+  inside a dispose method it calls, runs no further dispose method. It has a test
+  (`swell::builtins_disposable_stack::host_281_*`). No public name changes.
+- `HOST-283` (new, slice 15): a termination while a `using` scope is exited runs no further
+  dispose method and enters no handler. It has a test (`swell::using_declarations::host_283_*`).
+  No public name changes.
+- `HOST-282` (new, slice 15): a termination while `AsyncDisposableStack.prototype.disposeAsync`
+  runs runs no further dispose method and leaves the promise of the call pending. It has a test
+  (`swell::builtins_async_disposable_stack::host_282_*`). No public name changes.
+- `HOST-88`, `HOST-151` and `HOST-154` (slice 14) have tests (two `compile_fail` blocks and
+  `swell::finalization_registry::run_job_of_a_job_of_another_agent_answers_foreign_handle`).
+  The design says what a generic job cut by a budget leaves. No public name changes.
+
 
 ## [0.12.0] - 2026-11-25
 

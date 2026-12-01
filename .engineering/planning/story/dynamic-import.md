@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:dynamic-import
 kind: story
-status: active
+status: implemented
 title: 'import(): a load from a script, a module or a realm, through linking and evaluation to the namespace'
 summary: Instruction::ImportCall, EvaluateImportCall and ContinueDynamicImport; the referrer of a load from the active script or module or the realm; LoadedModules of scripts and realms; the runner resolves script referrers; lifts the last hold; HOST-55, 65, 66. Order 6; 485 cases.
 relations:
@@ -66,10 +66,11 @@ scope:
   path: crates/test262/tests/fixtures/modules-dynamic
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 12
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:03Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:03Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-29T07:26:00Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -123,3 +124,70 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 `import.source` and `import.defer` (stage 3, excluded); the 4 slice-12 cases above (slice 12's; they need BigInt); the ESS target's `HostLoadImportedModule` with a script referrer, which the model does not state (`spec/domains/host.yaml` line 296; `story:ess-target-module-commands`); `import()` in the command-line host (`story:cli-module-loader` names the entry of `docs/plan/waves.md` that takes it).
+
+## As delivered
+
+Delivered on `impl/dynimport` at `1d20b1e3` (base `11b6b0bc`; `6aa74c17` the work,
+`d3fea74b` and `1d20b1e3` two corrections), after two adversary passes
+(`review-result:adversary-dynimport-pass-1`, `review-result:adversary-dynimport-pass-2`)
+and the coordinator's read (`review-result:dynimport-coordinator-read`). Where the code
+differs from the text above, the code holds, and the stories that build on it read this
+list:
+
+- Size: 52 files, 4,058 lines added and 310 removed; `dynamic_import::` has 38 tests, and
+  `json_modules::` one more. `swell_syntax::HOLDS` is empty: `import()` parses in a script,
+  a module, eval code and a `Function` body.
+- A departure: an attribute key the host does not list in `SUPPORTED_IMPORT_ATTRIBUTES`
+  rejects the promise of an `import()` with a `TypeError` and no hook call (the pinned
+  draft, EvaluateImportCall), not with a `SyntaxError` as the text above says and as a
+  static request gives it (HOST-58). The test is
+  `an_unsupported_attribute_rejects_with_a_type_error`.
+- The request of an `import()` reaches the load hook with `is_dynamic()` true and
+  `host_defined()` `None`. Its referrer is GetActiveScriptOrModule: the frames from the top
+  down to those below the running entry of the microtask queue (eval code and a `Function`
+  body answer what was active when they were made); then that entry's ScriptOrModule, for a
+  promise job what was active when it was queued, for a host microtask nothing; then the
+  current realm. A checkpoint a host function asks for inside a script's run does not read
+  the frames of that script. A request the hook keeps leaves the promise pending, and it
+  roots its referrer until it is finished or dropped.
+- [[LoadedModules]] is one list per referrer: the realm's for its own calls, a script
+  record's, and a module record's past its static requests (`LoadRequest::index` names the
+  place there; a request equal to a static one uses that one's place). A record's list is
+  a box made at its first such request, traced with the record and freed with it, its
+  bytes given back. A second `import()` of one request from one referrer gets the same
+  module, and a finish with another module answers `ModuleMismatch`; the same specifier
+  from another script is another request and another hook call.
+- Sizes: a script record is 80 bytes (72 before: one pointer for its list); a module
+  record stays at 296 (its static list became a boxed slice). The library test
+  `module::sizes::module_record_and_link_state_keep_the_reported_sizes` states both.
+- The promise settles through the steps of a promise resolve function, so a namespace
+  that exports `then` settles through it; a load, link or evaluation error rejects it. A
+  finish made under a walk leaves the new graph to that walk (HOST-59). An `import()`
+  evaluated inside an `evaluate_module` settles in the host's checkpoint after it.
+- `Slots::DynamicImport { module, promise }` has no `resolve` and `reject` fields: the
+  capability's functions are not made. The active script or module of dynamic code is a
+  `Cell` in its `Compiled`. The running job is the field `running_job` of the agent
+  (`RunningJob` in `crates/swell/src/host/jobs.rs`), traced as a root.
+- A request with `type: "json"` made by `import()` behaves as a static one
+  (`json_modules::a_json_request_of_import_takes_only_a_json_module`): a JSON module
+  fulfils with its namespace, a source text module answers `NotJsonModule` (HOST-64) and
+  the promise stays pending, and a request without the attribute takes a JSON module.
+- The test262 runner resolves a dynamic request of a script or of a realm against the
+  case's path. Its clock answers 0 at the first read of a run and 1 ms more at every read
+  after, one count for every realm of the run, so a case that waits for the clock ends and
+  the printed lines do not depend on when the run happens
+  (`run::the_clock_moves_a_millisecond_at_every_read`, fixture tree `clock`). The runner
+  keeps handles of the modules it parsed and reads one before it answers with it; a stale
+  one is dropped and the file parsed anew.
+- Files changed outside the story's writes: `crates/swell/src/host/agent.rs`,
+  `crates/swell/src/host/jobs.rs`, `crates/swell/src/module/mod.rs`, `json.rs`, `link.rs`
+  (test code) and `async_eval.rs` of the same directory, `crates/swell/src/realm/mod.rs`,
+  `crates/swell/src/script.rs`, `crates/test262/src/host.rs`, `crates/test262/src/run.rs`,
+  `crates/test262/tests/run.rs`, `crates/syntax/src/parser/module.rs`,
+  `crates/swell/tests/json_modules.rs` and the fixture tree
+  `crates/test262/tests/fixtures/clock`.
+- The story's part on `d3fea74b`: `test262-slice 11 496 906 0 0 496 496 0 0`; the check
+  prints `passed 794 bound 794 B 311 F 483 R 0` and exits 0.
+- Not held by a test: the sorting of several attributes of one `import()` (no test host
+  names two keys); a finish made from another agent; a `type` mismatch through the
+  runner's host; a load of the ESS target whose referrer is an `import()`.

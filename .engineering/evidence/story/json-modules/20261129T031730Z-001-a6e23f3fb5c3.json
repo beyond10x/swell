@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T03:17:30Z",
+  "actor": "human:operator",
+  "artifact": "story:json-modules",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at fc325283, exit 0 on its first run: 19 test binaries: 2963 passed, 0 failed, 3 ignored; test-collect: 2 test binaries: 2284 passed, 0 failed, 3 ignored; test-faults: 1 test binaries: 3 passed; gate-selftest: 119 passed, 0 failed; host-surface: 58 change(s) since 0.12.0, each named; host-requirements: 225 requirement(s), 225 line(s): 204 test, 21 pending, 0 omitted; gate-time test-steps 44.2 of 120, cpu 333.3, load 8.10 on 32 cores",
+    "reference": "wave/big-3 fc325283"
+  }
+}

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:bigint-json-number-and-joined-cases
 kind: story
-status: active
+status: implemented
 title: JSON.stringify and Number of a BigInt, and the cases that need operators and wrappers together
 summary: SerializeJSONProperty steps 2, 4 and 10, Number step 1.b, the JSON stack entry; order 4; 43 cases.
 relations:
@@ -19,10 +19,11 @@ scope:
   path: crates/swell/src/host/limits.rs
 - confidence: inferred
   path: crates/swell/tests/builtins_bigint_json_and_number.rs
-revision: 9
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:01Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:02Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-29T21:38:05Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":1,"review_outcome":2,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -67,3 +68,60 @@ test262. With the list as committed on the wave branch when the wave closes, `gi
 ## Out of scope
 
 The operators themselves, the constructor and the wrapper object (the three stories of order 3); `JSON.parse` with a reviver that makes a BigInt (no change: the reviver is script); `BigInt64Array` and every typed array (slice 13).
+
+## As delivered
+
+Delivered on `impl/bigjson` at `e28d6dd1` (base `23e3e7f0`, the join of the four units
+before it; `5b122a72` the work, `09ec2563` and `e28d6dd1` two corrections), after two
+adversary passes (`review-result:adversary-bigjson-pass-1`,
+`review-result:adversary-bigjson-pass-2`) and the coordinator's read
+(`review-result:bigjson-coordinator-read`). Where the code differs from the text above,
+the code holds:
+
+- Size: 5 files, 2,164 lines added; `builtins_bigint_json_and_number.rs` holds 24 tests
+  (the text above names 6).
+- Step 4 of SerializeJSONProperty throws the `TypeError` of step 10 for a BigInt object:
+  its variant `Wrapped::BigInt` carries no BigInt, so that the frame of
+  `json_serialize_property` stays at 1,952 bytes in the `stack-debug` build (2,080 with
+  the BigInt carried). Both steps call `json_bigint_error`, out of line. A script sees no
+  difference: between the two steps the specification only reads the value's type.
+- Step 1.b of `Number ( value )` is in `Agent::numeric_to_number(Value)`, out of line,
+  with step 1.c and the fault of a value that is neither; the constructor matches its
+  completion and does not take it by `?`. The frame of `number_constructor` is 456 bytes
+  (424 before the story). `host/limits.rs` is unchanged.
+- `Number` of a BigInt charges `to_f64_cost` of its limbs before it converts: a step per
+  limb, the whole length, and nothing allocated.
+- The joined cases (an operator given a BigInt object or an object whose `valueOf`
+  answers a BigInt) needed no code: the test of them passes on the base.
+- With a collection at every safe point most tests of the file run a named subset of
+  their inputs; the default mode runs all.
+- `PENDING` of `bigint_values.rs` is empty. Two rows of its fault table (`WeakRef`,
+  `FinalizationRegistry`) answer a `ReferenceError` until the slice of those globals.
+- The part run of the story's check on `5b122a72`: 341 cases, `passed 341 bound 341 B 334
+  F 7 R 0`; the 43 cases of the list pass.
+
+A correction of the story's tests, wave big-4, 2026-11-30 (`impl/realmjson`: `116e3b95`,
+`f0c5f0c2`, the wave branch taken in `aff1ea4b`, the correction `d9f19925` and `b111325e`, on
+the base `a8247f02`), read by one adversary pass (`review-result:adversary-realmjson-pass-1`)
+and by the coordinator (`review-result:realmjson-coordinator-read`). No engine code changed.
+
+- `json_stringify_at_the_memory_budget` was red in the lane `test-realm-sizes` at realm size 200
+  with a collection at every safe point: it read its base before a run that grows the table of
+  atoms once. It reads the base after that run now.
+- Ten more tests of the same form in eight other files (`bigint_arithmetic.rs`, `classes.rs`,
+  `proxy.rs`, `termination.rs`, `private_methods.rs`, `builtins_map_upsert.rs`,
+  `builtins_weak_collections.rs`, `generators.rs`) read their base after the run that grows an
+  arena or a table once, through helpers of `tests/support/host.rs` that leave slots free.
+- A run before the base hides a charge made once for each agent. Two readings of a fresh agent's
+  first entry hold it: `the_first_entry_of_a_fresh_agent_keeps_what_the_second_keeps` and a
+  block of `bigint_arithmetic::a_long_result_over_the_limit_is_refused_before_any_charge`. Both
+  read `live_bytes()`, which leaves the room of arenas and tables out.
+- The weak and map tests take their slot count from `support::host::bytes_kept_by_a_turn`, a
+  reading of one turn in an agent of its own, where they divided the room by 400.
+- `private_methods::memory_budget_at_every_8_bytes_across_two_levels` repeats 100 failed
+  constructions at its last budget in the gate and 1,000 under `SWELL_FULL_COUNTS=1`; its sweep
+  is whole. It reads 0.91 CPU seconds in the default mode (1.39 before).
+- `tests/free_slot_helpers.rs` holds two tests of the helpers' promise, from the pass.
+- The eleven tests are green at every realm size from 0 to 400 in three modes (the pass). The
+  lane on `b111325e` has 14 red runs, each in a test of another unit;
+  `story:the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm` holds those.

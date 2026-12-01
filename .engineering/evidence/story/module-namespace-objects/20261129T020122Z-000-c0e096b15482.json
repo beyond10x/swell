@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T02:01:22Z",
+  "actor": "human:operator",
+  "artifact": "story:module-namespace-objects",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's runs on the head of its correction 1775a65c: the library tests and the filters module_namespaces, modules, proxy, builtins_reflect and collect 518 passed in the default mode and 495 with a collection at every safe point, module_namespaces:: 21 in both, the syntax, compiler and runner crates 275, test-stack-profiles 7 passed in release and in stack-debug; the part run of the story's list: passed 844 bound 844 B 773 F 71 R 0; the two mutants of the adversary's pass (the trace of [[Module]] and the trace of [[Namespace]] removed) each fail a test by an assertion in both modes; the full run on wave/big-3 at 7fa71511, the head with this unit merged: test262 total 53801 8982 7 44812 37629 7181 2 and test262-slice 11 1281 1833 0 0 1281 543 738 0, against the run before the merge 72 runs pass anew (the 71 cases of the story's list, 1 case of slice 19) and none fails anew",
+    "reference": "conformance/test262/expected.digest at 7fa71511"
+  }
+}

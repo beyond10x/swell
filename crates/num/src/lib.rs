@@ -23,15 +23,22 @@
 //! (the digits of `toFixed`, `toExponential` and `toPrecision`), `math.rs`, `nat.rs` (the exact
 //! unsigned integer type), `parse.rs` (reading a string in a radix, for `parseInt` and
 //! `parseFloat`), `random.rs`, `sum.rs` (the exact accumulator of `Math.sumPrecise`) and
-//! `time_value.rs` (`time_clip` and the time-value helpers);
-//! slice 12 adds `bigint.rs`.
+//! `time_value.rs` (`time_clip` and the time-value helpers).
+//!
+//! [`bigint`] holds `BigInt`, the signed integer of any length on the magnitude of `nat.rs`
+//! (`#sec-ecmascript-language-types-bigint-type`): its arithmetic, its text in every radix from
+//! 2 to 36 both ways, `StringToBigInt`, the value of a BigInt literal, its conversions to and
+//! from Numbers, and the cost of each operation as a function of its operands' lengths.
 
 extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod bigint;
 pub mod date;
 pub mod date_text;
+pub mod element;
+pub mod float16;
 pub mod fmath;
 pub mod format;
 pub mod literal;

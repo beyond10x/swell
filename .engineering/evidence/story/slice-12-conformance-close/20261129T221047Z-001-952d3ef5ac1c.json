@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T22:10:47Z",
+  "actor": "human:operator",
+  "artifact": "story:slice-12-conformance-close",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task test262-check on impl/close12 at ffa8c44e, exit 0: test262: 22 slice lines equal the design, test262-errors 0, the digest equals the committed one; the unit changed no code and no test; the gate on its base ce8b09cb exits 0: 3280 passed in the test step, 2494 in test-collect, gate-selftest 120 passed, gate-time test-steps 109.6 of 120, cpu 460.6, load 50.10; not done: the gate on the wave head after the merge, it runs with the next join",
+    "reference": "impl/close12 ffa8c44e"
+  }
+}

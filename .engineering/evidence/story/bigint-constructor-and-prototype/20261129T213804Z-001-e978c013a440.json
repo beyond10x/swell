@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T21:38:04Z",
+  "actor": "human:operator",
+  "artifact": "story:bigint-constructor-and-prototype",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at ce8b09cb, exit 0: 19 test binaries: 3280 passed, 0 failed, 3 ignored; test-collect: 2 test binaries: 2494 passed, 0 failed, 3 ignored; test-faults: 1 test binaries: 3 passed; conform-engine: 3 test binaries: 39 passed; gate-selftest: 120 passed, 0 failed; gate-time test-steps 109.6 of 120, cpu 460.6, load 50.10 on 32 cores; task test-stack-profiles exit 0 on the same head",
+    "reference": "wave/big-3 ce8b09cb"
+  }
+}

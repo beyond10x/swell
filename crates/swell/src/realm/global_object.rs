@@ -18,6 +18,8 @@
 //! global object itself is made by InitializeHostDefinedRealm or given by the host's setup
 //! closure (`realm/mod.rs`).
 
+use swell_num::element::ElementType;
+
 use super::intrinsics::Intrinsic;
 use crate::heap::arena::Handle;
 use crate::host::agent::Agent;
@@ -65,7 +67,8 @@ impl<H: Host> Agent<H> {
         // (`story:regexp-objects-exec-and-literals`); the constructor property `Promise` (19.3.26)
         // of slice 10 (`story:promise-constructor-then-and-jobs`); the constructor property
         // `AggregateError` (19.3.1, `#sec-constructor-properties-of-the-global-object-aggregate-error`)
-        // of slice 10 (`story:promise-statics-finally-and-aggregate-error`), which the loop over
+        // of slice 10 (`story:promise-statics-finally-and-aggregate-error`) and `SuppressedError`
+        // (20.5.8) of slice 15 (`story:resources-symbols-suppressed-error-and-disposal-core`), which the loop over
         // `ErrorKind::ALL` above does not reach; the constructor property `Date` (19.3.10,
         // `#sec-constructor-properties-of-the-global-object-date`) of slice 4
         // (`story:date-object-clock-and-time-value`); the function properties `parseFloat` and
@@ -95,10 +98,73 @@ impl<H: Host> Agent<H> {
                 "AggregateError",
                 Intrinsic::Error(ErrorKind::AggregateError),
             ),
+            (
+                "SuppressedError",
+                Intrinsic::Error(ErrorKind::SuppressedError),
+            ),
             ("Date", Intrinsic::Date),
             ("Reflect", Intrinsic::Reflect),
             ("WeakMap", Intrinsic::WeakMap),
             ("WeakSet", Intrinsic::WeakSet),
+            ("WeakRef", Intrinsic::WeakRef),
+            ("BigInt", Intrinsic::BigInt),
+            ("Iterator", Intrinsic::Iterator),
+            ("DataView", Intrinsic::DataView),
+            ("ArrayBuffer", Intrinsic::ArrayBuffer),
+            ("DisposableStack", Intrinsic::DisposableStack),
+            ("FinalizationRegistry", Intrinsic::FinalizationRegistry),
+            // The constructor property `AsyncDisposableStack` (27.4.1,
+            // `#sec-asyncdisposablestack-constructor`) of slice 15
+            // (`story:async-disposable-stack`).
+            ("AsyncDisposableStack", Intrinsic::AsyncDisposableStack),
+            (
+                "Int8Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Int8),
+            ),
+            (
+                "Uint8Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Uint8),
+            ),
+            (
+                "Uint8ClampedArray",
+                Intrinsic::TypedArrayConstructor(ElementType::Uint8Clamped),
+            ),
+            (
+                "Int16Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Int16),
+            ),
+            (
+                "Uint16Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Uint16),
+            ),
+            (
+                "Int32Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Int32),
+            ),
+            (
+                "Uint32Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Uint32),
+            ),
+            (
+                "Float16Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Float16),
+            ),
+            (
+                "Float32Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Float32),
+            ),
+            (
+                "Float64Array",
+                Intrinsic::TypedArrayConstructor(ElementType::Float64),
+            ),
+            (
+                "BigInt64Array",
+                Intrinsic::TypedArrayConstructor(ElementType::BigInt64),
+            ),
+            (
+                "BigUint64Array",
+                Intrinsic::TypedArrayConstructor(ElementType::BigUint64),
+            ),
         ] {
             let value = self.intrinsic(realm, which)?;
             let key = self.name_key(name)?;
@@ -128,6 +194,9 @@ impl<H: Host> Agent<H> {
             ("decodeURIComponent", Intrinsic::DecodeUriComponent),
             ("encodeURI", Intrinsic::EncodeUri),
             ("encodeURIComponent", Intrinsic::EncodeUriComponent),
+            // B.2.1.1 and B.2.1.2, the same attributes.
+            ("escape", Intrinsic::Escape),
+            ("unescape", Intrinsic::Unescape),
         ] {
             let value = self.intrinsic(realm, which)?;
             let key = self.name_key(name)?;

@@ -1079,3 +1079,1043 @@ fn recorded() -> Vec<(String, String, u64)> {
         .map(|&(name, answer, steps)| (name.to_string(), answer.to_string(), steps))
         .collect()
 }
+
+/// A script that answers whether calling `source` throws a `RangeError` (and nothing else).
+fn range_error_probe(source: &str) -> String {
+    format!("range(function () {{ {source} }})")
+}
+
+/// Annex B's HTML methods and `escape` (`#sec-createhtml`, `#sec-escape-string`) make a String
+/// whose length they know before they copy a unit: under `string_length` 1,000 a result of
+/// 1,000 code units is made and one of 1,001 or more is the `RangeError` of the limit, thrown
+/// before the copy, so no charge is left held after it and the engine is not faulted
+/// (`HOST-21`). `"a".repeat(limit - 1).bold()` is one such result, an attribute of quotes
+/// (each `&quot;`) another, `escape` of `limit / 2` characters above 255 a third (six code
+/// units each).
+#[test]
+fn an_html_method_of_a_long_string_throws_the_limit_error_and_not_a_fault() {
+    let mut limits = support::host::limits();
+    limits.string_length = 1_000;
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    // The names and the helper are made before the probe is parsed and before the first
+    // reading of the heap, so that the probe makes no record the second reading lacks.
+    let setup = "var full = \"a\".repeat(993).bold().length; \
+                 var big = \"a\".repeat(999); var wide = \"\\u0100\".repeat(500); \
+                 var quotes = \"\\\"\".repeat(400); \
+                 var fits = escape(\"\\u0100\".repeat(166)).length; \
+                 function range(f) { try { f(); } catch (e) { return e instanceof RangeError; } \
+                 return false; }";
+    assert_eq!(
+        support::script::eval_text(&mut agent, &realm, setup),
+        support::script::Outcome::Normal("undefined".to_string())
+    );
+    assert_eq!(
+        support::script::eval_text(&mut agent, &realm, "full === 1000 && fits === 996;"),
+        support::script::Outcome::Normal("true".to_string())
+    );
+    let probes = [
+        range_error_probe("big.bold();"),
+        range_error_probe("big.anchor(\"x\");"),
+        range_error_probe("\"\".fontcolor(quotes);"),
+        range_error_probe("escape(wide);"),
+    ]
+    .join(" && ");
+    let probe = support::script::parse(&mut agent, &realm, &format!("{probes};"));
+    // The probe runs twice and the reading is taken after the first run and its collection: the
+    // first run's errors and Strings grow an arena once where the realm leaves it full (114,688
+    // bytes at 4 host functions of `task test-realm-sizes`), and the arenas keep their capacity.
+    // A charge a run leaves held is in the reading once and shows again after the second run.
+    let mut readings = Vec::new();
+    for _ in 0..2 {
+        assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+        readings.push(agent.heap_bytes().unwrap());
+        let outcome = agent.evaluate_script(&probe).unwrap();
+        let answer = support::script::describe(&mut agent, &realm, outcome);
+        assert_eq!(
+            answer,
+            support::script::Outcome::Normal("true".to_string()),
+            "a result past string_length is a RangeError"
+        );
+    }
+    assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+    assert_eq!(agent.heap_bytes().unwrap(), readings[1], "{readings:?}");
+    // The length is asked before a unit is written: the entry pays for the units it reads (500
+    // of `wide`, 400 of `quotes`) and not for the up to 1,000 it would write before the limit
+    // stopped it.
+    for source in ["escape(wide);", "\"\".fontcolor(quotes);"] {
+        let outcome = support::script::eval(&mut agent, &realm, source);
+        let steps = agent.last_entry_steps().unwrap();
+        assert!(
+            support::stack::is_range_error_of(&mut agent, &realm, outcome),
+            "{source}"
+        );
+        assert!(steps < 800, "{source}: {steps} steps");
+    }
+}
+
+/// A String of `units` code units 'a' as the global `s`, and the agent's realm.
+fn agent_with_a_string(
+    steps_per_entry: u64,
+    units: usize,
+) -> (swell::Agent<TestHost>, swell::Realm) {
+    let mut limits = support::host::limits();
+    limits.steps_per_entry = steps_per_entry;
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    let global_root = global(&mut agent, &realm);
+    agent
+        .with_cx(&realm, |cx| {
+            let global = object(cx, &global_root);
+            let value = Value::String(cx.new_string_utf16(&vec![u16::from(b'a'); units]).unwrap());
+            let name = key(cx, "s");
+            cx.set(global, name, value, true).unwrap().unwrap();
+        })
+        .unwrap();
+    (agent, realm)
+}
+
+/// The code units of the String the step tests read.
+const STEP_UNITS: usize = 3_000;
+
+/// A loop over a String charges a step per code unit, before it reads one
+/// (`docs/design/engine.md`, "The step budget"): `escape` and `unescape` read the String and
+/// write the result, so charge about twice its length; the HTML methods and `substr` copy it
+/// once, `fontcolor` of that String as its attribute also reads and writes the attribute. For
+/// each group of calls a budget of 1,000 steps under the cost ends the entry in
+/// `Terminated(StepBudget)` and one of 1,000 over it lets the call answer, so removing a charge
+/// turns a pair red.
+#[test]
+fn escape_unescape_the_html_methods_and_substr_charge_a_step_per_code_unit() {
+    let n = u64::try_from(STEP_UNITS).unwrap();
+    let groups: [(u64, &[&str]); 3] = [
+        (
+            n,
+            &[
+                "s.bold();",
+                "s.anchor(\"x\");",
+                "s.substr(0);",
+                "s.substr(1, 5000);",
+            ],
+        ),
+        (2 * n, &["escape(s);", "unescape(s);"]),
+        (3 * n, &["s.fontcolor(s);"]),
+    ];
+    for (cost, sources) in groups {
+        let (mut under, under_realm) = agent_with_a_string(cost - 1_000, STEP_UNITS);
+        let (mut over, over_realm) = agent_with_a_string(cost + 1_000, STEP_UNITS);
+        for source in sources {
+            let outcome = support::script::eval(&mut under, &under_realm, source);
+            assert!(
+                matches!(
+                    outcome,
+                    swell::Outcome::Terminated(swell::Termination::StepBudget)
+                ),
+                "{source}: {outcome:?}"
+            );
+            let outcome = support::script::eval(&mut over, &over_realm, source);
+            assert!(
+                matches!(outcome, swell::Outcome::Normal(_)),
+                "{source}: {outcome:?}"
+            );
+        }
+    }
+}
+
+/// An agent with `steps` steps per entry and its realm.
+fn agent_with_steps(steps: u64) -> (swell::Agent<TestHost>, swell::Realm) {
+    let mut limits = support::host::limits();
+    limits.steps_per_entry = steps;
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    (agent, realm)
+}
+
+/// The String a script answers, without its quotes; any other outcome fails the test.
+fn eval_string(source: &str) -> String {
+    let (mut agent, realm) = agent_with_steps(200_000_000);
+    match support::script::eval_text(&mut agent, &realm, source) {
+        support::script::Outcome::Normal(text) => {
+            let inner = text
+                .strip_prefix('"')
+                .and_then(|text| text.strip_suffix('"'))
+                .unwrap_or_else(|| panic!("not a String: {}", &text[..text.len().min(200)]));
+            inner.to_string()
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A JavaScript String literal of `units`, every unit as a `\uXXXX` escape.
+fn js_literal(units: &[u16]) -> String {
+    let mut text = String::from("\"");
+    for unit in units {
+        text.push_str(&format!("\\u{unit:04X}"));
+    }
+    text.push('"');
+    text
+}
+
+fn units_of_text(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+/// Model of `escape` written from `#sec-escape-string`, on its own.
+fn model_escape(string: &[u16]) -> String {
+    let mut result = String::new();
+    for &unit in string {
+        let keep = matches!(unit, 0x30..=0x39 | 0x41..=0x5A | 0x61..=0x7A)
+            || [0x40, 0x2A, 0x5F, 0x2B, 0x2D, 0x2E, 0x2F].contains(&unit);
+        if keep {
+            result.push(char::from_u32(u32::from(unit)).unwrap());
+        } else if unit < 256 {
+            result.push_str(&format!("%{unit:02X}"));
+        } else {
+            result.push_str(&format!("%u{unit:04X}"));
+        }
+    }
+    result
+}
+
+fn model_hex_value(digits: &[u16]) -> Option<u16> {
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value: u32 = 0;
+    for &digit in digits {
+        let d = match digit {
+            0x30..=0x39 => digit - 0x30,
+            0x41..=0x46 => digit - 0x41 + 10,
+            0x61..=0x66 => digit - 0x61 + 10,
+            _ => return None,
+        };
+        value = value * 16 + u32::from(d);
+    }
+    u16::try_from(value).ok()
+}
+
+/// Model of `unescape` written from `#sec-unescape-string`, on its own.
+fn model_unescape(string: &[u16]) -> Vec<u16> {
+    let length = string.len();
+    let mut result = Vec::new();
+    let mut k = 0;
+    while k < length {
+        let mut c = string[k];
+        if c == 0x25 {
+            let mut hex: &[u16] = &[];
+            let mut advance = 0;
+            if k + 5 < length && string[k + 1] == 0x75 {
+                hex = &string[k + 2..k + 6];
+                advance = 5;
+            } else if k + 3 <= length {
+                hex = &string[k + 1..k + 3];
+                advance = 2;
+            }
+            if let Some(n) = model_hex_value(hex) {
+                c = n;
+                k += advance;
+            }
+        }
+        result.push(c);
+        k += 1;
+    }
+    result
+}
+
+/// `escape` of all 65,536 code units: the unescaped set is exactly `A-Za-z0-9@*_+-./`, hex
+/// digits are upper case, a lone surrogate is `%uD800`, and `unescape` gives the String back.
+#[test]
+fn escape_of_every_code_unit_matches_the_model() {
+    let all: Vec<u16> = (0..=u16::MAX).collect();
+    let expected = model_escape(&all);
+    assert!(expected.contains("%uD800") && expected.contains("%uDFFF"));
+    let mut limits = support::host::limits();
+    limits.steps_per_entry = 200_000_000;
+    let source = "var e = escape(s); (unescape(e) === s ? \"same\" : \"differs\") + \":\" + e;";
+    let (mut agent, realm, script) = bounded_agent(limits, source, &all);
+    let outcome = agent.evaluate_script(&script).unwrap();
+    let support::script::Outcome::Normal(text) =
+        support::script::describe(&mut agent, &realm, outcome)
+    else {
+        panic!("not a normal completion");
+    };
+    let answer = text.trim_matches('"').to_string();
+    let (verdict, escaped) = answer.split_once(':').unwrap();
+    assert_eq!(verdict, "same");
+    assert_eq!(escaped.len(), expected.len());
+    assert!(escaped == expected, "escape differs from the model");
+}
+
+/// `unescape` against the model on named inputs and 3,000 generated ones.
+/// `unescape` of every input against the model, in one script.
+fn check_unescape(inputs: &[Vec<u16>]) {
+    let literals: Vec<String> = inputs.iter().map(|units| js_literal(units)).collect();
+    let source = format!(
+        "var inputs = [{}]; var out = []; \
+         for (var i = 0; i < inputs.length; i++) {{ var r = unescape(inputs[i]); var line = \"\"; \
+         for (var j = 0; j < r.length; j++) line += r.charCodeAt(j) + \",\"; out.push(line); }} \
+         out.join(\"|\");",
+        literals.join(",")
+    );
+    let answer = eval_string(&source);
+    let lines: Vec<&str> = answer.split('|').collect();
+    assert_eq!(lines.len(), inputs.len());
+    for (input, line) in inputs.iter().zip(lines) {
+        let expected: String = model_unescape(input)
+            .iter()
+            .map(|unit| format!("{unit},"))
+            .collect();
+        assert_eq!(line, expected, "unescape of {input:04X?}");
+    }
+}
+
+#[test]
+fn unescape_matches_the_model_on_named_inputs_part_0() {
+    let inputs = named_unescape_inputs();
+    let half = inputs.len() / 2;
+    check_unescape(&inputs[..half]);
+}
+
+#[test]
+fn unescape_matches_the_model_on_named_inputs_part_1() {
+    let inputs = named_unescape_inputs();
+    let half = inputs.len() / 2;
+    check_unescape(&inputs[half..]);
+}
+
+#[test]
+fn unescape_matches_the_model_on_generated_inputs() {
+    let alphabet: [u16; 22] = [
+        0x25, 0x25, 0x25, 0x75, 0x55, 0x30, 0x34, 0x31, 0x41, 0x61, 0x66, 0x46, 0x47, 0x5A, 0x78,
+        0x2B, 0x2D, 0xD83D, 0xDE00, 0x100, 0x39, 0x75,
+    ];
+    let mut state: u64 = 0x1234_5678_9abc_def0;
+    let mut next = move || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        usize::try_from(state >> 33).unwrap()
+    };
+    let generated = if cfg!(feature = "collect-every-safe-point") {
+        60
+    } else {
+        500
+    };
+    let mut inputs: Vec<Vec<u16>> = Vec::new();
+    for _ in 0..generated {
+        let length = next() % 13;
+        inputs.push(
+            (0..length)
+                .map(|_| alphabet[next() % alphabet.len()])
+                .collect(),
+        );
+    }
+    check_unescape(&inputs);
+}
+
+fn named_unescape_inputs() -> Vec<Vec<u16>> {
+    let named = [
+        "%",
+        "a%",
+        "%4",
+        "%4G",
+        "%G4",
+        "%u",
+        "%u004",
+        "%u004G",
+        "%U0041",
+        "%u00410",
+        "%%41",
+        "%25%34%31",
+        "%uZZ41",
+        "%u41ZZ",
+        "%41",
+        "x%41",
+        "%41%",
+        "%u0041",
+        "%uD83D%uDE00",
+        "%ud83d%ude00",
+        "%uabcd",
+        "%uABCD",
+        "%aB",
+        "%Ab",
+        "%u00zz",
+        "%u0041x",
+        "%u 041",
+        "%+1",
+        "%-1",
+        "%0x",
+        "%u+041",
+        "%u-041",
+        "%ux041",
+        "%u0x41",
+        "%u00_1",
+        "%u004",
+        "%4%4",
+        "%u%u0041",
+        "%u0041%u004",
+        "%%%",
+        "%%u0041",
+        "%uu0041",
+        "%u0041u",
+        "%00",
+        "%0",
+        "",
+        "%20%u0020",
+        "abc%",
+        "ab%4",
+        "ab%41",
+        "%u12345",
+        "%uFFFF%u0000",
+        "%ff%FF%Ff",
+    ];
+    let mut inputs: Vec<Vec<u16>> = named.iter().map(|text| units_of_text(text)).collect();
+    inputs.push(vec![0x25, 0xD83D, 0xDE00, 0x25, 0x75, 0xD83D]);
+    inputs
+}
+
+/// The two functions of Annex B.2.1: properties of the global object, arguments, conversions.
+#[test]
+fn escape_and_unescape_properties_and_arguments() {
+    let line = "function,true,false,true,true,1,NAME,false,false,true,false,false,true,false,\
+                TypeError,true";
+    let (sloppy, strict) = support::script::run_both(
+        "var out = []; var names = [\"escape\", \"unescape\"]; \
+         for (var i = 0; i < 2; i++) { var n = names[i], f = globalThis[n], \
+         d = Object.getOwnPropertyDescriptor(globalThis, n), \
+         cd = Object.getOwnPropertyDescriptor(f, \"length\"), \
+         nd = Object.getOwnPropertyDescriptor(f, \"name\"); var ctor; \
+         try { new f(); ctor = \"constructs\"; } catch (e) { ctor = e instanceof TypeError ? \"TypeError\" : \"other\"; } \
+         out.push([typeof f, d.writable, d.enumerable, d.configurable, \"value\" in d, f.length, \
+         f.name, cd.writable, cd.enumerable, cd.configurable, nd.writable, nd.enumerable, \
+         nd.configurable, f.hasOwnProperty(\"prototype\"), ctor, \
+         Object.getPrototypeOf(f) === Function.prototype].join(\",\")); } out.join(\"|\");",
+    );
+    let expected = format!(
+        "\"{}|{}\"",
+        line.replace("NAME", "escape"),
+        line.replace("NAME", "unescape")
+    );
+    assert_eq!(sloppy, support::script::Outcome::Normal(expected.clone()));
+    assert_eq!(strict, support::script::Outcome::Normal(expected));
+    let source = "var r = []; r.push(escape()); r.push(unescape()); \
+         try { escape(Symbol()); r.push(\"no\"); } catch (e) { r.push(e instanceof TypeError ? \"TE\" : \"other\"); } \
+         try { unescape(Symbol()); r.push(\"no\"); } catch (e) { r.push(e instanceof TypeError ? \"TE\" : \"other\"); } \
+         var n = 0; var o = { toString: function () { n++; return \"a b%41\"; } }; \
+         r.push(escape(o)); r.push(n); r.push(unescape(o)); r.push(n); r.push(escape(null)); \
+         r.push(escape(12.5)); r.push(unescape(-0)); \
+         try { escape({ toString: function () { throw 7; } }); } catch (e) { r.push(e); } \
+         r.join(\"|\");";
+    let (sloppy, strict) = support::script::run_both(source);
+    let expected = support::script::Outcome::Normal(
+        "\"undefined|undefined|TE|TE|a%20b%2541|1|a bA|2|null|12.5|0|7\"".to_string(),
+    );
+    assert_eq!(sloppy, expected);
+    assert_eq!(strict, expected);
+}
+
+/// The thirteen CreateHTML methods: (name, tag, attribute).
+const HTML_METHODS: [(&str, &str, Option<&str>); 13] = [
+    ("anchor", "a", Some("name")),
+    ("big", "big", None),
+    ("blink", "blink", None),
+    ("bold", "b", None),
+    ("fixed", "tt", None),
+    ("fontcolor", "font", Some("color")),
+    ("fontsize", "font", Some("size")),
+    ("italics", "i", None),
+    ("link", "a", Some("href")),
+    ("small", "small", None),
+    ("strike", "strike", None),
+    ("sub", "sub", None),
+    ("sup", "sup", None),
+];
+
+fn model_html(tag: &str, attribute: Option<&str>, this: &str, value: &str) -> String {
+    match attribute {
+        Some(attribute) => format!(
+            "<{tag} {attribute}=\"{}\">{this}</{tag}>",
+            value.replace('"', "&quot;")
+        ),
+        None => format!("<{tag}>{this}</{tag}>"),
+    }
+}
+
+/// Each HTML method: text with and without argument, `"` escaped alone, name, length,
+/// attributes, the order of the conversions and a `this` of undefined, null or a Symbol.
+#[test]
+fn html_methods_match_the_clause() {
+    let mut source = String::from(
+        "var log = []; function mk(t) { return { toString: function () { log.push(t); return t; } }; } \
+         var lines = [];",
+    );
+    for (name, _, _attribute) in HTML_METHODS {
+        source.push_str(&format!(
+            "(function () {{ var f = String.prototype.{name}; \
+             var d = Object.getOwnPropertyDescriptor(String.prototype, \"{name}\"); \
+             var res = [\"abc\".{name}(), \"abc\".{name}('q\"x\"&<\\'>'), \"abc\".{name}(undefined), \
+             \"\".{name}(), \"abc\".{name}(null), String.prototype.{name}.call(12, 3), \
+             \"abc\".{name}(\"\\\"\"), \"abc\".{name}('')]; \
+             lines.push([f.name, f.length, d.writable, d.enumerable, d.configurable, \
+             f.hasOwnProperty(\"prototype\"), res.join(\"#\")].join(\",\")); }})(); \
+             (function () {{ log = []; var r = String.prototype.{name}.call(mk(\"T\"), mk(\"A\")); \
+             var s = [r, log.join(\"+\")]; \
+             var bad = [undefined, null]; \
+             for (var i = 0; i < 2; i++) {{ log = []; try {{ String.prototype.{name}.call(bad[i], mk(\"A\")); \
+             s.push(\"noThrow\"); }} catch (e) {{ s.push((e instanceof TypeError ? \"TE\" : \"other\") + log.join(\"+\")); }} }} \
+             log = []; try {{ String.prototype.{name}.call({{ toString: function () {{ log.push(\"T\"); throw 5; }} }}, mk(\"A\")); }} \
+             catch (e) {{ s.push(\"thrown\" + e + log.join(\"+\")); }} \
+             try {{ String.prototype.{name}.call(Symbol(), \"x\"); s.push(\"noThrow\"); }} \
+             catch (e) {{ s.push(e instanceof TypeError ? \"TE\" : \"other\"); }} \
+             try {{ \"x\".{name}(Symbol()); s.push(\"ok\"); }} \
+             catch (e) {{ s.push(e instanceof TypeError ? \"TE\" : \"other\"); }} \
+             lines.push(s.join(\"~\")); }})();"
+        ));
+    }
+    source.push_str("lines.join(\"\\n\");");
+    let answer = eval_string(&source);
+    let lines: Vec<&str> = answer.split('\n').collect();
+    assert_eq!(lines.len(), 26);
+    for (index, (name, tag, attribute)) in HTML_METHODS.iter().enumerate() {
+        let html = |this: &str, value: &str| model_html(tag, *attribute, this, value);
+        let length = usize::from(attribute.is_some());
+        let results = [
+            html("abc", "undefined"),
+            html("abc", "q\"x\"&<'>"),
+            html("abc", "undefined"),
+            html("", "undefined"),
+            html("abc", "null"),
+            html("12", "3"),
+            html("abc", "\""),
+            html("abc", ""),
+        ];
+        let expected = format!(
+            "{name},{length},true,false,true,false,{}",
+            results.join("#")
+        );
+        assert_eq!(lines[2 * index], expected, "{name}");
+        let (first, log) = match attribute {
+            Some(_) => (html("T", "A"), "T+A"),
+            None => (html("T", "A"), "T"),
+        };
+        let symbol_value = if attribute.is_some() { "TE" } else { "ok" };
+        let expected = format!("{first}~{log}~TE~TE~thrown5T~TE~{symbol_value}");
+        assert_eq!(lines[2 * index + 1], expected, "{name}");
+    }
+}
+
+/// `trimLeft` and `trimRight` are `trimStart` and `trimEnd`; no key twice.
+#[test]
+fn trim_aliases_and_key_order() {
+    let source = "var p = String.prototype; var names = Object.getOwnPropertyNames(p); \
+         var seen = Object.create(null); var dup = \"\"; for (var i = 0; i < names.length; i++) { \
+         if (seen[names[i]]) dup += names[i]; seen[names[i]] = true; } \
+         var dl = Object.getOwnPropertyDescriptor(p, \"trimLeft\"), \
+         dr = Object.getOwnPropertyDescriptor(p, \"trimRight\"); \
+         [p.trimLeft === p.trimStart, p.trimRight === p.trimEnd, p.trimLeft.name, p.trimRight.name, \
+         p.trimStart.name, p.trimEnd.name, p.trimLeft.length, dup === \"\", \
+         dl.writable, dl.enumerable, dl.configurable, dr.writable, dr.enumerable, dr.configurable, \
+         p.trimLeft === p.trimRight, names.indexOf(\"trimLeft\") > names.indexOf(\"trimStart\"), \
+         String.prototype.substr.length, String.prototype.substr.name, \
+         Object.getOwnPropertyNames(String).indexOf(\"substr\") ].join();";
+    let (sloppy, strict) = support::script::run_both(source);
+    let expected = support::script::Outcome::Normal(
+        "\"true,true,trimStart,trimEnd,trimStart,trimEnd,0,true,true,false,true,true,false,true,false,true,2,substr,-1\""
+            .to_string(),
+    );
+    assert_eq!(sloppy, expected);
+    assert_eq!(strict, expected);
+}
+
+fn model_to_integer(number: f64) -> f64 {
+    if number.is_nan() {
+        0.0
+    } else if number.is_infinite() {
+        number
+    } else {
+        number.trunc()
+    }
+}
+
+/// Model of `substr` from `#sec-string.prototype.substr`.
+fn model_substr(string: &[u16], start: f64, length: Option<f64>) -> Vec<u16> {
+    let size = string.len() as f64;
+    let mut int_start = model_to_integer(start);
+    if int_start == f64::NEG_INFINITY {
+        int_start = 0.0;
+    } else if int_start < 0.0 {
+        int_start = (size + int_start).max(0.0);
+    } else {
+        int_start = int_start.min(size);
+    }
+    let int_length = match length {
+        None => size,
+        Some(length) => model_to_integer(length).max(0.0).min(size),
+    };
+    let int_end = (int_start + int_length).min(size);
+    string[int_start as usize..int_end as usize].to_vec()
+}
+
+/// `substr` over a table of `start` and `length` values against the model: the `start` values
+/// whose index is `part` modulo `parts`, every `length` value, one of two Strings.
+fn substr_table(string_index: usize, part: usize, parts: usize) {
+    let values: [(&str, f64); 27] = [
+        ("0", 0.0),
+        ("-0", -0.0),
+        ("1", 1.0),
+        ("3", 3.0),
+        ("9", 9.0),
+        ("10", 10.0),
+        ("11", 11.0),
+        ("-1", -1.0),
+        ("-3", -3.0),
+        ("-10", -10.0),
+        ("-11", -11.0),
+        ("NaN", f64::NAN),
+        ("Infinity", f64::INFINITY),
+        ("-Infinity", f64::NEG_INFINITY),
+        ("1.9", 1.9),
+        ("-1.9", -1.9),
+        ("0.9", 0.9),
+        ("-0.5", -0.5),
+        ("2**53", 9007199254740992.0),
+        ("-(2**53)", -9007199254740992.0),
+        ("'2'", 2.0),
+        ("'abc'", f64::NAN),
+        ("null", 0.0),
+        ("true", 1.0),
+        ("[3]", 3.0),
+        ("1e21", 1e21),
+        ("-1e21", -1e21),
+    ];
+    let strings: [(&str, Vec<u16>); 2] = [
+        ("s", (0x30..0x3A).collect()),
+        ("p", vec![0x61, 0xD83D, 0xDE00, 0x62]),
+    ];
+    let mut statements = String::new();
+    let mut expected = Vec::new();
+    for (ident, units) in strings.iter().skip(string_index).take(1) {
+        let mut calls: Vec<(String, Vec<u16>)> = Vec::new();
+        if part == 0 {
+            calls.push((
+                format!("{ident}.substr()"),
+                model_substr(units, f64::NAN, None),
+            ));
+        }
+        for (start_js, start) in values.into_iter().skip(part).step_by(parts) {
+            calls.push((
+                format!("{ident}.substr({start_js})"),
+                model_substr(units, start, None),
+            ));
+            calls.push((
+                format!("{ident}.substr({start_js}, undefined)"),
+                model_substr(units, start, None),
+            ));
+            for (length_js, length) in values {
+                calls.push((
+                    format!("{ident}.substr({start_js}, {length_js})"),
+                    model_substr(units, start, Some(length)),
+                ));
+            }
+        }
+        for (call, units) in calls {
+            statements.push_str(&format!("out.push(codes({call}));"));
+            expected.push(
+                units
+                    .iter()
+                    .map(|unit| format!("{unit},"))
+                    .collect::<String>(),
+            );
+        }
+    }
+    let source = format!(
+        "var s = \"0123456789\", p = \"a\\uD83D\\uDE00b\"; var out = []; \
+         function codes(r) {{ var l = \"\"; for (var i = 0; i < r.length; i++) l += r.charCodeAt(i) + \",\"; return l; }} \
+         {statements} out.join(\"|\");"
+    );
+    let answer = eval_string(&source);
+    let lines: Vec<&str> = answer.split('|').collect();
+    assert_eq!(lines.len(), expected.len());
+    for (index, (line, expected)) in lines.iter().zip(&expected).enumerate() {
+        assert_eq!(line, expected, "call {index}");
+    }
+}
+
+#[test]
+fn substr_matches_the_model_on_digits_part_0() {
+    substr_table(0, 0, 3);
+}
+
+#[test]
+fn substr_matches_the_model_on_digits_part_1() {
+    substr_table(0, 1, 3);
+}
+
+#[test]
+fn substr_matches_the_model_on_digits_part_2() {
+    substr_table(0, 2, 3);
+}
+
+#[test]
+fn substr_matches_the_model_on_a_surrogate_pair_part_0() {
+    substr_table(1, 0, 3);
+}
+
+#[test]
+fn substr_matches_the_model_on_a_surrogate_pair_part_1() {
+    substr_table(1, 1, 3);
+}
+
+#[test]
+fn substr_matches_the_model_on_a_surrogate_pair_part_2() {
+    substr_table(1, 2, 3);
+}
+
+/// The order of the conversions of `substr` (this, start, length), a Number `this`, abrupt
+/// conversions, name and length.
+#[test]
+fn substr_conversion_order() {
+    let source = "var log = []; \
+        var t = { toString: function () { log.push(\"this\"); return \"abcdef\"; } }; \
+        var a = { valueOf: function () { log.push(\"start\"); return 1; } }; \
+        var b = { valueOf: function () { log.push(\"length\"); return 2; } }; \
+        var out = [String.prototype.substr.call(t, a, b), log.join(\"+\")]; \
+        out.push(String.prototype.substr.call(12345, 1, 2)); \
+        log = []; try { String.prototype.substr.call(undefined, a, b); out.push(\"no\"); } \
+        catch (e) { out.push((e instanceof TypeError ? \"TE\" : \"o\") + log.join(\"+\")); } \
+        log = []; try { String.prototype.substr.call(null, a, b); out.push(\"no\"); } \
+        catch (e) { out.push((e instanceof TypeError ? \"TE\" : \"o\") + log.join(\"+\")); } \
+        log = []; try { String.prototype.substr.call(t, { valueOf: function () { throw 9; } }, b); } \
+        catch (e) { out.push(\"x\" + e + log.join(\"+\")); } \
+        log = []; try { String.prototype.substr.call(t, Symbol(), b); } \
+        catch (e) { out.push((e instanceof TypeError ? \"TE\" : \"o\") + log.join(\"+\")); } \
+        log = []; try { String.prototype.substr.call(t, a, Symbol()); } \
+        catch (e) { out.push((e instanceof TypeError ? \"TE\" : \"o\") + log.join(\"+\")); } \
+        out.push(String.prototype.substr.call(true, 1)); \
+        out.join(\"|\");";
+    let (sloppy, strict) = support::script::run_both(source);
+    let expected = support::script::Outcome::Normal(
+        "\"bc|this+start+length|23|TE|TE|x9this|TEthis|TEthis+start|rue\"".to_string(),
+    );
+    assert_eq!(sloppy, expected);
+    assert_eq!(strict, expected);
+}
+
+/// Around `string_length` 1,000: the HTML methods (each tag, attribute values with `"`), and
+/// `escape` of Strings whose result is below, at and over the limit, against the length the
+/// clauses give: the length when it fits, a `RangeError` when it does not.
+#[test]
+fn results_at_the_string_limit() {
+    let limit = 1_000_usize;
+    let mut limits = support::host::limits();
+    limits.string_length = 1_000;
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    let mut source = String::from(
+        "function t(f) { try { return String(f().length); } catch (e) { return e instanceof RangeError ? \"R\" : \"E\"; } } \
+         var out = [];",
+    );
+    let mut expected: Vec<String> = Vec::new();
+    for (name, tag, attribute) in HTML_METHODS {
+        let base = 2 * tag.len() + 5;
+        let combos: &[(usize, usize)] = if attribute.is_some() {
+            &[(0, 0), (1, 0), (3, 2), (100, 7), (190, 0), (0, 900)]
+        } else {
+            &[(0, 0)]
+        };
+        for &(quotes, other) in combos {
+            let overhead = base
+                + attribute
+                    .map(|attribute| attribute.len() + 4 + quotes * 6 + other)
+                    .unwrap_or(0);
+            for delta in -2_i64..=2 {
+                let n = usize::try_from(
+                    (i64::try_from(limit).unwrap() - i64::try_from(overhead).unwrap() + delta)
+                        .max(0),
+                )
+                .unwrap();
+                let total = overhead + n;
+                let value = if attribute.is_some() {
+                    format!("'\"'.repeat({quotes}) + 'x'.repeat({other})")
+                } else {
+                    String::new()
+                };
+                source.push_str(&format!(
+                    "out.push(t(function () {{ return \"a\".repeat({n}).{name}({value}); }}));"
+                ));
+                expected.push(if total <= limit {
+                    total.to_string()
+                } else {
+                    "R".to_string()
+                });
+            }
+        }
+    }
+    for c in [0_usize, 50, 165, 166, 167] {
+        for b in [0_usize, 1, 2, 3, 4, 100, 330, 333, 334] {
+            for a in 0_usize..=5 {
+                if a + b + c > limit {
+                    continue;
+                }
+                source.push_str(&format!(
+                    "out.push(t(function () {{ return escape(\"a\".repeat({a}) + \"\\u00ff\".repeat({b}) + \"\\u0100\".repeat({c})); }}));"
+                ));
+                let total = a + 3 * b + 6 * c;
+                expected.push(if total <= limit {
+                    total.to_string()
+                } else {
+                    "R".to_string()
+                });
+            }
+        }
+    }
+    source.push_str("out.length;");
+    let outcome = support::script::eval_text(&mut agent, &realm, &source);
+    assert_eq!(
+        outcome,
+        support::script::Outcome::Normal(expected.len().to_string())
+    );
+    let mut lines: Vec<String> = Vec::new();
+    for from in (0..expected.len()).step_by(100) {
+        let chunk = support::script::eval_text(
+            &mut agent,
+            &realm,
+            &format!("out.slice({from}, {}).join(\"|\");", from + 100),
+        );
+        let support::script::Outcome::Normal(text) = chunk else {
+            panic!("{chunk:?}");
+        };
+        lines.extend(text.trim_matches('"').split('|').map(str::to_string));
+    }
+    assert_eq!(lines.len(), expected.len());
+    for (index, (line, expected)) in lines.iter().zip(&expected).enumerate() {
+        assert_eq!(line, expected, "case {index}");
+    }
+}
+
+/// The units of the String the sweeps read: a mix of the forms every function treats.
+fn pattern_units(units: usize) -> Vec<u16> {
+    let pattern = [0x61_u16, 0x22, 0x100, 0x25, 0x34, 0x31];
+    (0..units).map(|i| pattern[i % pattern.len()]).collect()
+}
+
+/// An agent with `limits`, its realm, the global `s` of `units`, and `source` parsed, settled.
+fn bounded_agent(
+    limits: swell::Limits,
+    source: &str,
+    units: &[u16],
+) -> (swell::Agent<TestHost>, swell::Realm, swell::Script) {
+    let mut agent = support::host::agent_with(limits).unwrap();
+    let realm = support::host::realm(&mut agent);
+    let global_root = global(&mut agent, &realm);
+    agent
+        .with_cx(&realm, |cx| {
+            let global = object(cx, &global_root);
+            let value = Value::String(cx.new_string_utf16(units).unwrap());
+            let name = key(cx, "s");
+            cx.set(global, name, value, true).unwrap().unwrap();
+        })
+        .unwrap();
+    let script = support::script::parse(&mut agent, &realm, source);
+    assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+    (agent, realm, script)
+}
+
+/// Memory sweep of `source` over a String of 50,000 units (100,000 with a collection at every
+/// safe point, where it is cheaper): the least budget that completes
+/// found by bisection, then every budget from 2 KiB under it up in steps of 64 bytes ends in
+/// `Terminated(MemoryBudget)` or completes, and a terminated run leaves the heap as it was.
+fn memory_sweep(source: &str) {
+    let size = if cfg!(feature = "collect-every-safe-point") {
+        100_000
+    } else {
+        50_000
+    };
+    let units = pattern_units(size);
+    let mut roomy = support::host::limits();
+    roomy.steps_per_entry = 100_000_000;
+    let (reference, _realm, _script) = bounded_agent(roomy, source, &units);
+    let reading = reference.heap_bytes().unwrap();
+    drop(reference);
+    let run = |extra: u64| -> bool {
+        let mut limits = roomy;
+        limits.memory_bytes = reading + extra;
+        let (mut agent, _realm, script) = bounded_agent(limits, source, &units);
+        let base = agent.heap_bytes().unwrap();
+        match agent.evaluate_script(&script).unwrap() {
+            swell::Outcome::Normal(_) => true,
+            swell::Outcome::Terminated(swell::Termination::MemoryBudget) => {
+                assert_eq!(agent.state(), swell::AgentState::Alive, "{source} +{extra}");
+                assert!(matches!(agent.collect(), Ok(swell::Outcome::Normal(_))));
+                assert_eq!(agent.heap_bytes().unwrap(), base, "{source} +{extra}");
+                false
+            }
+            other => panic!("{source} +{extra}: {other:?}"),
+        }
+    };
+    let mut low = 65_536_u64;
+    let mut high = 8 << 20;
+    assert!(!run(low), "{source}: completes in {low} bytes");
+    assert!(run(high), "{source}: does not complete in {high} bytes");
+    while high - low > 64 {
+        let middle = (low + high) / 2;
+        if run(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    println!("{source}: needs {high} bytes over the reading {reading}");
+    let mut completed = false;
+    let mut extra = high - 2_048;
+    while extra <= high + 256 {
+        let done = run(extra);
+        assert!(done || !completed, "{source} +{extra}: not monotone");
+        completed |= done;
+        extra += 64;
+    }
+}
+
+#[test]
+fn memory_sweep_escape() {
+    memory_sweep("escape(s);");
+}
+
+#[test]
+fn memory_sweep_unescape() {
+    memory_sweep("unescape(s);");
+}
+
+#[test]
+fn memory_sweep_fontcolor() {
+    memory_sweep("s.fontcolor(s);");
+}
+
+#[test]
+fn memory_sweep_substr() {
+    memory_sweep("s.substr(1);");
+}
+
+/// Run `source` over the global `s` of `units` with a step budget: whether it completed, and
+/// the steps it spent.
+fn steps_of(source: &str, units: &[u16], budget: u64) -> (bool, u64) {
+    let mut limits = support::host::limits();
+    limits.steps_per_entry = budget;
+    let (mut agent, _realm, script) = bounded_agent(limits, source, units);
+    match agent.evaluate_script(&script).unwrap() {
+        swell::Outcome::Normal(_) => (true, agent.last_entry_steps().unwrap()),
+        swell::Outcome::Terminated(swell::Termination::StepBudget) => (false, budget),
+        other => panic!("{source}: {other:?}"),
+    }
+}
+
+#[test]
+fn escape_steps_are_linear_and_exact() {
+    steps_are_linear_and_exact("escape(s);");
+}
+
+#[test]
+fn unescape_steps_are_linear_and_exact() {
+    steps_are_linear_and_exact("unescape(s);");
+}
+
+#[test]
+fn fontcolor_steps_are_linear_and_exact() {
+    steps_are_linear_and_exact("s.fontcolor(s);");
+}
+
+#[test]
+fn substr_steps_are_linear_and_exact() {
+    steps_are_linear_and_exact("s.substr(1);");
+}
+
+/// Steps: linear in the units read, a budget of exactly the steps completes and one under
+/// ends in the step budget.
+fn steps_are_linear_and_exact(single: &str) {
+    {
+        let tripled = format!("{single} {single} {single}");
+        let source = tripled.as_str();
+        let measure = |n: usize| {
+            let (done, steps) = steps_of(source, &pattern_units(n), 100_000_000);
+            assert!(done);
+            steps
+        };
+        let (s5, s10, s20) = (measure(5_000), measure(10_000), measure(20_000));
+        println!("{source}: {s5} {s10} {s20}");
+        assert!(s20 <= 24 * 20_000, "{source}: {s20}");
+        let first = (s10 - s5) as f64;
+        let second = (s20 - s10) as f64;
+        assert!(
+            (second / first - 2.0).abs() < 0.1,
+            "{source}: not linear: {s5} {s10} {s20}"
+        );
+        let units = pattern_units(10_000);
+        let (done, _) = steps_of(source, &units, s10 - 1);
+        assert!(!done, "{source}: {} steps are enough", s10 - 1);
+        let (done, _) = steps_of(source, &units, s10);
+        assert!(done, "{source}: {s10} steps are not enough");
+        for k in 8..=17_u64 {
+            let (done, _) = steps_of(source, &units, s10 * k / 16);
+            assert_eq!(done, s10 * k / 16 >= s10, "{source} {k}");
+        }
+    }
+}
+
+/// `unescape` of a million units of `%` signs and of dense sequences spends no more than four
+/// steps a unit.
+#[test]
+fn unescape_of_a_million_units_costs_at_most_four_steps_a_unit() {
+    let pieces: [(&str, Vec<u16>); 3] = [
+        ("percent", vec![0x25]),
+        ("pairs", vec![0x25, 0x34, 0x31]),
+        ("wide", vec![0x25, 0x75, 0x30, 0x30, 0x34, 0x31]),
+    ];
+    for (name, piece) in pieces {
+        let units: Vec<u16> = piece.iter().copied().cycle().take(999_999).collect();
+        let (done, steps) = steps_of("unescape(s);", &units, 50_000_000);
+        println!("unescape {name}: {steps}");
+        assert!(done, "{name}");
+        assert!(steps <= 4 * 999_999, "{name}: {steps} steps");
+    }
+}
+
+/// The receiver and the attribute Strings across an argument whose conversion allocates.
+#[test]
+fn strings_survive_conversions_that_allocate() {
+    let source = "var junk = []; \
+        function churn() { for (var i = 0; i < CHURN; i++) junk[i % 10] = (\"k\" + i).repeat(20) + {}; return \"red\"; } \
+        var res = []; \
+        for (var i = 0; i < ROUNDS; i++) { (function (i) { \
+          var recv = { toString: function () { return (\"q\" + i).repeat(30) + \"!\" + i; } }; \
+          var arg = { toString: function () { return churn() + (\"v\" + i).repeat(5); } }; \
+          var from = { valueOf: function () { churn(); return 1; } }; \
+          var len = { valueOf: function () { churn(); return 3; } }; \
+          res.push(String.prototype.fontcolor.call(recv, arg)); \
+          res.push(String.prototype.link.call(recv, arg)); \
+          res.push(String.prototype.substr.call(recv, from, len)); \
+        })(i); } res.join(\"\\n\");";
+    let (rounds, churn) = if cfg!(feature = "collect-every-safe-point") {
+        (3_usize, 10_usize)
+    } else {
+        (10, 100)
+    };
+    let source = source
+        .replace("ROUNDS", &rounds.to_string())
+        .replace("CHURN", &churn.to_string());
+    let answer = eval_string(&source);
+    let lines: Vec<&str> = answer.split('\n').collect();
+    assert_eq!(lines.len(), 3 * rounds);
+    for i in 0..rounds {
+        let recv = format!("{}!{i}", format!("q{i}").repeat(30));
+        let value = format!("red{}", format!("v{i}").repeat(5));
+        assert_eq!(
+            lines[3 * i],
+            model_html("font", Some("color"), &recv, &value)
+        );
+        assert_eq!(
+            lines[3 * i + 1],
+            model_html("a", Some("href"), &recv, &value)
+        );
+        assert_eq!(lines[3 * i + 2], &recv[1..4]);
+    }
+}

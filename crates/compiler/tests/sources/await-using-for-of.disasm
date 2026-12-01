@@ -1,0 +1,77 @@
+script locals 0
+  declare 0
+  0000 0:0 LoadCompletion
+  0001 0:0 Return
+
+function 0 declaration "f" length 2 locals 7 async
+  params local 0, local 1
+  0000 2:1 AsyncStart 6
+  0001 3:25 GetLocal 0
+  0002 3:25 GetIterator
+  0003 3:3 IteratorStep 0026
+  0004 3:3 PushResources
+  0005 3:3 Bury 1
+  0006 3:3 AddDisposable async
+  0007 3:20 SetLocal 3
+  0008 3:20 Pop
+  0009 4:5 Undefined
+  0010 4:5 GetLocal 1
+  0011 4:7 GetLocalChecked 3 "x"
+  0012 4:5 Call 1
+  0013 4:5 Pop
+  0014 3:3 Undefined
+  0015 3:3 Tag 0
+  0016 3:3 DisposeAsyncBegin
+  0017 3:3 DisposeAsyncNext 0021
+  0018 3:3 Await 6
+  0019 3:3 DisposeAsyncResume
+  0020 3:3 LoopJump 0017
+  0021 3:3 EndFinally
+  0022 3:3 Pop
+  0023 3:3 LoopJump 0003
+  0024 3:3 IteratorClose
+  0025 3:3 EndFinally
+  0026 3:3 Pop
+  0027 6:31 GetLocal 0
+  0028 6:31 GetAsyncIterator
+  0029 6:3 AsyncIteratorNext
+  0030 6:3 Await 6
+  0031 6:3 JumpIfTag 0 0033
+  0032 6:3 EndFinally
+  0033 6:3 AsyncIteratorStep 0058
+  0034 6:3 PushResources
+  0035 6:3 Bury 1
+  0036 6:3 AddDisposable async
+  0037 6:26 SetLocal 5
+  0038 6:26 Pop
+  0039 7:5 Undefined
+  0040 7:5 GetLocal 1
+  0041 7:7 GetLocalChecked 5 "y"
+  0042 7:5 Call 1
+  0043 7:5 Pop
+  0044 6:3 Undefined
+  0045 6:3 Tag 0
+  0046 6:3 DisposeAsyncBegin
+  0047 6:3 DisposeAsyncNext 0051
+  0048 6:3 Await 6
+  0049 6:3 DisposeAsyncResume
+  0050 6:3 LoopJump 0047
+  0051 6:3 EndFinally
+  0052 6:3 Pop
+  0053 6:3 LoopJump 0029
+  0054 6:3 AsyncIteratorClose 0057
+  0055 6:3 Await 6
+  0056 6:3 AsyncIteratorClosed
+  0057 6:3 EndFinally
+  0058 6:3 Pop
+  0059 2:1 Undefined
+  0060 2:1 AsyncReturn 6
+  0061 2:1 AsyncReject 6
+  finally 0018..0019 -> 0019 items 4 envs 0
+  finally 0005..0014 -> 0016 items 2 envs 0
+  finally 0003..0024 -> 0024 items 1 envs 0
+  finally 0048..0049 -> 0049 items 4 envs 0
+  finally 0035..0044 -> 0046 items 2 envs 0
+  finally 0034..0054 -> 0054 items 1 envs 0
+  finally 0055..0056 -> 0056 items 3 envs 0
+  catch 0001..0061 -> 0061 items 0 envs 0

@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T23:50:13Z",
+  "actor": "human:operator",
+  "artifact": "story:module-linking-and-evaluation",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's runs on the head of its second correction aaeece29: modules:: 92 of 92 passed in the default mode and with a collection at every safe point, faults:: 3, the library tests 298 and 294, the doc test host_150, swell-test262 --test main 72, run:: 36, test-stack-profiles 7 passed in release and in stack-debug; the part run of the story's list: passed 419 bound 419 B 298 F 121 R 0; the mutants of both passes and of both corrections each fail a test by an assertion (the mark through an import slot is redundant and has none); the adversary's sweeps at every step budget on db45a743 left the three states only; the full run on wave/big-3 at cb444f99, the head with this unit merged: test262 total 53801 8982 7 44812 37557 7253 2 and test262-slice 11 1281 1833 0 0 1281 472 809 0, against the run before the merge 126 runs pass anew (the 121 cases of the story's list, 3 cases of the lists of two later stories, 2 cases of slice 19) and none fails anew",
+    "reference": "conformance/test262/expected.digest at 7732f4d7"
+  }
+}

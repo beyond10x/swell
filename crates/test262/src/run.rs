@@ -13,8 +13,16 @@
 //! the case completed normally the runner performs a microtask checkpoint, its steps the run's,
 //! and judges the run by what `print` received: the first line that is
 //! `Test262:AsyncTestComplete` or starts with `Test262:AsyncTestFailure:` passes or fails it,
-//! and with neither it fails with `async: the queue is empty and $DONE was not called`. A module
-//! run fails without running until slice 11.
+//! and with neither it fails with `async: the queue is empty and $DONE was not called`. A case
+//! with the flag `module` is parsed as a module, whose [[HostDefined]] names its file; a parse
+//! `negative` is judged on that parse. Otherwise the harness scripts run, then the case's graph
+//! is loaded through the loader of `host.rs` and a microtask checkpoint is performed; the graph
+//! is linked and evaluated, with a microtask checkpoint after the evaluation. A rejected load
+//! and an error of `link` are judged by a `resolution` negative, and the evaluation's promise as
+//! a script's completion is: rejected is a throw a `runtime` negative names, fulfilled passes a
+//! case without a `negative`, and an `async` case is judged by what `print` received. In every
+//! run, script or module, the loader resolves a request of an `import()` whose referrer is a
+//! script or the realm against the case's path (`story:dynamic-import`).
 //!
 //! A parse error is a `SyntaxError` whatever its cause, and the engine's parser gives it for three
 //! causes: an error ECMA-262 asks for, a construct of a later slice it refuses, and its nesting
@@ -44,26 +52,30 @@ use std::fmt;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use swell::{
-    Agent, Cx, Limits, ObjectRef, Outcome as Evaluated, Parsed, PropertyKey, Realm, Root, Seeds,
-    Source, Termination, Value,
+    Agent, Cx, HostDefined, Limits, ObjectRef, Outcome as Evaluated, Parsed, PromiseState,
+    PropertyKey, Realm, Root, Script, Seeds, Source, Termination, Value,
 };
 use swell_syntax::{MessageKind, message_kind};
 
 use crate::count::{Case, Outcome, Run};
-use crate::host::{self, EvalScriptMark, RunnerHost, SetupError};
+use crate::host::{self, EvalScriptMark, ModuleCase, ModulePath, RunnerHost, SetupError};
 
 /// The limits of every run, in one table. The two budgets are the design's first values (decision
 /// 11: "2^30 steps and 512 MiB, chosen, not derived"); the twenty most expensive runs are printed
-/// so that they can be set from data. The depth limits are chosen as well; each of them is a
-/// recorded omission of the section whose algorithm has no limit
-/// (`conformance/test262/sections.txt`: `parser_nesting` in ParseScript, `frame_depth` in
+/// so that they can be set from data. The third value, `string_length` of 2^26 code units, is
+/// chosen so that `memory_bytes` is at least 8 x `string_length` (HOST-20's premise): a String
+/// too long for the memory budget is refused with a `RangeError`, not ended by the memory
+/// budget (a String of 2^26 units is 128 MiB in the 16-bit form and 64 MiB in the Latin-1 form;
+/// the builder charges two bytes a unit, and 8 x 2^26 bytes are the 512 MiB). The depth limits
+/// are chosen as well; each of them is a recorded omission of the section whose algorithm has no
+/// limit (`conformance/test262/sections.txt`: `parser_nesting` in ParseScript, `frame_depth` in
 /// [[Call]] of ECMAScript functions, `string_length` in string concatenation).
 pub const LIMITS: Limits = Limits {
     steps_per_entry: 1 << 30,
@@ -71,7 +83,7 @@ pub const LIMITS: Limits = Limits {
     frame_depth: 10_000,
     reentry_depth: 1_000,
     parser_nesting: 1_000,
-    string_length: 1 << 30,
+    string_length: 1 << 26,
     bigint_bits: 1 << 30,
 };
 
@@ -236,9 +248,11 @@ impl<'p> Worker<'p> {
     }
 
     fn run(&mut self, case: &Case, run: Run) -> Ran {
-        if run == Run::Module {
-            return Ran::ended(End::failed("a module run is not made before slice 11"), 0);
-        }
+        let place = CaseRun {
+            checkout: self.checkout.to_path_buf(),
+            path: case.path.clone(),
+            module: run == Run::Module,
+        };
         let (harness, text) = match self.sources(case, run) {
             Ok(sources) => sources,
             Err(detail) => return Ran::ended(End::failed(detail), 0),
@@ -252,7 +266,7 @@ impl<'p> Worker<'p> {
             match attempt(
                 &harness,
                 &text,
-                (&negative, asynchronous),
+                (&negative, asynchronous, &place),
                 realms,
                 &self.limits,
             ) {
@@ -442,11 +456,22 @@ enum Attempt {
     MoreRealms,
 }
 
-/// `judged` is the case's `negative` and whether it has the flag `async`.
+/// The case of a run: the checkout, the case's path in it, and whether the run is a module run.
+struct CaseRun {
+    checkout: PathBuf,
+    path: String,
+    module: bool,
+}
+
+/// What a run is judged by: the case's `negative`, whether it has the flag `async`, and its
+/// case.
+type Judged<'a> = (&'a Negative<'a>, bool, &'a CaseRun);
+
+/// `judged` is what the run is judged by ([`Judged`]).
 fn attempt(
     harness: &[(String, Rc<str>)],
     text: &str,
-    judged: (&Negative<'_>, bool),
+    judged: Judged<'_>,
     realms: usize,
     limits: &Limits,
 ) -> Attempt {
@@ -510,15 +535,20 @@ fn setup_failed(error: SetupError) -> End {
 /// Parses every harness file and the case, then evaluates them in order. `before` is the
 /// engine's count of refusals once every script parsed, read before the first one runs; it stays
 /// `None` for a run that evaluates nothing. A case with the flag `async` (`asynchronous`) that
-/// completed normally is judged by [`judge_async`].
+/// completed normally is judged by [`judge_async`]; a module run goes on in [`run_module`].
 fn run_scripts(
     agent: &mut Agent<RunnerHost>,
     realm: &Realm,
     (harness, text): (&[(String, Rc<str>)], &str),
-    (negative, asynchronous): (&Negative<'_>, bool),
+    (negative, asynchronous, place): Judged<'_>,
     steps: &mut u64,
     before: &mut Option<u64>,
 ) -> End {
+    agent.host_mut().module_case = Some(ModuleCase {
+        checkout: place.checkout.clone(),
+        path: place.path.clone(),
+        module: None,
+    });
     let mut scripts = Vec::with_capacity(harness.len());
     for (name, source) in harness {
         match agent.parse_script(realm, Source::Utf8(source), None) {
@@ -531,21 +561,19 @@ fn run_scripts(
             Err(error) => return End::failed(format!("{name}: parse: host error {error:?}")),
         }
     }
+    if place.module {
+        return run_module(
+            agent,
+            realm,
+            (&scripts, text),
+            (negative, asynchronous),
+            place,
+            (steps, before),
+        );
+    }
     let case = match agent.parse_script(realm, Source::Utf8(text), None) {
         Ok(Parsed::Parsed(script)) => script,
-        Ok(Parsed::Errors(errors)) => {
-            let error = first_error(agent, realm, &errors);
-            // A refusal or the nesting limit is a SyntaxError too, but not the error a negative
-            // case names: it fails the run whatever `negative` says.
-            return match (parse_kind(&error), negative) {
-                (MessageKind::Grammar, Negative::Parse(kind))
-                    if error.name.as_deref() == Some(*kind) =>
-                {
-                    End::passed(format!("parse: {error}"))
-                }
-                (kind, _) => End::parse_failed(kind, "", &error),
-            };
-        }
+        Ok(Parsed::Errors(errors)) => return parse_judged(agent, realm, &errors, negative),
         Ok(Parsed::Terminated(termination)) => return End::terminated(termination, "parse"),
         Err(error) => return End::failed(format!("parse: host error {error:?}")),
     };
@@ -564,18 +592,8 @@ fn run_scripts(
     // A refusal of a script's own parse ended the run above with its own cause; from here, a
     // refusal is one the scripts reached while they ran.
     *before = Some(agent.refusals());
-    for (name, script) in &scripts {
-        let evaluated = agent.evaluate_script(script);
-        *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
-        match evaluated {
-            Ok(Evaluated::Normal(_)) => {}
-            Ok(Evaluated::Throw(thrown)) => {
-                let error = describe(agent, realm, &thrown);
-                return End::failed(format!("{name}: threw {error}"));
-            }
-            Ok(Evaluated::Terminated(termination)) => return End::terminated(termination, name),
-            Err(error) => return End::failed(format!("{name}: host error {error:?}")),
-        }
+    if let Some(end) = evaluate_harness(agent, realm, &scripts, steps) {
+        return end;
     }
     let evaluated = agent.evaluate_script(&case);
     *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
@@ -596,6 +614,190 @@ fn run_scripts(
         }
         (Ok(Evaluated::Terminated(termination)), _) => End::terminated(termination, "case"),
         (Err(error), _) => End::failed(format!("host error {error:?}")),
+    }
+}
+
+/// The case's parse errors judged by its `negative`: a pass on the named error of the
+/// grammar. A refusal or the nesting limit is a SyntaxError too, but not the error a negative
+/// case names: it fails the run whatever `negative` says.
+fn parse_judged(
+    agent: &mut Agent<RunnerHost>,
+    realm: &Realm,
+    errors: &[Root],
+    negative: &Negative<'_>,
+) -> End {
+    let error = first_error(agent, realm, errors);
+    match (parse_kind(&error), negative) {
+        (MessageKind::Grammar, Negative::Parse(kind)) if error.name.as_deref() == Some(*kind) => {
+            End::passed(format!("parse: {error}"))
+        }
+        (kind, _) => End::parse_failed(kind, "", &error),
+    }
+}
+
+/// Evaluates the harness scripts in order, their steps added to `steps`: `None` when each
+/// completed normally, or the end of the run.
+fn evaluate_harness(
+    agent: &mut Agent<RunnerHost>,
+    realm: &Realm,
+    scripts: &[(&String, Script)],
+    steps: &mut u64,
+) -> Option<End> {
+    for (name, script) in scripts {
+        let evaluated = agent.evaluate_script(script);
+        *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
+        match evaluated {
+            Ok(Evaluated::Normal(_)) => {}
+            Ok(Evaluated::Throw(thrown)) => {
+                let error = describe(agent, realm, &thrown);
+                return Some(End::failed(format!("{name}: threw {error}")));
+            }
+            Ok(Evaluated::Terminated(termination)) => {
+                return Some(End::terminated(termination, name));
+            }
+            Err(error) => return Some(End::failed(format!("{name}: host error {error:?}"))),
+        }
+    }
+    None
+}
+
+/// The error `error` of a rejected load or of `link`, `what` naming which, judged by the case's
+/// `negative` (design, decision 11, "`negative`": `resolution`, "module loading or linking must
+/// fail with it"): a pass on the named error of the grammar, as a parse negative passes; a
+/// refusal or the nesting limit is a SyntaxError too but not the error the case names.
+fn resolution_judged(error: &Thrown, negative: &Negative<'_>, what: &str) -> End {
+    match negative {
+        Negative::Resolution(kind)
+            if error.name.as_deref() == Some(*kind)
+                && matches!(parse_kind(error), MessageKind::Grammar) =>
+        {
+            End::passed(format!("{what}: {error}"))
+        }
+        _ => End::failed(format!("{what}: {error}")),
+    }
+}
+
+/// Performs a microtask checkpoint, its steps added to `steps`: `None` when it completed, or
+/// the end of the run.
+fn module_checkpoint(agent: &mut Agent<RunnerHost>, steps: &mut u64) -> Option<End> {
+    let checkpoint = agent.perform_microtask_checkpoint();
+    *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
+    match checkpoint {
+        Ok(Evaluated::Normal(_)) => None,
+        Ok(Evaluated::Throw(_)) => Some(End::failed("checkpoint: threw")),
+        Ok(Evaluated::Terminated(termination)) => Some(End::terminated(termination, "checkpoint")),
+        Err(error) => Some(End::failed(format!("checkpoint: host error {error:?}"))),
+    }
+}
+
+/// A module run after its harness scripts parsed (design, decision 11, the bullet "Modules"):
+/// ParseModule of the case, whose [[HostDefined]] is its path ([`ModulePath`]); a case whose
+/// `negative` is a parse error is judged on the parse as a script case is. Otherwise the harness
+/// scripts are evaluated, then `load_requested_modules` of the case with that [[HostDefined]],
+/// the loader of `host.rs` finishing every load inside the hook, and a microtask checkpoint,
+/// their steps the run's. A pending graph fails the run; a rejected one is judged by a
+/// `resolution` negative ([`resolution_judged`]). Then `link`, whose `Throw` is judged the
+/// same way; a case with a `resolution` negative whose graph linked fails. Then
+/// `evaluate_module` and a checkpoint, and the evaluation's promise: fulfilled passes a case
+/// without a `negative` (an `async` case is judged by [`judge_async`]), rejected is judged as a
+/// script's throw is for a `runtime` negative.
+fn run_module(
+    agent: &mut Agent<RunnerHost>,
+    realm: &Realm,
+    (scripts, text): (&[(&String, Script)], &str),
+    (negative, asynchronous): (&Negative<'_>, bool),
+    module: &CaseRun,
+    (steps, before): (&mut u64, &mut Option<u64>),
+) -> End {
+    let defined: HostDefined = Rc::new(ModulePath(module.path.clone()));
+    let case = match agent.parse_module(realm, Source::Utf8(text), Some(Rc::clone(&defined))) {
+        Ok(Parsed::Parsed(case)) => Rc::new(case),
+        Ok(Parsed::Errors(errors)) => return parse_judged(agent, realm, &errors, negative),
+        Ok(Parsed::Terminated(termination)) => return End::terminated(termination, "parse"),
+        Err(error) => return End::failed(format!("parse: host error {error:?}")),
+    };
+    match negative {
+        Negative::None | Negative::Resolution(_) | Negative::Runtime(_) => {}
+        Negative::Parse(kind) => {
+            return End::failed(format!("the case parsed; a {kind} was expected at parse"));
+        }
+        Negative::Unknown(phase) => return End::failed(format!("unknown negative phase {phase}")),
+    }
+    *before = Some(agent.refusals());
+    if let Some(end) = evaluate_harness(agent, realm, scripts, steps) {
+        return end;
+    }
+    agent.host_mut().module_case = Some(ModuleCase {
+        checkout: module.checkout.clone(),
+        path: module.path.clone(),
+        module: Some(Rc::clone(&case)),
+    });
+    let loaded = agent.load_requested_modules(&case, Some(defined));
+    *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
+    let promise = match loaded {
+        Ok(Evaluated::Normal(promise)) => promise,
+        Ok(Evaluated::Throw(_)) => return End::failed("loading: threw"),
+        Ok(Evaluated::Terminated(termination)) => return End::terminated(termination, "loading"),
+        Err(error) => return End::failed(format!("loading: host error {error:?}")),
+    };
+    if let Some(end) = module_checkpoint(agent, steps) {
+        return end;
+    }
+    match agent.promise_state(&promise) {
+        Ok(PromiseState::Fulfilled(_)) => {}
+        Ok(PromiseState::Rejected(reason)) => {
+            let error = describe(agent, realm, &reason);
+            return resolution_judged(&error, negative, "loading rejected");
+        }
+        Ok(PromiseState::Pending) => return End::failed("loading: the graph's promise is pending"),
+        Err(error) => return End::failed(format!("loading: host error {error:?}")),
+    }
+    let linked = agent.link(&case);
+    *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
+    match linked {
+        Ok(Evaluated::Normal(())) => {}
+        Ok(Evaluated::Throw(thrown)) => {
+            let error = describe(agent, realm, &thrown);
+            return resolution_judged(&error, negative, "link");
+        }
+        Ok(Evaluated::Terminated(termination)) => return End::terminated(termination, "link"),
+        Err(error) => return End::failed(format!("link: host error {error:?}")),
+    }
+    if let Negative::Resolution(kind) = negative {
+        return End::failed(format!(
+            "the graph linked; a {kind} was expected at resolution"
+        ));
+    }
+    let evaluated = agent.evaluate_module(&case);
+    *steps = steps.saturating_add(agent.last_entry_steps().unwrap_or(0));
+    let promise = match evaluated {
+        Ok(Evaluated::Normal(promise)) => promise,
+        Ok(Evaluated::Throw(_)) => return End::failed("evaluate_module: threw"),
+        Ok(Evaluated::Terminated(termination)) => return End::terminated(termination, "case"),
+        Err(error) => return End::failed(format!("evaluate_module: host error {error:?}")),
+    };
+    if let Some(end) = module_checkpoint(agent, steps) {
+        return end;
+    }
+    match agent.promise_state(&promise) {
+        Ok(PromiseState::Fulfilled(_)) => match negative {
+            Negative::Runtime(kind) => End::failed(format!(
+                "the case completed; a {kind} was expected at runtime"
+            )),
+            _ if asynchronous => judge_async(agent, steps),
+            _ => End::passed(""),
+        },
+        Ok(PromiseState::Rejected(thrown)) => {
+            let error = describe(agent, realm, &thrown);
+            match negative {
+                Negative::Runtime(kind) if error.name.as_deref() == Some(*kind) => {
+                    End::passed(format!("threw {error}"))
+                }
+                _ => End::failed(format!("threw {error}")),
+            }
+        }
+        Ok(PromiseState::Pending) => End::failed("evaluate_module: the promise is pending"),
+        Err(error) => End::failed(format!("evaluate_module: host error {error:?}")),
     }
 }
 

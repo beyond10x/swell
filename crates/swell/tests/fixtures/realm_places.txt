@@ -25,13 +25,36 @@ global.Promise
 global.Map
 global.Set
 global.AggregateError
+global.SuppressedError
 global.Date
 global.WeakMap
 global.WeakSet
+global.WeakRef
+global.BigInt
+global.Iterator
+global.DataView
+global.ArrayBuffer
+global.DisposableStack
+global.FinalizationRegistry
+global.AsyncDisposableStack
+global.Int8Array
+global.Uint8Array
+global.Uint8ClampedArray
+global.Int16Array
+global.Uint16Array
+global.Int32Array
+global.Uint32Array
+global.Float16Array
+global.Float32Array
+global.Float64Array
+global.BigInt64Array
+global.BigUint64Array
 global.decodeURI
 global.decodeURIComponent
 global.encodeURI
 global.encodeURIComponent
+global.escape
+global.unescape
 %AsyncFunction.prototype%.constructor
 %AsyncFunction.prototype%.[[Prototype]]
 %AsyncGeneratorFunction.prototype%.constructor
@@ -77,6 +100,7 @@ global.Math.ceil
 global.Math.clz32
 global.Math.floor
 global.Math.fround
+global.Math.f16round
 global.Math.imul
 global.Math.min
 global.Math.round
@@ -144,12 +168,29 @@ global.Reflect.ownKeys
 global.Reflect.preventExtensions
 global.Reflect.set
 global.Reflect.setPrototypeOf
+global.BigInt.asIntN
+global.BigInt.asUintN
+global.Iterator.from
+global.Iterator.concat
+global.Iterator.zip
+global.Iterator.zipKeyed
+global.ArrayBuffer.isView
+global.ArrayBuffer[Symbol(Symbol.species)] get
+global.Int8Array.[[Prototype]]
+global.Uint8Array.fromBase64
+global.Uint8Array.fromHex
 global.[[Prototype]].hasOwnProperty
 global.[[Prototype]].propertyIsEnumerable
 global.[[Prototype]].toString
+global.[[Prototype]].__proto__ get
+global.[[Prototype]].__proto__ set
 global.[[Prototype]].isPrototypeOf
 global.[[Prototype]].toLocaleString
 global.[[Prototype]].valueOf
+global.[[Prototype]].__defineGetter__
+global.[[Prototype]].__defineSetter__
+global.[[Prototype]].__lookupGetter__
+global.[[Prototype]].__lookupSetter__
 %AsyncFunction.prototype%.[[Prototype]].caller get
 %AsyncFunction.prototype%.[[Prototype]].bind
 %AsyncFunction.prototype%.[[Prototype]].call
@@ -232,6 +273,20 @@ global.String.prototype.split
 global.String.prototype.match
 global.String.prototype.matchAll
 global.String.prototype.search
+global.String.prototype.substr
+global.String.prototype.anchor
+global.String.prototype.big
+global.String.prototype.blink
+global.String.prototype.bold
+global.String.prototype.fixed
+global.String.prototype.fontcolor
+global.String.prototype.fontsize
+global.String.prototype.italics
+global.String.prototype.link
+global.String.prototype.small
+global.String.prototype.strike
+global.String.prototype.sub
+global.String.prototype.sup
 global.String.prototype[Symbol(Symbol.iterator)]
 global.Boolean.prototype.toString
 global.Boolean.prototype.valueOf
@@ -245,6 +300,7 @@ global.Symbol.prototype.description get
 global.Symbol.prototype.toString
 global.Symbol.prototype.valueOf
 global.Symbol.prototype[Symbol(Symbol.toPrimitive)]
+global.RegExp.prototype.compile
 global.RegExp.prototype.exec
 global.RegExp.prototype.dotAll get
 global.RegExp.prototype.flags get
@@ -311,6 +367,7 @@ global.Date.prototype.getUTCMilliseconds
 global.Date.prototype.getUTCMinutes
 global.Date.prototype.getUTCMonth
 global.Date.prototype.getUTCSeconds
+global.Date.prototype.getYear
 global.Date.prototype.setDate
 global.Date.prototype.setFullYear
 global.Date.prototype.setHours
@@ -326,6 +383,7 @@ global.Date.prototype.setUTCMilliseconds
 global.Date.prototype.setUTCMinutes
 global.Date.prototype.setUTCMonth
 global.Date.prototype.setUTCSeconds
+global.Date.prototype.setYear
 global.Date.prototype.toDateString
 global.Date.prototype.toISOString
 global.Date.prototype.toJSON
@@ -346,4 +404,118 @@ global.WeakMap.prototype.set
 global.WeakSet.prototype.add
 global.WeakSet.prototype.delete
 global.WeakSet.prototype.has
+global.WeakRef.prototype.deref
+global.BigInt.prototype.toLocaleString
+global.BigInt.prototype.toString
+global.BigInt.prototype.valueOf
+global.Iterator.prototype.constructor get
+global.Iterator.prototype.constructor set
+global.Iterator.prototype.drop
+global.Iterator.prototype.filter
+global.Iterator.prototype.flatMap
+global.Iterator.prototype.map
+global.Iterator.prototype.take
+global.Iterator.prototype.every
+global.Iterator.prototype.find
+global.Iterator.prototype.forEach
+global.Iterator.prototype.includes
+global.Iterator.prototype.reduce
+global.Iterator.prototype.some
+global.Iterator.prototype.toArray
+global.Iterator.prototype.chunks
+global.Iterator.prototype.windows
+global.Iterator.prototype[Symbol(Symbol.iterator)]
+global.Iterator.prototype[Symbol(Symbol.toStringTag)] get
+global.Iterator.prototype[Symbol(Symbol.toStringTag)] set
+global.Iterator.prototype[Symbol(Symbol.dispose)]
+global.DataView.prototype.buffer get
+global.DataView.prototype.byteLength get
+global.DataView.prototype.byteOffset get
+global.DataView.prototype.getBigInt64
+global.DataView.prototype.getBigUint64
+global.DataView.prototype.getFloat16
+global.DataView.prototype.getFloat32
+global.DataView.prototype.getFloat64
+global.DataView.prototype.getInt8
+global.DataView.prototype.getInt16
+global.DataView.prototype.getInt32
+global.DataView.prototype.getUint8
+global.DataView.prototype.getUint16
+global.DataView.prototype.getUint32
+global.DataView.prototype.setBigInt64
+global.DataView.prototype.setBigUint64
+global.DataView.prototype.setFloat16
+global.DataView.prototype.setFloat32
+global.DataView.prototype.setFloat64
+global.DataView.prototype.setInt8
+global.DataView.prototype.setInt16
+global.DataView.prototype.setInt32
+global.DataView.prototype.setUint8
+global.DataView.prototype.setUint16
+global.DataView.prototype.setUint32
+global.ArrayBuffer.prototype.byteLength get
+global.ArrayBuffer.prototype.detached get
+global.ArrayBuffer.prototype.maxByteLength get
+global.ArrayBuffer.prototype.resizable get
+global.ArrayBuffer.prototype.resize
+global.ArrayBuffer.prototype.slice
+global.ArrayBuffer.prototype.transfer
+global.ArrayBuffer.prototype.transferToFixedLength
+global.DisposableStack.prototype.adopt
+global.DisposableStack.prototype.defer
+global.DisposableStack.prototype.dispose
+global.DisposableStack.prototype.disposed get
+global.DisposableStack.prototype.move
+global.DisposableStack.prototype.use
+global.FinalizationRegistry.prototype.register
+global.FinalizationRegistry.prototype.unregister
+global.AsyncDisposableStack.prototype.adopt
+global.AsyncDisposableStack.prototype.defer
+global.AsyncDisposableStack.prototype.disposeAsync
+global.AsyncDisposableStack.prototype.disposed get
+global.AsyncDisposableStack.prototype.move
+global.AsyncDisposableStack.prototype.use
+global.Int8Array.[[Prototype]].from
+global.Int8Array.[[Prototype]].of
+global.Int8Array.[[Prototype]][Symbol(Symbol.species)] get
+global.Uint8Array.prototype.setFromBase64
+global.Uint8Array.prototype.setFromHex
+global.Uint8Array.prototype.toBase64
+global.Uint8Array.prototype.toHex
 %AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncIterator)]
+%AsyncGeneratorFunction.prototype%.prototype.[[Prototype]][Symbol(Symbol.asyncDispose)]
+global.Int8Array.prototype.[[Prototype]].buffer get
+global.Int8Array.prototype.[[Prototype]].byteLength get
+global.Int8Array.prototype.[[Prototype]].byteOffset get
+global.Int8Array.prototype.[[Prototype]].length get
+global.Int8Array.prototype.[[Prototype]].entries
+global.Int8Array.prototype.[[Prototype]].keys
+global.Int8Array.prototype.[[Prototype]].values
+global.Int8Array.prototype.[[Prototype]].at
+global.Int8Array.prototype.[[Prototype]].includes
+global.Int8Array.prototype.[[Prototype]].indexOf
+global.Int8Array.prototype.[[Prototype]].lastIndexOf
+global.Int8Array.prototype.[[Prototype]].join
+global.Int8Array.prototype.[[Prototype]].toLocaleString
+global.Int8Array.prototype.[[Prototype]].every
+global.Int8Array.prototype.[[Prototype]].some
+global.Int8Array.prototype.[[Prototype]].forEach
+global.Int8Array.prototype.[[Prototype]].reduce
+global.Int8Array.prototype.[[Prototype]].reduceRight
+global.Int8Array.prototype.[[Prototype]].find
+global.Int8Array.prototype.[[Prototype]].findIndex
+global.Int8Array.prototype.[[Prototype]].findLast
+global.Int8Array.prototype.[[Prototype]].findLastIndex
+global.Int8Array.prototype.[[Prototype]].filter
+global.Int8Array.prototype.[[Prototype]].map
+global.Int8Array.prototype.[[Prototype]].slice
+global.Int8Array.prototype.[[Prototype]].subarray
+global.Int8Array.prototype.[[Prototype]].set
+global.Int8Array.prototype.[[Prototype]].copyWithin
+global.Int8Array.prototype.[[Prototype]].fill
+global.Int8Array.prototype.[[Prototype]].reverse
+global.Int8Array.prototype.[[Prototype]].sort
+global.Int8Array.prototype.[[Prototype]].toReversed
+global.Int8Array.prototype.[[Prototype]].toSorted
+global.Int8Array.prototype.[[Prototype]].with
+global.Int8Array.prototype.[[Prototype]][Symbol(Symbol.toStringTag)] get

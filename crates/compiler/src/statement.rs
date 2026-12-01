@@ -56,30 +56,119 @@
 //! (`#sec-let-and-const-declarations-runtime-semantics-evaluation`). A `for (let ...)` whose
 //! head has a record copies it before the first test and before each update
 //! ([`Instruction::CopyEnv`], `#sec-forbodyevaluation`).
+//!
+//! # Module items
+//!
+//! The body of a module ([`compile_module_body`], `#sec-module-semantics-runtime-semantics-evaluation`)
+//! is its items in source order: an ImportDeclaration compiles to nothing, and so do
+//! `export { ... }`, `export ... from` and `export * ...`; `export` of a declaration compiles as
+//! that declaration; `export default` of an expression is its value, named `"default"` when it
+//! is an anonymous function definition, stored into `*default*`; a nameless `export default`
+//! class is evaluated and stored there, and a nameless function declaration compiles to nothing,
+//! as every function declaration of the top level does, since InitializeEnvironment instantiates
+//! it (`#sec-exports-runtime-semantics-evaluation`). The value of an expression statement is
+//! dropped: a module has no completion value, and its body ends with the `Return` of `undefined`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use swell_syntax::Module;
 use swell_syntax::ast::{
-    BindingTarget, DeclKind, Expr, ExprId, ForInTarget, ForInit, FunctionId, IterationKind, Span,
-    Stmt, StmtId, VarDeclarator,
+    BindingTarget, DeclKind, Expr, ExprId, ForInStmt, ForInTarget, ForInit, ForStmt, FunctionId,
+    IterationKind, Span, Stmt, StmtId, VarDeclarator,
 };
+use swell_syntax::ast::{ExportDeclaration, ModuleItem};
 
-use crate::bytecode::{HandlerKind, Instruction, SlotName, TAG_NORMAL};
+use crate::bytecode::{Handler, HandlerKind, Instruction, SlotName, TAG_NORMAL};
 use crate::expression::Target;
-use crate::resolve::{Binding, ScopeKey, Site};
-use crate::{CompileError, Compiler, Constants, Control, JumpKind, List, Task, Tasks, malformed};
+use crate::resolve::{Binding, Resolution, ScopeKey, Site};
+use crate::{
+    Body, CompileError, Compiler, Constants, Control, JumpKind, List, Task, Tasks, malformed,
+};
 use swell_syntax::ledger::Meter;
 
-/// The names of a record's slots, `let` or `const` ones.
+/// The code of the body of `module` (the module documentation, "Module items"): run in a frame
+/// with the module environment as LexicalEnvironment, `this` undefined; with top-level `await`
+/// (`async_slot`) an `async` body whose activation is in that local slot.
+pub(crate) fn compile_module_body(
+    module: &Module,
+    resolution: &Resolution,
+    constants: &mut Constants,
+    async_slot: Option<u32>,
+    m: &Meter<'_>,
+) -> Result<Body, CompileError> {
+    let mut c = Compiler::new(&module.ast, resolution, constants, false, true, m);
+    c.this_undefined = true;
+    let end = Span::default();
+    // [[HasTLA]] (`#sec-execute-async-module`; `story:top-level-await`): the body is compiled
+    // as an `async` function's: `AsyncStart` makes the capability, the end returns `undefined`
+    // through `AsyncReturn`, and a throw that leaves the body is a `Catch` region whose block
+    // is `AsyncReject`.
+    let start = match async_slot {
+        Some(slot) => {
+            c.asynchronous = Some(slot);
+            c.emit(Instruction::AsyncStart(slot), end)?;
+            let start = c.label();
+            c.bind(start)?;
+            Some((slot, start))
+        }
+        None => None,
+    };
+    // A `using` declaration at the top of the module: the whole body is a scope of resources
+    // (`resources.rs`), disposed after the last item and by a throw out of it.
+    let using = module
+        .items
+        .iter()
+        .any(|item| matches!(item, ModuleItem::Stmt(s) if c.holds_using(core::slice::from_ref(s))));
+    if using {
+        let asynchronous = module
+            .items
+            .iter()
+            .any(|item| matches!(item, ModuleItem::Stmt(s) if c.holds_await_using(core::slice::from_ref(s))));
+        c.resources_open(end, asynchronous)?;
+    }
+    for item in &module.items {
+        m.visit()?;
+        let tasks = c.module_item(item)?;
+        c.run_tasks(tasks)?;
+    }
+    if using {
+        c.resources_close(end)?;
+    }
+    c.emit(Instruction::Undefined, end)?;
+    match start {
+        Some((slot, start)) => {
+            c.exit_return(end)?;
+            let rejected = c.label();
+            c.bind(rejected)?;
+            c.emit(Instruction::AsyncReject(slot), end)?;
+            c.handler(Handler {
+                kind: HandlerKind::Catch,
+                start,
+                end: rejected,
+                target: rejected,
+                items: 0,
+                envs: 0,
+                strict: c.strict,
+            })?;
+        }
+        None => c.emit(Instruction::Return, end)?,
+    }
+    c.finish()
+}
+
+/// The names of a record's slots, `let` or `const` ones; with `catch` they are the names of the
+/// pattern of a `catch` parameter, which the table marks ([`SlotName::catch_parameter`]).
 pub(crate) fn slot_names(
     constants: &mut Constants,
     names: &[(String, bool)],
+    catch: bool,
     m: &Meter<'_>,
 ) -> Result<Vec<SlotName>, CompileError> {
     let mut table = m.with_capacity(names.len())?;
     for (name, constant) in names {
         let k = constants.string_str(name, m)?;
-        table.push(SlotName::lexical(k, *constant).ok_or(CompileError::TooMany("strings"))?);
+        let slot = SlotName::lexical(k, *constant).ok_or(CompileError::TooMany("strings"))?;
+        table.push(if catch { slot.catch_parameter() } else { slot });
     }
     Ok(table)
 }
@@ -99,6 +188,42 @@ pub(crate) fn leave_scope(
 }
 
 impl<'a, 'm> Compiler<'a, 'm> {
+    /// The tasks of the module item `item` (the module documentation, "Module items").
+    pub(crate) fn module_item(&mut self, item: &ModuleItem) -> Result<Tasks<'a, 'm>, CompileError> {
+        let mut t = Tasks::new(self.m);
+        match item {
+            ModuleItem::Import(_)
+            | ModuleItem::Export(
+                ExportDeclaration::Star { .. }
+                | ExportDeclaration::StarAs { .. }
+                | ExportDeclaration::NamedFrom { .. }
+                | ExportDeclaration::Named { .. },
+            ) => {}
+            ModuleItem::Stmt(s)
+            | ModuleItem::Export(
+                ExportDeclaration::Declaration(s)
+                | ExportDeclaration::DefaultDeclaration { statement: s, .. },
+            ) => t.push(Task::Stmt(*s))?,
+            // `#sec-exports-runtime-semantics-evaluation`: the value, NamedEvaluation with
+            // "default" for an anonymous function definition (the resolver gave the name), then
+            // InitializeBoundName of `*default*`.
+            ModuleItem::Export(ExportDeclaration::DefaultExpression { statement, .. }) => {
+                let node = self
+                    .ast
+                    .stmt(*statement)
+                    .ok_or_else(|| malformed("a statement index"))?;
+                let Stmt::Expression(e) = &node.stmt else {
+                    return Err(malformed("an export default without its expression"));
+                };
+                let store = self.plain_store(Site::VarDecl(*statement, 0))?;
+                t.push(Task::Expr(*e))?;
+                t.push(Task::Emit(store, node.span))?;
+                t.push(Task::Emit(Instruction::Pop, node.span))?;
+            }
+        }
+        Ok(t)
+    }
+
     /// The tasks of the statement `id`; a loop gets the label set `labels`.
     pub(crate) fn statement(
         &mut self,
@@ -125,12 +250,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 }
                 let is_loop = matches!(
                     self.ast.stmt(item).map(|n| &n.stmt),
-                    Some(
-                        Stmt::DoWhile { .. }
-                            | Stmt::While { .. }
-                            | Stmt::For { .. }
-                            | Stmt::ForIn { .. }
-                    )
+                    Some(Stmt::DoWhile { .. } | Stmt::While { .. } | Stmt::For(_) | Stmt::ForIn(_))
                 );
                 if is_loop {
                     t.push(Task::LabelledLoop(item, labels))?;
@@ -149,14 +269,23 @@ impl<'a, 'm> Compiler<'a, 'm> {
             }
             // `#sec-block-runtime-semantics-evaluation`, with BlockDeclarationInstantiation.
             Stmt::Block(list) => {
+                // A block with a `using` declaration is a scope of resources around its record
+                // (`resources.rs`).
+                let using = self.holds_using(list);
+                if using {
+                    t.push(Task::ResourcesOpen(span, self.holds_await_using(list)))?;
+                }
                 let record = self.enter_scope(ScopeKey::Block(id), span, &mut t)?;
                 self.block_functions(list, &mut t)?;
                 t.extend(list.iter().map(|s| Task::Stmt(*s)))?;
                 leave_scope(record, span, &mut t)?;
+                if using {
+                    t.push(Task::ResourcesClose(span))?;
+                }
             }
             // `#sec-let-and-const-declarations-runtime-semantics-evaluation`.
             Stmt::Var(kind, declarators) if kind.is_lexical() => {
-                self.lexical_declarators(id, declarators, &mut t)?;
+                self.lexical_declarators(id, *kind, declarators, &mut t)?;
             }
             // `#sec-variable-statement-runtime-semantics-evaluation`.
             Stmt::Var(_, declarators) => self.declarators(id, declarators, &mut t)?,
@@ -165,8 +294,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
             // function declaration, which FunctionDeclarationInstantiation,
             // GlobalDeclarationInstantiation, EvalDeclarationInstantiation or, in a block, the
             // entry of the block ([`Compiler::block_functions`]) instantiates
-            // (`#sec-function-definitions-runtime-semantics-evaluation`).
-            Stmt::Empty | Stmt::Debugger | Stmt::FunctionDeclaration(_) => {}
+            // (`#sec-function-definitions-runtime-semantics-evaluation`); the one that
+            // B.3.2 gives a `var` binding also copies its block binding there
+            // ([`Compiler::annex_b_copy`]).
+            Stmt::Empty | Stmt::Debugger => {}
+            Stmt::FunctionDeclaration(f) => self.annex_b_copy(*f, span, &mut t)?,
             // `#sec-class-definitions-runtime-semantics-evaluation`: BindingClassDeclarationEvaluation,
             // ClassDefinitionEvaluation (`class.rs`), then InitializeBoundName of the name in the
             // block's, the function's or eval code's scope, or the global environment's
@@ -235,20 +367,31 @@ impl<'a, 'm> Compiler<'a, 'm> {
             // with `let` or `const` is a scope around the loop
             // (`#sec-runtime-semantics-forloopevaluation`), whose record a `let` head copies
             // for each iteration (`#sec-createperiterationenvironment`).
-            Stmt::For {
-                init,
-                test,
-                update,
-                body,
-            } => {
+            Stmt::For(f) => {
+                let ForStmt {
+                    init,
+                    test,
+                    update,
+                    body,
+                } = &**f;
                 self.reset_completion(span, &mut t)?;
+                // A `using` head is a scope of resources around the whole loop, outside the
+                // head's record: the list is an operand stack entry the loop's control entry
+                // counts, and the loop's end disposes it once (`resources.rs`).
+                let using = matches!(init, Some(ForInit::Var(kind, _)) if kind.is_using());
+                if using {
+                    t.push(Task::ResourcesOpen(
+                        span,
+                        matches!(init, Some(ForInit::Var(DeclKind::AwaitUsing, _))),
+                    ))?;
+                }
                 let mut record = false;
                 let mut copy = false;
                 match init {
                     Some(ForInit::Var(kind, declarators)) if kind.is_lexical() => {
                         record = self.enter_scope(ScopeKey::Head(id), span, &mut t)?;
                         copy = record && *kind == DeclKind::Let;
-                        self.lexical_declarators(id, declarators, &mut t)?;
+                        self.lexical_declarators(id, *kind, declarators, &mut t)?;
                     }
                     Some(ForInit::Var(_, declarators)) => {
                         self.declarators(id, declarators, &mut t)?;
@@ -271,7 +414,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 t.push(Task::PushControl(Control::Loop {
                     exit,
                     next,
-                    items: self.items,
+                    // The list of a `using` head is not counted yet: its task has not run.
+                    items: self.items.saturating_add(u32::from(using)),
                     envs: self.envs.saturating_add(u32::from(record)),
                     labels: core::mem::take(&mut labels),
                 }))?;
@@ -288,61 +432,57 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 t.push(Task::Goto(top, span))?;
                 t.push(Task::Bind(exit))?;
                 leave_scope(record, span, &mut t)?;
+                if using {
+                    t.push(Task::ResourcesClose(span))?;
+                }
             }
             // `#sec-for-in-and-for-of-statements-runtime-semantics-labelledevaluation`:
             // ForIn/OfHeadEvaluation, then ForIn/OfBodyEvaluation
             // (`#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset`),
             // the enumerator on the operand stack for the whole loop; for-of, the Iterator Record.
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                iteration: IterationKind::Iterate,
-            } => {
-                self.for_of(id, span, target, *object, *body, labels, &mut t)?;
-            }
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                iteration: IterationKind::AsyncIterate,
-            } => {
-                self.for_await(id, span, target, *object, *body, labels, &mut t)?;
-            }
-            Stmt::ForIn {
-                target: ForInTarget::Var(kind, target),
-                object,
-                body,
-                ..
-            } if kind.is_lexical() => {
-                self.lexical_for_in(id, span, target, *object, *body, labels, &mut t)?;
-            }
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                ..
-            } => {
-                self.reset_completion(span, &mut t)?;
-                let (top, exit) = (self.label(), self.label());
-                t.push(Task::Expr(*object))?;
-                t.push(Task::Emit(Instruction::ForInStart, span))?;
-                t.push(Task::ItemsUp)?;
-                t.push(Task::Bind(top))?;
-                t.push(Task::Emit(Instruction::ForInNext(exit), span))?;
-                self.put_to_head(id, span, target, &mut t)?;
-                t.push(self.enter_loop(
-                    exit,
-                    top,
-                    self.items.saturating_add(1),
-                    core::mem::take(&mut labels),
-                ))?;
-                t.push(Task::Stmt(*body))?;
-                t.push(Task::PopControl(None))?;
-                t.push(Task::Goto(top, span))?;
-                t.push(Task::Bind(exit))?;
-                t.push(Task::Emit(Instruction::Pop, span))?;
-                t.push(Task::ItemsDown)?;
+            Stmt::ForIn(f) => {
+                let ForInStmt {
+                    target,
+                    object,
+                    body,
+                    iteration,
+                } = &**f;
+                match (iteration, target) {
+                    (IterationKind::Iterate, target) => {
+                        self.for_of(id, span, target, *object, *body, labels, &mut t)?;
+                    }
+                    (IterationKind::AsyncIterate, target) => {
+                        self.for_await(id, span, target, *object, *body, labels, &mut t)?;
+                    }
+                    (_, ForInTarget::Var(kind, target)) if kind.is_lexical() => {
+                        self.lexical_for_in(id, span, target, *object, *body, labels, &mut t)?;
+                    }
+                    (_, target) => {
+                        self.reset_completion(span, &mut t)?;
+                        let (top, exit) = (self.label(), self.label());
+                        if let ForInTarget::VarInit(name, init) = target {
+                            self.for_in_initializer(id, name, *init, &mut t)?;
+                        }
+                        t.push(Task::Expr(*object))?;
+                        t.push(Task::Emit(Instruction::ForInStart, span))?;
+                        t.push(Task::ItemsUp)?;
+                        t.push(Task::Bind(top))?;
+                        t.push(Task::Emit(Instruction::ForInNext(exit), span))?;
+                        self.put_to_head(id, span, target, &mut t)?;
+                        t.push(self.enter_loop(
+                            exit,
+                            top,
+                            self.items.saturating_add(1),
+                            core::mem::take(&mut labels),
+                        ))?;
+                        t.push(Task::Stmt(*body))?;
+                        t.push(Task::PopControl(None))?;
+                        t.push(Task::Goto(top, span))?;
+                        t.push(Task::Bind(exit))?;
+                        t.push(Task::Emit(Instruction::Pop, span))?;
+                        t.push(Task::ItemsDown)?;
+                    }
+                }
             }
             // `#sec-continue-statement-runtime-semantics-evaluation`.
             Stmt::Continue(label) => {
@@ -365,7 +505,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Stmt::Return(e) => {
                 match e {
                     Some(e) => {
-                        t.push(Task::Expr(*e))?;
+                        if self.is_tail_return() {
+                            t.push(Task::TailExpr(*e))?;
+                        } else {
+                            t.push(Task::Expr(*e))?;
+                        }
                         if let (Some(_), Some(slot)) = (self.generator, self.asynchronous) {
                             self.await_value(slot, span, &mut t)?;
                         }
@@ -434,16 +578,12 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 t.push(Task::Emit(Instruction::PopEnv, span))?;
                 t.push(Task::EnvsDown)?;
             }
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-            } => self.try_statement(
+            Stmt::Try(try_stmt) => self.try_statement(
                 id,
                 span,
-                block,
-                handler.is_some(),
-                finalizer.as_deref(),
+                &try_stmt.block,
+                try_stmt.handler.is_some(),
+                try_stmt.finalizer.as_deref(),
                 &mut t,
             )?,
         }
@@ -521,7 +661,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
         };
         let record = !scope.env.is_empty();
         if record {
-            let index = self.lexical_table(&scope.env)?;
+            let catch = matches!(key, ScopeKey::CatchParameter(_));
+            let index = self.lexical_table(&scope.env, catch)?;
             t.push(Task::Emit(Instruction::PushLexicalEnv(index), span))?;
             t.push(Task::EnvsUp)?;
         }
@@ -563,6 +704,45 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(())
     }
 
+    /// The copy of B.3.2.1 (function code), B.3.2.2 and B.3.2.3 (script and eval code) at the
+    /// place of the function declaration `f` of a block: the value of its block binding stored
+    /// into the `var` binding of the same name, when the resolver found one for it
+    /// ([`Site::AnnexB`]; the declaration has none when it is no candidate, or for an
+    /// `arguments` that no `var` or function of the body binds), as
+    /// `SetMutableBinding(F, v, false)` of the variable environment. In function code the `var` binding is a place the compiler knows:
+    /// a local slot or a slot of an environment, stored through the site of the declaration, so
+    /// that a `catch` parameter, a `let` or another block binding of the same name between the
+    /// two is never written. In script and eval code the variable environment is the global
+    /// object or the eval record, which only the run time knows: [`Instruction::AnnexBStore`]
+    /// stores into it when the bit of the declaration is set for the frame. The declaration of
+    /// a function at the top level, and any other, compiles to nothing.
+    fn annex_b_copy(
+        &mut self,
+        f: FunctionId,
+        span: Span,
+        t: &mut Tasks<'_, '_>,
+    ) -> Result<(), CompileError> {
+        let index = self.resolution.annex_b_indices.get(&f).copied();
+        let var = self.resolution.sites.get(&Site::AnnexB(f)).cloned();
+        let store = match (index, var) {
+            (Some(index), _) => Instruction::AnnexBStore { index },
+            (None, Some(Binding::Local(n))) => Instruction::SetLocal(n),
+            (None, Some(Binding::Env { hops, slot })) => Instruction::SetEnv { hops, slot },
+            _ => return Ok(()),
+        };
+        let load = match self.binding(Site::Declaration(f))? {
+            Binding::Local(n) => Instruction::GetLocal(n),
+            Binding::Env { hops, slot } => Instruction::GetEnv { hops, slot },
+            _ => return Err(malformed("a block function's binding")),
+        };
+        t.push(Task::Emit(load, span))?;
+        t.push(Task::Emit(store, span))?;
+        if index.is_none() {
+            t.push(Task::Emit(Instruction::Pop, span))?;
+        }
+        Ok(())
+    }
+
     /// The entry of the scope of the top level of the body of function `id`, before its
     /// function declarations are instantiated (`#sec-functiondeclarationinstantiation`, steps
     /// 30 to 36): emitted at once, at the start of the function's code.
@@ -583,9 +763,14 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(())
     }
 
-    /// A `scopes` entry naming the slots `names` of a record of `let` and `const` bindings.
-    fn lexical_table(&mut self, names: &[(String, bool)]) -> Result<u32, CompileError> {
-        let table = slot_names(self.constants, names, self.m)?;
+    /// A `scopes` entry naming the slots `names` of a record of `let` and `const` bindings; with
+    /// `catch`, of the pattern of a `catch` parameter ([`slot_names`]).
+    fn lexical_table(
+        &mut self,
+        names: &[(String, bool)],
+        catch: bool,
+    ) -> Result<u32, CompileError> {
+        let table = slot_names(self.constants, names, catch, self.m)?;
         let index =
             u32::try_from(self.scopes.len()).map_err(|_| CompileError::TooMany("environments"))?;
         self.m.push(&mut self.scopes, table)?;
@@ -596,9 +781,14 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// value, `undefined` without an initializer, then InitializeBinding of its binding: the
     /// store into its slot, or into the global environment's [[DeclarativeRecord]] for a name
     /// of the script's top level (`#sec-let-and-const-declarations-runtime-semantics-evaluation`).
+    /// Of a `using` declaration the value is added to the scope's resource list first
+    /// ([`Instruction::AddDisposable`], `resources.rs`: AddDisposableResource, then
+    /// InitializeReferencedBinding); of an `await using` one the same with the hint
+    /// `async-dispose` (`AddDisposable(true)`).
     fn lexical_declarators(
         &mut self,
         id: StmtId,
+        kind: DeclKind,
         declarators: &[VarDeclarator],
         t: &mut Tasks<'_, '_>,
     ) -> Result<(), CompileError> {
@@ -627,6 +817,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
             match d.init {
                 Some(init) => t.push(Task::Expr(init))?,
                 None => t.push(Task::Emit(Instruction::Undefined, span))?,
+            }
+            if kind.is_using() {
+                let asynchronous = kind == DeclKind::AwaitUsing;
+                t.push(Task::Emit(Instruction::AddDisposable(asynchronous), span))?;
             }
             t.push(Task::Emit(store, span))?;
             t.push(Task::Emit(Instruction::Pop, span))?;
@@ -705,6 +899,24 @@ impl<'a, 'm> Compiler<'a, 'm> {
         t.push(Task::Emit(Instruction::Pop, name_span))
     }
 
+    /// The initializer of the head `for (var name = init in ...)` of the for-in `id`, in
+    /// non-strict code: evaluated, and put to the `var` binding once, before the head's
+    /// expression (`#sec-initializers-in-forin-statement-heads`, steps 2 to 5).
+    fn for_in_initializer(
+        &mut self,
+        id: StmtId,
+        name: &BindingTarget,
+        init: ExprId,
+        t: &mut Tasks<'_, '_>,
+    ) -> Result<(), CompileError> {
+        let target = Target::Binding(self.binding(Site::ForInVar(id))?);
+        let span = name.span();
+        t.append(self.reference(&target, false, span)?)?;
+        t.push(Task::Expr(init))?;
+        t.push(Task::Emit(self.put(&target)?, span))?;
+        t.push(Task::Emit(Instruction::Pop, span))
+    }
+
     /// The value on top, a key or a value of the iterator, goes to the `var` or left-hand side
     /// head of the for-in or for-of `id`, and is dropped: each iteration evaluates the target's
     /// reference, then puts, or destructures the value with the pattern of the head
@@ -719,6 +931,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     ) -> Result<(), CompileError> {
         let pattern = match target {
             ForInTarget::Var(_, target) => target.pattern(),
+            ForInTarget::VarInit(..) => None,
             ForInTarget::Expression(e) => self
                 .ast
                 .expr(*e)
@@ -736,7 +949,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             return t.push(Task::Emit(Instruction::Pop, pspan));
         }
         let (target, target_span) = match target {
-            ForInTarget::Var(_, name) => (
+            ForInTarget::Var(_, name) | ForInTarget::VarInit(name, _) => (
                 Target::Binding(self.binding(Site::ForInVar(id))?),
                 name.span(),
             ),
@@ -803,9 +1016,23 @@ impl<'a, 'm> Compiler<'a, 'm> {
         }))?;
         t.push(Task::Bind(top))?;
         t.push(Task::Emit(Instruction::IteratorStep(exit), span))?;
+        // A `using` head: each pass is a scope of resources, whose list goes under the value
+        // the step left, and is disposed at the end of the pass (`resources.rs`).
+        let using = matches!(target, ForInTarget::Var(kind, _) if kind.is_using());
+        if using {
+            t.push(Task::ResourcesOpen(
+                span,
+                matches!(target, ForInTarget::Var(DeclKind::AwaitUsing, _)),
+            ))?;
+            t.push(Task::Emit(Instruction::Bury(1), span))?;
+        }
         let iteration = match target {
             ForInTarget::Var(kind, target) if kind.is_lexical() => {
                 let iteration = self.enter_scope(ScopeKey::Iteration(id), span, t)?;
+                if kind.is_using() {
+                    let asynchronous = *kind == DeclKind::AwaitUsing;
+                    t.push(Task::Emit(Instruction::AddDisposable(asynchronous), span))?;
+                }
                 self.initialize_head(id, target, t)?;
                 iteration
             }
@@ -816,6 +1043,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
         };
         t.push(Task::Stmt(body))?;
         leave_scope(iteration, span, t)?;
+        if using {
+            t.push(Task::ResourcesClose(span))?;
+        }
         t.push(Task::PopControl(Some(key)))?;
         t.push(Task::Goto(top, span))?;
         t.push(Task::Bind(end))?;
@@ -912,9 +1142,21 @@ impl<'a, 'm> Compiler<'a, 'm> {
         t.push(Task::Bind(normal))?;
         t.push(Task::Emit(Instruction::AsyncIteratorStep(exit), span))?;
         t.push(Task::Bind(start))?;
+        // An `await using` or `using` head: each pass is a scope of resources, as in
+        // [`Compiler::for_of`].
+        let using = matches!(target, ForInTarget::Var(kind, _) if kind.is_using());
+        if using {
+            let asynchronous = matches!(target, ForInTarget::Var(DeclKind::AwaitUsing, _));
+            t.push(Task::ResourcesOpen(span, asynchronous))?;
+            t.push(Task::Emit(Instruction::Bury(1), span))?;
+        }
         let iteration = match target {
             ForInTarget::Var(kind, target) if kind.is_lexical() => {
                 let iteration = self.enter_scope(ScopeKey::Iteration(id), span, t)?;
+                if kind.is_using() {
+                    let asynchronous = *kind == DeclKind::AwaitUsing;
+                    t.push(Task::Emit(Instruction::AddDisposable(asynchronous), span))?;
+                }
                 self.initialize_head(id, target, t)?;
                 iteration
             }
@@ -925,6 +1167,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
         };
         t.push(Task::Stmt(body))?;
         leave_scope(iteration, span, t)?;
+        if using {
+            t.push(Task::ResourcesClose(span))?;
+        }
         t.push(Task::PopControl(Some(key)))?;
         t.push(Task::Goto(top, span))?;
         t.push(Task::Bind(end))?;
@@ -994,20 +1239,38 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 closes: false,
             }))?;
         }
+        // The catch block sees what a call in the try block throws, so no call there is in tail
+        // position (`tail.rs`); a `finally` block is a `Control::Finally` entry already.
+        let blocks_tail = finalizer.is_none();
+        if blocks_tail {
+            t.push(Task::TailBlocker(true))?;
+        }
+        // The block of the `try`, of the `catch` and of the `finally` is a block: one with a
+        // `using` declaration is a scope of resources (`resources.rs`).
+        let using = self.holds_using(block);
+        if using {
+            t.push(Task::ResourcesOpen(span, self.holds_await_using(block)))?;
+        }
         let record = self.enter_scope(ScopeKey::Try(id), span, t)?;
         self.block_functions(block, t)?;
         t.extend(block.iter().map(|s| Task::Stmt(*s)))?;
         leave_scope(record, span, t)?;
+        if using {
+            t.push(Task::ResourcesClose(span))?;
+        }
         let catch_end = if catch {
-            let Some(Stmt::Try {
-                handler: Some(h), ..
-            }) = self.ast.stmt(id).map(|n| &n.stmt)
-            else {
+            let Some(Stmt::Try(try_stmt)) = self.ast.stmt(id).map(|n| &n.stmt) else {
+                return Err(malformed("a catch clause"));
+            };
+            let Some(h) = &try_stmt.handler else {
                 return Err(malformed("a catch clause"));
             };
             let catch_end = self.label();
             t.push(Task::Goto(normal, span))?;
             t.push(Task::Bind(block_end))?;
+            if blocks_tail {
+                t.push(Task::TailBlocker(false))?;
+            }
             // The exception is on top: it initializes the parameter, in an environment of its
             // own when a function inside the clause uses it. A `catch` without a parameter
             // drops it and makes no environment (`Catch : catch Block`).
@@ -1032,7 +1295,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                             // Named when it encloses a `with` body (`resolve.rs`).
                             let push = if self.resolution.named_catches.contains(&id) {
                                 let name = SlotName::plain(self.string(&param.name)?)
-                                    .ok_or(crate::CompileError::TooMany("strings"))?;
+                                    .ok_or(crate::CompileError::TooMany("strings"))?
+                                    .catch_parameter();
                                 let index = u32::try_from(self.scopes.len())
                                     .map_err(|_| crate::CompileError::TooMany("environments"))?;
                                 let mut table = self.m.with_capacity(1)?;
@@ -1058,10 +1322,17 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 }
             };
             self.reset_completion(span, t)?;
+            let using = self.holds_using(&h.body);
+            if using {
+                t.push(Task::ResourcesOpen(span, self.holds_await_using(&h.body)))?;
+            }
             let record = self.enter_scope(ScopeKey::Catch(id), span, t)?;
             self.block_functions(&h.body, t)?;
             t.extend(h.body.iter().map(|s| Task::Stmt(*s)))?;
             leave_scope(record, span, t)?;
+            if using {
+                t.push(Task::ResourcesClose(span))?;
+            }
             leave_scope(names, span, t)?;
             if env {
                 t.push(Task::Emit(Instruction::PopEnv, span))?;
@@ -1071,6 +1342,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             catch_end
         } else {
             t.push(Task::Bind(block_end))?;
+            if blocks_tail {
+                t.push(Task::TailBlocker(false))?;
+            }
             block_end
         };
         match finalizer {
@@ -1090,10 +1364,17 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 // UpdateEmpty(finallyResult, undefined): its own value or undefined, not the
                 // value it kept.
                 self.reset_completion(span, t)?;
+                let using = self.holds_using(list);
+                if using {
+                    t.push(Task::ResourcesOpen(span, self.holds_await_using(list)))?;
+                }
                 let record = self.enter_scope(ScopeKey::Finally(id), span, t)?;
                 self.block_functions(list, t)?;
                 t.extend(list.iter().map(|s| Task::Stmt(*s)))?;
                 leave_scope(record, span, t)?;
+                if using {
+                    t.push(Task::ResourcesClose(span))?;
+                }
                 if self.script {
                     t.push(Task::Emit(Instruction::StoreCompletion, span))?;
                     t.push(Task::ItemsDown)?;

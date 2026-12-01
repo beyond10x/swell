@@ -18,16 +18,18 @@
 # 2. bound: SLOW_COLLECT_WAIT=1 and builds that hang. The same exits non-zero within 8 s,
 #    prints "wrote no status within 1 s of waiting", and the builds' process group is gone
 #    within 3 s after: the wait is bounded by SLOW_COLLECT_WAIT.
-# 3. same: each of the three background builds (opt1, lib, collect) and the run at opt-level 1
+# 3. same: each of the background builds (opt1; lib and collect, one call) and each run at opt-level 1
 #    that reads it have the same RUSTFLAGS, CARGO_INCREMENTAL and SWELL_FULL_COUNTS, and the
-#    same arguments but --no-run on one side and --config-file <file> -E <filter> on the other;
-#    otherwise cargo builds again in the foreground and the build beside slow-test262 is lost,
-#    with every run green. SWELL_FULL_COUNTS counts: the library's unit tests read it when they
-#    are compiled.
-# 4. sum: SLOW_COLLECT_WAIT=4, a build opt1 of 3 s and a build lib that hangs. slow-tests
-#    fails naming the build lib, "within 4 s of waiting for the lane's builds in sum, <t> s
-#    waited, <l> s of them for the build lib", with t the wait for opt1 plus l, t at most 5 and l
-#    at most 2: the three waits share one bound, under the part's, not one each.
+#    same arguments but --no-run on one side and --config-file <file> -E <filter> on the other,
+#    the targets (--lib, --test <name>) left out of that comparison: the run's targets are
+#    among the build's, which is one call for lib and collect. Otherwise cargo builds again in
+#    the foreground and the build beside the job's other work is lost, with every run green.
+#    SWELL_FULL_COUNTS counts: the library's unit tests read it when they are compiled.
+# 4. sum: SLOW_COLLECT_WAIT=6, a build opt1 of 5 s and a build lib that hangs. slow-tests
+#    fails naming the build lib, "within 6 s of waiting for the lane's builds in sum, <t> s
+#    waited, <l> s of them for the build lib", with t the wait for opt1 (at least 2 s: the build
+#    opt0 and the collect mode's stack tests run before it) plus l, t at most 7 and l at most
+#    4: the three waits share one bound, under the part's, not one each.
 # Run from the repository root: sh tests/gate/slow-collect-a-lane-reads-only-its-own-build.sh
 unset CI GITHUB_ACTIONS FORCE_COLOR CLICOLOR_FORCE CARGO_TARGET_DIR SWELL_FULL_COUNTS SLOW_COLLECT SLOW_COLLECT_WAIT STUB_BUILD STUB_BUILD_MATCH STUB_BUILD_SECS STUB_COMPILE STUB_DROP STUB_DOUBLE STUB_FAIL
 export NO_COLOR=1 CARGO_TERM_COLOR=never
@@ -108,7 +110,7 @@ bound_began=$(date +%s.%N)
 
 # 4 starts beside 2: one bound for the three waits; opt1 takes 3 s, lib hangs.
 plant sum || { echo "$name: FAIL cannot plant run-sum"; exit 1; }
-(export STUB_BUILD_SECS=3 STUB_BUILD_MATCH=--lib; go sum hang slow-collect-start slow-tests SLOW_COLLECT=lane SLOW_COLLECT_WAIT=4) &
+(export STUB_BUILD_SECS=5 STUB_BUILD_MATCH=--lib; go sum hang slow-collect-start slow-tests SLOW_COLLECT=lane SLOW_COLLECT_WAIT=6) &
 sp=$!
 sum_began=$(date +%s.%N)
 
@@ -133,15 +135,29 @@ grep -qF 'the build opt1 that the lane started failed, exit 3' "$dir/stale.out" 
 plant same || { echo "$name: FAIL cannot plant run-same"; exit 1; }
 go same ok slow-collect-start slow-tests SLOW_COLLECT=lane || fail "the lane exited non-zero on builds that passed ($dir/same.out)"
 # key <line>: the profile, feature, RUSTFLAGS, CARGO_INCREMENTAL, SWELL_FULL_COUNTS and the
-# arguments of a stub line, without --no-run, --config-file <file> and -E <filter> (last).
+# arguments of a stub line, without --no-run, --config-file <file>, -E <filter> (last) and the
+# targets --lib and --test <name>.
 key() {
   printf '%s\n' "$1" | awk '{
     k = ""
     n = split("profile features full rustflags incremental", f, " ")
     for (i = 1; i <= n; i++) if (match($0, " " f[i] "=(\\[[^]]*\\]|[^ ]*)")) k = k substr($0, RSTART, RLENGTH)
     a = $0; sub(/^.* args: /, "", a); sub(/ -E .*$/, "", a); sub(/ --config-file [^ ]*/, "", a); sub(/^--no-run /, "", a); sub(/ --no-run /, " ", a)
-    gsub(/  +/, " ", a)
+    n = split(a, w, " "); a = ""
+    for (i = 1; i <= n; i++) {
+      if (w[i] == "--lib") continue
+      if (w[i] == "--test") { i++; continue }
+      a = a (a == "" ? "" : " ") w[i]
+    }
     print k " args: " a
+  }'
+}
+# targets <line>: the targets of a stub line, one per line ("lib", "test:<name>").
+targets() {
+  printf '%s\n' "$1" | awk '{
+    a = $0; sub(/^.* args: /, "", a); sub(/ -E .*$/, "", a)
+    n = split(a, w, " ")
+    for (i = 1; i <= n; i++) { if (w[i] == "--lib") print "lib"; if (w[i] == "--test" && i < n) print "test:" w[i + 1] }
   }'
 }
 log=$dir/run-same/stub/log
@@ -154,6 +170,11 @@ for pair in "opt1|features=none .* -p swell-num " "lib|features=collect-every-sa
   kb=$(key "$bl")
   kr=$(key "$rl")
   [ -n "$kb" ] && [ "$kb" = "$kr" ] || fail "the background build $b and the run at opt-level 1 that reads it differ for cargo, so cargo builds again in the foreground: build [$kb], run [$kr]"
+  tb=$(targets "$bl")
+  for tr in $(targets "$rl"); do
+    printf '%s\n' "$tb" | grep -qxF "$tr" || fail "the run at opt-level 1 of the build $b runs the target $tr, which its background build does not build: build [$bl], run [$rl]"
+  done
+  [ -n "$(targets "$rl")" ] || [ "$b" = opt1 ] || fail "the run of the build $b names no target ($rl)"
 done
 
 # 2, read: at most 8 s after its start.
@@ -181,17 +202,17 @@ while kill -0 "$sp" 2>/dev/null &&
 spg=$(cat "$dir/run-sum/.out/slow-collect/pid" 2>/dev/null)
 if kill -0 "$sp" 2>/dev/null; then
   kill -KILL "$sp" 2>/dev/null
-  fail "slow-tests still waited 20 s after its start with SLOW_COLLECT_WAIT=4, a build opt1 of 3 s and a build lib that hangs ($dir/sum.out)"
+  fail "slow-tests still waited 20 s after its start with SLOW_COLLECT_WAIT=6, a build opt1 of 5 s and a build lib that hangs ($dir/sum.out)"
 else
   if wait "$sp"; then fail "the lane exited 0 when the build lib wrote no status within SLOW_COLLECT_WAIT ($dir/sum.out)"; fi
   w1=$(sed -n 's/^slow-build opt1 .* waited \([0-9]*\) s: .*/\1/p' "$dir/sum.out")
-  line=$(grep -F 'slow-tests: the build lib that the lane started wrote no status within 4 s of waiting for the lane'"'"'s builds in sum, ' "$dir/sum.out")
+  line=$(grep -F 'slow-tests: the build lib that the lane started wrote no status within 6 s of waiting for the lane'"'"'s builds in sum, ' "$dir/sum.out")
   total=$(printf '%s\n' "$line" | sed -n 's/.* in sum, \([0-9]*\) s waited, \([0-9]*\) s of them for the build lib .*/\1/p')
   wl=$(printf '%s\n' "$line" | sed -n 's/.* in sum, \([0-9]*\) s waited, \([0-9]*\) s of them for the build lib .*/\2/p')
   if [ -z "$w1" ] || [ -z "$total" ] || [ -z "$wl" ]; then
-    fail "slow-tests did not print the wait for opt1 and a line naming the build lib, the 4 s in sum, the seconds waited in sum and those for lib ($dir/sum.out)"
-  elif [ "$w1" -lt 2 ] || [ "$total" -gt 5 ] || [ "$total" -ne $((w1 + wl)) ] || [ "$wl" -gt 2 ]; then
-    fail "the waits did not share one bound of 4 s: opt1 waited $w1 s, lib $wl s, $total s in sum ($dir/sum.out)"
+    fail "slow-tests did not print the wait for opt1 and a line naming the build lib, the 6 s in sum, the seconds waited in sum and those for lib ($dir/sum.out)"
+  elif [ "$w1" -lt 2 ] || [ "$total" -gt 7 ] || [ "$total" -ne $((w1 + wl)) ] || [ "$wl" -gt 4 ]; then
+    fail "the waits did not share one bound of 6 s: opt1 waited $w1 s, lib $wl s, $total s in sum ($dir/sum.out)"
   fi
 fi
 [ -n "$spg" ] && kill -KILL "-$spg" 2>/dev/null

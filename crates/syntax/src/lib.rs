@@ -25,6 +25,13 @@
 //! an early error, [`regexp`]), and it is kept as a node of its body and flags, which the engine
 //! makes a RegExp of at each evaluation (`sec-literals-regular-expression-literals`).
 //!
+//! Slice 11 adds the Module goal beside Script: [`parse_module`] parses a [`Module`], strict
+//! from its start, with its import and export declarations (`ast::ModuleItem`), the lists
+//! ParseModule makes of them (`#sec-parsemodule`) and the early errors of a module. In a Script
+//! an import or export declaration is the grammar's `SyntaxError`; `import()` is still refused
+//! in both goals, and `import.meta` parses in a module and is the `SyntaxError` "import.meta
+//! outside a module" anywhere else.
+//!
 //! The parser's depth is bounded by [`ParseOptions::max_nesting`], the host's `parser_nesting`
 //! (`docs/design/host-interface.md`), and the Rust stack a parse takes by
 //! [`ParseOptions::stack_bytes`], through each of the three entries: they share one parser and
@@ -33,12 +40,13 @@
 //! errors, scope analysis) keep their work on the heap, and the tree is arenas whose nodes name
 //! their children by index, so dropping it does not recurse.
 //!
-//! Modules: [`error`], `token` and `lexer` (clause 12), [`ast`], `parser` (clauses 13 to 15),
+//! Modules: [`error`], `token` and `lexer` (clause 12), [`ast`], `parser` (clauses 13 to 16),
 //! `early` (the early errors) with [`regexp`] (the budget of the pattern of a literal), `scope`
 //! (directives, strictness, declared and referenced names)
 //! and [`ledger`], the one trait every growth of the frontend is charged through before it is
 //! made (`docs/design/engine.md`, decision 4, "Memory budget"). Each entry has a charged form
-//! ([`parse_script_with`], [`parse_eval_with`], [`parse_dynamic_function_with`]) that takes a
+//! ([`parse_script_with`], [`parse_module_with`], [`parse_eval_with`],
+//! [`parse_dynamic_function_with`]) that takes a
 //! [`Ledger`]; the entries without one are the charged forms with [`Unlimited`]. A charged
 //! entry polls the ledger at least once per [`ledger::POLL_INTERVAL`] code units the lexer
 //! advances and per as many nodes the early errors and the scope analysis visit, and keeps the
@@ -175,6 +183,133 @@ pub fn parse_script_with(
     analysed(parsed, options.max_nesting, &[], &meter)
 }
 
+/// A parsed `Module` (`#sec-modules`) with the lists ParseModule makes of it
+/// (`#sec-parsemodule`) and its analysis.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Module {
+    /// The ModuleItems, in source order.
+    pub items: Vec<ast::ModuleItem>,
+    /// The statements of the module, in source order: each StatementListItem, and the statement
+    /// each export declaration holds ([`ast::ExportDeclaration::statement`]). Scope analysis and
+    /// a compile step read these.
+    pub body: Vec<StmtId>,
+    /// [[RequestedModules]], ModuleRequests (`#sec-static-semantics-modulerequests`): each
+    /// ModuleRequest Record once by ModuleRequestsEqual, in source order of its first request.
+    pub requests: Vec<ast::ModuleRequest>,
+    /// [[ImportEntries]] (`#sec-static-semantics-importentries`), in source order.
+    pub import_entries: Vec<ast::ImportEntry>,
+    /// [[LocalExportEntries]]: the export entries with no [[ModuleRequest]], in source order.
+    pub local_export_entries: Vec<ast::ExportEntry>,
+    /// [[IndirectExportEntries]]: the re-exports of a name of another module, `export { a }`
+    /// of an imported binding rewritten to name what the import names (`#sec-parsemodule`,
+    /// step 10.a.ii), and `export * as ns from`, in source order.
+    pub indirect_export_entries: Vec<ast::ExportEntry>,
+    /// [[StarExportEntries]]: `export * from`, in source order.
+    pub star_export_entries: Vec<ast::ExportEntry>,
+    /// [[HasTLA]]: the body Contains `await` at its top level, outside every function.
+    pub top_level_await: bool,
+    /// The module's var declared names, function declarations and references, as scope
+    /// analysis gives them for a script of [`Module::body`].
+    pub scope: Scope,
+    pub ast: Ast,
+    /// The bytes the ledger of a charged entry holds for this module, as [`Script::charged`].
+    pub charged: usize,
+}
+
+impl Module {
+    /// The bytes the module owns on the heap, by capacity, as [`Script::capacity_bytes`]: its
+    /// tree, items, lists and scope.
+    pub fn capacity_bytes(&self) -> usize {
+        [
+            self.items.heap_bytes(),
+            self.body.heap_bytes(),
+            self.requests.heap_bytes(),
+            self.import_entries.heap_bytes(),
+            self.local_export_entries.heap_bytes(),
+            self.indirect_export_entries.heap_bytes(),
+            self.star_export_entries.heap_bytes(),
+            self.scope.heap_bytes(),
+            self.ast.heap_bytes(),
+        ]
+        .iter()
+        .fold(0, |sum, bytes| sum.saturating_add(*bytes))
+    }
+}
+
+/// Parses `source`, UTF-16 code units, as a `Module` (`#sec-modules`): strict mode code from
+/// its start, with import and export declarations at its top level, `await` reserved, and no
+/// HTML-like comments. The answer is the tree with the lists of ParseModule
+/// (`#sec-parsemodule`), or every `SyntaxError` the parse found, at least one, as
+/// [`parse_script`] answers them: a grammar error or a refusal is the only error, the early
+/// errors of the module (those of every statement in strict mode code, and those of
+/// `#sec-module-semantics-static-semantics-early-errors`, `#sec-imports-static-semantics-early-errors`
+/// and `#sec-exports-static-semantics-early-errors`) are all reported in source order, and a
+/// construct the parse holds (a line of [`HOLDS`], none now) is refused at its first token once
+/// the module parsed with no early error. `import()` (`Expr::ImportCall`) and `import.meta`
+/// (`Expr::ImportMeta`) parse, and a top-level `await` sets [`Module::top_level_await`].
+pub fn parse_module(source: &[u16], options: ParseOptions) -> Result<Module, Vec<SyntaxError>> {
+    parse_module_with(source, options, &mut Unlimited).map_err(Failure::into_errors)
+}
+
+/// [`parse_module`] charged to `ledger` (the crate's documentation).
+pub fn parse_module_with(
+    source: &[u16],
+    options: ParseOptions,
+    ledger: &mut dyn Ledger,
+) -> Result<Module, Failure> {
+    let meter = Meter::new(ledger);
+    let answer = match parser::parse_module(source, options.max_nesting, &meter) {
+        Ok(parsed) => analyse_parsed_module(parsed, options.max_nesting, &meter),
+        Err(error) => Err(Failure::Errors(vec![error])),
+    };
+    let answer = match (answer, meter.stopped()) {
+        (_, Some(stop)) => Err(Failure::Stopped(stop)),
+        (answer, None) => answer,
+    };
+    match answer {
+        Ok(mut module) => {
+            module.charged = meter.held();
+            Ok(module)
+        }
+        Err(failure) => {
+            meter.credit_all();
+            Err(failure)
+        }
+    }
+}
+
+fn analyse_parsed_module(
+    parsed: parser::ParsedModule,
+    max_nesting: u32,
+    meter: &Meter<'_>,
+) -> Result<Module, Failure> {
+    let mut ast = parsed.ast;
+    let errors = early::check_module(&ast, &parsed.items, &parsed.body, max_nesting, meter);
+    if !errors.is_empty() {
+        return Err(Failure::Errors(errors));
+    }
+    // A refusal held back to the end of the parse is the one error of a source with no early
+    // error ("A part before its slice").
+    if let Some(refusal) = parsed.held {
+        return Err(Failure::Errors(vec![refusal]));
+    }
+    let entries = parser::module_entries(&ast, &parsed.items, meter);
+    let scope = scope::analyse(&mut ast, &parsed.body, meter);
+    Ok(Module {
+        items: parsed.items,
+        body: parsed.body,
+        requests: entries.requests,
+        import_entries: entries.imports,
+        local_export_entries: entries.local,
+        indirect_export_entries: entries.indirect,
+        star_export_entries: entries.star,
+        top_level_await: parsed.top_level_await,
+        scope,
+        ast,
+        charged: 0,
+    })
+}
+
 /// The context of eval code that PerformEval reads before it parses (`#sec-performeval`,
 /// steps 7 to 11): the strictness of the caller, the four flags of a direct `eval` whose
 /// GetThisEnvironment is a Function Environment Record, and the private names of the classes
@@ -254,8 +389,9 @@ pub fn parse_eval<'a>(
 /// [`parse_eval`] charged to `ledger` (the module's documentation). The ContainsArguments error
 /// of [`EvalContext::in_class_field_initializer`] is answered before a refusal the parser held in
 /// the eval code, as the parser's rule on holds orders every error before a held refusal
-/// (the field `held` of the parser, set by no construct while `HOLDS` is empty), so such eval
-/// code counts no refusal.
+/// (the field `held` of the parser, set by the construct of a line of `HOLDS`, none now;
+/// `import.meta` in eval code is the SyntaxError
+/// "import.meta outside a module"), so such eval code counts no refusal.
 pub fn parse_eval_with<'a>(
     source: &[u16],
     context: impl Into<EvalContext<'a>>,
@@ -484,7 +620,7 @@ fn analyse_parsed(
     meter: &Meter<'_>,
 ) -> Result<Script, Failure> {
     let mut ast = parsed.ast;
-    let errors = early::check(
+    let (errors, annex_b) = early::check(
         &ast,
         &parsed.body,
         parsed.strict,
@@ -500,7 +636,8 @@ fn analyse_parsed(
     if let Some(refusal) = parsed.held {
         return Err(Failure::Errors(vec![refusal]));
     }
-    let scope = scope::analyse(&mut ast, &parsed.body, meter);
+    let mut scope = scope::analyse(&mut ast, &parsed.body, meter);
+    attach_annex_b(&mut ast, &mut scope, annex_b, meter);
     Ok(Script {
         body: parsed.body,
         strict: parsed.strict,
@@ -508,4 +645,33 @@ fn analyse_parsed(
         ast,
         charged: 0,
     })
+}
+
+/// Moves the Annex B.3.2 candidates `found` ([`early::check`]) into the `annex_b` list of the
+/// scope each stands in: that of the script or eval code, `scope`, or that of the function
+/// around it. Each list is charged as it grows; what `found` held is credited once it is
+/// empty (the names go with their entries, which the scopes hold from now on).
+fn attach_annex_b(
+    ast: &mut Ast,
+    scope: &mut Scope,
+    mut found: Vec<early::AnnexBCandidate>,
+    m: &Meter<'_>,
+) {
+    for (owner, entry) in found.drain(..) {
+        let list = match owner {
+            None => &mut scope.annex_b,
+            Some(id) => match ast.functions.get_mut(id.0 as usize) {
+                Some(f) => &mut f.scope.annex_b,
+                None => continue,
+            },
+        };
+        if m.push(list, entry).is_err() {
+            break;
+        }
+    }
+    m.credit(
+        found
+            .capacity()
+            .saturating_mul(size_of::<early::AnnexBCandidate>()),
+    );
 }

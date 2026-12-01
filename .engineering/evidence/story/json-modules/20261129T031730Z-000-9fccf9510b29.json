@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T03:17:30Z",
+  "actor": "human:operator",
+  "artifact": "story:json-modules",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's runs on the head of its second correction c5effc45: the filter json_modules 37 passed in the default mode and 37 with a collection at every safe point, the filters modules, builtins_json_parse, misuse and fuzz::host_3_ 125 passed in both, the runner crate 84 passed with 39 of run::; the mutant that removes the status check of a JSON module linked before the call fails 3 tests, the one that removes the undo fails 14 and the one that removes the reserve 13; on the head of its first correction 96b4b8f5: swell --lib 299 passed in the default mode and 295 with a collection at every safe point, test-stack-profiles passed, and the part run of the story's list: passed 87 bound 87 B 79 F 8 R 0; the joined tree of the four units of the order, tested before the merge: 338 tests of the four units' filters passed in both modes; the full run on wave/big-3 at fc325283, the head with this unit merged: test262 total 53801 8982 7 44812 37884 6926 2 and test262-slice 11 1281 1833 0 0 1281 798 483 0, against the run before the merge 9 runs pass anew (8 cases of the story's list, whose other two passed before, and test/language/import/import-attributes/json-via-namespace.js of the list of story dynamic-import) and none fails anew",
+    "reference": "conformance/test262/expected.digest at fc325283"
+  }
+}

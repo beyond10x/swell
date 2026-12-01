@@ -1,10 +1,10 @@
 #!/bin/sh
 # Planted defects of the background builds of the lane slow (Taskfile.yml, tasks slow,
 # slow-collect-start, slow-collect-stop and slow-tests; stories realm-size-lane-within-its-share
-# and slow-lane-holds-its-bound-on-the-slower-runner, step 2): the lane starts three builds at
-# opt-level 1 right after gate-time-start, one after the other beside slow-test262 (opt1 with
-# TEST_OPT1_ARGS, lib with the library's unit tests in the collect mode, collect with
-# COLLECT_MAIN), and slow-tests waits for each where it first needs it (SLOW_COLLECT=lane).
+# and slow-lane-holds-its-bound-on-the-slower-runner, step 2): the job of the tests starts
+# the builds at opt-level 1 right after gate-time-start, two cargo calls one after the other (opt1 with
+# TEST_OPT1_ARGS; lib, the library's unit tests in the collect mode, and collect, COLLECT_MAIN,
+# in one call), and slow-tests waits for each where it first needs it (SLOW_COLLECT=lane).
 # No test runs: the script plants a tree of its own (.out/gate-tests/<name>/run-<case>) with the
 # repository's Taskfile.yml and taskfiles/, a crate swell whose library and tests/deep.rs read
 # SWELL_FULL_COUNTS, deep.rs holding a stack test and another, tests/realm_padding.rs holding
@@ -14,23 +14,42 @@
 # process number to build.pid and sleeps 120 s) as STUB_BUILD says.
 # 1. ok: task slow-collect-start slow-tests SLOW_COLLECT=lane, one task process as in the lane,
 #    exits 0, prints "slow-build <build> <s> s, exit 0" for opt1, lib and collect, the stub saw
-#    those three builds in the profile collect and no other (slow-tests builds none of them in
+#    those two cargo calls in the profile collect and no other (slow-tests builds none of them in
 #    the lane), and each run in the profile collect comes after the end of the build it reads.
 # 2. fail: the same exits non-zero, prints the build's log and "slow-tests: the build opt1 that
 #    the lane started failed, exit 3", and the stub ran nothing in the profile collect: a lane
 #    whose build failed must not pass.
-# 3. hang: (a) task slow, with a test262 pin whose URL does not exist so that slow-test262 fails
-#    at once, exits non-zero, prints "slow-collect-stop: ended the builds", and the builds'
-#    process group (.out/slow-collect/pid) is gone when task returns, and the output holds
-#    exactly one line "slow-runner: <n> cores, ..." (task slow-runner); (b) task
-#    slow-collect-start alone (its task process ends at once, as an interrupted lane does):
-#    the builds' process group is gone within 5 s.
+# 3. hang: the lane runs as three jobs (the operator's choices of 2026-12-01), task
+#    slow-job-tests, task slow-job-realm-sizes and task slow-job-test262, which task slow calls
+#    one after the other (the job of the planted scripts last, so that a run here whose digest
+#    of their sources is not written yet has run every other part first).
+#    (a) task slow with builds in the profile collect that fail exits non-zero in its first
+#    job, the job of the tests ("slow-tests: the build opt1 that the lane started failed"): the
+#    output holds exactly one line "slow-runner: <n> cores, ..." (task slow-runner; no later
+#    job started), and the stub saw no build of the release runner and no build of the job of
+#    the realm sizes. (a') task slow-job-test262, with a test262 pin whose URL does not exist
+#    so that slow-test262 fails at once, exits non-zero: one line "slow-runner: ...", the stub
+#    saw the release runner's build without RUSTFLAGS (build-test262-runner) once and no other
+#    build, and no background build was started (no .out/slow-collect). (b) task slow-job-tests
+#    with builds that hang and SLOW_COLLECT_WAIT=1, so that slow-tests fails while they run,
+#    exits non-zero, prints "slow-collect-stop: ended the builds", the builds' process group
+#    (.out/slow-collect/pid) is gone when task returns, the output holds exactly one line
+#    "slow-runner: ...", and the stub saw no build of the release runner (that job's is the
+#    other's). (c) task slow-collect-start alone (its task process ends at once, as an
+#    interrupted lane does): the builds' process group is gone within 5 s.
 # 4. task slow-tests alone, with no .out/slow-collect: it exits 0, builds opt1 and lib itself,
 #    each before the run that reads it, and starts no build of COLLECT_MAIN (its run builds
 #    what it needs): a part run alone builds what it needs.
 # 5. .out/slow-collect/pid names a process group of setsid sleep 60 (not a watcher of this
 #    tree's lane) and no file done: task slow-collect-stop leaves the group alone and says so.
 # 6. PATH without setsid: task slow-collect-start fails with "setsid is not on PATH".
+# 7. The job of the realm sizes (task slow-job-realm-sizes, a tree with a test that reads the
+#    room, REALM_SIZES=4 REALM_COLLECT=ends) exits 0, prints "slow-job realm-sizes, parts
+#    slow-realm-sizes-build test-realm-sizes", and before its first run the stub saw exactly the
+#    three builds test-realm-sizes reads (the test profile's swell::main, TEST_OPT1_ARGS with
+#    --test main, COLLECT_MAIN), none with --lib (no file of the library reads
+#    SWELL_TEST_REALM_FUNCTIONS), no build of the release runner and no background build (no
+#    .out/slow-collect): only the builds a job reads start in it.
 # Run from the repository root: sh tests/gate/slow-collect-builds-beside-the-lane-and-ends-with-it.sh
 unset CI GITHUB_ACTIONS FORCE_COLOR CLICOLOR_FORCE CARGO_TARGET_DIR SWELL_FULL_COUNTS SLOW_COLLECT STUB_BUILD STUB_BUILD_MATCH STUB_COMPILE STUB_DROP STUB_DOUBLE STUB_FAIL
 export NO_COLOR=1 CARGO_TERM_COLOR=never
@@ -133,7 +152,7 @@ for b in opt1 lib collect; do
   grep -q "^slow-build $b [0-9.]* s, exit 0, waited " "$dir/ok.out" || fail "slow-tests printed no line slow-build $b ... exit 0 ($dir/ok.out)"
 done
 log=$dir/run-ok/stub/log
-[ "$(grep -c '^build start profile=collect ' "$log")" = 3 ] || fail "the stub saw not the three builds of the lane in the profile collect: slow-tests built in the foreground what the lane built beside it ($log)"
+[ "$(grep -c '^build start profile=collect ' "$log")" = 2 ] || fail "the stub saw not the two background builds of the job in the profile collect (opt1; lib and collect in one call): slow-tests built in the foreground what the lane built beside it ($log)"
 after "$log" "$opt1_build" 'profile=collect features=none ' || fail "the run of the default mode at opt-level 1 did not come after the build opt1 ($log)"
 after "$log" "$lib_build" 'profile=collect features=collect-every-safe-point .* --lib' || fail "the run of the library's unit tests did not come after the build lib ($log)"
 after "$log" "$main_build" 'profile=collect features=collect-every-safe-point .* --test main' || fail "the run of the collect mode at opt-level 1 did not come after the build collect ($log)"
@@ -148,19 +167,50 @@ grep -qF 'slow-tests: the build opt1 that the lane started failed, exit 3 (.out/
 grep -qF 'error: planted build failure' "$dir/fail.out" || fail "slow-tests did not print the build's log ($dir/fail.out)"
 ! grep -q '^run profile=collect ' "$dir/run-fail/stub/log" || fail "the stub ran the profile collect after the build failed ($dir/run-fail/stub/log)"
 
-# 3a. The lane fails in its first part while the builds run: no build outlives task slow.
-plant hang
-if go hang hang slow; then
-  fail "task slow exited 0 with a test262 pin that cannot be fetched ($dir/hang.out)"
+# 3a. The lane fails in its first job (the tests, whose build opt1 fails): no later job starts.
+plant lane
+if go lane fail slow; then
+  fail "task slow exited 0 with a build of its first job that fails ($dir/lane.out)"
 fi
-pg=$(cat "$dir/run-hang/.out/slow-collect/pid" 2>/dev/null) || fail "the lane started no background build ($dir/hang.out)"
-group_gone_within "$pg" 0 || { kill -KILL "-$pg" 2>/dev/null; fail "the builds (process group $pg) still ran when task slow ended ($dir/hang.out)"; }
-grep -qF 'slow-collect-stop: ended the builds at opt-level 1' "$dir/hang.out" ||
-  fail "task slow ended without slow-collect-stop ending the builds ($dir/hang.out)"
-[ "$(grep -c '^slow-runner: ' "$dir/hang.out")" = 1 ] && grep -q '^slow-runner: [0-9][0-9]* cores, ' "$dir/hang.out" ||
-  fail "task slow did not print exactly one line \"slow-runner: <n> cores, ...\" that names the machine it runs on ($dir/hang.out)"
+grep -qF 'slow-tests: the build opt1 that the lane started failed, exit 3' "$dir/lane.out" ||
+  fail "task slow did not fail in the job of the tests, its first ($dir/lane.out)"
+[ "$(grep -c '^slow-runner: ' "$dir/lane.out")" = 1 ] && grep -q '^slow-runner: [0-9][0-9]* cores, ' "$dir/lane.out" ||
+  fail "task slow did not print exactly one line \"slow-runner: <n> cores, ...\" before its first job failed ($dir/lane.out)"
+! grep -q '^runner build ' "$dir/run-lane/stub/log" ||
+  fail "task slow built the release runner of test262 after its first job failed ($dir/run-lane/stub/log)"
+! grep -q '^build start .* --profile default --test main$' "$dir/run-lane/stub/log" ||
+  fail "task slow made a build of the job of the realm sizes after its first job failed ($dir/run-lane/stub/log)"
 
-# 3b. The task process that started the builds is gone: the watcher ends them.
+# 3a'. The job of test262 alone fails in slow-test262 and starts no background build.
+plant t262
+if go t262 hang slow-job-test262; then
+  fail "task slow-job-test262 exited 0 with a test262 pin that cannot be fetched ($dir/t262.out)"
+fi
+[ "$(grep -c '^slow-runner: ' "$dir/t262.out")" = 1 ] && grep -q '^slow-runner: [0-9][0-9]* cores, ' "$dir/t262.out" ||
+  fail "task slow-job-test262 did not print exactly one line \"slow-runner: <n> cores, ...\" ($dir/t262.out)"
+[ ! -e "$dir/run-t262/.out/slow-collect" ] || fail "the job of test262 started the background builds ($dir/run-t262/.out/slow-collect)"
+grep -q '^runner build rustflags=\[\] ' "$dir/run-t262/stub/log" ||
+  fail "the job of test262 did not build the release runner of test262 without RUSTFLAGS ($dir/run-t262/stub/log)"
+runner_builds=$(grep -c '^runner build ' "$dir/run-t262/stub/log")
+[ "$runner_builds" = 1 ] ||
+  fail "the job of test262 built the release runner of test262 $runner_builds times up to slow-test262's fetch, not once ($dir/run-t262/stub/log)"
+! grep -q '^build start ' "$dir/run-t262/stub/log" || fail "the job of test262 built in the profile collect or the test profile ($dir/run-t262/stub/log)"
+
+# 3b. The job of the tests fails in its first part while the builds run: no build outlives it.
+plant hang
+if go hang hang slow-job-tests SLOW_COLLECT_WAIT=1; then
+  fail "task slow-job-tests exited 0 with builds that hang and SLOW_COLLECT_WAIT=1 ($dir/hang.out)"
+fi
+pg=$(cat "$dir/run-hang/.out/slow-collect/pid" 2>/dev/null) || fail "the job of the tests started no background build ($dir/hang.out)"
+group_gone_within "$pg" 0 || { kill -KILL "-$pg" 2>/dev/null; fail "the builds (process group $pg) still ran when task slow-job-tests ended ($dir/hang.out)"; }
+grep -qF 'slow-collect-stop: ended the builds at opt-level 1' "$dir/hang.out" ||
+  fail "task slow-job-tests ended without slow-collect-stop ending the builds ($dir/hang.out)"
+[ "$(grep -c '^slow-runner: ' "$dir/hang.out")" = 1 ] && grep -q '^slow-runner: [0-9][0-9]* cores, ' "$dir/hang.out" ||
+  fail "task slow-job-tests did not print exactly one line \"slow-runner: <n> cores, ...\" that names the machine it runs on ($dir/hang.out)"
+! grep -q '^runner build ' "$dir/run-hang/stub/log" ||
+  fail "task slow-job-tests built the release runner of test262, which only the job of test262 runs ($dir/run-hang/stub/log)"
+
+# 3c. The task process that started the builds is gone: the watcher ends them.
 plant alone
 go alone hang slow-collect-start || fail "task slow-collect-start exited non-zero ($dir/alone.out)"
 pg=$(cat "$dir/run-alone/.out/slow-collect/pid" 2>/dev/null) || fail "slow-collect-start started no build ($dir/alone.out)"
@@ -206,5 +256,25 @@ STUB_DIR="$root/$dir/run-nosetsid/stub" STUB_BUILD=ok PATH="$root/$dir/nosetsid-
   fail "task slow-collect-start exited 0 without setsid on PATH ($dir/nosetsid.out)"
 grep -qF 'slow-collect-start: setsid is not on PATH' "$dir/nosetsid.out" ||
   fail "slow-collect-start without setsid on PATH did not name setsid ($dir/nosetsid.out)"
+
+# 7. The job of the realm sizes builds what test-realm-sizes reads, and nothing else.
+plant realm
+printf '\n#[test]\nfn reads_the_room() {\n    let _ = agent.heap_bytes();\n}\n' >> "$dir/run-realm/crates/swell/tests/realm_padding.rs"
+echo 'swell::main realm_padding::reads_the_room' >> "$dir/run-realm/stub-tests"
+go realm ok slow-job-realm-sizes REALM_SIZES=4 REALM_COLLECT=ends || fail "task slow-job-realm-sizes exited non-zero ($dir/realm.out)"
+grep -qxF 'slow-job realm-sizes, parts slow-realm-sizes-build test-realm-sizes' "$dir/realm.out" ||
+  fail "task slow-job-realm-sizes did not print \"slow-job realm-sizes, parts slow-realm-sizes-build test-realm-sizes\" ($dir/realm.out)"
+log=$dir/run-realm/stub/log
+awk '/^run / { exit } /^build start / { print }' "$log" > "$dir/realm-builds.txt"
+[ "$(grep -c . "$dir/realm-builds.txt")" = 3 ] || fail "the job of the realm sizes made not three builds before its first run ($dir/realm-builds.txt)"
+grep -q '^build start profile=test features=none .* -p swell --profile default --test main$' "$dir/realm-builds.txt" ||
+  fail "the job of the realm sizes did not build swell::main in the test profile ($dir/realm-builds.txt)"
+grep -q "^build start $opt1_build.*--test main\$" "$dir/realm-builds.txt" ||
+  fail "the job of the realm sizes did not build TEST_OPT1_ARGS with --test main ($dir/realm-builds.txt)"
+grep -q "^build start $main_build\$" "$dir/realm-builds.txt" ||
+  fail "the job of the realm sizes did not build COLLECT_MAIN ($dir/realm-builds.txt)"
+! grep -q -- '--lib' "$dir/realm-builds.txt" || fail "the job of the realm sizes built a library's unit tests, which test-realm-sizes does not run ($dir/realm-builds.txt)"
+! grep -q '^runner build ' "$log" || fail "the job of the realm sizes built the release runner of test262 ($log)"
+[ ! -e "$dir/run-realm/.out/slow-collect" ] || fail "the job of the realm sizes started the background builds of the job of the tests ($dir/run-realm/.out/slow-collect)"
 
 echo "$name: ok"

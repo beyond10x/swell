@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T22:10:47Z",
+  "actor": "human:operator",
+  "artifact": "story:slice-12-conformance-close",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit full run on impl/close12 at ffa8c44e, merged into wave/big-3 at 2fd4ca91 with no conflict: test262 total 53801 8982 7 44812 38722 6088 2, test262-slice 12 391 779 0 0 391 391 0 0, test262-slice 15 1093 2168 0 0 1093 86 1007 0 and test262-slice 19 1063 1977 0 0 1063 608 453 2; by the unit runs: check (1) of the acceptance prints 0, checks (2) to (4) exit 0, check (5) prints 8, lists.sh ends with slice 381 lists 381 incoming 0, close-later.tsv is empty, test262-moves-check exits 0 with 2031 case(s) moved, host-requirements-check with slice 12 as delivered reads 211 test and 14 pending with none of slice 12, no refusal of slice 12 left in the crates; the adversary derived the 12 candidates, the 10 that come in, the six lines of the block and the numbers of section 12 with scripts of its own; the commits between the unit head and the merge change planning files only; not done: a second full run on the wave head after the merge",
+    "reference": "conformance/test262/expected.digest at f273d13e"
+  }
+}

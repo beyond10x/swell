@@ -14,7 +14,7 @@
 //! # Operands
 //!
 //! Every operand is a `u32`: an index into the constants of the [`Code`] (`strings`, `numbers`,
-//! `functions`), a slot, an environment hop count, a count of values or an instruction index.
+//! `bigints`, `functions`), a slot, an environment hop count, a count of values or an instruction index.
 //! [`crate::CompileError`] is the answer when a template would need more than `u32::MAX`
 //! instructions, constants or slots.
 //!
@@ -70,6 +70,9 @@ pub enum Instruction {
     False,
     /// `[] -> [n]`: the Number constant `numbers[k]`.
     Number(u32),
+    /// `[] -> [n]`: the BigInt constant `bigints[k]`, a new BigInt record of its limbs (the
+    /// BigIntValue of a literal, `#sec-static-semantics-bigintvalue`).
+    BigInt(u32),
     /// `[] -> [s]`: the String constant `strings[k]`.
     String(u32),
     /// `[] -> [this]`: ResolveThisBinding (`#sec-resolvethisbinding`); a function's `this` is
@@ -527,6 +530,18 @@ pub enum Instruction {
     /// `[this, f, args] -> [v]`: `CallEval(n)` with the elements of `args`: a direct `eval` of
     /// its first element, or `undefined` when it has none.
     CallEvalSpread,
+    /// `[this, f, a1 .. an] -> [v]`: `Call(n)` of a call in tail position of strict function code
+    /// (`#sec-tail-position-calls`, `#sec-preparefortailcall`): when `f` is an ECMAScript
+    /// function and the running frame is a plain call frame, the frame of the call replaces the
+    /// running frame; otherwise it is `Call(n)` and the `Return` after it runs.
+    TailCall(u32),
+    /// `[this, f, a1 .. an] -> [v]`: `CallEval(n)` in tail position: the direct `eval` when `f` is
+    /// `%eval%` of the current realm (no tail call), otherwise `TailCall(n)`.
+    TailCallEval(u32),
+    /// `[this, f, args] -> [v]`: `CallSpread` in tail position, as `TailCall(n)`.
+    TailCallSpread,
+    /// `[this, f, args] -> [v]`: `CallEvalSpread` in tail position, as `TailCallEval(n)`.
+    TailCallEvalSpread,
     /// `[f, args] -> [v]`: `New(n)` with the elements of `args`.
     NewSpread,
     /// `[] -> [c]`: GetSuperConstructor (`#sec-getsuperconstructor`): the [[GetPrototypeOf]] of
@@ -636,11 +651,55 @@ pub enum Instruction {
     /// tag: for a completion of [`TAG_THROW`] nothing; otherwise a throw of `r` for an `rtag` of
     /// [`TAG_THROW`], and a `TypeError` when `r` is not an Object.
     AsyncIteratorClosed,
+    /// `[..] -> [.., r]`: the DisposeCapability of a scope that holds `using` declarations,
+    /// created when the scope is entered (`#sec-block-runtime-semantics-evaluation`, "Let
+    /// disposeCapability be NewDisposeCapability()"): an empty resource list `r`, an entry of
+    /// the operand stack for the whole scope, under what the scope's code pushes.
+    PushResources,
+    /// `[.., r, v] -> [.., r, v]`: AddDisposableResource (`#sec-adddisposableresource`) of the
+    /// value `v` to the list `r` under it, with the hint `sync-dispose` for `false` and
+    /// `async-dispose` for `true`: null and undefined add nothing for `sync-dispose`, any other
+    /// value without a dispose method is a `TypeError`. It follows the evaluation of the
+    /// initializer of a `using` binding and precedes the binding's initialization
+    /// (`#sec-let-and-const-declarations-runtime-semantics-evaluation`).
+    AddDisposable(bool),
+    /// `[r, v, tag] -> [r, v, tag]`: DisposeResources (`#sec-disposeresources`) of the list `r`
+    /// with the completion record `v`, `tag` (a throw for [`TAG_THROW`], any other tag is a
+    /// completion that is no throw): the methods run in reverse order, and a throw of a method
+    /// replaces `v` and `tag` with a throw, as a SuppressedError of it and the pending throw
+    /// when one is pending. A termination ends the run at once. It stands where the block of a
+    /// `finally` would, at the entry the scope's exits go to.
+    DisposeResources,
+    /// `[r, v, tag] -> [r, v, tag]`: the start of DisposeResources (`#sec-disposeresources`) for
+    /// a scope that holds an `await using` declaration: the list `r` and the completion record
+    /// `v`, `tag` (a throw for [`TAG_THROW`], any other tag a completion that is no throw) become
+    /// the progress of the async disposal, which the entry `r` of the scope holds until the
+    /// disposal ends. No method runs yet.
+    DisposeAsyncBegin,
+    /// `[r, v, tag] -> [r, v, tag, x]`, or to the target `done` with `[r, v, tag]`: the next round
+    /// of the async disposal of the list `r`. It runs methods in reverse order until one must be
+    /// awaited and pushes the value `x` to await (the result of the method, or undefined for
+    /// the await of a scope with a resource that has no method), which the [`Instruction::Await`]
+    /// after it awaits; or the list is over, the progress dropped, and the completion DisposeResources
+    /// returns stands as `v`, `tag` (a throw of a method replaced the pending one), at `done`. A
+    /// termination of a method ends the run at once.
+    DisposeAsyncNext(u32),
+    /// `[r, v, tag, r2, tag2] -> [r, v, tag]`: the settlement of the await `x` of the round before:
+    /// `r2` is what it fulfilled with, or, for [`TAG_THROW`] as `tag2`, the reason it rejected
+    /// with. A rejection of the result of a method is a throw of that method, chained into the
+    /// pending throw as a SuppressedError over it. The throw of PromiseResolve in the await arrives
+    /// here the same way, through a handler whose region is the [`Instruction::Await`] alone.
+    DisposeAsyncResume,
     /// `[v] -> `: throws `v`.
     Throw,
     /// Throws a `SyntaxError` of the current realm with the message `strings[k]`: evaluating a
     /// part of the language that its slice does not have yet (design, "A part before its slice").
     ThrowSyntaxError(u32),
+    /// Throws a `ReferenceError` of the current realm with the message `strings[k]`: the
+    /// reference of a call used as an assignment, update or loop target, which the call already
+    /// evaluated, is put or read in non-strict code
+    /// (`#sec-runtime-errors-for-function-call-assignment-targets`).
+    ThrowReferenceError(u32),
     /// `[v] -> `: returns `v` from the frame.
     Return,
     /// A new declarative environment of `n` slots, whose outer is the LexicalEnvironment,
@@ -684,6 +743,12 @@ pub enum Instruction {
     /// `[v] -> [v]` and a jump to `t`, after this one, when `v` is not `undefined`; otherwise
     /// `[v] -> []`: the test before the `Initializer` of a parameter.
     JumpIfNotUndefined(u32),
+    /// `[v] -> [v]` and a jump to `t`, after this one, when `v` is `undefined` or `null`, tested
+    /// strictly (`v === undefined || v === null`, not `v == null`: an Object with [[IsHTMLDDA]] is
+    /// neither, `#sec-IsHTMLDDA-internal-slot`); otherwise `[v] -> [v]` and the run goes on: the
+    /// test of `??`, `??=` and of each `?.` (`#sec-binary-logical-operators-runtime-semantics-evaluation`,
+    /// `#sec-optional-chaining-evaluation`).
+    JumpIfNullish(u32),
     /// `[] -> [a]`: a rest parameter, CreateArrayFromList (`#sec-createarrayfromlist`) of the
     /// arguments the call kept from local slot `n` on, a step per element and the Array charged
     /// to the memory budget.
@@ -976,6 +1041,37 @@ pub enum Instruction {
     /// of the value: step 8.a.vi); the resumption puts the received value and its tag above the
     /// record.
     AsyncDelegateYield(u32),
+    /// `[] -> [m]`: ImportMeta (`#sec-meta-properties-runtime-semantics-evaluation`): the
+    /// [[ImportMeta]] object of the running frame's module (GetActiveScriptOrModule), made at
+    /// the first evaluation in that module through HostGetImportMetaProperties and
+    /// HostFinalizeImportMeta and kept with the module. Module code only: the grammar admits
+    /// `import.meta` nowhere else.
+    ImportMeta,
+    /// `[s] -> [p]`, or `[s, o] -> [p]` with `options`: EvaluateImportCall
+    /// (`#sec-import-call-runtime-semantics-evaluation`, steps 7 to 14) of the specifier `s`
+    /// and the options `o` (undefined without `options`), both evaluated before it: the
+    /// promise of a new capability of %Promise%, rejected for every error of the specifier's
+    /// ToString and of reading the options, or handed with the load to
+    /// HostLoadImportedModule, whose referrer is the active script or module, or the current
+    /// realm when none is.
+    ImportCall {
+        options: bool,
+    },
+    /// `[v] -> []`: the copy of Annex B.3.2.2 and B.3.2.3 for script and eval code
+    /// (`#sec-web-compat-globaldeclarationinstantiation`,
+    /// `#sec-web-compat-evaldeclarationinstantiation`), placed where the block-level function
+    /// declaration `Code::annex_b[index]` is evaluated, with the value of its block binding
+    /// loaded before it. It pops `v`. When bit `index` of the running frame's `annex_b` bits
+    /// is on (the instantiation sets the bit of each declaration that got a `var` binding, and
+    /// of no other), it stores `v` into the variable environment as
+    /// `SetMutableBinding(F, v, false)` of the VariableEnvironment of the running execution
+    /// context; with the bit off it does nothing else. It never looks `F` up from the block: a
+    /// block, `catch` or `with` between the declaration and the variable environment does not
+    /// see the store. A function's own code never has it: the compiler resolves the `var`
+    /// binding statically and stores with `SetLocal` or `SetEnv`.
+    AnnexBStore {
+        index: u32,
+    },
 }
 
 impl Instruction {
@@ -991,6 +1087,7 @@ impl Instruction {
             | Instruction::IteratorStep(t)
             | Instruction::AsyncIteratorStep(t)
             | Instruction::AsyncIteratorClose(t)
+            | Instruction::DisposeAsyncNext(t)
             | Instruction::JumpIfTag { target: t, .. }
             | Instruction::DelegateStep(t)
             | Instruction::JumpIfDelegateDone(t)
@@ -1000,6 +1097,7 @@ impl Instruction {
             | Instruction::True
             | Instruction::False
             | Instruction::Number(_)
+            | Instruction::BigInt(_)
             | Instruction::String(_)
             | Instruction::This
             | Instruction::NewTarget
@@ -1104,6 +1202,8 @@ impl Instruction {
             | Instruction::BitOr
             | Instruction::Call(_)
             | Instruction::CallEval(_)
+            | Instruction::TailCall(_)
+            | Instruction::TailCallEval(_)
             | Instruction::New(_)
             | Instruction::ForInStart
             | Instruction::GetIterator
@@ -1111,8 +1211,14 @@ impl Instruction {
             | Instruction::GetAsyncIterator
             | Instruction::AsyncIteratorNext
             | Instruction::AsyncIteratorClosed
+            | Instruction::PushResources
+            | Instruction::AddDisposable(_)
+            | Instruction::DisposeResources
+            | Instruction::DisposeAsyncBegin
+            | Instruction::DisposeAsyncResume
             | Instruction::Throw
             | Instruction::ThrowSyntaxError(_)
+            | Instruction::ThrowReferenceError(_)
             | Instruction::Return
             | Instruction::PushEnv(_)
             | Instruction::PushNamedEnv(_)
@@ -1149,6 +1255,9 @@ impl Instruction {
             | Instruction::AsyncGeneratorReturn(_)
             | Instruction::AsyncGeneratorReject(_)
             | Instruction::AsyncDelegateYield(_) => None,
+            Instruction::ImportMeta
+            | Instruction::ImportCall { .. }
+            | Instruction::AnnexBStore { .. } => None,
             Instruction::Argument(_)
             | Instruction::RestArguments(_)
             | Instruction::PushVarEnv(_) => None,
@@ -1167,6 +1276,8 @@ impl Instruction {
             | Instruction::ArrayGrow(_)
             | Instruction::CallSpread
             | Instruction::CallEvalSpread
+            | Instruction::TailCallSpread
+            | Instruction::TailCallEvalSpread
             | Instruction::NewSpread
             | Instruction::PatternStep(_)
             | Instruction::PatternSkip
@@ -1181,7 +1292,7 @@ impl Instruction {
             | Instruction::KeepThis(_)
             | Instruction::KeepThisEnv { .. }
             | Instruction::UninitializeEnv { .. } => None,
-            Instruction::JumpIfNotUndefined(t) => Some(t),
+            Instruction::JumpIfNotUndefined(t) | Instruction::JumpIfNullish(t) => Some(t),
         }
     }
 
@@ -1197,8 +1308,10 @@ impl Instruction {
             Instruction::IteratorStep(_) => Instruction::IteratorStep(t),
             Instruction::AsyncIteratorStep(_) => Instruction::AsyncIteratorStep(t),
             Instruction::AsyncIteratorClose(_) => Instruction::AsyncIteratorClose(t),
+            Instruction::DisposeAsyncNext(_) => Instruction::DisposeAsyncNext(t),
             Instruction::JumpIfTag { tag, .. } => Instruction::JumpIfTag { tag, target: t },
             Instruction::JumpIfNotUndefined(_) => Instruction::JumpIfNotUndefined(t),
+            Instruction::JumpIfNullish(_) => Instruction::JumpIfNullish(t),
             Instruction::DelegateStep(_) => Instruction::DelegateStep(t),
             Instruction::JumpIfDelegateDone(_) => Instruction::JumpIfDelegateDone(t),
             Instruction::AsyncDelegateStep(_) => Instruction::AsyncDelegateStep(t),
@@ -1250,14 +1363,16 @@ pub struct Handler {
 
 /// The name of a slot of an environment the code makes ([`Instruction::PushNamedEnv`],
 /// [`Instruction::PushLexicalEnv`], the record of eval code): a `strings` index, and whether the
-/// binding is a `let` or `const` one, and `const`. Four bytes, as the index alone was.
+/// binding is a `let` or `const` one, and `const`, and whether it is a name of the parameter of a
+/// `catch` clause. Four bytes, as the index alone was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotName(u32);
 
 impl SlotName {
     const LEXICAL: u32 = 1 << 31;
     const CONSTANT: u32 = 1 << 30;
-    const INDEX: u32 = SlotName::CONSTANT - 1;
+    const CATCH: u32 = 1 << 29;
+    const INDEX: u32 = SlotName::CATCH - 1;
 
     /// The slot name of a `var` binding or a `catch` parameter named `strings[name]`; `None`
     /// when the index needs the bits of the marks.
@@ -1273,6 +1388,19 @@ impl SlotName {
             SlotName::LEXICAL
         };
         (name <= SlotName::INDEX).then_some(SlotName(name | marks))
+    }
+
+    /// The same name marked as bound by the parameter of a `catch` clause: the record that holds
+    /// it is "the Environment Record for a Catch clause" that B.3.4 and EvalDeclarationInstantiation
+    /// pass over, whatever the form of the parameter (a name, or a pattern whose names are `let`
+    /// like).
+    pub fn catch_parameter(self) -> SlotName {
+        SlotName(self.0 | SlotName::CATCH)
+    }
+
+    /// Whether the name is bound by the parameter of a `catch` clause.
+    pub fn is_catch_parameter(self) -> bool {
+        self.0 & SlotName::CATCH != 0
     }
 
     /// The `strings` index of the name.
@@ -1424,7 +1552,8 @@ pub struct FunctionTemplate {
 /// GlobalDeclarationInstantiation (`#sec-globaldeclarationinstantiation`) with `var_names` and
 /// `function_declarations`, then `instructions` in a frame of `locals` slots with the global
 /// environment as LexicalEnvironment; the script ends with the [`Instruction::Return`] of its
-/// completion value.
+/// completion value. The code of a module ([`Code::module`]) runs with its module environment
+/// as LexicalEnvironment and ends with the `Return` of `undefined`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Code {
     pub strict: bool,
@@ -1440,6 +1569,9 @@ pub struct Code {
     pub strings: Vec<Vec<u16>>,
     /// Number constants, each bit pattern once.
     pub numbers: Vec<f64>,
+    /// BigInt constants, the value of each BigInt literal as its limbs, least significant first
+    /// with no high zero limb (0n has none), each value once. A literal is never negative.
+    pub bigints: Vec<Vec<u64>>,
     /// Every function of the script, numbered as the parser numbers them (in source order).
     pub functions: Vec<FunctionTemplate>,
     /// The `declaredVarNames` of GlobalDeclarationInstantiation, step 9: the names the script's
@@ -1458,15 +1590,170 @@ pub struct Code {
     /// PerformEval makes for its lexical bindings (`#sec-performeval`, steps 17 to 19), when one
     /// of them lives there; `None` otherwise.
     pub eval_scope: Option<u32>,
+    /// Of script and eval code: the block-level function declarations of the top code that
+    /// B.3.2.2 and B.3.2.3 may give a `var` binding ([`AnnexBEntry`], one per declaration in
+    /// source order, those of nested functions excluded); the index of an entry is the operand
+    /// of the [`Instruction::AnnexBStore`] of its declaration and the number of its bit in the
+    /// frame's `annex_b` bits. Empty for a module.
+    pub annex_b: Vec<AnnexBEntry>,
     /// The site table: each tagged template of the code, its functions' included, numbered as
     /// the compile step reaches it ([`Instruction::TemplateObject`] names the number), with its
     /// template strings (`docs/design/engine.md`, decision 4, "Template objects", item 1).
     pub template_sites: Vec<TemplateSite>,
+    /// Of a module: its environment's layout, its requests and entries, and the functions
+    /// InitializeEnvironment instantiates ([`ModuleCode`]); `None` for a script and for eval
+    /// code. A module's own `var_names`, `function_declarations` and `lexical` are empty.
+    pub module: Option<ModuleCode>,
     /// The bytes the compile step's ledger charged for the code's vectors, by capacity, and
     /// still holds: the vectors above, the inner ones and those of every template. The owner of
     /// the code takes them over (the engine's script record owns them) or credits them when it
     /// drops the code.
     pub charged: usize,
+}
+
+/// A block-level function declaration of script or eval code that may get a `var` binding
+/// ([`Code::annex_b`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnnexBEntry {
+    /// The declaration's function, as a [`Code::functions`] index.
+    pub function: u32,
+    /// Its name F, as a [`Code::strings`] index.
+    pub name: u32,
+}
+
+/// The kind of a slot of a module environment ([`ModuleCode::slots`]), which says how
+/// InitializeEnvironment makes it (`#sec-source-text-module-record-initialize-environment`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleSlot {
+    /// An import binding of a name (step 7.c, `#sec-createimportbinding`): immutable, and filled
+    /// with the binding ResolveExport answers, through which every read goes.
+    Import,
+    /// An import of a module's namespace (step 7.b): immutable, initialized to the namespace
+    /// object.
+    NamespaceImport,
+    /// A `var` name (step 21): initialized to `undefined`.
+    Var,
+    /// A function declaration of the top level (step 24.b.iii): initialized to the function
+    /// InitializeEnvironment instantiates ([`ModuleCode::function_declarations`]).
+    Function,
+    /// A `let` name: uninitialized until its declaration.
+    Let,
+    /// A `const` name: immutable, uninitialized until its declaration.
+    Const,
+    /// A class declaration's name: uninitialized until the class is defined.
+    Class,
+    /// `*default*`: of `export default` of an expression or of a nameless class, uninitialized
+    /// until the body stores the value; of a nameless function declaration, instantiated as a
+    /// [`ModuleSlot::Function`] is (`#sec-exports-runtime-semantics-evaluation`).
+    Default,
+}
+
+/// A ModuleRequest Record (`#sec-modulerequest-record`): the specifier and the attributes, each
+/// key and value a `strings` index, sorted by key as the tree has them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleRequest {
+    pub specifier: u32,
+    pub attributes: Vec<(u32, u32)>,
+}
+
+/// The [[ImportName]] of an ImportEntry or of an indirect ExportEntry: a name, as a `strings`
+/// index, or the module's namespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleImportName {
+    Name(u32),
+    Namespace,
+}
+
+/// An ImportEntry Record (`#sec-importentry-record`) with the slot it fills: its request as an
+/// index into [`ModuleCode::requests`], the name it imports, and the slot of its local name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportBinding {
+    pub request: u32,
+    pub import_name: ModuleImportName,
+    pub slot: u32,
+}
+
+/// A local ExportEntry Record (`#sec-exportentry-record`, no [[ModuleRequest]]): the exported
+/// name, a `strings` index, and the slot of its local name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalExport {
+    pub export_name: u32,
+    pub slot: u32,
+}
+
+/// An indirect ExportEntry Record: the exported name, the request, and the name of the other
+/// module it re-exports (or that module's namespace, `export * as ns from`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndirectExport {
+    pub export_name: u32,
+    pub request: u32,
+    pub import_name: ModuleImportName,
+}
+
+/// A function InitializeEnvironment instantiates (step 24.b.iii): its `functions` index and
+/// the slot it initializes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModuleFunction {
+    pub function: u32,
+    pub slot: u32,
+}
+
+/// The module part of a [`Code`] (`docs/design/engine.md`, "Module records", item 3): what
+/// InitializeEnvironment and the module record read beside the body's code.
+///
+/// The module environment is a declarative record with one slot per entry of
+/// `scopes[scope]`, which names its slots as [`Instruction::PushNamedEnv`]'s table does (a `let`,
+/// `const`, class, import or `*default*` slot marked lexical, the immutable ones `const`); the
+/// import bindings come first, in the order of the ImportEntries, then the `var` names, then the
+/// lexically declared names of the top level, each group in source order (the order of steps 7,
+/// 21 and 24 of `#sec-source-text-module-record-initialize-environment`). The body runs with it
+/// as LexicalEnvironment, in a frame of [`Code::locals`] slots, and every top-level name of the
+/// module is one of its slots: the code reads and writes them with the instructions of a slot
+/// of a named environment (`GetEnv`, `GetEnvChecked`, `SetEnv`, `AssignConstEnv`), never the
+/// global object.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleCode {
+    /// The `scopes` entry that names the module environment's slots.
+    pub scope: u32,
+    /// The kind of each slot, in slot order.
+    pub slots: Vec<ModuleSlot>,
+    /// [[RequestedModules]]: each ModuleRequest once, in source order of its first request.
+    pub requests: Vec<ModuleRequest>,
+    /// [[ImportEntries]] in source order, each with the slot it fills.
+    pub imports: Vec<ImportBinding>,
+    /// [[LocalExportEntries]] in source order.
+    pub local_exports: Vec<LocalExport>,
+    /// [[IndirectExportEntries]] in source order.
+    pub indirect_exports: Vec<IndirectExport>,
+    /// [[StarExportEntries]] in source order: the request of each `export * from`.
+    pub star_exports: Vec<u32>,
+    /// The functions InitializeEnvironment instantiates, in source order: the function
+    /// declarations of the top level, a nameless `export default function` among them.
+    pub function_declarations: Vec<ModuleFunction>,
+    /// [[HasTLA]]: `Some` with the local slot of the body's activation when the module has
+    /// top-level `await` (`story:top-level-await`), the local slot after those of its code; `None`
+    /// for a module without one.
+    pub async_slot: Option<u32>,
+}
+
+impl ModuleCode {
+    /// The bytes the module part's vectors own, by capacity.
+    pub fn capacity_bytes(&self) -> usize {
+        let requests = self.requests.iter().fold(buffer(&self.requests), |sum, r| {
+            sum.saturating_add(buffer(&r.attributes))
+        });
+        [
+            buffer(&self.slots),
+            requests,
+            buffer(&self.imports),
+            buffer(&self.local_exports),
+            buffer(&self.indirect_exports),
+            buffer(&self.star_exports),
+            buffer(&self.function_declarations),
+        ]
+        .iter()
+        .fold(0usize, |sum, bytes| sum.saturating_add(*bytes))
+    }
 }
 
 /// A tagged template site of a [`Code`]: per template string in source order its TV as a
@@ -1520,6 +1807,9 @@ impl Code {
             .fold(buffer(&self.functions), |sum, f| {
                 sum.saturating_add(f.capacity_bytes())
             });
+        let bigints = self.bigints.iter().fold(buffer(&self.bigints), |sum, b| {
+            sum.saturating_add(buffer(b))
+        });
         [
             buffer(&self.instructions),
             buffer(&self.positions),
@@ -1527,16 +1817,19 @@ impl Code {
             scopes_bytes(&self.scopes),
             strings,
             buffer(&self.numbers),
+            bigints,
             functions,
             buffer(&self.var_names),
             buffer(&self.function_declarations),
             buffer(&self.lexical),
+            buffer(&self.annex_b),
             self.template_sites
                 .iter()
                 .fold(buffer(&self.template_sites), |sum, site| {
                     sum.saturating_add(buffer(&site.cooked))
                         .saturating_add(buffer(&site.raw))
                 }),
+            self.module.as_ref().map_or(0, ModuleCode::capacity_bytes),
         ]
         .iter()
         .fold(0usize, |sum, bytes| sum.saturating_add(*bytes))

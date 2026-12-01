@@ -1,6 +1,6 @@
 //! The parser: recursive descent over the tokens of [`crate::lexer`], for the syntactic grammar
 //! of `#sec-scripts` that slice 1 takes (clause 13 in `expression.rs`, 14 in `statement.rs`, 15.2
-//! in `function.rs`).
+//! in `function.rs`), and of `#sec-modules` (16.2 in `module.rs`, slice 11).
 //!
 //! Two bounds hold its depth (`docs/design/engine.md`, decision 3; `docs/design/host-interface.md`,
 //! `parser_nesting`), and passing either is the `SyntaxError` `nesting deeper than parser_nesting
@@ -24,7 +24,10 @@
 mod class;
 mod expression;
 mod function;
+mod module;
 mod statement;
+
+pub(crate) use module::{ParsedModule, module_entries, parse_module};
 
 use crate::EvalContext;
 use crate::ast::{
@@ -55,16 +58,24 @@ pub(crate) struct Parsed {
     pub held: Option<SyntaxError>,
 }
 
-/// The constructs the parser holds, one line each: the construct and the slice that brings it.
-/// A source with one of them is parsed to its end, and when it has no grammar error and no early
-/// error its one error is the refusal `<construct> is not supported before slice <n>` of the
-/// first one it holds ([`Parser::held`]). No construct holds one: the last two, `private field`
-/// and `private name in`, parse and run since `story:private-fields-and-private-in`. The list is
-/// kept for the holds of later slices: a story that holds a construct adds its line here and
-/// the call that holds it, and the story that lifts it deletes both. The test of the sources
-/// under `tests/sources/held/` reads this list to know which construct of a source is still
-/// held.
-pub const HOLDS: &[(&str, u32)] = &[];
+/// The constructs the parser holds ([`Parser::hold`]), one line each: the construct and the
+/// slice that brings it. A source with one of them is parsed to its end, and when it has no
+/// grammar error and no early error its one error is the refusal `<construct> is not supported
+/// before slice <n>` of the first one it holds ([`Parser::held`]). Slice 11 held its last
+/// construct, the ImportCall at the `import` of a primary expression (`parser/expression.rs`,
+/// `story:import-call-and-import-meta-syntax`), until `story:dynamic-import` lifted it;
+/// `import.meta` was lifted by `story:import-meta`, the namespace import by
+/// `story:module-namespace-objects`, and the AwaitExpression or `for await` at the top level of
+/// a module ([`Parser::await_at_top_level`]) by `story:top-level-await`. Slice 15 held the two
+/// declarations of resources, `using` and `await using`, until `story:using-declarations-run`
+/// and `story:await-using-declarations-run` lifted them. The list is empty again. A story that
+/// holds a construct adds its line here and the call that holds it, and the story that lifts
+/// it deletes both. The test of the sources under `tests/sources/held/` reads this list to know
+/// which construct of a source is still held.
+/// `rustfmt` would join a short list on one line; it is skipped so each hold keeps its own.
+#[rustfmt::skip]
+pub const HOLDS: &[(&str, u32)] = &[
+];
 
 pub(crate) struct Parser<'a, 'm> {
     /// The ledger of the parse, shared with the lexer, the walks after the parser and the
@@ -74,6 +85,17 @@ pub(crate) struct Parser<'a, 'm> {
     src: &'a [u16],
     tok: Token,
     peeked: Option<Token>,
+    /// The token after `peeked`, lexed in the same goal ([`Parser::peek_second`]): read only
+    /// where `using` and `await using` decide whether a declaration starts
+    /// (`parser/statement.rs`).
+    peeked_second: Option<Token>,
+    /// Where the statement the parser is about to read stands in the list that holds it,
+    /// when that matters to a `using` declaration: set by the one list that reads it, taken by
+    /// [`Parser::statement`] ([`statement::Direct`]).
+    direct: statement::Direct,
+    /// Set by [`Parser::script`] for the next [`Parser::body`], which takes it: that body is the
+    /// top level of a Script, where no `using` declaration stands.
+    script_pending: bool,
     /// The end offset of the token before `tok`.
     prev_end: u32,
     ast: Ast,
@@ -139,17 +161,36 @@ pub(crate) struct Parser<'a, 'm> {
     /// the growth charged first.
     outer_field_code: Vec<bool>,
     /// The refusal of a construct whose parse goes on, held back to the end of the parse, at the
-    /// first token of the first such construct of the source. No construct holds one: the last
-    /// two, `private field` and `private name in`, parse and run since
-    /// `story:private-fields-and-private-in` ([`HOLDS`] is empty). The parse answers it only
-    /// when it ends without a grammar error and without an early error (`lib.rs`,
-    /// `analyse_parsed`).
+    /// first token of the first such construct of the source ([`Parser::hold`]). The constructs
+    /// held are the lines of [`HOLDS`]. The parse answers it only when it ends without a
+    /// grammar error and without an early error (`lib.rs`, `analyse_parsed` and
+    /// `analyse_parsed_module`).
     held: Option<SyntaxError>,
+    /// Whether the source is parsed in the Module goal (`parser/module.rs`): strict from its
+    /// start, with the grammar's [Await] set at its top level (`StatementListItem[~Yield,
+    /// +Await, ~Return]`, `#sec-modules`).
+    module: bool,
+    /// [[HasTLA]] of ParseModule (`#sec-parsemodule`: the body Contains `await`): set where the
+    /// parser meets an AwaitExpression or a `for await` at the top level of a module
+    /// ([`Parser::await_at_top_level`]).
+    top_level_await: bool,
+    /// Set by `parser/module.rs` before the declaration of `export default`, whose function or
+    /// class may have no name (`[+Default]`, `#sec-exports`); the first
+    /// [`Parser::binding_identifier`] after it, the name of that declaration, takes it.
+    default_declaration: bool,
     /// The operator stack of the binary expression parser, shared by its nested calls.
     operators: Vec<expression::Pending>,
     /// The prefix operators of the unary expression parser waiting for their operand, shared by
     /// its nested calls, with where each starts.
     prefixes: Vec<(expression::Prefix, Span)>,
+    /// The labelled statements that enclose the statement being parsed, innermost last: the id
+    /// of the `Stmt::Labelled` node reserved for each, with the length of `outer_yields` when
+    /// it was pushed, which names the function, field initializer or static block that holds it
+    /// (each pushes one entry there as it opens and pops it as it closes). `parser/statement.rs`
+    /// `labelled` pushes a label around the parse of its item. A labelled function declaration
+    /// drops its node, so the walk of the early errors never sees its label: the parser looks
+    /// for a duplicate among the labels of the same code here.
+    labels: Vec<(u32, usize)>,
 }
 
 /// Where a SuperProperty (`super.name`, `super[expression]`, `#sec-super-keyword`) stands, as
@@ -369,6 +410,7 @@ fn copy_number(m: &Meter<'_>, n: &NumberLiteral) -> Result<NumberLiteral, Halt> 
     Ok(NumberLiteral {
         text: m.string(&n.text)?,
         form: n.form,
+        bigint: n.bigint,
     })
 }
 
@@ -423,6 +465,9 @@ impl<'a, 'm> Parser<'a, 'm> {
                 escaped: false,
             },
             peeked: None,
+            peeked_second: None,
+            direct: statement::Direct::Plain,
+            script_pending: false,
             prev_end: 0,
             ast: Ast::default(),
             max,
@@ -442,8 +487,12 @@ impl<'a, 'm> Parser<'a, 'm> {
             field_code: false,
             outer_field_code: Vec::new(),
             held: None,
+            module: false,
+            top_level_await: false,
+            default_declaration: false,
             operators: Vec::new(),
             prefixes: Vec::new(),
+            labels: Vec::new(),
         }
     }
 
@@ -459,6 +508,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         let m = self.m;
         m.release(core::mem::take(&mut self.operators));
         m.release(core::mem::take(&mut self.prefixes));
+        m.release(core::mem::take(&mut self.labels));
         m.release(core::mem::take(&mut self.outer_yields));
         m.release(core::mem::take(&mut self.outer_awaits));
         m.release(core::mem::take(&mut self.outer_new_target));
@@ -467,6 +517,9 @@ impl<'a, 'm> Parser<'a, 'm> {
         m.credit(self.tok.kind.heap_bytes());
         self.tok.kind = TokenKind::Eof;
         if let Some(peeked) = self.peeked.take() {
+            m.credit(peeked.kind.heap_bytes());
+        }
+        if let Some(peeked) = self.peeked_second.take() {
             m.credit(peeked.kind.heap_bytes());
         }
         core::mem::take(&mut self.ast)
@@ -479,6 +532,7 @@ impl<'a, 'm> Parser<'a, 'm> {
         }
         self.enter()?;
         self.advance()?;
+        self.script_pending = true;
         let (body, strict) = self.body(true)?;
         if !self.at_eof() {
             return self.unexpected();
@@ -508,21 +562,41 @@ impl<'a, 'm> Parser<'a, 'm> {
         self.fail(SyntaxError::new(message, span.line, span.column))
     }
 
-    /// Refuses the construct at the current token, which slice `slice` brings.
+    /// Holds the refusal of `construct`, which slice `slice` brings, at `span` back to the end
+    /// of the parse, which goes on: the first hold of a parse is kept ([`Parser::held`]), and the
+    /// parse answers it only when it ends without a grammar error and without an early error.
+    /// Every construct held is a line of [`HOLDS`]; the story that lifts one deletes its call
+    /// and its line. No construct calls it since `story:await-using-declarations-run` lifted the
+    /// last hold of slice 15; it stays, with `HOLDS`, for the holds of later slices.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "kept for the holds of later slices; HOLDS is empty since story:await-using-declarations-run; only the library test below calls it"
+        )
+    )]
     #[inline(never)]
-    fn refuse<T>(&mut self, construct: &str, slice: u32) -> R<T> {
-        let e = SyntaxError::refused(construct, slice, self.tok.line, self.tok.column);
-        self.fail(e)
+    fn hold(&mut self, construct: &str, slice: u32, span: Span) {
+        if self.held.is_none() {
+            self.held = Some(SyntaxError::refused(
+                construct,
+                slice,
+                span.line,
+                span.column,
+            ));
+        }
     }
 
+    /// At the `await` of an AwaitExpression, or the `await` of `for await`, that stands at the
+    /// top level of a module (the Module goal's `[+Await]`, no function, field initializer or
+    /// static block around it, which each push the [Await] around them on `outer_awaits`): sets
+    /// [[HasTLA]] ([`Parser::top_level_await`]), which the compile step reads
+    /// (`story:top-level-await`).
     #[inline(never)]
-    fn refuse_at<T>(&mut self, construct: &str, slice: u32, span: Span) -> R<T> {
-        self.fail(SyntaxError::refused(
-            construct,
-            slice,
-            span.line,
-            span.column,
-        ))
+    fn await_at_top_level(&mut self) {
+        if self.module && self.outer_awaits.is_empty() {
+            self.top_level_await = true;
+        }
     }
 
     #[inline(never)]
@@ -533,7 +607,10 @@ impl<'a, 'm> Parser<'a, 'm> {
             TokenKind::Keyword(k) => format!("unexpected token {}", k.as_str()),
             TokenKind::PrivateName(n) => format!("unexpected private name {n}"),
             TokenKind::Punct(p) => format!("unexpected token {}", p.as_str()),
-            TokenKind::Number(n) => format!("unexpected number {}", n.text),
+            TokenKind::Number(n) => {
+                let suffix = if n.bigint { "n" } else { "" };
+                format!("unexpected number {}{suffix}", n.text)
+            }
             TokenKind::String(_) => "unexpected string literal".to_string(),
             TokenKind::RegExp(_) => "unexpected regular expression literal".to_string(),
             TokenKind::NoSubstitutionTemplate(_)
@@ -601,7 +678,10 @@ impl<'a, 'm> Parser<'a, 'm> {
     fn advance(&mut self) -> R<()> {
         self.prev_end = self.tok.end;
         let next = match self.peeked.take() {
-            Some(t) => t,
+            Some(t) => {
+                self.peeked = self.peeked_second.take();
+                t
+            }
             None => match self.lexer.next_token() {
                 Ok(t) => t,
                 Err(e) => return self.fail(e),
@@ -626,6 +706,22 @@ impl<'a, 'm> Parser<'a, 'm> {
         }
     }
 
+    /// The token after the one [`Parser::peek`] answers, lexed in the `InputElementDiv` goal.
+    #[inline(never)]
+    fn peek_second(&mut self) -> R<&Token> {
+        self.peek()?;
+        if self.peeked_second.is_none() {
+            match self.lexer.next_token() {
+                Ok(t) => self.peeked_second = Some(t),
+                Err(e) => return self.fail(e),
+            }
+        }
+        match &self.peeked_second {
+            Some(t) => Ok(t),
+            None => Err(Stop),
+        }
+    }
+
     /// Lexes the current `/` or `/=` again as a regular expression literal.
     #[inline(never)]
     fn rescan_regexp(&mut self) -> R<()> {
@@ -644,6 +740,9 @@ impl<'a, 'm> Parser<'a, 'm> {
     #[inline(never)]
     fn rescan_template(&mut self) -> R<()> {
         if let Some(peeked) = self.peeked.take() {
+            self.m.release(peeked.kind);
+        }
+        if let Some(peeked) = self.peeked_second.take() {
             self.m.release(peeked.kind);
         }
         match self.lexer.rescan_template(&self.tok) {
@@ -912,5 +1011,66 @@ impl<'a, 'm> Parser<'a, 'm> {
             depth: depth.saturating_add(2),
         });
         Ok(stmt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::vec::Vec;
+
+    use super::{Parser, parse_script_with};
+    use crate::ast::Span;
+    use crate::ledger::{Counting, Meter};
+    use crate::{Failure, analyse_parsed};
+
+    /// The answer of the parse of `text` by a parser that held the refusals `holds` (a construct,
+    /// a slice and a position each) before it began, through the end of the parse that answers
+    /// them (`analyse_parsed`).
+    fn parse_holding(text: &str, holds: &[(&str, u32, u32)]) -> Result<(), Failure> {
+        let source: Vec<u16> = text.encode_utf16().collect();
+        let mut ledger = Counting::default();
+        let meter = Meter::new(&mut ledger);
+        let mut parser = Parser::new(&source, 1_000, &meter);
+        for &(construct, slice, line) in holds {
+            let span = Span {
+                start: 0,
+                end: 1,
+                line,
+                column: 1,
+            };
+            parser.hold(construct, slice, span);
+        }
+        let parsed = match parse_script_with(parser, false) {
+            Ok(parsed) => parsed,
+            Err(error) => panic!("{error:?}"),
+        };
+        analyse_parsed(parsed, 1_000, &[], &meter).map(|_| ())
+    }
+
+    /// `Parser::hold` is called by no construct since the last hold of slice 15 was lifted, so only
+    /// this test calls it (its mark says the build outside the tests does not): the first hold of a
+    /// parse is the one the end of the parse answers, at its position and with its slice, and only
+    /// when the source has no early error of its own, which is answered first.
+    #[test]
+    fn the_first_hold_of_a_parse_is_the_refusal_its_end_answers_unless_an_early_error_comes_first()
+    {
+        let first = ("a held construct", 98, 3);
+        let second = ("another construct", 99, 5);
+        let Err(Failure::Errors(errors)) = parse_holding("var a;", &[first, second]) else {
+            panic!("the parse of a source with a hold must answer errors");
+        };
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            (errors[0].message.as_str(), errors[0].line, errors[0].column),
+            ("a held construct is not supported before slice 98", 3, 1)
+        );
+        assert_eq!(parse_holding("var a;", &[]), Ok(()));
+        let Err(Failure::Errors(errors)) = parse_holding("let a; let a;", &[first]) else {
+            panic!("an early error is answered");
+        };
+        assert!(
+            !errors[0].message.contains("is not supported before slice"),
+            "{errors:?}"
+        );
     }
 }

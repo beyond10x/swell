@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T04:36:51Z",
+  "actor": "human:operator",
+  "artifact": "story:ess-target-module-commands",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's run on the head of its second correction 34fe3c43, one pool job: task suite exit 0 (60 scenarios, 10 authored, 41 refusals); conform-engine: 3 test binaries: 36 passed, 0 failed, 0 ignored; the three planted defects refused (a target whose interrupt, whose checkpoint and whose link does nothing); 60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported (18 and 42 on the base 11b6b0bc); the floor 24 and the maximum 36 read by the step; clippy and the formatter exit 0; the mutants of the two corrections each fail a named test (a finish without the faulted check, a held module or load of another agent answered as not held, no supported import attribute, the await reading the agent, the faulted check before no-load, a finished load not remembered, the faulted check after the other-agent arm); the adversary of pass 2 ran the same job on 9dc3f026 with the same counts and a list of passed scenarios equal to pass 1; the full run on wave/big-3 at e90779e8, the head with this unit merged: test262 total 53801 8982 7 44812 37884 6926 2 and test262-slice 11 1281 1833 0 0 1281 798 483 0, against the run before the merge no run passes anew and none fails anew; not met: no scenario of the suite runs HostLoadImportedModule or FinishLoadingImportedModule or emits ModuleLoadRequested or ModuleLoadEnded, which unit tests of the target hold",
+    "reference": "conformance/test262/expected.digest at e90779e8"
+  }
+}

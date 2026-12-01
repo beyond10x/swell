@@ -222,6 +222,74 @@ pub fn host_5_agent_call_inside_a_host_function() {}
 #[cfg(doctest)]
 pub fn host_149_hook_cx_cannot_perform_a_microtask_checkpoint() {}
 
+/// HOST-150: `HookCx` has no method that evaluates a module (decision 1: a hook runs no code,
+/// and a module's body is code). An evaluation through a `HookCx` does not compile:
+///
+/// ```compile_fail,E0599
+/// use swell::{Host, HookCx, ModuleRef};
+/// fn hook<H: Host>(cx: &mut HookCx<'_, H>, module: ModuleRef) {
+///     let _ = cx.evaluate_module(module);
+/// }
+/// ```
+///
+/// and the same evaluation through a `Cx` compiles:
+///
+/// ```
+/// use swell::{Host, Cx, ModuleRef};
+/// fn hook<H: Host>(cx: &mut Cx<'_, H>, module: ModuleRef) {
+///     let _ = cx.evaluate_module(module);
+/// }
+/// ```
+#[cfg(doctest)]
+pub fn host_150_hook_cx_cannot_evaluate_a_module() {}
+
+/// HOST-88: `Cx` has no `run_job` (decision 9: a job runs only when no code runs, so the method
+/// takes `&mut Agent`, which no code inside an entry holds). Running a job through a `Cx` does
+/// not compile:
+///
+/// ```compile_fail,E0599
+/// use swell::{Host, Cx, Job};
+/// fn host_function<H: Host>(cx: &mut Cx<'_, H>, job: Job) {
+///     let _ = cx.run_job(job);
+/// }
+/// ```
+///
+/// and the same function, with the same imports and parameters, calling a method a `Cx` has
+/// compiles, so the block above fails for the missing method and for nothing else:
+///
+/// ```
+/// use swell::{Host, Cx, Job};
+/// fn host_function<H: Host>(cx: &mut Cx<'_, H>, job: Job) {
+///     let _ = cx.perform_microtask_checkpoint();
+///     drop(job);
+/// }
+/// ```
+#[cfg(doctest)]
+pub fn host_88_cx_has_no_run_job() {}
+
+/// HOST-151: `HookCx` has no method that runs a job (a hook runs no code, and a job is code).
+/// Running a job through a `HookCx` does not compile:
+///
+/// ```compile_fail,E0599
+/// use swell::{Host, HookCx, Job};
+/// fn hook<H: Host>(cx: &mut HookCx<'_, H>, job: Job) {
+///     let _ = cx.run_job(job);
+/// }
+/// ```
+///
+/// and the same function, with the same imports and parameters, calling a method a `HookCx` has
+/// compiles, so the block above fails for the missing method and for nothing else:
+///
+/// ```
+/// use swell::{Host, HookCx, Job};
+/// fn hook<H: Host>(cx: &mut HookCx<'_, H>, job: Job) {
+///     let _ = cx.host_mut();
+///     drop(job);
+/// }
+/// ```
+#[cfg(doctest)]
+pub fn host_151_hook_cx_has_no_run_job() {}
+
 /// HOST-200, the half the compiler holds: `Cx` and `HookCx` have no `clear_microtasks`
 /// (decision 11, "Steps, the interrupt and what a checkpoint leaves": it takes `&mut Agent`,
 /// which no code inside an entry holds, so a job cannot drop the entries behind it). The other
@@ -284,3 +352,36 @@ pub fn host_200_cx_and_hook_cx_have_no_clear_microtasks() {}
 /// ```
 #[cfg(doctest)]
 pub fn hook_cx_get_takes_mut_self() {}
+
+/// HOST-62: a `LoadRequest` is finished at most once (section 9): the finish takes the request
+/// by value, so a second finish of the same request does not compile:
+///
+/// ```compile_fail,E0382
+/// use swell::{Host, Agent, LoadRequest, Module};
+/// fn finish<H: Host>(
+///     agent: &mut Agent<H>,
+///     request: LoadRequest,
+///     other: LoadRequest,
+///     module: &Module,
+/// ) {
+///     let _ = agent.finish_loading_imported_module(request, Ok(module));
+///     let _ = agent.finish_loading_imported_module(request, Ok(module));
+/// }
+/// ```
+///
+/// and the same two finishes of two requests compile:
+///
+/// ```
+/// use swell::{Host, Agent, LoadRequest, Module};
+/// fn finish<H: Host>(
+///     agent: &mut Agent<H>,
+///     request: LoadRequest,
+///     other: LoadRequest,
+///     module: &Module,
+/// ) {
+///     let _ = agent.finish_loading_imported_module(request, Ok(module));
+///     let _ = agent.finish_loading_imported_module(other, Ok(module));
+/// }
+/// ```
+#[cfg(doctest)]
+pub fn host_62_a_load_request_cannot_be_finished_twice() {}

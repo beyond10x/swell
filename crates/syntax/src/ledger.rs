@@ -35,6 +35,8 @@ pub enum Stop {
     OverBudget,
     /// The host's interrupt was read.
     Interrupted,
+    /// A charge of steps was refused: the step budget of the running entry.
+    StepBudget,
 }
 
 /// The ledger the frontend charges through.
@@ -45,6 +47,14 @@ pub trait Ledger {
     fn credit(&mut self, bytes: usize);
     /// Read the host's interrupt: `Err(Stop::Interrupted)` when it is set.
     fn poll(&mut self) -> Result<(), Stop>;
+    /// Charge `steps` of the running entry before the work they pay for (the conversion of a
+    /// BigInt literal, `swell-compiler`), or refuse with `Err(Stop::StepBudget)` and charge
+    /// nothing. A ledger of a step outside an entry with a step budget charges none: the
+    /// default.
+    fn steps(&mut self, steps: u64) -> Result<(), Stop> {
+        let _ = steps;
+        Ok(())
+    }
 }
 
 /// A ledger that charges nothing and never stops: the entries without a ledger.
@@ -243,6 +253,20 @@ impl<'a> Meter<'a> {
                 self.held.set(self.held.get().saturating_add(bytes));
                 Ok(())
             }
+            Some(Err(stop)) => Err(self.halt(stop)),
+            None => Err(self.halt(Stop::OverBudget)),
+        }
+    }
+
+    /// Charge `steps` through the ledger ([`Ledger::steps`]) before the work they pay for;
+    /// refused once the step has stopped, and then the step stops.
+    pub fn steps(&self, steps: u64) -> Result<(), Stop> {
+        self.check()?;
+        if steps == 0 {
+            return Ok(());
+        }
+        match self.with(|ledger| ledger.steps(steps)) {
+            Some(Ok(())) => Ok(()),
             Some(Err(stop)) => Err(self.halt(stop)),
             None => Err(self.halt(Stop::OverBudget)),
         }

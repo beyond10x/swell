@@ -106,7 +106,7 @@ fn push_lexical(ast: &Ast, s: StmtId, names: &mut Vec<LexicalName>) {
     for name in declarators.iter().flat_map(|d| d.target.names()) {
         names.push(LexicalName {
             name: name.clone(),
-            constant: *kind == DeclKind::Const,
+            constant: kind.is_constant(),
             declaration: s,
         });
     }
@@ -283,6 +283,9 @@ impl Collect {
             contains_with: self.contains_with,
             contains_direct_eval: self.contains_direct_eval,
             parameters_contain_direct_eval: self.parameters_contain_direct_eval,
+            // Filled by `lib.rs` from the walk of `early.rs`, which holds the frames of the
+            // lexical names the static half of B.3.2 reads.
+            annex_b: Vec::new(),
         }
     }
 }
@@ -346,7 +349,7 @@ fn push_lexical_charged(m: &Meter<'_>, ast: &Ast, s: StmtId, names: &mut Vec<Lex
                 name,
                 span: bound.span,
             },
-            constant: *kind == DeclKind::Const,
+            constant: kind.is_constant(),
             declaration: s,
         };
         if m.push(names, lexical).is_err() {
@@ -476,28 +479,34 @@ fn walk_step(
 /// statement, a `for` with `var` and a for-in with `var`; a `let` or `const` declaration has
 /// none).
 fn collect_stmt(ast: &Ast, id: StmtId, c: &mut Collect, m: &Meter<'_>) {
-    match ast.stmt(id).map(|n| &n.stmt) {
-        Some(
-            Stmt::Var(DeclKind::Var, declarators)
-            | Stmt::For {
-                init: Some(ForInit::Var(DeclKind::Var, declarators)),
-                ..
-            },
-        ) => {
-            for name in declarators.iter().flat_map(|d| d.target.names()) {
-                c.var(m, &name.name);
+    let declarators = match ast.stmt(id).map(|n| &n.stmt) {
+        Some(Stmt::Var(DeclKind::Var, declarators)) => Some(declarators),
+        Some(Stmt::For(f)) => match &f.init {
+            Some(ForInit::Var(DeclKind::Var, declarators)) => Some(declarators),
+            _ => None,
+        },
+        Some(Stmt::ForIn(f)) => {
+            if let ForInTarget::Var(DeclKind::Var, target) | ForInTarget::VarInit(target, _) =
+                &f.target
+            {
+                for name in target.names() {
+                    c.var(m, &name.name);
+                }
             }
+            None
         }
-        Some(Stmt::ForIn {
-            target: ForInTarget::Var(DeclKind::Var, target),
-            ..
-        }) => {
-            for name in target.names() {
-                c.var(m, &name.name);
-            }
+        Some(Stmt::With { .. }) => {
+            c.contains_with = true;
+            None
         }
-        Some(Stmt::With { .. }) => c.contains_with = true,
-        _ => {}
+        _ => None,
+    };
+    for name in declarators
+        .iter()
+        .flat_map(|d| d.iter())
+        .flat_map(|d| d.target.names())
+    {
+        c.var(m, &name.name);
     }
 }
 
@@ -609,6 +618,171 @@ mod tests {
             ledger.high,
             map_entry_bytes::<String, ()>()
         );
+        assert!(
+            ledger.high >= floor,
+            "high-water {} below {floor}",
+            ledger.high
+        );
+    }
+
+    /// `Scope::annex_b` (B.3.2.1, B.3.2.2, B.3.2.3, the static half): the block functions of the
+    /// code of the script and of each function that a `var` of their name would allow, one
+    /// entry for each declaration in source order, and none for strict code, a name a lexical
+    /// declaration of an enclosing frame binds (`let`, `const`, a class, a `for` head, a pattern
+    /// `catch` parameter), a parameter, or a generator or `async` function. Each case is the
+    /// source, the names of the script's list, and the names of the list of each function in the
+    /// order the parse numbers them.
+    #[test]
+    fn annex_b_candidates_are_the_block_functions_that_a_var_would_allow() {
+        type Case = (
+            &'static str,
+            &'static [&'static str],
+            &'static [&'static [&'static str]],
+        );
+        let cases: [Case; 24] = [
+            ("{ function f() {} }", &["f"], &[&[]]),
+            ("\"use strict\"; { function f() {} }", &[], &[&[]]),
+            (
+                "{ function f() {} function f() {} }",
+                &["f", "f"],
+                &[&[], &[]],
+            ),
+            ("let f; { function f() {} }", &[], &[&[]]),
+            ("{ let f; { function f() {} } }", &[], &[&[]]),
+            (
+                "{ function f() {} { function f() {} } }",
+                &["f"],
+                &[&[], &[]],
+            ),
+            ("function g(f) { { function f() {} } }", &[], &[&[], &[]]),
+            ("function g(...f) { { function f() {} } }", &[], &[&[], &[]]),
+            ("function g() { { function f() {} } }", &[], &[&["f"], &[]]),
+            ("try {} catch ([f]) { { function f() {} } }", &[], &[&[]]),
+            ("try {} catch (f) { { function f() {} } }", &["f"], &[&[]]),
+            ("for (let f;;) { function f() {} }", &[], &[&[]]),
+            ("for (var f;;) { function f() {} }", &["f"], &[&[]]),
+            ("switch (0) { case 0: function f() {} }", &["f"], &[&[]]),
+            ("{ function* f() {} }", &[], &[&[]]),
+            ("{ async function f() {} }", &[], &[&[]]),
+            ("if (x) function f() {}", &["f"], &[&[]]),
+            ("{ function f() {} } var f;", &["f"], &[&[]]),
+            (
+                "function g() { { function f() {} } } { function h() {} }",
+                &["h"],
+                &[&["f"], &[], &[]],
+            ),
+            (
+                "try { function f() {} } catch (e) {} finally { function k() {} }",
+                &["f", "k"],
+                &[&[], &[]],
+            ),
+            ("() => { { function f() {} } }", &[], &[&["f"], &[]]),
+            (
+                "function g() { var f; { function f() {} } }",
+                &[],
+                &[&["f"], &[]],
+            ),
+            (
+                "function g() { { function f() {} } function f() {} }",
+                &[],
+                &[&["f"], &[], &[]],
+            ),
+            (
+                "function g() { { function f() {} } class f {} }",
+                &[],
+                &[&[], &[], &[]],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (text, in_script, in_functions) in cases {
+            let source: Vec<u16> = text.encode_utf16().collect();
+            let script = crate::parse_script(&source, ParseOptions { max_nesting: 100 })
+                .unwrap_or_else(|errors| panic!("{text}: {errors:?}"));
+            let names = |list: &[crate::ast::AnnexBFunction]| {
+                list.iter().map(|a| a.name.clone()).collect::<Vec<_>>()
+            };
+            let found = names(&script.scope.annex_b);
+            let functions: Vec<Vec<String>> = script
+                .ast
+                .functions()
+                .iter()
+                .map(|f| names(&f.scope.annex_b))
+                .collect();
+            let expected_functions: Vec<Vec<&str>> =
+                in_functions.iter().map(|names| names.to_vec()).collect();
+            if found != in_script || functions != expected_functions {
+                wrong.push(format!(
+                    "{text}: script {found:?} (expected {in_script:?}), functions \
+                     {functions:?} (expected {expected_functions:?})"
+                ));
+            }
+            for entry in script
+                .scope
+                .annex_b
+                .iter()
+                .chain(script.ast.functions().iter().flat_map(|f| &f.scope.annex_b))
+            {
+                let declared = script
+                    .ast
+                    .function(entry.function)
+                    .and_then(|f| f.name.as_ref());
+                if declared.map(|n| n.name.as_str()) != Some(entry.name.as_str()) {
+                    wrong.push(format!("{text}: {entry:?} names another function"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        annex_b_candidates_are_charged_and_credited();
+    }
+
+    /// The budget's charge for the lists of `Scope::annex_b`: a script of 1,000 candidates in
+    /// its own code and 1,000 in a function holds exactly what its tree owns once it is parsed
+    /// (the checker's list was credited when the entries moved, the names stayed charged), at
+    /// least an entry and the bytes of the name for each, and an early error after the
+    /// candidates credits everything.
+    fn annex_b_candidates_are_charged_and_credited() {
+        use crate::ast::AnnexBFunction;
+        const N: usize = 1_000;
+        let mut text = String::new();
+        let mut name_bytes = 0;
+        for i in 0..N {
+            let name = format!("name{i}");
+            name_bytes += name.len();
+            text.push_str(&format!("{{ function {name}() {{}} }}\n"));
+        }
+        text.push_str("function g() {\n");
+        for i in 0..N {
+            let name = format!("inner{i}");
+            name_bytes += name.len();
+            text.push_str(&format!("{{ function {name}() {{}} }}\n"));
+        }
+        text.push_str("}\n");
+        let source: Vec<u16> = text.encode_utf16().collect();
+        let options = ParseOptions { max_nesting: 100 };
+        let mut ledger = Counting::default();
+        let script = crate::parse_script_with(&source, options, &mut ledger)
+            .unwrap_or_else(|failure| panic!("{failure:?}"));
+        assert_eq!(script.scope.annex_b.len(), N);
+        let g = crate::ast::FunctionId(u32::try_from(N).unwrap());
+        assert_eq!(
+            script.ast.function(g).map(|f| f.scope.annex_b.len()),
+            Some(N)
+        );
+        assert_eq!(ledger.held(), script.capacity_bytes());
+        assert_eq!(script.charged, script.capacity_bytes());
+        let floor = 2 * N * size_of::<AnnexBFunction>() + name_bytes;
+        assert!(
+            ledger.held() >= floor,
+            "the script holds {} under {floor}",
+            ledger.held()
+        );
+        drop(script);
+
+        let mut ledger = Counting::default();
+        let failed = format!("{text}let a; let a;");
+        let source: Vec<u16> = failed.encode_utf16().collect();
+        assert!(crate::parse_script_with(&source, options, &mut ledger).is_err());
+        assert_eq!(ledger.held(), 0, "the failed parse still holds bytes");
         assert!(
             ledger.high >= floor,
             "high-water {} below {floor}",

@@ -28,14 +28,17 @@ use crate::host::agent::Agent;
 use crate::host::host_object::{Brand, HostData, HostObject, Tracer};
 use crate::host::outcome::{Abrupt, Completion, Outcome, Termination};
 use crate::host::{GlobalObjects, GlobalSetup, HookCx, Host, HostDefined};
+use crate::module::dynamic::{LoadedModules, trace_loaded};
 use crate::object::ordinary::OrdinaryData;
 use crate::value::{ObjectRef, Realm, RealmRef, SymbolRef, Value};
 use intrinsics::{Intrinsic, Intrinsics};
 
-/// The well-known symbols (`#sec-well-known-symbols`, Table 1): thirteen, the seven of slice 1,
+/// The well-known symbols (`#sec-well-known-symbols`, Table 1): fifteen, the seven of slice 1,
 /// the five `story:symbol-constructor-and-well-known-symbols` adds with the `Symbol`
 /// constructor, whose properties they are (`builtins/symbol.rs`), and `%Symbol.asyncIterator%`,
-/// the last, of slice 10 (`story:for-await-and-async-from-sync-iterator`).
+/// of slice 10 (`story:for-await-and-async-from-sync-iterator`), and `%Symbol.dispose%` and
+/// `%Symbol.asyncDispose%`, the last two, of slice 15
+/// (`story:resources-symbols-suppressed-error-and-disposal-core`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WellKnown {
     pub(crate) has_instance: SymbolRef,
@@ -63,12 +66,18 @@ pub(crate) struct WellKnown {
     /// @@split (`#sec-symbol.split`), a hook of `RegExp` (slice 5).
     pub(crate) split: SymbolRef,
     /// @@asyncIterator (`#sec-symbol.asynciterator`), which GetIterator with kind async reads
-    /// (`#sec-getiterator`), the last, of slice 10.
+    /// (`#sec-getiterator`), of slice 10.
     pub(crate) async_iterator: SymbolRef,
+    /// @@dispose (`#sec-symbol.dispose`), the method GetDisposeMethod reads for `sync-dispose`
+    /// (`#sec-getdisposemethod`, `ops/disposal.rs`).
+    pub(crate) dispose: SymbolRef,
+    /// @@asyncDispose (`#sec-symbol.asyncdispose`), the method GetDisposeMethod reads for
+    /// `async-dispose`, the last.
+    pub(crate) async_dispose: SymbolRef,
 }
 
 /// The [[Description]] of each well-known symbol, in the order of [`WellKnown::all`].
-const DESCRIPTIONS: [&str; 13] = [
+const DESCRIPTIONS: [&str; 15] = [
     "Symbol.hasInstance",
     "Symbol.toPrimitive",
     "Symbol.toStringTag",
@@ -82,11 +91,13 @@ const DESCRIPTIONS: [&str; 13] = [
     "Symbol.search",
     "Symbol.split",
     "Symbol.asyncIterator",
+    "Symbol.dispose",
+    "Symbol.asyncDispose",
 ];
 
 impl WellKnown {
     /// Every symbol, in the order they are made; the tracer reads each.
-    fn all(&self) -> [SymbolRef; 13] {
+    fn all(&self) -> [SymbolRef; 15] {
         [
             self.has_instance,
             self.to_primitive,
@@ -101,6 +112,8 @@ impl WellKnown {
             self.search,
             self.split,
             self.async_iterator,
+            self.dispose,
+            self.async_dispose,
         ]
     }
 }
@@ -139,6 +152,9 @@ pub(crate) struct RealmRecord {
     /// `random_seed` and the realm's creation index when the record is made, and moved only by
     /// a call of this realm's `Math.random` (`builtins/math.rs`).
     pub(crate) random: Cell<[u64; 4]>,
+    /// The [[LoadedModules]] of the realm, for the `import()` calls whose referrer is the realm
+    /// (`module/dynamic.rs`, "[[LoadedModules]]"); a script's and a module's are their records'.
+    pub(crate) loaded: LoadedModules,
 }
 
 impl RealmRecord {
@@ -154,11 +170,13 @@ impl RealmRecord {
             global_env: RealmGlobalEnv::new(),
             unmade: false,
             random: Cell::new(random),
+            loaded: LoadedModules::new(),
         }
     }
 
     /// Kind site of the collector: every intrinsic, the well-known symbols, the global object,
-    /// the global `this`, the host-defined value and the global environment.
+    /// the global `this`, the host-defined value, the global environment and the modules of
+    /// [[LoadedModules]].
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("realm/mod.rs RealmRecord::trace");
         if let Some(intrinsics) = &self.intrinsics {
@@ -176,6 +194,7 @@ impl RealmRecord {
             host_defined.trace(mark);
         }
         self.global_env.trace(mark);
+        trace_loaded(&self.loaded, mark);
     }
 
     /// The host-defined value.
@@ -291,6 +310,8 @@ impl<H: Host> Agent<H> {
             search,
             split,
             async_iterator,
+            dispose,
+            async_dispose,
         ] = made.as_slice()
         else {
             return Err(self.fault());
@@ -309,6 +330,8 @@ impl<H: Host> Agent<H> {
             search,
             split,
             async_iterator,
+            dispose,
+            async_dispose,
         };
         self.symbols = Some(symbols);
         Ok(symbols)
@@ -347,6 +370,7 @@ impl<H: Host> Agent<H> {
                 brand: Brand(0),
                 data: Some(Box::new(RealmHostDefined(value))),
                 error_kind: None,
+                is_html_dda: false,
             }),
             ..RealmRecord::new(random)
         };

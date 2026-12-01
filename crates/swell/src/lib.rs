@@ -21,6 +21,8 @@
 //! - `env`: Environment Records (9.1).
 //! - `interp`: the frame stack, the instruction loop, the budgets.
 //! - `script`: Script Records (16.1).
+//! - `module`: Module Records, ParseModule, the ScriptOrModule component and the loading of a
+//!   module graph (16.2).
 //! - `dynamic_code`: source text compiled at run time, `eval` and the `Function` constructor
 //!   (19.2.1, 20.2.1).
 //! - `builtins`: one module per clause of the builtins.
@@ -49,6 +51,7 @@ mod env;
 mod heap;
 mod host;
 mod interp;
+mod module;
 mod object;
 mod ops;
 mod realm;

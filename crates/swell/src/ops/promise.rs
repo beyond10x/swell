@@ -264,7 +264,9 @@ impl<H: Host> Agent<H> {
             Slots::Resolving { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => Err(self.fault()),
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => Err(self.fault()),
         }
     }
 

@@ -40,27 +40,30 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use swell_compiler::bytecode::Instruction;
 
-use super::hooks::HostDefined;
+use super::hooks::{
+    FinishError, FinishErrorKind, HostDefined, ImportAttribute, LoadRequest, Referrer,
+};
 use super::host_bytes::HostBytes;
 use super::host_object::HostObject;
 use super::interrupt::InterruptHandle;
 use super::jobs::{CheckpointReport, Entry, Microtask};
 use super::limits::{CreateError, Limits, Seeds};
 use super::outcome::{
-    Abrupt, CollectReport, Completion, ErrorSite, ErrorSummary, HostError, Outcome, Parsed,
-    Termination, ValueKind,
+    Abrupt, CollectReport, Completion, ErrorSite, ErrorSummary, HostError, ModuleStatus, Outcome,
+    Parsed, Termination, ValueKind,
 };
 use super::{ErrorKind, GlobalSetup, Host, PromiseState, Source};
 use crate::heap::Heap;
 use crate::heap::arena::Handle;
 use crate::heap::collect::{self, Item, Mark, Stale};
 use crate::interp::Interp;
+use crate::module::{ModuleAnswer, ModuleRecord};
 use crate::object::ObjectKind;
 use crate::object::builtin_function::Activation;
 use crate::object::promise::{Promise, PromiseState as Settlement};
 use crate::realm::WellKnown;
 use crate::script::{Compiled, ParseAnswer, parse_termination};
-use crate::value::{ObjectRef, Realm, Root, Script, Value};
+use crate::value::{Module, ObjectRef, Realm, Root, Script, Value};
 
 /// How many agents this process has created; the next agent's key is one more. A key is never
 /// 0, and never used twice in a process.
@@ -144,6 +147,15 @@ impl SiteRecord {
     }
 }
 
+/// The kind of `FinishError` for the answer `error` of a check of a finish's handles.
+pub(crate) fn finish_error_kind(error: HostError) -> FinishErrorKind {
+    match error {
+        HostError::ForeignHandle => FinishErrorKind::ForeignHandle,
+        HostError::Faulted => FinishErrorKind::Faulted,
+        _ => FinishErrorKind::StaleHandle,
+    }
+}
+
 /// The answer of a read of a promise given a value that is no promise (HOST-46).
 const NOT_A_PROMISE: HostError = HostError::WrongKind {
     expected: ValueKind::Promise,
@@ -158,7 +170,7 @@ fn not_a_promise_unless_object(value: Value) -> Result<ObjectRef, HostError> {
 }
 
 /// Whether two thrown values are the same value by identity: the same record, or the same bits.
-fn same_thrown(a: Value, b: Value) -> bool {
+pub(crate) fn same_thrown(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
         _ => a == b,
@@ -190,6 +202,32 @@ pub struct Agent<H: Host> {
     pub(crate) kept: Vec<Value>,
     /// The steps the running outermost entry has spent.
     pub(crate) steps: u64,
+    /// The lib tests: whether `Agent::run` runs plain instructions in the plain loop
+    /// (`interp/plain.rs`); off, every instruction goes through the dispatch.
+    #[cfg(test)]
+    pub(crate) plain_loop: bool,
+    /// The lib tests: the instructions the plain loop ran.
+    #[cfg(test)]
+    pub(crate) plain_steps: u64,
+    /// The lib tests: the instructions the plain loop read and handed to the dispatch.
+    #[cfg(test)]
+    pub(crate) plain_handed: u64,
+    /// The lib tests: the plain instructions `Agent::run` dispatched alone, with no plain one
+    /// after them, without the plain loop.
+    #[cfg(test)]
+    pub(crate) plain_lone: u64,
+    /// The lib tests: the `PutIndex` instructions the plain loop ran.
+    #[cfg(test)]
+    pub(crate) plain_puts: u64,
+    /// The lib tests: the calls of `Agent::run_plain`.
+    #[cfg(test)]
+    pub(crate) plain_entries: u64,
+    /// The lib tests: the calls of `Agent::run_plain` that ran no instruction.
+    #[cfg(test)]
+    pub(crate) plain_idle: u64,
+    /// The lib tests: the instructions the dispatch ran.
+    #[cfg(test)]
+    pub(crate) dispatched: u64,
     /// The bytes of property maps freed by the last sweep, to credit (`object/mod.rs`).
     pub(crate) credit: Rc<Cell<u64>>,
     /// The bytes of the host's charges whose `HostBytes` were dropped, to credit after the
@@ -205,9 +243,41 @@ pub struct Agent<H: Host> {
     /// The script records `Cx::parse_script` handed out as `ScriptRef`s, held until the
     /// outermost entry ends.
     pub(crate) scoped_scripts: Vec<Handle>,
+    /// The module records `Cx::parse_module` and `HookCx::parse_module` handed out as
+    /// `ModuleRef`s, held until the outermost entry ends.
+    pub(crate) scoped_modules: Vec<Handle>,
+    /// The entries of the walk of InnerModuleLoading (`module/loading.rs`), outermost first.
+    pub(crate) loading: crate::heap::accounting::ChargedVec<crate::module::loading::Visit>,
+    /// A walk of the loader runs: a finish made now leaves its continuation for it
+    /// (`module/loading.rs`, "Walks do not nest").
+    pub(crate) walking: bool,
+    /// The continuations of finishes made by host code the running walk called, in the order
+    /// of the finishes, for that walk's loop to take next (`module/loading.rs`, "Walks do not
+    /// nest").
+    pub(crate) load_left: crate::heap::accounting::ChargedVec<crate::module::loading::Visit>,
+    /// How many graph loadings `load_requested_modules` started, the number of the last
+    /// (`module/loading.rs`, "Visited").
+    pub(crate) graph_count: u64,
+    /// An evaluation of a module graph runs: `Cx::evaluate_module` answers
+    /// `Err(EvaluationInProgress)` (HOST-44, `module/evaluate.rs`).
+    pub(crate) evaluating: bool,
+    /// An evaluation of a module graph ended in `Terminated` in this agent: an evaluation first
+    /// looks for the modules it left (HOST-74, `module/evaluate.rs`).
+    pub(crate) evaluation_terminated: bool,
+    /// How many walks over module records marked the modules they visited, the number of the
+    /// last (`LinkState::visited_by`).
+    pub(crate) module_walks: u64,
     /// A run ended in `Terminated(MemoryBudget)`: the next safe point collects, so that what
     /// that run left unreachable does not hold the budget the next entry needs (HOST-70).
     pub(crate) collect_pending: bool,
+    /// The host asked for a collection (`Cx::request_collection`): the next safe point of the
+    /// running entry takes it through `collect_pending`, which the request sets too, and the end
+    /// of the outermost entry when no safe point came first (`Agent::end_entry`); each clears
+    /// both flags.
+    pub(crate) collect_requested: bool,
+    /// The agent's [[KeptAlive]] list (`#sec-addtokeptobjects`, `#sec-clear-kept-objects`),
+    /// `object/weak_ref.rs`.
+    pub(crate) kept_alive: crate::object::weak_ref::KeptAlive,
     /// The refusals of a later slice's construct the agent raised ([`Agent::refusals`]).
     pub(crate) refusals: u64,
     /// The site of the throw that unwinds in the running entry, with the thrown value, which is
@@ -232,10 +302,17 @@ pub struct Agent<H: Host> {
     /// inside it answers at once ("performing a microtask checkpoint",
     /// `html:perform-a-microtask-checkpoint`).
     pub(crate) checkpointing: bool,
+    /// A cleanup job runs (`host/job.rs`): every call of a callback is a nested entry that spends
+    /// from the job's one step budget (`Agent::begin`), as the entries of a checkpoint do.
+    pub(crate) cleanup_job: bool,
     /// The [[HostDefined]] of the JobCallbacks of the promise jobs that run, innermost last, as
     /// host data the collector traces (`host/jobs.rs`): a job taken off the queue is no longer
     /// reached through it.
     pub(crate) running_host_defined: Vec<HostObject>,
+    /// The entry of the queue that runs, with the frames below it and its ScriptOrModule
+    /// component (`host/jobs.rs`, [`crate::host::jobs::RunningJob`]); `None` outside every
+    /// entry of a checkpoint.
+    pub(crate) running_job: Option<crate::host::jobs::RunningJob>,
     /// Test only: how many site records were written.
     #[cfg(test)]
     pub(crate) site_records: u64,
@@ -251,6 +328,8 @@ pub struct Agent<H: Host> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FaultPoint {
     ParseScript,
+    ParseModule,
+    Link,
     CreateRealm,
     Collect,
 }
@@ -292,13 +371,41 @@ impl<H: Host> Agent<H> {
             activations: Vec::new(),
             kept: Vec::new(),
             steps: 0,
+            #[cfg(test)]
+            plain_loop: true,
+            #[cfg(test)]
+            plain_steps: 0,
+            #[cfg(test)]
+            plain_handed: 0,
+            #[cfg(test)]
+            plain_lone: 0,
+            #[cfg(test)]
+            plain_puts: 0,
+            #[cfg(test)]
+            plain_entries: 0,
+            #[cfg(test)]
+            plain_idle: 0,
+            #[cfg(test)]
+            dispatched: 0,
             credit: Rc::new(Cell::new(0)),
             host_credit: Rc::new(Cell::new(0)),
             entry_realm: None,
             symbols: None,
             interp: Interp::default(),
             scoped_scripts: Vec::new(),
+            scoped_modules: Vec::new(),
+            loading: crate::heap::accounting::ChargedVec::new(),
+            walking: false,
+            load_left: crate::heap::accounting::ChargedVec::new(),
+            graph_count: 0,
+            evaluating: false,
+            evaluation_terminated: false,
+            module_walks: 0,
             collect_pending: false,
+            collect_requested: false,
+            kept_alive: crate::object::weak_ref::KeptAlive::new(
+                swell_num::siphash::SipBuildHasher::new(&seeds.hash_key),
+            ),
             refusals: 0,
             throw_site: None,
             throw_sites: 0,
@@ -309,7 +416,9 @@ impl<H: Host> Agent<H> {
             #[cfg(test)]
             queue_tally: crate::object::string::copies::Tally::default(),
             checkpointing: false,
+            cleanup_job: false,
             running_host_defined: Vec::new(),
+            running_job: None,
             #[cfg(test)]
             site_records: 0,
             #[cfg(feature = "fault-injection")]
@@ -373,8 +482,11 @@ impl<H: Host> Agent<H> {
         Ok(self.heap.live_bytes())
     }
 
-    /// A full collection now (decision 18). It runs no code and calls no hook. A stale handle
-    /// reported by a trace answers `Terminated(EngineFault)` and faults the agent.
+    /// A full collection now (decision 18). It runs no code. After its sweep it calls
+    /// `host_enqueue_finalization_registry_cleanup_job` once for each registry that has a cell
+    /// with an empty target (emptied now, or left by a job that did not take it) and of which
+    /// the host holds no job (HOST-130), and no other hook. A stale handle reported by a trace
+    /// answers `Terminated(EngineFault)` and faults the agent.
     pub fn collect(&mut self) -> Result<Outcome<CollectReport>, HostError> {
         self.alive()?;
         let found = self.collect_now();
@@ -594,6 +706,17 @@ impl<H: Host> Agent<H> {
         realm: Handle,
         f: impl FnOnce(&mut Self) -> Completion<Value>,
     ) -> Outcome<Root> {
+        self.entry_with(realm, f, |agent, value| agent.heap.roots.add(value))
+    }
+
+    /// [`Agent::outermost_entry`] for a closure that answers a `T`, which `normal` makes the
+    /// answer of a normal completion from; a throw answers a root of the thrown value.
+    pub(crate) fn entry_with<T, U>(
+        &mut self,
+        realm: Handle,
+        f: impl FnOnce(&mut Self) -> Completion<T>,
+        normal: impl FnOnce(&mut Self, T) -> U,
+    ) -> Outcome<U> {
         self.termination = None;
         self.clear_error_sites();
         if self.safe_point().is_err() {
@@ -604,7 +727,7 @@ impl<H: Host> Agent<H> {
         let completion = self.in_entry_realm(realm, |agent| agent.begin().and_then(|()| f(agent)));
         self.scope.truncate(start);
         let (outcome, site) = match completion {
-            Ok(value) => (Outcome::Normal(self.heap.roots.add(value)), None),
+            Ok(value) => (Outcome::Normal(normal(self, value)), None),
             Err(Abrupt::Throw(value)) => (
                 Outcome::Throw(self.heap.roots.add(value)),
                 self.answered_site(value),
@@ -620,8 +743,19 @@ impl<H: Host> Agent<H> {
     /// scripts handed out as `ScriptRef`s in it are no longer held. No error site is kept: the
     /// entries that answer one set it after this (decision 13).
     pub(crate) fn end_entry(&mut self) {
+        // A collection the host asked for (`Cx::request_collection`) that no safe point of the
+        // entry took runs now, so that it has run when the entry answers; a stale handle found
+        // by it faults the agent.
+        if self.collect_requested && self.state == AgentState::Alive {
+            self.collect_requested = false;
+            self.collect_pending = false;
+            if self.collect_now().is_err() {
+                self.fault();
+            }
+        }
         self.clear_error_sites();
         self.scoped_scripts.clear();
+        self.scoped_modules.clear();
         if self.state == AgentState::Alive {
             self.termination = None;
         }
@@ -716,6 +850,431 @@ impl<H: Host> Agent<H> {
             .get(handle)
             .map_err(|_| HostError::StaleHandle)?;
         Ok(self.script_record_host_defined(handle))
+    }
+
+    /// ParseModule (`#sec-parsemodule`, `docs/design/host-interface.md`, section 9) of `source`
+    /// in `realm`, whose [[HostDefined]] is `host_defined`: a `Module` whose [[Status]] is
+    /// `New`, or the parse errors as `SyntaxError` objects of `realm` (`module/mod.rs`). It
+    /// answers as `parse_script` does: it runs no code, calls no hook and spends no step, reads
+    /// the interrupt flag at its start after the safe point, and answers
+    /// `Terminated(MemoryBudget)` over the memory budget. `realm` is checked first. A safe
+    /// point.
+    pub fn parse_module(
+        &mut self,
+        realm: &Realm,
+        source: Source<'_>,
+        host_defined: Option<HostDefined>,
+    ) -> Result<Parsed<Module>, HostError> {
+        self.alive()?;
+        let realm = self.live_realm(realm)?;
+        self.termination = None;
+        self.steps = 0;
+        self.clear_error_sites();
+        if self.safe_point().is_err() {
+            self.fault();
+            return Ok(Parsed::Terminated(Termination::EngineFault));
+        }
+        if self.check_interrupt().is_err() {
+            self.end_entry();
+            return Ok(Parsed::Terminated(Termination::Interrupted));
+        }
+        let site_host_defined = host_defined.clone();
+        let answer = self.in_entry_realm(realm, |agent| {
+            agent.parse_module_in(realm, source, host_defined)
+        });
+        #[cfg(feature = "fault-injection")]
+        let answer = if self.injected(FaultPoint::ParseModule) {
+            Err(self.fault())
+        } else {
+            answer
+        };
+        let mut site = None;
+        let parsed = match answer {
+            Ok(ModuleAnswer::Module(module)) => {
+                Parsed::Parsed(Module(self.heap.roots.add_module(module)))
+            }
+            Ok(ModuleAnswer::Errors(errors)) => {
+                site = self.parse_error_site(site_host_defined);
+                Parsed::Errors(
+                    errors
+                        .into_iter()
+                        .map(|error| self.heap.roots.add(error))
+                        .collect(),
+                )
+            }
+            Err(abrupt) => {
+                let termination = parse_termination(abrupt);
+                if termination == Termination::EngineFault {
+                    self.fault();
+                }
+                Parsed::Terminated(termination)
+            }
+        };
+        self.end_entry();
+        self.error_site = site;
+        Ok(parsed)
+    }
+
+    /// ParseJSONModule (`#sec-parse-json-module`) of `source` in `realm`, as an outermost entry
+    /// whose current realm is `realm`: a JSON module (`module/json.rs`), `New`, with no request
+    /// and no [[HostDefined]], whose one export `default` is the value of the text; `Throw` of
+    /// a `SyntaxError` of `realm` for a text that is not JSON. It runs no code and calls no
+    /// hook; ParseJSON spends a step per code unit and per value and charges every value to the
+    /// memory budget, as `JSON.parse` does, so a text over a budget answers `Terminated`.
+    /// `realm` is checked first. A safe point.
+    pub fn parse_json_module(
+        &mut self,
+        realm: &Realm,
+        source: Source<'_>,
+    ) -> Result<Outcome<Module>, HostError> {
+        self.alive()?;
+        let realm = self.live_realm(realm)?;
+        let mut made = None;
+        let outcome = self.outermost_entry(realm, |agent| {
+            let module = agent.parse_json_module_in(realm, source)?;
+            made = Some(agent.heap.roots.add_module(module));
+            Ok(Value::Undefined)
+        });
+        Ok(match (outcome, made) {
+            (Outcome::Normal(_), Some(module)) => Outcome::Normal(Module(module)),
+            (Outcome::Normal(_), None) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            (Outcome::Throw(thrown), _) => Outcome::Throw(thrown),
+            (Outcome::Terminated(termination), _) => Outcome::Terminated(termination),
+        })
+    }
+
+    /// LoadRequestedModules (`#sec-LoadRequestedModules`) of `module` with `host_defined`, as
+    /// an outermost entry whose current realm is the module's [[Realm]]: the graph's promise,
+    /// as a root (HOST-39: never `Throw`). It calls `host_load_imported_module` once for each
+    /// request of each `New` module of the graph that has no loaded module yet, in the order
+    /// of [[RequestedModules]] (HOST-56); a request with an attribute key the host does not
+    /// support calls no hook and rejects the promise with a `SyntaxError` (HOST-58). The walk
+    /// spends a step per module visited and per request read (`module/loading.rs`); a
+    /// termination leaves the promise pending and the modules `New` (HOST-76). A safe point.
+    pub fn load_requested_modules(
+        &mut self,
+        module: &Module,
+        host_defined: Option<HostDefined>,
+    ) -> Result<Outcome<Root>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        let realm = self
+            .heap
+            .modules
+            .get(handle)
+            .map_err(|_| HostError::StaleHandle)?
+            .realm
+            .ok_or(HostError::StaleHandle)?;
+        let outcome =
+            self.outermost_entry(realm, |agent| agent.load_requested(handle, host_defined));
+        Ok(match outcome {
+            Outcome::Normal(promise) => Outcome::Normal(promise),
+            // LoadRequestedModules throws nothing (HOST-39): a thrown value here is a broken
+            // engine invariant.
+            Outcome::Throw(_) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
+    }
+
+    /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request` with
+    /// `result`, a module or a thrown value, as an outermost entry whose current realm is the
+    /// referrer's: the referrer keeps the module for the request, and the graph's loading goes
+    /// on before it returns (a thrown value rejects the graph's promise, HOST-61): no walk of
+    /// the loader runs below an outermost entry (`module/loading.rs`, "Walks do not nest",
+    /// HOST-59). It answers `Normal(())`, never `Throw`, also when the graph stopped loading,
+    /// which it then leaves as it is. The request
+    /// is handed back in a `FinishError`, nothing changed, for a faulted agent, a request, module
+    /// or value of another agent, a stale module or value, a request with the attribute
+    /// `type: "json"` and a module not made by `parse_json_module` (HOST-64), and a referrer that
+    /// holds another module for the request (HOST-63), in that order. A safe point.
+    #[expect(
+        clippy::result_large_err,
+        reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"
+    )]
+    pub fn finish_loading_imported_module(
+        &mut self,
+        request: LoadRequest,
+        result: Result<&Module, &Root>,
+    ) -> Result<Outcome<()>, FinishError> {
+        let checked = self.alive().and_then(|()| {
+            if request.key != self.heap.key {
+                return Err(HostError::ForeignHandle);
+            }
+            match result {
+                Ok(module) => {
+                    let handle = self.heap.roots.get_module(&module.0)?;
+                    self.heap
+                        .modules
+                        .get(handle)
+                        .map_err(|_| HostError::StaleHandle)?;
+                    Ok(Ok(handle))
+                }
+                Err(thrown) => Ok(Err(self.heap.roots.get(thrown)?)),
+            }
+        });
+        let result = match checked {
+            Ok(result) => result,
+            Err(error) => {
+                return Err(FinishError {
+                    error: finish_error_kind(error),
+                    request,
+                });
+            }
+        };
+        if self.finish_not_json(&request, result) {
+            return Err(FinishError {
+                error: FinishErrorKind::NotJsonModule,
+                request,
+            });
+        }
+        if self.finish_mismatch(&request, result) {
+            return Err(FinishError {
+                error: FinishErrorKind::ModuleMismatch,
+                request,
+            });
+        }
+        let realm = match request.referrer() {
+            Referrer::Module(referrer) => self
+                .heap
+                .modules
+                .get(referrer.handle)
+                .ok()
+                .and_then(|record| record.realm),
+            Referrer::Script(referrer) => self
+                .heap
+                .scripts
+                .get(referrer.handle)
+                .ok()
+                .and_then(|record| record.realm),
+            Referrer::Realm(referrer) => Some(referrer.handle),
+        };
+        let Some(realm) = realm else {
+            self.fault();
+            return Ok(Outcome::Terminated(Termination::EngineFault));
+        };
+        let outcome = self.outermost_entry(realm, |agent| {
+            agent
+                .finish_load(request, result)
+                .map(|()| Value::Undefined)
+        });
+        Ok(match outcome {
+            Outcome::Normal(_) => Outcome::Normal(()),
+            Outcome::Throw(_) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
+    }
+
+    /// The [[HostDefined]] of `module`: the `Rc` given to `parse_module` (HOST-55). A read.
+    pub fn module_host_defined(&self, module: &Module) -> Result<Option<HostDefined>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        Ok(self.module_record(handle)?.host_defined())
+    }
+
+    /// The [[RequestedModules]] of `module`, each specifier with its attributes as written, in
+    /// source order of its first request. A read.
+    #[expect(
+        clippy::type_complexity,
+        reason = "the type docs/design/host-interface.md section 9 states; an alias would be a public name the design does not have"
+    )]
+    pub fn requested_modules(
+        &self,
+        module: &Module,
+    ) -> Result<Vec<(Vec<u16>, Vec<ImportAttribute>)>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        self.module_requests(handle)
+    }
+
+    /// The [[Status]] of `module` (decision 13). A read.
+    pub fn module_status(&self, module: &Module) -> Result<ModuleStatus, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        Ok(self.module_record(handle)?.status)
+    }
+
+    /// Whether an evaluation that ended in `Terminated` left `module` `Evaluating` (HOST-74,
+    /// decision 10): such a module, and every `Linked` module whose graph reaches it, answers
+    /// `Err(ModuleTerminated)` to `evaluate_module`; `link` of it answers
+    /// `Err(ModuleStatus { found: Evaluating })`. A read.
+    pub fn module_terminated(&self, module: &Module) -> Result<bool, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        Ok(self.module_record(handle)?.link.module_terminated)
+    }
+
+    /// [[EvaluationError]] of `module`'s evaluation (`#sec-moduleevaluation`, step 9; the value
+    /// of its cycle root once its component is done) as a new root: the value a body threw,
+    /// with which the promise of `evaluate_module` was rejected; `None` while there is none.
+    /// A read: no code, no hook, no step; its one allocation is the root, an entry of the root
+    /// table, as `promise_state`'s is.
+    pub fn module_evaluation_error(&mut self, module: &Module) -> Result<Option<Root>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        let error = self.module_evaluation_error_value(handle)?;
+        Ok(error.map(|error| self.heap.roots.add(error)))
+    }
+
+    /// The value [`Agent::module_evaluation_error`] roots: the module's own [[EvaluationError]]
+    /// (a module of the stack a throw ended is given it, step 9), else its cycle root's.
+    pub(crate) fn module_evaluation_error_value(
+        &self,
+        handle: Handle,
+    ) -> Result<Option<Value>, HostError> {
+        let record = self.module_record(handle)?;
+        if let Some(error) = record.link.evaluation_error {
+            return Ok(Some(error));
+        }
+        // The cycle root's. A module of a stack a throw ended has its own (above), so without
+        // top-level `await` this branch finds `None`; `story:top-level-await` reaches it:
+        // Evaluate reads [[EvaluationError]] from the cycle root for a module that is
+        // `evaluating-async` or `evaluated` (`#sec-moduleevaluation`, step 3), and a module of
+        // a cycle whose root a job rejects has no error of its own
+        // (`#sec-async-module-execution-rejected`).
+        match record.link.cycle_root {
+            Some(root) if root != handle => Ok(self.module_record(root)?.link.evaluation_error),
+            _ => Ok(None),
+        }
+    }
+
+    /// Link() (`#sec-moduledeclarationlinking`, `docs/design/host-interface.md` section 9) of
+    /// `module` and its graph, as an outermost entry whose current realm is the module's
+    /// [[Realm]] (`module/link.rs`): `Normal(())`, every module of the graph `Linked`; `Throw` of
+    /// a `SyntaxError` for an import or an indirect export that resolves to nothing or to more
+    /// than one binding, the module then `Unlinked` (HOST-40). A module whose status is `New`
+    /// answers `Err(ModuleStatus { found: New })` and is left as it is (HOST-42), as do
+    /// `Linking` and `Evaluating`, which the draft's Link excludes: a module a terminated
+    /// evaluation left is `Evaluating` and answers so, and a walk that reaches it passes it as
+    /// any module past linking, whose environment stands (`ModuleTerminated` is
+    /// `evaluate_module`'s alone, HOST-74). It runs no code and calls no hook; the walk spends
+    /// a step per module visited and per request read, and one that ends in `Terminated` leaves
+    /// every module it changed `Unlinked` (HOST-75). A safe point.
+    pub fn link(&mut self, module: &Module) -> Result<Outcome<()>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        let record = self.module_record(handle)?;
+        let realm = record.realm.ok_or(HostError::StaleHandle)?;
+        crate::module::link::linkable(record.status)?;
+        let outcome = self.outermost_entry(realm, |agent| {
+            let linked = agent.link_module(handle);
+            #[cfg(feature = "fault-injection")]
+            let linked = if agent.injected(FaultPoint::Link) {
+                Err(agent.fault())
+            } else {
+                linked
+            };
+            linked.map(|()| Value::Undefined)
+        });
+        Ok(match outcome {
+            Outcome::Normal(_) => Outcome::Normal(()),
+            Outcome::Throw(thrown) => Outcome::Throw(thrown),
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
+    }
+
+    /// Evaluate() (`#sec-moduleevaluation`, `docs/design/host-interface.md` section 9) of
+    /// `module` and its graph, as an outermost entry whose current realm is the module's
+    /// [[Realm]] (`module/evaluate.rs`): the promise of the evaluation, as a root, settled
+    /// before the call returns for a graph without top-level `await`: fulfilled, or rejected
+    /// with what a body threw, never `Throw` (HOST-38); a later call for a module of an
+    /// evaluated graph answers the same promise. A module whose status is `New` or `Unlinked`
+    /// answers `Err(ModuleStatus { found })` and runs no code (HOST-43), whatever it imports; a
+    /// module a terminated evaluation left `Evaluating`, and a `Linked` module whose graph
+    /// reaches one, answer `Err(ModuleTerminated)` and run no code (HOST-74); the checks, their
+    /// order and their cost are `module/evaluate.rs`, "Which call runs". An evaluation that
+    /// ends in `Terminated` leaves each module that was evaluating `Evaluating`. A safe point.
+    pub fn evaluate_module(&mut self, module: &Module) -> Result<Outcome<Root>, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        let record = self.module_record(handle)?;
+        let realm = record.realm.ok_or(HostError::StaleHandle)?;
+        // HOST-44 before the status, as `Cx::evaluate_module` checks it: no code inside an
+        // entry holds `&mut Agent`, so `evaluating` is never set here.
+        if self.evaluating {
+            return Err(HostError::EvaluationInProgress);
+        }
+        crate::module::evaluate::evaluable(record.status, record.link.module_terminated)?;
+        let mut terminated = false;
+        let outcome = self.outermost_entry(realm, |agent| {
+            if agent.reaches_terminated(handle)? {
+                terminated = true;
+                return Ok(Value::Undefined);
+            }
+            agent.evaluate_module_guarded(handle)
+        });
+        if terminated {
+            return Err(HostError::ModuleTerminated);
+        }
+        Ok(match outcome {
+            Outcome::Normal(promise) => Outcome::Normal(promise),
+            // Evaluate throws nothing (HOST-38): a thrown value here is a broken invariant.
+            Outcome::Throw(_) => {
+                self.fault();
+                Outcome::Terminated(Termination::EngineFault)
+            }
+            Outcome::Terminated(termination) => Outcome::Terminated(termination),
+        })
+    }
+
+    /// The record of the module `handle`, which a root or a scoped handle names.
+    pub(crate) fn module_record(&self, handle: Handle) -> Result<&ModuleRecord, HostError> {
+        self.heap
+            .modules
+            .get(handle)
+            .map_err(|access| match access {
+                crate::heap::arena::Access::Foreign => HostError::ForeignHandle,
+                crate::heap::arena::Access::Stale => HostError::StaleHandle,
+            })
+    }
+
+    /// The [[RequestedModules]] of the module `handle`, as `requested_modules` answers them.
+    #[expect(
+        clippy::type_complexity,
+        reason = "the answer of `requested_modules`, whose type docs/design/host-interface.md section 9 states"
+    )]
+    pub(crate) fn module_requests(
+        &self,
+        handle: Handle,
+    ) -> Result<Vec<(Vec<u16>, Vec<ImportAttribute>)>, HostError> {
+        let record = self.module_record(handle)?;
+        let Some(compiled) = &record.compiled else {
+            return Ok(Vec::new());
+        };
+        let strings = &compiled.code.strings;
+        let text = |index: u32| {
+            strings
+                .get(usize::try_from(index).unwrap_or(usize::MAX))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let requests = compiled
+            .code
+            .module
+            .as_ref()
+            .map_or(&[][..], |code| code.requests.as_slice());
+        Ok(requests
+            .iter()
+            .map(|request| {
+                let attributes = request
+                    .attributes
+                    .iter()
+                    .map(|&(key, value)| ImportAttribute {
+                        key: text(key),
+                        value: text(value),
+                    })
+                    .collect();
+                (text(request.specifier), attributes)
+            })
+            .collect())
     }
 
     /// Queue the host microtask `task` behind every queued entry (decision 11, "A host
@@ -910,7 +1469,7 @@ impl<H: Host> Agent<H> {
         let compiled = Rc::clone(&frame.compiled);
         let template = frame.template;
         let script = frame.script;
-        let host_defined = self.script_record_host_defined(script);
+        let host_defined = self.script_or_module_host_defined(script);
         self.throw_site = Some((
             thrown,
             SiteRecord::Code {
@@ -977,13 +1536,19 @@ impl<H: Host> Agent<H> {
     /// when no builtin runs and no checkpoint runs, it is an outermost entry, whose step counter
     /// starts at 0 and which a set interrupt flag ends before it spends a step (decision 12).
     /// Inside a checkpoint every call of an entry is nested and spends from the checkpoint
-    /// (`engine.md`, decision 3, "The microtask checkpoint is one entry"). Inside the override
+    /// (`engine.md`, decision 3, "The microtask checkpoint is one entry"), and inside a cleanup
+    /// job every call of a callback is nested and spends from the job (`Agent::run_job`: a job is
+    /// one entry). Inside the override
     /// of a host object (`object/host_overrides.rs`), which runs as an internal method of an
     /// object with no activation of its own, every call is nested too: it spends from the entry
     /// that called the internal method.
     pub(crate) fn begin(&mut self) -> Completion<()> {
         self.running()?;
-        if self.activations.is_empty() && !self.checkpointing && self.interp.proxy_nesting == 0 {
+        if self.activations.is_empty()
+            && !self.checkpointing
+            && !self.cleanup_job
+            && self.interp.proxy_nesting == 0
+        {
             self.steps = 0;
             if self.interrupt.is_set() {
                 self.interrupt.clear();
@@ -1031,14 +1596,20 @@ impl<H: Host> Agent<H> {
     /// A collection, with the bytes of the property maps it freed credited and the host's
     /// charges whose `HostBytes` were dropped (in the sweep, with the host data that held them,
     /// or before by the host), and then the collection threshold set from the live reading.
-    /// Both credits read a `Cell`: the collection allocates nothing for them.
+    /// Both credits read a `Cell`: the collection allocates nothing for them. After the sweep and
+    /// the credits, when a pass emptied a cell of a registry, the host gets one cleanup job for
+    /// each such registry (`story:finalization-registry-and-cleanup-jobs`, HOST-130); the hook
+    /// runs no code, and the roots of the jobs are made after the collection, outside it.
     fn collect_now(&mut self) -> Result<CollectReport, Stale> {
-        let mut report = collect::collect(self)?;
+        let (mut report, flagged) = collect::collect(self)?;
         let freed = self.credit.replace(0);
         self.heap.accounting.credit(freed);
         self.credit_dropped_host_bytes();
         self.heap.collected();
         report.heap_bytes_after = self.heap.bytes();
+        if flagged > 0 {
+            self.enqueue_cleanup_jobs()?;
+        }
         Ok(report)
     }
 
@@ -1046,6 +1617,14 @@ impl<H: Host> Agent<H> {
     /// allocated since the last collection passed the threshold, when the last run ended in
     /// `Terminated(MemoryBudget)`, or always with the feature `collect-every-safe-point`.
     /// Each trigger counts bytes or follows an outcome, never time.
+    ///
+    /// It reads `collect_pending` and the heap's due test and no other flag: a new trigger of a
+    /// collection sets `collect_pending` where it arises (`Cx::request_collection` does, with
+    /// `collect_requested` for the end of the entry) and adds no read here. The read of a second
+    /// flag made this function leave the inlined form of the run loop at the merge that added it
+    /// (`3efb58d3`): the short list of are-we-fast-yet read 4.8 % more time there and 2.7 to 3.6 %
+    /// more instructions (2026-11-30), and the counts were back with the read removed. At the head
+    /// of the wave, where the function is inlined again, the read cost 0.3 % of the instructions.
     pub(crate) fn safe_point(&mut self) -> Result<(), Stale> {
         self.heap.roots.drain();
         if cfg!(feature = "collect-every-safe-point")
@@ -1053,6 +1632,7 @@ impl<H: Host> Agent<H> {
             || self.heap.collection_due()
         {
             self.collect_pending = false;
+            self.collect_requested = false;
             self.collect_now()?;
         }
         Ok(())
@@ -1086,5 +1666,37 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
     for &script in &agent.scoped_scripts {
         mark.push(Item::Script(script));
     }
+    for &module in &agent.scoped_modules {
+        mark.push(Item::Module(module));
+    }
     super::jobs::trace_roots(agent, mark);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::host::hooks::test_host::{agent_with, limits};
+
+    /// HOST-164, "one more per refusal": no source is refused any more, so the arm that counts
+    /// is shown with literal messages. A message that names a construct and a slice is a
+    /// refusal and is counted; a grammar error, the nesting limit and a text that only looks
+    /// like a refusal are not.
+    #[test]
+    fn count_refusal_counts_the_message_of_a_refusal_and_no_other() {
+        let mut agent = agent_with(limits());
+        assert_eq!(agent.refusals(), 0);
+        agent.count_refusal("using declaration is not supported before slice 15");
+        assert_eq!(agent.refusals(), 1);
+        agent.count_refusal("a construct is not supported before slice 7");
+        assert_eq!(agent.refusals(), 2);
+        for message in [
+            "unexpected token )",
+            "duplicate label L",
+            "nesting deeper than parser_nesting (100)",
+            " is not supported before slice 2",
+            "x is not supported before slice 2a",
+        ] {
+            agent.count_refusal(message);
+            assert_eq!(agent.refusals(), 2, "{message}");
+        }
+    }
 }

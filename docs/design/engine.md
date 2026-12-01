@@ -279,7 +279,7 @@ the repository (decision 14).
 tests link `std`. They name no allocator: the program that links them provides it, the shell the
 system's and an embedder its own. What comes from the system comes through the host trait, and an
 adapter is whatever implements it: with system access (the shell), without, or emulated (a clock
-that stands still, fixed seeds; modules from memory once slice 11 delivers loading)
+that stands still, fixed seeds, modules from a map in memory)
 (`host-interface.md`, decision 1, "Adapters"). The repository's emulated host is a test host in
 the integration-test binary of `swell`, a `std` program, that calls no system API. No host here is
 built without `std`: a program that runs the engine without `std` needs a global allocator, and
@@ -657,28 +657,20 @@ and a `var` declared in it at any depth, is a `SyntaxError` in strict and in non
 The evaluation of the declaration does nothing. A function declared at the top level of a function
 body, a script or eval code stays a `var`-scoped declaration, as in slice 1.
 
-Non-strict code until slice 18: as strict code. Annex B, B.3.2
+Non-strict code, with slice 18. Annex B, B.3.2
 (`sec-block-level-function-declarations-web-legacy-compatibility-semantics`), which a web browser
 host implements, gives a block function of non-strict code also a `var` binding of the enclosing
 function, script or eval code, assigned when the declaration is evaluated, and lets one block
-declare a function twice; it comes with slice 18, with B.3.3 (a function declaration as the
-clause of an `if`, `sec-functiondeclarations-in-ifstatement-statement-clauses`), which stays
-refused until then. It is a recorded omission: `conformance/test262/sections.txt` gets the section
-`sec-block-level-function-declarations-web-legacy-compatibility-semantics` with the paths
-`test/annexB/language/function-code/`, `test/annexB/language/global-code/` and
-`test/annexB/language/eval-code/`, and the line `omit
+declare a function twice. Item 4 below has the mechanism. Function code, script code and eval
+code are built (`story:annexb-function-code-hoisting`, `story:annexb-global-code-hoisting`,
+`story:annexb-eval-code-hoisting`). The close of the slice removed the line `omit
 sec-block-level-function-declarations-web-legacy-compatibility-semantics
-var-binding-of-block-functions section-12-slice-18`, written with the block functions and removed
-by slice 18. Why not now (counted on the pinned checkout from the front matter, with no run):
-test262 holds the main body outside `test/annexB/`, where the 12 cases whose `esid` is a clause of
-B.3.2 or B.3.3 are `onlyStrict` (9) or `noStrict` with strict eval code (3), and expect the answer
-of a host without B.3.2; the 776 cases of those clauses are under `test/annexB/`, counted in slice
-18 (`dir test/annexB/ 18`), 480 of them B.3.3's; and B.3.2 changes FunctionDeclarationInstantiation,
-GlobalDeclarationInstantiation and EvalDeclarationInstantiation
-(`sec-web-compat-functiondeclarationinstantiation`, `sec-web-compat-globaldeclarationinstantiation`,
-`sec-web-compat-evaldeclarationinstantiation`), so it would raise no count of slice 6. Not
-measured: whether a case outside `test/annexB/` that runs non-strict reads a block function after
-its block; the run of the slice shows it.
+var-binding-of-block-functions section-12-slice-18` of `conformance/test262/sections.txt` and
+recorded one omission under the same section, `arguments-named-block-function-in-arrow-function`:
+a block function named `arguments` in an arrow function
+(`sec-web-compat-functiondeclarationinstantiation`), where the draft's SetMutableBinding would
+make the binding when the declaration is evaluated and a compiler that resolves names ahead reads
+the enclosing function's `arguments`.
 
 The mechanism, in the terms of "Lexical bindings":
 
@@ -695,16 +687,85 @@ The mechanism, in the terms of "Lexical bindings":
 3. In eval code a function of a Block belongs to that Block's scope, never to the record of
    PerformEval (item 5 of "Lexical bindings"), whose lexical slots are the eval code's top-level
    lexical declarations only; a top-level function of eval code stays a `var` declaration of
-   EvalDeclarationInstantiation.
-4. What slice 18 adds, so that nothing here is undone: the `var` binding, made by the three
-   instantiations as a `var` is, and at the position of the declaration in its statement list an
-   instruction that copies the block binding's value to it (the Normative Optional steps of the
-   three, "When the FunctionDeclaration funcDecl is evaluated, perform the following steps in
-   place of the FunctionDeclaration Evaluation algorithm"); the duplicate declarations of
-   non-strict code (the Normative Optional steps of BlockDeclarationInstantiation).
-   The block binding stays as it is, and the position of the declaration emits nothing before
-   slice 18. A test that a block function of non-strict code is not visible after its block
-   changes its answer then.
+   EvalDeclarationInstantiation. Non-strict eval code also gives it a `var` of the eval code's
+   VariableEnvironment (item 4).
+4. The `var` binding of B.3.2 (slice 18), decided statically and made by the three
+   instantiations as a `var` is. The early-error walk (`syntax/src/early.rs`) finds each function
+   declaration that satisfies the static half of the test of B.3.2.1, B.3.2.2 and B.3.2.3: the
+   code is non-strict, the declaration is a plain FunctionDeclaration (no generator, no `async`
+   function) directly in a Block, a `case` or `default` clause or a block of a `try`, replacing it
+   by `var F;` would be no early error (no lexical declaration of F in a scope between its own
+   block and the top: an enclosing block or `case` block, the top level's `let`, `const` and class
+   names, a `for` head with `let` or `const`, a `catch` parameter that is a pattern), and F is no
+   parameter name. The result is `Scope::annex_b`, a list of `AnnexBFunction { name, function,
+   statement }` for the code of the script or eval code and for each function (its own code, not
+   a nested function's), one entry for each declaration, in source order, charged to the ledger
+   and held with the tree. The run-time half is the instantiation's: an existing `var`, parameter
+   or function of that name keeps its binding.
+   In function code the compiler resolves the `var` binding itself: the resolver declares F in
+   the scope of the function's `var` names (the function's, or the body's own when a parameter
+   has an initializer) unless it exists, and the site `Site::AnnexB`, sited in the block, is
+   looked up from that scope, so no `catch` parameter, `let` or block binding of the same name
+   between the two is written. A `with` record between the two is a hop and no lookup by name:
+   the store reaches the function's VariableEnvironment and no setter of the `with` object runs.
+   The position of the declaration emits the copy: `GetLocal` or `GetEnv` of the block's
+   binding, `SetLocal` or `SetEnv` of the `var`, `Pop` (the Normative Optional steps of
+   FunctionDeclarationInstantiation, "When the FunctionDeclaration f is evaluated"); the value
+   copied is the block binding's at that place. A candidate named `arguments` is none when the
+   arguments object is bound (the name is a parameter name, as test262 asserts), stores into a
+   `var` or a top-level function of that name, and is not stored in an arrow function.
+   In script and eval code the variable environment is the global object or the eval record,
+   which only the run time knows: `Code::annex_b` lists the candidates (`AnnexBEntry { function,
+   name }`; the index is the operand of the instruction and the number of its bit), and the
+   declaration's position emits the load of the block binding and `AnnexBStore { index }`, which
+   pops the value and, when bit `index` of the frame's bits is set, stores it into the frame's
+   VariableEnvironment as `SetMutableBinding(F, v, false)`; with the bit clear it only pops.
+   `Agent::enable_annex_b(index)` is the one place that sets a bit; the declaration instantiation
+   of script and eval code calls it for each candidate that got a `var` binding. The bits are
+   `Frame::annex_b`, an `Option<Box<AnnexBBits>>` of 8 bytes that is `None` until the first bit;
+   the box and its words are charged to the frame when made and when they grow, and credited by
+   `pop_frame`.
+   Duplicate declarations of non-strict code: a Block or a `case` block may declare F more than
+   once when every declaration of F in it is a plain function declaration (B.3.2.4); the last
+   one is the block's binding (the closures are made in source order at the entry of the scope,
+   and the same binding is initialized by each). A `var`, a `let`, a class, a generator or an
+   `async` function of the name, and strict code, keep the `SyntaxError`.
+   The block binding stays as it is: a later assignment to it is not copied.
+   Script code (`story:annexb-global-code-hoisting`, B.3.2.2). GlobalDeclarationInstantiation of
+   a non-strict script has one block after step 10 and before step 15 (step 12;
+   `Agent::global_block_functions` in `script.rs`). It reads `Code::annex_b` in source order and
+   spends one step for each entry. For entry `i` named F: when the realm's [[DeclarativeRecord]]
+   has no F (HasLexicalDeclaration) and CanDeclareGlobalVar(F) answers true, F gets
+   CreateGlobalVarBinding(F, false) unless F is a name of a top-level function or `var` of the
+   script or of an earlier entry, and `Agent::enable_annex_b(i)` sets bit `i` of the script's
+   frame. The set of those names is a `KeyedMap<Key, ()>`, seeded with one step for each name,
+   charged by the growth of its table and credited when the function returns, on every exit. An
+   entry whose checks fail changes nothing and throws nothing; it keeps its block binding. Both
+   checks read the global environment before step 15 binds the script's own lexical names (the
+   static half already excluded a conflict with them), so a throw of a trap of the global object
+   in this block leaves no lexical name of the script bound.
+   Eval code (`story:annexb-eval-code-hoisting`, B.3.2.3). EvalDeclarationInstantiation of
+   non-strict eval code, direct or indirect, has one block after steps 8 and 10 and before the
+   functions and variables of steps 17 and 18 (step 13; `Agent::eval_block_functions` in
+   `dynamic_code.rs`). It reads `Code::annex_b` in source order and spends one step for each
+   entry. `bindingExists` is the answer of a walk from the eval code's LexicalEnvironment out to,
+   not including, its VariableEnvironment, one step per record: the Object Environment Record of
+   a `with` statement is passed over, and so is the record of a Catch clause, whatever the form
+   of its parameter, a name or a pattern (B.3.4); any other record that binds the name (a `let`
+   or `const`, a block function, the parameters of a function while its parameter initializers
+   run) makes it true. The record of a Catch clause is told by a mark the compiler puts on the
+   names of its table (`SlotName::catch_parameter`, bit 29 of the name's four bytes, the index in
+   the 29 bits below), read by `SlotNames::is_catch_parameter`; a record carries no byte for it,
+   and the check of step 3 (`eval_var_conflicts`) reads the same mark. `fnDefinable` on the
+   global environment is false when its [[DeclarativeRecord]] has the name, else
+   CanDeclareGlobalVar; on a declarative record it is true. When `bindingExists` is false and
+   `fnDefinable` is true, the binding is made unless the name is a function or `var` of the eval
+   code's top level or an earlier entry: CreateGlobalVarBinding(F, true) on the global
+   environment, otherwise a mutable, deletable binding of `undefined` unless the record has the
+   name; then `Agent::enable_annex_b(i)` sets the bit that `AnnexBStore { index: i }` reads. An
+   entry that a check refuses keeps its block binding and nothing is thrown. The set of declared
+   names is a `ChargedVec<Key>`, charged by its capacity and credited when the step ends; an
+   entry is compared with it at one step per name past the first few.
 5. Budgets. Each function object is the closure instruction's allocation and step; a record is
    charged by item 6 of "Lexical bindings".
 
@@ -898,6 +959,29 @@ the chain during the loop (`Object.setPrototypeOf`, a `setPrototypeOf` trap) cha
 the objects the loop reads nor their order. A cycle of `getPrototypeOf` answers ends in the
 walk, at the step budget or at the memory budget, whichever comes first.
 
+**The plain loop.** Added on 2026-11-29 for
+`story:slow-test262-keeps-room-under-its-bound-on-the-slower-runner`. What a host sees:
+nothing; steps, heap readings and answers are those of the dispatch. Before the dispatch reads
+an instruction of a kind the plain loop runs (`interp/plain.rs`) and another such instruction
+follows it, the loop hands the frame to the plain loop, which runs, in one borrow of the
+frame, the instructions that touch only its operand stack, its local slots and its index
+(Number constants, local reads and writes, Pop, Dup, ToNumeric, Increment, Decrement,
+comparisons and strict equality of two Numbers, jumps on a Boolean, Jump, LoopJump), and the
+store of an element into the room of an Array's dense storage, into a hole or at the end. It
+charges the same step per instruction and the same steps of the prototype walk, and hands
+every other instruction, operand or state back to the dispatch unrun: growth of the storage,
+a step budget the walk would pass and a set interrupt go to the dispatch as before. It runs
+right after the safe point of the dispatch, which released the dropped roots and made the
+collection that was due; its own instructions allocate nothing, so their safe points would do
+nothing, and with a collection at every safe point it runs nothing. That safe point stays
+before the stretch, not behind it: a stretch can drop the last reference to an object (a
+local written over, an element stored over in place), so a collection made after it would
+free what the dispatch's collection at that boundary keeps
+(`a_collection_due_before_a_stretch_that_drops_an_object`). With a full kept stack the
+relational comparisons and `PutIndex` go to the dispatch, because IsLessThan and the
+dispatch's store keep a value there and grow a full kept stack (`is_less_than` of
+`ops/testing.rs`).
+
 **Depth bounds,** each a limit the host sets, each ending in an outcome:
 
 - The parser (nested expressions, statements, functions): a nesting counter in the recursive
@@ -909,7 +993,8 @@ walk, at the step budget or at the memory budget, whichever comes first.
   holds for them.
 - ECMAScript calls: frames on the engine stack, counted. Exceeded: a `RangeError` in the script.
   A suspended frame is not on that stack and is not counted; a resumption is counted as a call
-  ("Suspended frames" below, item 4).
+  ("Suspended frames" below, item 4). A call in tail position of strict code replaces the frame
+  of its caller and is not counted again ("Tail calls" below).
 - Re-entry from Rust into the interpreter: counted with the frames, and separately against a
   limit derived from the Rust stack the host guarantees (decision 9). Exceeded: a `RangeError`.
 - `JSON.parse`: a loop with an explicit stack, bounded by the memory budget.
@@ -926,6 +1011,165 @@ walk, at the step budget or at the memory budget, whichever comes first.
 
 A `RangeError` for depth is what the script sees, and the script can catch it; a script that
 catches it and recurses again ends at the step budget, which it cannot catch.
+
+**Tail calls.** Added on 2026-11-30 for slice 17 (ECMA-262 15.10, `#sec-tail-position-calls`). A
+`return` of a call in tail position of strict function code replaces the running frame; the
+draft requires it in strict code only, so sloppy code is not changed. The compiler decides, from
+the syntax and nowhere else (`crates/compiler/src/tail.rs`): `IsInTailPosition` for the call of a
+`return` statement, through the last operand of a comma, both branches of `?:`, the right operand
+of `&&`, `||` and `??`, the last link of an optional chain, a tagged template and a spread call;
+the body of an arrow with an expression body is a `return`. It emits `TailCall(n)`,
+`TailCallEval(n)`, `TailCallSpread` and `TailCallEvalSpread` in place of the `Call*` instruction,
+and keeps the `Return` after it. Not in tail position: the `try` block of a `try` with a `catch`
+clause, the blocks of a `try` with a `finally` block, the body of a `for`-`of` (the iterator is
+closed after it), and every code that is not the strict body of a function that returns its own
+value: a script, eval code, module code, a generator (the `finally` region around its body holds
+it), an async function, an async generator, a derived constructor, a class field initializer and
+a static block.
+
+The interpreter replaces the frame when the callee is an ECMAScript function and the running
+frame is a plain call frame. The order is that of `Call(n)` up to the push: the `TypeError` for
+a value that is not callable, the step of the call, `make_frame` (the callee's bytes are charged
+while the caller's still are, so a refusal ends the run with the caller's frame still on the
+stack), then `replace_frame`, which credits the caller's frame and puts the callee's at the same
+index, then the interrupt check. The number of frames does not change, so `frame_depth` is not
+asked and nothing is thrown for depth (HOST-226); the call spends the step of its instruction
+and the step of the call, so a recursion that never ends ends in `Terminated(StepBudget)`
+(HOST-227); the interrupt is checked once per call, since a loop of tail calls has no backward
+jump (HOST-228); `reentry_depth` counts nothing, since a replacement is no re-entry; a recursion
+of any length holds the bytes of one frame. Not replaced, the instruction being the call it
+stands for and the `Return` after it running: a builtin, host, bound or Proxy callee (each
+keeps the re-entry it made), a frame that [[Construct]] made (its return rule needs it), and a
+direct `eval` with `%eval%` as callee. Each tail form runs in a function of its own marked
+`#[inline(never)]`, so the frame of `Agent::execute` and `Limits::min_stack_bytes` are as they
+were. Rejected: replacing a [[Construct]] frame and eliminating a recursion through a builtin or
+a bound function (recorded by the close of the slice as deliberate omissions).
+
+**Annex B forms of the parser and the compiler.** Added on 2026-11-30 for slice 18, each with
+the story that built it.
+
+- HTML-like comments (B.1.1, `#sec-html-like-comments`). The Script goal has two more comments,
+  and the lexer reads both as trivia in `skip_trivia`, to the end of the line, as it reads a `//`
+  comment. `<!--` is a SingleLineHTMLOpenComment anywhere. `-->` is a
+  SingleLineHTMLCloseComment where only white space and comments without a line terminator
+  precede it on its line: at the start of the input, after a line terminator, or after a
+  multi-line comment that holds a line terminator. The Module goal (`Lexer::module`) has neither:
+  `<!--` and `-->` stay the punctuators. In a dynamic function's parts the same rule holds through
+  the assembled text (`function anonymous(<parameters>\n) {\n<body>\n}`): a `-->` after other
+  parameter text is a `SyntaxError`, one at the start of the body or after a line terminator of
+  the parameter text is a comment.
+- The initializer of a for-in head (B.3.5, `#sec-initializers-in-forin-statement-heads`), in
+  non-strict code only: `for (var a = init in obj) body`, with `var` and one BindingIdentifier.
+  The syntax tree holds the head as `ForInTarget::VarInit(BindingTarget, ExprId)`: the name,
+  never a pattern, and the initializer. A `let`, a `const`, a pattern, a for-of head and strict
+  code keep their grammar errors. The name is a `var` of the function or script. The compiler
+  evaluates the initializer once, puts it to the `var` binding, and goes on as for
+  `ForInTarget::Var`: the head's expression, then each key. An anonymous function definition in
+  the initializer takes the name of the `var`.
+- A call as an assignment target
+  (`#sec-runtime-errors-for-function-call-assignment-targets`), in non-strict code only:
+  `f() = 1`, `f() += 1`, `f()++`, `++f()`, `f()--`, `--f()`, `for (f() in x)`, `for (f() of x)`
+  and `for await (f() of x)` are no early errors. An optional call, `new f()`, `super()` and
+  `import()` stay invalid. The compiler's `Target::Call` evaluates the call, drops its value and
+  emits `Instruction::ThrowReferenceError(k)` (the message is the string constant `k`) as the
+  reference, so the right side of `=` and `+=` and the read of an update are never evaluated; in
+  a for-in or for-of head the throw is at the assignment of each value, inside the loop's own
+  handlers. Strict code (a class body included), the logical assignments (`&&=`, `||=`, `??=`)
+  and the targets inside an assignment pattern keep the early error "invalid assignment
+  target". The compiler emits the rest of the assignment after the throw; a later check of the
+  stack depth per instruction treats the code after a `ThrowReferenceError` as unreachable.
+- If-clause and labelled function declarations (`story:annexb-if-and-labelled-functions`). In
+  non-strict code the clause of an `if` (B.3.3,
+  `#sec-functiondeclarations-in-ifstatement-statement-clauses`) that is a plain function
+  declaration is a `Stmt::Block` that holds that one `Stmt::FunctionDeclaration`, with the span
+  of the declaration: the scope analysis gives it the scope of any block. A labelled function
+  declaration (B.3.1, `#sec-labelled-function-declarations`) is the `Stmt::FunctionDeclaration`
+  itself: the parser drops the `Stmt::Labelled` nodes of the chain `L: M: function f() {}` and
+  returns the declaration to the list that holds it, so the compiler and the resolver find it
+  where they find every declaration of its level and no `break` or `continue` can name its
+  label. The `Stmt::Labelled` node reserved for a dropped label stays in the arena as a
+  `Stmt::Empty` that no list reaches (the arena cannot be shortened); it is charged like any
+  node, one per dropped label, and the bytes of its name are credited. Strict code, a generator
+  or `async` declaration and a labelled function that is the statement of a loop or an `if`
+  clause stay `SyntaxError`s. The duplicate label is checked by the parser, which keeps the
+  labels that enclose the statement being parsed in the function (or static block) that holds
+  it and answers `duplicate label <name>` as the walk does. Two early checks of `Walker::label`
+  are lost with the dropped node and are not taken yet: a label `yield` in a generator body and
+  a label `await` in an async function body, before a function declaration
+  (`story:a-yield-or-await-label-before-a-function-declaration-is-an-early-error`).
+
+**Annex B built-ins.** Added on 2026-11-30 for slice 18.
+
+- Five properties of `%Object.prototype%` (`#sec-object.prototype.__proto__`,
+  `#sec-object.prototype.__definegetter__` and the three after it): the group `legacy` of
+  `crates/swell/src/builtins/object/legacy.rs`, the fourth group of `builtins/object/`. The
+  methods `__defineGetter__` and `__defineSetter__` (length 2), `__lookupGetter__` and
+  `__lookupSetter__` (length 1) come after the methods of `enumeration`; the accessor `__proto__`
+  (`get __proto__` of length 0, `set __proto__` of length 1, not enumerable, configurable) is
+  defined by `Agent::define_object_proto_accessor` right after the methods of the base and
+  before those of the groups. `__lookupGetter__` and `__lookupSetter__` walk the chain for the
+  script: a step per object, a Proxy in the chain asked through its `getOwnPropertyDescriptor`
+  and `getPrototypeOf` traps, the current object held in one kept slot across each trap. A [[Set]]
+  of the key `__proto__` on an ordinary object (`Object.assign` among the callers) calls the
+  setter: the prototype changes and no own property is made. The `__proto__: v` of an object
+  literal (`#sec-__proto__-property-names-in-object-initializers`), `JSON.parse`, the spread and
+  a literal's computed key are unchanged.
+- The `caller` property of a function. An ordinary non-strict function made by a
+  FunctionDeclaration, a FunctionExpression or `Function(...)` has an own data property `caller`
+  with { [[Value]]: undefined, [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]:
+  true }, made at the end of `instantiate_function` after `length`, `name` and `prototype`. An
+  arrow, a method, an accessor, a generator, an async function, a class constructor and every
+  strict function have no own `caller`: reading it finds the accessor of `%Function.prototype%`
+  whose getter and setter are `%ThrowTypeError%`. The value is never a function, as Forbidden
+  Extensions (`#sec-forbidden-extensions`) requires. The real caller (the nearest non-strict
+  calling function, else `null`) is not built: it is a non-standard extension that hands a callee
+  a reference to its caller, and ECMA-262 asks for no value. Thirteen cases of `test/staging/sm/`
+  that assert such a value stay out of the run by name.
+- `Date.prototype.getYear`, `setYear` and `toGMTString`; `toGMTString` is the function object of
+  `toUTCString`. `setYear` follows the step order of the pinned draft: the local time is read
+  before the year is converted.
+- String and global functions (`story:annexb-string-and-escape-functions`). `String.prototype`
+  has the thirteen HTML methods (CreateHTML, `#sec-createhtml`), `substr` (B.2.2.1) and
+  `trimLeft` and `trimRight`; the global object has `escape` and `unescape` (B.2.1.1, B.2.1.2).
+  `trimLeft` and `trimRight` are the function objects of `trimStart` and `trimEnd`
+  (`String.prototype.trimLeft.name` is `"trimStart"`), defined after the groups of
+  `String.prototype`. The result of CreateHTML and of `escape` has a length known before a unit
+  is written, so it is asked of `string_length` (a `RangeError`) and of the memory budget before
+  the copy (`Agent::exact_builder`). Steps: a code unit of a String that `escape`, `unescape` and
+  the attribute value of CreateHTML read is charged before the copy (`charged_units`); every
+  code unit written into the result is charged by the builder (`append_units`,
+  `append_string_range`); `substr` and the String of CreateHTML are read in place and charged
+  when appended. `%escape%` and `%unescape%` are intrinsics held in `UriFunctions` beside the
+  four URI functions.
+
+**[[IsHTMLDDA]].** Added on 2026-11-30 for slice 18. An object with the [[IsHTMLDDA]] slot
+(B.3.6, `#sec-IsHTMLDDA-internal-slot`) is an object for every operation of the language but
+three, which read the slot through `Agent::is_html_dda` (`ops/testing.rs`): `typeof`
+(`ops/operators.rs`) answers `"undefined"`, ToBoolean (`ops/conversion.rs`) answers `false`, and
+IsLooselyEqual (`ops/testing.rs`) answers `true` against `null` or `undefined` in either order.
+`===`, SameValue, `??`, `?.`, default parameters and destructuring defaults, GetMethod and
+every `x === undefined` see the object. The compiler therefore tests `a ?? b`, `a ??= b` and
+each `?.` with the instruction `JumpIfNullish(t)` (a strict test for `undefined` and `null`; the
+value stays on the stack either way) where it compiled `== null` before; the instruction costs
+fewer steps (`o ?? 0` 22 per turn of a loop where it was 24, `o?.a?.b` 25 where it was 31). The
+slot is a flag of a host function made by `Cx::new_html_dda_function`; a host object made by
+`new_host_object` never has it. The runner's `$262.IsHTMLDDA` is such a function and answers
+`null` to every call.
+
+**Optional chains, a call of a call.** A call whose callee is a call of the open chain
+(`a?.()()`, `a?.b()()`) evaluates the callee first and puts its `undefined` this value under the
+function afterwards (`Undefined`, `Bury(1)`), so the `?.` of the inner call jumps to the end of
+the chain with only its own values on the stack and skips the outer call too
+(`#sec-optional-chaining-evaluation`).
+
+**The `using` holds.** Added on 2026-11-30 for slice 15 and lifted by
+`story:using-declarations-run` (`using`) and `story:await-using-declarations-run` (`await
+using`). `swell-syntax` parses the `using` and `await using` declarations with their early
+errors. `HOLDS` is empty again and `Parser::hold` keeps `#[cfg_attr(not(test),
+expect(dead_code))]` for the holds of later slices (a library test of the parser calls it and
+reads the refusal at the end of the parse); `Parser::hold_using` and its two calls are deleted.
+`using of` in a `for` head declares `of` only before `=`, `;` or `,`; before a for-of's `of` it
+is the expression `using`. `await using` at the top level of a module sets [[HasTLA]].
 
 **Suspended frames.** Added on 2026-11-23 for slice 7, written so that slice 10 uses it as it
 is. What a script sees, the standard's: a generator's code runs in an execution context of its
@@ -1520,7 +1764,7 @@ their first Await or their end, and each Await suspends the steps until a job of
 promise continues them; the execution context has the function's [[Realm]] and a null
 ScriptOrModule. `Array.fromAsync` is one ("This async function performs the following steps
 when called:", `sec-array.fromasync`); `AsyncDisposableStack.prototype.disposeAsync` of slice 15
-is the next. What a host sees: each Await of such a builtin is an `await` of item 3 of "`async`
+is the second. What a host sees: each Await of such a builtin is an `await` of item 3 of "`async`
 functions on suspended frames": two built-in functions made, `host_make_job_callback` called
 twice, and a job that calls `host_prepare_to_run_job` with the builtin's realm,
 `host_call_job_callback` once and `host_clean_up_after_job`, so a host cannot tell it from an
@@ -2177,8 +2421,217 @@ leaves the graph as HOST-74, HOST-75 and HOST-76 say.
    promise pending and its modules `New` (HOST-76). A `link` that ended in `Terminated` puts
    every module that was `Unlinked` before the call back to `Unlinked` (HOST-75). An evaluation
    that ended in `Terminated` leaves each module that was evaluating at `Evaluating` with
-   `module_terminated` set, and a later `evaluate_module` of it, or of a module that imports it,
-   answers `Err(HostError::ModuleTerminated)` and runs no code (HOST-74).
+   `module_terminated` set, and a later `evaluate_module` of it, or of a `Linked` module whose
+   graph reaches it, answers `Err(HostError::ModuleTerminated)` and runs no code (HOST-74). A
+   module the walk had not reached stays `Linked` and keeps no promise, so no promise of the
+   call stays pending; `link` of an importer loaded later links it.
+7. The active script or module of an `import()`. A promise job's entry of the queue keeps
+   GetActiveScriptOrModule of its enqueue, and while the job runs GetActiveScriptOrModule
+   answers it when no frame above those below the job has a script or module: for eval code or
+   a `Function` body the job calls with no frame of its own, for a host function the job calls,
+   and for a job queued while the job runs with no frame. A host microtask has none. The
+   running entry is a root of the agent. The [[LoadedModules]] of an `import()` is one list per
+   referrer, a box in the script record or the module record that is traced and freed with the
+   record (section 9 of `host-interface.md`); a script record is 80 bytes with its pointer and
+   a module record stays at 296. Rejected: one list of the realm for every script, whose dead
+   entries a later `import()` would read, a step each, for as long as the realm lives.
+
+**Iterator helper objects.** Added on 2026-11-30 for slice 15. An Iterator Helper object is a
+native state machine, not a generator frame: `ObjectKind::IteratorHelper(Box<IteratorHelper>)`
+holds [[GeneratorState]] (`SuspendedStart`, `SuspendedYield`, `Executing`, `Completed`) and the
+kind-specific state as one sum, `HelperKind`, with a variant per method group (`Lazy(LazyState)` in
+`builtins/iterator/lazy.rs`, `Statics(StaticsState)` in `statics.rs`), each in a file of its own
+with `step`, `close` and `trace`. `%IteratorHelperPrototype%.next` and `.return` are written once
+in `builtins/iterator/helper.rs` and follow GeneratorResume and GeneratorResumeAbrupt: a call into
+an `Executing` helper throws a `TypeError`; `return` on `SuspendedStart` completes the helper and
+closes the underlying iterator. `Agent::make_iterator_helper` is the one constructor, the box
+charged to the memory budget with the object. `%WrapForValidIteratorPrototype%` objects
+(`OrdinaryData::WrapForValidIterator { iterator, next }`) keep [[Iterated]] as two slots: the
+iterator object and its `next` method. `get_iterator_direct` is `pub(crate)` and
+`get_iterator_flattenable` (with `PrimitiveHandling`) sits after it in `ops/iteration.rs`. Charges:
+one step before each `step`, one per property read of GetIteratorFlattenable, each wrapper call is
+a builtin call. A termination in a helper runs no `return` of an underlying iterator and completes
+the helper, as "A termination closes nothing" says.
+
+The lazy helpers `map`, `filter`, `take`, `drop` and `flatMap` (`story:iterator-lazy-helpers`)
+keep their state in `LazyState`, a `Copy` value in the helper's record: a step copies it out
+through a short borrow and writes it back whole, so that no borrow of the helper is held across a
+call into script. Each round of a helper's loop charges one step before it; `flatMap` charges one
+for each turn of its loop. The limit of `take` and `drop` is read as the pinned draft has it: NaN,
+a finite value above 2^53 - 1 and a negative integer are each a RangeError, with the underlying
+iterator closed. `drop` skips with a step that reads `done` and not `value`. `close` closes the
+inner iterator of `flatMap` before the outer one, and `flatMap` lets go of an inner iterator that
+ended before it asks the outer one. An abrupt completion of a callback closes the underlying
+iterator and keeps the callback's error over an error of `return`; a termination closes nothing
+(HOST-280). A round is pinned as the steps of one round of the helper minus those of one round of
+a loop in script that calls `next` and the callback by hand
+(`crates/swell/tests/builtins_iterator_lazy_draft.rs`).
+
+The consuming methods `every`, `find`, `forEach`, `includes`, `reduce`, `some` and `toArray`
+(`story:iterator-consumers`, `builtins/iterator/consumers.rs`) make no helper object: each reads
+the iterator with GetIteratorDirect and loops in native code. [[NextMethod]] of the record is kept
+until the call returns; [[Iterator]] is the this value, which the activation of the call holds.
+The value `find` answers is kept while `return` runs, since only the kept stack holds it then.
+Each round charges one step beside the steps of the calls of `next` and of the callback, and
+`reduce` with no initial value charges one for its first read. `toArray` defines each element
+with CreateDataPropertyOrThrow while it reads, so an endless iterator ends in
+`Terminated(MemoryBudget)` and no List of the values exists beside the Array. `includes` with
+`+Infinity` skipped elements reads the iterator to its end and calls no `return`. A termination
+out of `next` or of a callback closes nothing, as for the helpers. A loop's charge is pinned as
+the steps of the method minus those of the Array method of the same name over the same elements
+(`crates/swell/tests/builtins_iterator_consumers.rs`), and the order of reads and calls against
+a reference written in script from the pinned draft
+(`crates/swell/tests/builtins_iterator_consumers_draft.rs`).
+
+The helpers of `Iterator.concat`, `Iterator.zip`, `Iterator.zipKeyed`, `chunks` and `windows`
+(`story:iterator-concat-zip-chunks-and-windows`) keep their state in the helper's record
+(`StaticsState`), which the collector traces at every safe point. A list of it (the iterables of
+`concat`, the iterators, padding, keys and pending values of a zip, the buffer of `chunks` and
+`windows`) is a `ChargedVec` whose growth is charged to the memory budget before it is made, and
+an iterator that opens is put in the state before the next call into script. A zip charges one
+step for each underlying iterator in each round. `chunks` and `windows` take a size up to
+2^32 - 1, and their buffer grows to that size and no further; `windows` is
+`windows(windowSize [, undersized])` with `"only-full"` or `"allow-partial"`, as the pinned
+draft has it. The [[UnderlyingIterators]] of a `concat` helper is empty: a `return` on one that
+did not start closes nothing. IteratorCloseAll closes every iterator still open, in reverse
+order; a termination out of any call closes none. A round is pinned as the steps of n + 100
+rounds minus those of n, against the same difference of a loop in script that calls `next` by
+hand, so that a pin does not move with the cost of a call.
+
+**Explicit resource management.** Added on 2026-11-30 for slice 15. What a script sees, the
+standard's
+(`ecma262:sec-disposableresource-records`, `ecma262:sec-disposeresources`): the well-known
+symbols `Symbol.dispose` and `Symbol.asyncDispose` (the 14th and 15th of `WellKnown`),
+`SuppressedError`, the disposal of a list of resources, and, in later stories of the slice,
+`DisposableStack`, `AsyncDisposableStack`, `using` and `await using`. The engine's part of the
+first story (`story:resources-symbols-suppressed-error-and-disposal-core`) is one file,
+`ops/disposal.rs`, that every later story of the resources calls:
+
+- A DisposableResource Record is `DisposableResource { value, hint, method }`: `hint` is the
+  [[Kind]] (`DisposeHint::Sync` or `Async`), `method` an `Option<ResourceMethod>`. The method
+  forms the slice needs are values of one enum, run by one function, `Agent::call_resource_method`:
+  `Function` (a method called with the value as `this`, or the `onDispose` of `defer`), `Adopt`
+  (the closure of `adopt`: the callback called with the argument and an undefined `this`) and
+  `SyncToAsync` (the closure of GetDisposeMethod that wraps `[Symbol.dispose]` for an async scope:
+  a promise resolved with undefined, or rejected with what the method threw). No function object,
+  `Slots` variant or `BuiltinId` is made for them. A resource of null or undefined in an async
+  scope has no method: it only makes the disposal await.
+- The list is a `ResourceList`, a `ChargedVec<DisposableResource>`, charged to the memory budget by
+  capacity before it grows (`push_vec`); it is not a `Vec`. Every loop of the core charges one
+  step before each round, and `call_resource_method` charges one for each call.
+- `dispose_resources_sync(list, completion)` calls the methods in reverse order; a throw while an
+  error is pending becomes a SuppressedError (`create_suppressed_error(error, suppressed)`), the
+  new error as [[error]] and the pending one as [[suppressed]]. It keeps every value the list and
+  the completion hold while it runs.
+- The async form is one resumable value, `DisposalProgress` (the list, the index, `needsAwait`,
+  `hasAwaited`, the pending completion, what it waits for), driven by `dispose_async_begin`,
+  `dispose_async_next` (answers `Await(value)` for the caller to await, or `Done(completion)`)
+  and `dispose_async_resume` (how the await settled). `disposeAsync` of a stack and the compiled
+  `await using` scope both drive it. The owner of a progress, or of a list outside a stack
+  object, traces it (`DisposalProgress::trace`, `trace_resources`) for as long as it lives.
+- What `dispose_async_next` holds itself: during a call, every value of the list and of the
+  pending completion and each error it makes, in a kept room reserved and charged before the first
+  method runs (`5n + 3` entries for a list of `n`: three values of each resource, the completion's
+  value, the error and the new pending error of each earlier round, the error of the last round and
+  the three a SuppressedError holds while it is made); the caller holds nothing across a call but
+  the answer it gets. What the owner must hold: while the disposal waits (from an answer of `Await`
+  until the next call), the `DisposalProgress` itself, by `DisposalProgress::trace`, and the value
+  it awaits. `dispose_async_resume` keeps what it needs for its one allocation itself.
+  `dispose_resources_sync` reserves the same `5n + 3`.
+- A termination out of a dispose method propagates at once and calls no further method
+  ("A termination closes nothing"); only a throw is chained. A termination handed in as the
+  completion (`dispose_resources_sync`, or `dispose_async_begin` and the first
+  `dispose_async_next`) is answered at once with no method called.
+- A stack is one object kind, `ObjectKind::DisposableStack(Box<DisposableStack>)`, for
+  `DisposableStack` and `AsyncDisposableStack` (the flag `asynchronous` tells them apart; its
+  `default_prototype` is the prototype `move` gives the new stack). The method bodies are written
+  once (`stack_construct`, `stack_use`, `stack_adopt`, `stack_defer`, `stack_move`,
+  `stack_disposed`, `stack_begin_dispose`), each with the brand check of its kind first.
+  `stack_begin_dispose` takes the list out of the stack: its caller keeps the list reachable.
+- `%Iterator.prototype%[@@dispose]` and `%AsyncIteratorPrototype%[@@asyncDispose]` are plain
+  builtins; the second calls `return` with no argument, as the pinned draft says.
+
+`DisposableStack` (`story:disposable-stack`) is the boxed kind of the core with
+`asynchronous` false, its methods in `builtins/disposable_stack.rs`; `adopt` adds the core's
+`ResourceMethod::Adopt`, which calls its callback with the value. The stack records the stack
+`move` gave its list to (`moved_to`, traced), because the draft hands the DisposeCapability
+record itself to the new stack: a `use` whose `[Symbol.dispose]` getter calls `move()` appends
+to the list the new stack holds, and one whose getter calls `dispose()` appends to the emptied
+list, so that the resource is never disposed. A moved stack keeps the stack it moved to
+reachable while it is reachable itself. A termination inside `dispose` runs no further dispose
+method (HOST-281).
+
+`using` declarations (`story:using-declarations-run`). A scope that holds `using`
+declarations (a block, a function body, a `for` head, a for-of body, each block of a `try`
+statement, a module body) is lowered as a try with a finally, in the compiler's `resources.rs`.
+`PushResources` opens the scope and pushes `Entry::Resources` on the operand stack, directly
+under the value being declared; `AddDisposable(false)` takes the value on top (it stays there,
+rooted, while GetDisposeMethod runs), makes the record through `create_disposable_resource`
+and adds it to the list under it; at every exit the finally enters `DisposeResources` with the
+completion record `[v, tag]` on top of the list, which runs `dispose_resources_sync` and leaves
+either the record unchanged or a throw of the new error (a SuppressedError when a throw was
+pending). A scope with a `using` declaration blocks tail calls inside it: the compiler raises a
+tail blocker at the open and lowers it at the close. The list's box is charged to the frame
+and credited by `truncate_stack` and `held_bytes`; the list itself charges by capacity and
+credits when it drops. A termination while the scope is exited runs no further method and
+enters no handler (HOST-283).
+
+The throw site across a disposal (decision 13): a throw that stands after the disposal keeps
+the site where it first arose (the body's `throw`, or the method's own `throw` when no throw
+was pending), and the SuppressedError the disposal makes when a method throws over a pending
+throw is a new throw, sited at the scope that raises it (the span of the function or block).
+`DisposeResources` takes the pending site aside while the methods run, since they may throw
+and catch values of their own, and puts it back when the core answers the value it was given.
+
+`AsyncDisposableStack` (`story:async-disposable-stack`). `disposeAsync` is the second built-in
+async function, the variant `AsyncBuiltinSteps::DisposeAsync`, which drives the core's resumable
+async disposal. Its state lies in a box of its own inside the box of the steps, and the
+activation is charged its bytes beside `steps_box_bytes()` (`AsyncBuiltinSteps::extra_bytes`).
+The state does not hold the stack object: after the disposal began nothing reads the stack
+again. The progress of a disposal lies in that box for the whole disposal, where the collector
+traces it; a round reaches it through the agent (`Agent::dispose_async_next_in`, with an
+accessor function `ProgressAccess`) and keeps only the error a method threw and the values of
+the SuppressedError it builds, so that the work of a disposal is linear in its list. The entry
+that lends a local progress (`dispose_async_next`) keeps every value of it for the call. A throw
+of the PromiseResolve of an Await of a method's result is a throw completion of that method and
+the next round runs. A termination out of a round leaves the progress in the box, which the
+collector frees with the activation; no further dispose method runs and the promise of the call
+stays pending (HOST-282).
+
+`await using` declarations (`story:await-using-declarations-run`). A scope that holds an `await
+using` declaration (the same places as for `using`, and the head of a for-of or a for-await-of,
+inside an async function, an async arrow, an async generator, or at the top level of a module,
+whose body then runs as an async body) is lowered as for `using`, with `AddDisposable(true)` at each
+binding, and its entry disposes by a loop of bytecode over `Await` in place of `DisposeResources`:
+`DisposeAsyncBegin` `[r, v, tag] -> [r, v, tag]` makes the `DisposalProgress` of the core from the
+list and the record and puts it in the scope's box (`DisposalScope::progress`, inline in the box
+that `PushResources` already charges and `truncate_stack` and `held_bytes` credit, so nothing is
+charged for it again); the head `DisposeAsyncNext(done)` calls `Agent::dispose_async_next_in_frame`
+(the frame is the owner: the progress stays in its box, which the frame traces for the whole
+call, and the core reaches it by frame index and stack index each time it needs it, so a call
+keeps a constant number of values and the work of a disposal is linear in its list; the local
+form `dispose_async_next`, which keeps the whole list in each call, costs `O(n^2)` CPU), then
+either pushes the value to await and goes on to `Await(slot)`, or takes the progress out of the
+box and drops it, leaves the completion in place of `[v, tag]` (a throw of a method replaces the
+pending one) and jumps to `done`; `DisposeAsyncResume` `[r, v, tag, r2, tag2] -> [r, v, tag]`
+hands `dispose_async_resume` how the await settled (the one place the progress is out of its box,
+with no safe point inside the call); `LoopJump` goes back to the head; `done` is the `finally`
+dispatch of every scope. Outside that call the progress is in the box, so the frame's trace
+(`Entry::Resources`, which now also calls `DisposalProgress::trace`) holds the list and the
+pending completion while the activation waits at the `await`. A throw of the `await` itself
+(the PromiseResolve of the value) enters a `Finally` handler whose region is the one `Await`
+instruction and whose target is the instruction after it, with `items` of the scope plus two,
+so it arrives at `DisposeAsyncResume` as the rejection of that resource (`[r, v, tag, reason,
+TAG_THROW]`); the handler is emitted at the close, before the scope's own row. A scope with
+only `using` declarations keeps `DisposeResources` and never awaits; a resource of null or
+undefined still costs one Await at the end of the disposal (core, `needsAwait`); the sync
+`@@dispose` fallback is `SyncToAsync`, one Await. A termination out of a method or a round
+ends the run at once with no handler entered (HOST-283); the progress goes with the frame. The
+throw site is not put aside: the body is an async body, where a throw ends in a rejection and
+the site of an entry is cleared at the next entry. No call is in tail position in the scope:
+the `Control::Finally` entry stops `is_tail_return` already (an async function has none),
+and the lowering calls `tail_blocker_raise` and `tail_blocker_lower` directly, as for `using`;
+it pushes no `Task::TailBlocker`. Nothing was added to `Frame`, to `Agent::execute` or to the realm.
 
 ## 4. Values and the heap without unsafe code
 
@@ -2197,6 +2650,38 @@ access compares generations: a stale handle reaches no other object, and the mis
 run with `Terminated(EngineFault)` rather than a panic. Because handles are indices into `Vec`s,
 no handle can reach memory outside the heap at all; the generation check is what stops a logic
 error from reading the wrong object.
+
+**BigInt values in the heap.** Added on 2026-11-29 for slice 12. A BigInt record holds the
+`swell-num` `BigInt` (sign and limbs). It owns the room of its limbs, 8 bytes per limb, which
+is charged with its slot before it is stored and credited by the sweep. `Map` and `Set` key a
+BigInt by value, through a heap-wide table of key BigInts next to the atom table: one key
+BigInt per value, the first one a table took. An entry of that table owns a copy of the limbs
+(8 bytes per limb, credited when the sweep drops the entry) and holds the key's handle weakly;
+the table's growth is charged as its room doubles and stays charged; a keyed table's trace
+lists its keys, which keeps the key BigInt alive, and the sweep drops the entries whose BigInt
+died; insert and lookup charge one step per limb before hashing. A literal's value is made
+once per compilation (`Code::bigints`, keyed by limbs only, since a literal is never
+negative), and each evaluation makes a new record of those limbs, charged one step per limb
+past the first and by its bytes. The conversion of a BigInt literal at compile time, and the
+decimal text of a BigInt property name, are charged before their limb work: first their limb
+operations as steps (`from_radix_digits_cost`, `to_radix_cost`) through the frontend's ledger
+(`Ledger::steps`, `Stop::StepBudget`), then their scratch and result as bytes. The steps go to
+the running entry's budget when the compile step runs inside an entry (`eval`, the `Function`
+constructors), and a refusal ends the run in `Terminated(StepBudget)`; ParseScript and
+ParseModule spend no step, and outside an entry the conversion is bounded by the source's
+length, which the memory budget bounds. A method named by a BigInt literal (`{ 0x10n() {} }`)
+is converted twice today, once for the function's name and once for the key, and both are
+charged. A literal is not limited by `bigint_bits`, also in eval code: it is bounded by its
+source text, which the memory budget and `string_length` bound, and its conversion is paid in
+steps; every BigInt computed or converted at run time is limited. An operation at run time
+(an operator, `BigInt()`, `asIntN`, `asUintN`, StringToBigInt, `toString`) follows one order:
+the lower bound of the result's bit length against `bigint_bits` (a `RangeError` above it),
+its limb operations as steps, its result and scratch as one temporary of the memory budget,
+the computation, and the exact bit length against `bigint_bits` again; the temporary is given
+back when the record is made. One operation is charged once, before it computes, and reads no
+interrupt while it computes: its charge is what bounds it. A comparison's StringToBigInt
+value is a temporary of `swell-num`, not a record of the heap, held charged until the
+comparison returns. `Number` of a BigInt charges a step per limb read before it reads them.
 
 **Objects.** Plain property maps first: per object an ordered list of (key, attributes, value)
 with an index map above a small size, and dense element storage for arrays with a sparse
@@ -2230,6 +2715,90 @@ are collected at the same points, and `WeakRef` and `FinalizationRegistry` resul
 deterministic. Weak references are cleared after marking (9.9); finalization callbacks become
 cleanup jobs through `HostEnqueueFinalizationRegistryCleanupJob`.
 
+**WeakRef and the kept list.** Added on 2026-11-30 for slice 16. The agent's [[KeptAlive]] list
+is a root: a set keyed by the target, its table charged before it grows. The constructor of a
+`WeakRef` and every `deref()` that finds a target add the target to it, one step per call.
+Inside a collection the order is: mark (the list is the seventh root site), the ephemeron
+fixpoint and the clearing of the weak tables, then the targets of the WeakRefs (a marked
+WeakRef whose target is not marked gets an empty target; a WeakRef traces nothing, so a target
+reachable only through the value of an entry with an unmarked key is cleared), the sweep, the
+hooks. The list is emptied by a microtask checkpoint that returns normally with no synchronous
+execution under way, which credits its table at once (`host-interface.md`, sections 11 and 18).
+
+**FinalizationRegistry and its cleanup jobs.** Added on 2026-11-30 for slice 16. A registry is
+a boxed kind (`object/finalization_registry.rs`) whose cells are a `ChargedVec`; the bytes of
+the one `Job` a registry may have, its root slot and its one-job guard are charged with the
+registry and credited when the sweep frees it, so a collection allocates nothing for a job.
+The clearing of the cells is the `AfterMark::RegistryCells` variant of the one list of passes
+after marking: `release` empties the cells whose target is unmarked and sets the registry's
+`emptied` flag, and `collect` counts the flagged registries in the same walk. The stale-handle
+check of the registries is a read-only prepass (`Arena::all_marked_ok`) that runs only when
+the mark phase traced a registry. The hooks are called after the sweep
+(`Agent::enqueue_cleanup_jobs`), for the registries in slot order. A cleanup job is one
+outermost entry with one step budget (`Agent::entry_with`; `Agent::begin` does not reset the
+steps inside it); its walk is one forward cursor over the cells with the removed cells left
+as tombstones and one closing pass, so a job costs steps in the count of cells plus the count
+of callbacks (`host-interface.md`, sections 11 and 18).
+
+**Binary data.** Added on 2026-11-30 for slice 13. Seven rules hold for `ArrayBuffer`, the typed
+arrays and `DataView`.
+
+1. Data block. An `ArrayBuffer` owns its bytes as one `ChargedVec<u8>`: the capacity is charged
+   to the memory budget before the block is made or grows and credited when the object is
+   dropped. A detached buffer holds none (`byteLength` 0). A view (a typed array or a
+   `DataView`) holds the buffer object, kept alive by the view's trace, and never a copy of the
+   bytes. `allocate_array_buffer` is the one constructor of the record, and
+   `is_shared_array_buffer(object)` (crate-private) is the one hook the clause sites call, so
+   the shared buffers of slice 14 change one place.
+2. Sizes over the budget. `new ArrayBuffer`, `resize`, `transfer`, `transferToFixedLength`,
+   every typed array constructor and every copy that makes a block allocate through the
+   fallible charged allocation (`try_new_charged_vec`, `try_reserve_vec_exact`), which answers
+   a refusal with nothing charged and no termination. A refusal of the budget or of the
+   allocator is a `RangeError` the script can catch, and the agent stays `Alive`: the
+   allowance of `CreateByteDataBlock`, applied to resize and transfer too (HOST-11, HOST-231,
+   HOST-232). The room is what is left for the bytes the script sizes; a record of the engine
+   that does not fit, such as the typed array's own object, ends the run in
+   `Terminated(MemoryBudget)`, as any allocation does that no builtin makes on behalf of a
+   script argument.
+3. Steps. A loop over elements charges one step per element, before it reads. A copy of bytes
+   or a zero-fill charges one step per 64 bytes: the constructor's zero-fill (after the
+   allocation and before the fill, so `new ArrayBuffer(2 ** 50)` is a `RangeError` and no
+   step termination), the zero-fill of a growing `resize` and every chunk of
+   `copy_data_block_bytes`. The element helpers (`typed_array_element_get`,
+   `typed_array_element_set`, `get_value_from_buffer`, `set_value_in_buffer`, the codecs of
+   `swell-num`) charge nothing: the loop that calls them charges. A call into script code (a
+   callback, a comparator, `valueOf`, a species constructor) can detach or shrink the buffer:
+   the length and the out-of-bounds state are read again after it, as the clauses say, and no
+   index is read past the buffer.
+4. Index arithmetic. Offsets, lengths and byte lengths are `usize`, computed with
+   `checked_add` and `checked_mul`; a value that does not fit is the `RangeError` the clause
+   names, never a wrap. `ToIndex` is one function of `ops/conversion.rs`.
+5. Detach. A buffer is detached by the host (`Cx::detach_array_buffer`, HOST-230) and by
+   `transfer`. The detach key is always `undefined`. `resize` calls
+   `host_resize_array_buffer` with the new length (HOST-122).
+6. Element codecs and the byte pair. The encode and decode of the twelve element types are in
+   `swell-num`, beside `Float16` (`crates/num/src/float16.rs`, `element.rs`), so that
+   `Math.f16round`, `Float16Array` and `DataView.prototype.getFloat16` share one rounding;
+   they are pure functions that allocate nothing (a BigInt element is read as 64 raw bits and
+   `swell` makes the BigInt, charged). One pair, `get_value_from_buffer` and
+   `set_value_in_buffer` over a buffer, a byte index, an element type and a byte order, is
+   what a typed array and a `DataView` call; the byte copy is `copy_data_block_bytes`, safe
+   for an overlap. `slice` and `set` between arrays of one element type, `copyWithin`, the
+   write of a sort, `toReversed` and `with` move the bytes of the elements and make no
+   BigInt per element.
+7. Sort. `%TypedArray.prototype%.sort` and `toSorted` are stable: a merge sort over two charged
+   lists of 64 bits an element (the raw numeric of each element, no handle, so nothing of a
+   list is on the kept stack across a comparator). The steps of a sort are the elements read
+   (charged in one call before the list is made), the comparisons, the elements each pass
+   moves, the elements copied back after an odd number of passes, and the elements written.
+   After a comparator that detaches, shrinks or grows the buffer the items are written at the
+   indices that are valid as the array is then.
+
+A list that a builtin holds on the kept stack in room charged by `reserve_kept`
+(`%TypedArray%.from` over an iterable) asks for a margin above its last value and charges the
+growth that a nested call's `keep` makes by a push: `Agent::keep` pushes without reserving, and
+a push into a full kept stack doubles it.
+
 **Host-held values.** The host holds values through a root table: a `Root` is an index and
 generation into it, released explicitly or when its owner drops it. Values the host keeps inside
 its own objects (decision 9) are traced, not rooted.
@@ -2257,6 +2826,24 @@ instead of an abort. Over the budget: `new ArrayBuffer` and the typed array cons
 lower bound, since the run ends at the first growth refused whatever was left below it, so the
 host makes room (roots dropped and a collection, or its own charges given back) before the next
 entry (`host-interface.md`, decision 10, HOST-188 to HOST-190; added on 2026-11-22).
+
+The frontend holds a bounded number of bytes per statement of a flat statement list, and no
+structure of one entry per statement beside the tree (added on 2026-11-30,
+`story:a-script-of-millions-of-statements-fits-the-memory-budget`). The statement node is 56
+bytes (`Stmt` 32): the records of `for`, `for`-`in` and `try` and the labels of `break`,
+`continue` and a labelled statement are boxed. The three walks that held one entry per statement
+of a list (the early errors, the resolver, the compile step) take a flat list one statement at a
+time. Measured with a flat script of 65,535 empty blocks in agents whose room beyond the realm
+was bisected to 1,024 bytes
+(`budgets::a_flat_script_of_empty_blocks_is_charged_a_bounded_number_of_bytes_per_block`):
+232 bytes per block before (the node was 144 bytes), 80 after, 5,242,880 bytes for the script.
+That is 336 MB for the 4,194,303 blocks of `test/staging/sm/regress/regress-610026.js`, under
+the 512 MiB of the test262 runner (`crates/test262/src/run.rs`, `LIMITS.memory_bytes`). Not
+covered: a list of that length nested in a block, a function body, an arrow body, a `case`
+clause, a static block or a `try` block still holds an entry per statement in the walks of the
+early errors and of the scopes, and ends in the memory budget in the room in which the flat list
+answers (`story:a-nested-statement-list-of-millions-of-statements-fits-the-memory-budget`, a
+backlog draft).
 
 The reading `heap_bytes()` after a script depends on what the budget made the agent do, and
 not only on what the script left live. The arenas count their capacity, and a collection is
@@ -2301,7 +2888,7 @@ never left uncharged: it is charged, or the code reads in place and makes none. 
 bounded by a limit and not charged: the list of activations, at most `reentry_depth` + 1
 entries (at 256, 257 × `size_of::<Activation>()` = 22,616 bytes); the spare capacity of the frame
 stack, at most `frame_depth` frames, each charged `frame_bytes()` (spare at most `frame_depth` ×
-`size_of::<Frame>()` = 2,080,000 bytes at `frame_depth` 10,000); and the growth of the kept stack by
+`size_of::<Frame>()` = 2,320,000 bytes at `frame_depth` 10,000); and the growth of the kept stack by
 `keep` outside a room, a fixed count of values per running builtin (at most 10 values, so at
 `reentry_depth` 256 at most 257 × 10 × `size_of::<Value>()` = 41,120 bytes). A copy of n code
 units charges n steps before it is made, unless its caller charged those units first; the URI
@@ -2535,9 +3122,23 @@ charged to the memory budget when they are made.
    ([[AsyncEvaluationOrder]], [[PendingAsyncDependencies]], [[AsyncParentModules]]), the
    `import.meta` object, and the default export of a JSON module's synthetic record. Each type
    is empty, with an empty trace, until the story of its part fills it. That keeps the record's
-   own struct one story's and gives each later part a file no other part writes.
+   own struct one story's and gives each later part a file no other part writes. A JSON
+   module's record keeps a status as every record does, which the draft's Synthetic Module
+   Record has not, so the walks treat it as any module. Its environment, with the one
+   binding `default`, is made at its first Link and kept, where the draft's Link
+   (`ecma262:sec-smr-Link`) makes a new one at every Link: an importer linked earlier reads
+   the binding through the environment it resolved, and the binding holds the one value. A
+   Link that a termination ends sets a JSON module it had made `linked` back to `unlinked`
+   with the rest (HOST-75) and keeps that environment. A Link that throws leaves a JSON
+   module it had made `linked` as it is: the module is a component of its own, and Link's
+   step 4 puts back only the modules of the stack, so a second Link throws the same error
+   and leaves the same statuses.
 3. The module environment. The top level of a module is a named declarative environment with its
-   slots in a fixed order: the imports first, then the other names in source order. An import
+   slots in a fixed order: the imports first, then the `var` names in the order of their first
+   declaration, then the lexically declared names in source order, which is the order in
+   which the steps of InitializeEnvironment make the bindings (corrected on 2026-11-28 from
+   "then the other names in source order": scope analysis gives the `var` names without their
+   positions, and nothing reads the order between a `var` name and a lexical one). An import
    slot has the kind `SlotKind::Import`. InitializeEnvironment fills it with the binding that
    ResolveExport answered: the target module's environment and the slot in it. A read follows
    the slot to that binding at the time of the read, on both paths a name is read by: the
@@ -2654,8 +3255,75 @@ does not bound the forms, since they are not Strings.
   4" below), schoolbook multiplication
   with Karatsuba above a size, Knuth's algorithm D for division, and radix conversion by divide and
   conquer. Sizes are bounded by the memory budget, and an operation whose result size is known in
-  advance to exceed the host's `BigInt` limit throws a `RangeError` before computing (whether
-  ECMA-262 words this allowance is not checked).
+  advance to exceed the host's `BigInt` limit throws a `RangeError` before computing. ECMA-262
+  words no allowance for that `RangeError` (checked on 2026-11-28 in the pinned draft `74c33d40`):
+  the draft holds no "implementation limit" at all, and its clauses 6.1.6.2 and 21.2 hold no
+  "implementation-approximated", no "host-defined" and one "implementation-defined" only, of
+  `BigInt.prototype.toLocaleString`; their `RangeError`s are a negative exponent, a zero divisor
+  or modulus and a Number that is not integral, and, through the operations their steps call, a
+  radix that is `NaN`, an infinity or, truncated, outside 2 to 36 (`SnapToInteger(radix,
+  truncate, 2, 36)` of `BigInt.prototype.toString`, 21.2.3.3 and 7.1.6) and a `bits` argument
+  that is no index (`ToIndex(bits)` of `BigInt.asIntN` and `BigInt.asUintN`, 21.2.2.1 and
+  21.2.2.2). The limit is a deviation of swell's own, listed
+  as an omission of the sections it touches (`story:slice-12-conformance-close`). The code is
+  `crates/num/src/bigint.rs` and its parts under `crates/num/src/bigint/`
+  (`story:swell-num-bigint-core`). Karatsuba is used from `KARATSUBA_THRESHOLD` = 24 limbs of
+  the shorter operand: the smallest length n at which `karatsuba_mul_count(n, n)` is below
+  `schoolbook_mul_count(n, n)`, the limb operations each method performs for two operands of n
+  limbs, which equal the counter of `mul_with` at every length up to 96 and at every 53rd
+  length from 97 to 1,000, and stay at most 2·a·b + 64; the test
+  `the_karatsuba_threshold_is_where_its_count_falls_below_schoolbook` derives it from them. The
+  same 24, counted in chunks of digits, starts the divide and conquer of the text both ways.
+  Every operation has a cost function of its operands' lengths alone,
+  `<op>_cost` (an upper bound of the limb operations, of the limbs of the temporaries alive at
+  once and of the result's limbs), and `<op>_bits`, a lower and an upper bound of the result's
+  bit length: the engine compares the lower bound with `bigint_bits` before it computes,
+  precharges steps (decision 3, a step per limb operation) and memory (decision 4) from the
+  cost, and compares the exact length after; the test `costs_bound_the_counted_limb_operations`
+  holds each cost between the operations counted and twice them plus 64. The same test holds
+  `scratch_limbs + result_limbs` between the most limbs the operation held at once
+  (`Counter::peak_limbs`) and twice that plus 64, and the room of each result (`BigInt::room`,
+  the capacity of its limbs) at most `result_limbs`; `try_clone` gives a copy whose room is its
+  limbs. For `div_rem`, `mul`, `to_radix` and `scanned_value` the most limbs held at once equal
+  the sum of the operation's buffers, written from the lengths
+  (`the_peak_of_an_operation_is_the_sum_of_its_buffers`). A cost function ends within a number
+  of steps polylogarithmic in its arguments: each has a bound in their bit length, at most
+  twice the most steps it takes (`cost_functions_evaluate_polylogarithmically_many_steps`, and
+  the sweeps `product_steps_stay_within_their_bound_at_odd_arguments` and
+  `text_and_value_steps_stay_within_their_bounds_in_radices_*`). Every count saturates at
+  `u64::MAX` and never answers a finite value below the real one
+  (`cost_and_bit_functions_at_the_ends_of_u64`), `to_radix_len` included
+  (`to_radix_len_saturates_where_its_length_passes_u64`). A String or a literal is read in
+  two calls: a scan (`scan_string`, `scan_literal`), which allocates nothing and which the
+  engine charges a step per unit of the text, and the value of its significant digits
+  (`scanned_value`), charged by `from_radix_digits_cost` of their count; white space, a sign, a
+  prefix, separators and leading zeros cost no limb operation
+  (`a_text_is_charged_by_its_significant_digits`). A scan that does not fit its text answers
+  without a panic and within that cost, and one with a radix outside 2 to 36 gives 0n with no
+  reservation and no limb operation
+  (`a_radix_outside_2_to_36_is_taken_as_2_or_36_and_a_scan_of_it_reads_nothing`). The
+  conversions to and from a Number
+  (`to_f64`, `from_f64`, `cmp_f64`) take the counter as every other operation does, and the
+  test `every_cost_function_is_held_by_the_cost_test` fails for a cost function the cost test
+  does not hold. The powers, shifts and bit operations (`pow`, `shl`, `shr`, `and`, `or`,
+  `xor`, `not`, `as_int_n`, `as_uint_n`) have the same form, and their tests are
+  `bigint_ops::`. A power forms its products on untrimmed operands whose lengths the base's bit
+  length b and the exponent decide alone (⌈b·k / 64⌉ limbs for base^k), in two buffers of the
+  length of its last product, reserved before the first limb operation, so its count equals
+  `pow_cost`, the sum of the `mul_cost` of at most two products per bit of the exponent; a
+  base of 0, 1 or −1 costs one limb operation whatever the exponent. The price of that form:
+  where |base| is near 2^(b − 1) the operands are longer than the value, and for a base of 2
+  they have about twice its limbs and the result keeps about twice the room
+  (`a_power_of_2_works_on_twice_the_limbs_of_its_value`). A power, a left shift (a right
+  shift by a negative count is one) and `as_uint_n` of a negative value have results far
+  longer than their operands and no limit of their own: the lower bounds of `pow_bits`,
+  `shift_bits` and `as_n_bits` are what the engine compares with `bigint_bits` before it
+  calls. A lower bound of `bitwise_bits` is a bound to refuse by and not the result's
+  length; no pair of values of up to 9 bits passes a bound
+  (`bitwise_bits_hold_for_every_pair_of_values_of_up_to_9_bits`). Each operation tells the
+  counter of every buffer it frees: run twice on one counter it peaks as once
+  (`an_operation_run_twice_on_one_counter_peaks_as_once`), and its peak equals the sum of
+  its buffers (`bigint_ops::the_peak_of_an_operation_is_the_sum_of_its_buffers`).
 - **`Math`.** `std` documents `powi powf exp exp2 ln log log2 log10 cbrt hypot sin cos tan asin
   acos atan atan2 sinh cosh tanh asinh acosh atanh exp_m1 ln_1p` (and more) as "The precision of
   this function is non-deterministic. This means it varies by platform, Rust version, and can
@@ -3276,7 +3944,12 @@ the match with `last_entry_steps()` equal to `steps_per_entry`. The backtrack st
 captures and the counters grow by capacity, each growth charged before it is made, so the
 backtrack stack is charged before it grows, and every byte is credited on every way out of the
 match: a match, no match and a stop. The match array, its `groups` and its `indices` are
-charged as any Array and object when RegExpBuiltinExec builds them from the positions.
+charged as any Array and object when RegExpBuiltinExec builds them from the positions. A
+greedy loop with no upper bound over one class (`\p{L}+`) runs in one call of the matcher,
+with the steps, entries and charges of the instructions it stands for; it pushes, per
+character, its way out and its counter's old value as one entry of the backtrack stack,
+counted and charged as the two entries it stands for, so the stack holds at most what is
+charged (added on 2026-11-29).
 
 **Where a RegExp object keeps its program.** Added on 2026-11-23 for slice 5. What a script
 sees, the standard's (`sec-properties-of-regexp-instances`): [[OriginalSource]] and
@@ -3294,8 +3967,8 @@ The mechanism:
    program as a box of its own: the instructions, the flags of [[RegExpRecord]], the number of
    capturing groups and their names. Its tag for the dispatch is a `KindTag` of its own that
    every internal method takes by its ordinary arm. Kind site of the collector: the two
-   Strings; the program holds no handle. Not kept: [[LegacyFeaturesEnabled]] and the [[Realm]]
-   of RegExpAlloc, which only `legacy-regexp` (excluded) and `RegExp.prototype.compile` read.
+   Strings; the program holds no handle. [[LegacyFeaturesEnabled]] and the [[Realm]] of
+   RegExpAlloc are kept since slice 18 (item 4); the [[Realm]] handle is not traced.
    Rejected: a variant of `OrdinaryData` that holds a handle into an arena of programs, a
    seventh arena with its two sites of the collector for a record that one object names.
 2. Charges. The compile step charges the program through the trait as it grows; when the
@@ -3310,6 +3983,21 @@ The mechanism:
    RegExpInitialize on an object that exists, so the three slots of the record are replaced in
    place, the new program charged before it is made and the old one credited when it is
    replaced, with the bytes the record owns changed by the difference.
+   Built by `story:annexb-regexp-compile` (2026-11-30). The record (`object/regexp.rs`) keeps
+   [[Realm]], the current realm when the object is made, and [[LegacyFeaturesEnabled]], true
+   when RegExpAlloc's `newTarget` is that realm's `%RegExp%` (`RegExp ( )` called as a
+   function, a literal and RegExpCreate are true; an instance of a subclass is false).
+   `compile` throws a `TypeError` when [[Realm]] is not the current realm or the slot is
+   false, makes the new program before it touches the object (a refusal of a budget leaves
+   the object as it was), then stores source, flags and program at once, credits the replaced
+   program and sets the owned bytes of the record to those of the new program
+   (`Arena::set_owned`). The [[Realm]] handle is only compared with the current realm's and
+   never dereferenced, and a handle carries the generation of its slot, so the record does
+   not trace it: a RegExp does not keep the realm it was made in alive. Steps 3 and 4 of
+   `compile` (the realm and the legacy slot) are not in the pinned draft's B.2.4.1; they come
+   from the legacy RegExp features, whose two cases of test262 carry the excluded feature
+   `legacy-regexp`, so the unit's tests are their check. The static properties of `RegExp`
+   of that feature stay excluded.
 
 **A regular expression literal: checked at parse time, compiled at each evaluation.** Added on
 2026-11-23 for slice 5. What a script sees, the standard's: a pattern that is not valid with its
@@ -3566,8 +4254,10 @@ platform objects (3.9: named and indexed properties, such as `HTMLCollection` an
 the `WindowProxy` exotic object (HTML 7.2.3) and for `Location`, the host may override the
 internal methods [[GetPrototypeOf]] to [[OwnPropertyKeys]]; the engine checks what an override
 returns against the invariants of 6.1.7.3 and ends the run with `EngineFault` when one is broken,
-since that is a host bug. `document.all` (HTML 2.6.4.1) is a host object with the [[IsHTMLDDA]]
-slot (B.3.6), which the engine supports. Web IDL's conversions (3.2: integers, sequences,
+since that is a host bug. `document.all` (HTML 2.6.4.1) has the [[IsHTMLDDA]] slot (B.3.6): the
+engine gives the slot to a host function (`Cx::new_html_dda_function`); a host object with
+overrides cannot have it yet (a story of the backlog).
+Web IDL's conversions (3.2: integers, sequences,
 dictionaries, records, unions, promises) belong to surf's binding layer, written over the
 engine's abstract operations (`to_number`, `to_string`, `get`, `call`, iteration), which the
 interface exposes.
@@ -3656,12 +4346,23 @@ first.
   but jobs, except `Atomics.waitAsync` timeouts, for which the runner's host answers
   `HostEnqueueTimeoutJob` by running the job when the queue is otherwise empty.
 - **Modules.** A loader over the case's directory: `./name` is resolved against the directory
-  of the referring module's file, within the case's directory; `.json` is a JSON module;
-  `_FIXTURE` files are loaded only as dependencies. There is one module per resolved path in a
-  run, so a cycle loads each file once, and every load is finished inside the hook.
+  of the referring module's file, within the case's directory; a request with the attribute
+  `type: "json"` is loaded as a JSON module (`parse_json_module`), a request with any
+  other value of `type` is refused with a `TypeError`, and a request without the attribute
+  is loaded as source text, whatever the file's name;
+  `_FIXTURE` files are loaded only as dependencies. There is one module per resolved path
+  and kind in a run, so a cycle loads each file once, and every load is finished inside the
+  hook. A request of an `import()` whose referrer is a script or a realm is resolved against
+  the case's path.
+- **The clock.** The runner's clock answers 0 at the first read of a run and 1 ms more at every
+  read after, one count for every realm of the run: a case that waits for the clock to move
+  ends, and the lines the runner prints stay independent of when it runs.
 - **Budgets.** Every run has a step budget and a memory budget, so a hanging case is a failed
   case, printed as `budget`. First values: 2^30 steps and 512 MiB, chosen, not derived; the runner
-  prints the twenty most expensive cases by steps so the values can be set from data.
+  prints the twenty most expensive cases by steps so the values can be set from data. The
+  runner's `string_length` is 2^26 code units so that `memory_bytes` is at least 8 x
+  `string_length`, the premise of HOST-20: a String that is too long for the memory budget is
+  refused with a `RangeError`, not ended by the memory budget.
 - **Output and the gate.** One line per directory (the second level, and the third under
   `language/expressions` and `language/statements`): `test262 <dir> <exist> <excluded>
   <not-applicable> <run> <passed> <failed> <budget>`, then one `total` line. The gate compares the
@@ -3771,15 +4472,15 @@ The rule:
 | 8 | `classes` | 9,478 | 18,803 |
 | 9 | `collections-proxy-reflect` | 1,858 | 3,678 |
 | 10 | `promises-and-async` | 3,759 | 7,258 |
-| 11 | `modules` | 1,281 | 1,833 |
-| 12 | `bigint` | 381 | 760 |
-| 13 | `binary-data` | 3,066 | 6,088 |
+| 11 | `modules` | 1,294 | 1,846 |
+| 12 | `bigint` | 391 | 779 |
+| 13 | `binary-data` | 3,206 | 6,361 |
 | 14 | `shared-memory` | 598 | 1,192 |
-| 15 | `iterator-helpers-and-resources` | 1,094 | 2,170 |
-| 16 | `weak-references` | 82 | 164 |
+| 15 | `iterator-helpers-and-resources` | 1,304 | 2,589 |
+| 16 | `weak-references` | 97 | 192 |
 | 17 | `tail-calls` | 35 | 35 |
-| 18 | `annex-b` | 1,138 | 1,459 |
-| 19 | `staging` | 1,085 | 2,007 |
+| 18 | `annex-b` | 1,201 | 1,571 |
+| 19 | `staging` | 634 | 1,143 |
 | | slices 1 to 19 | 44,931 | 85,794 |
 | 20 | `temporal` (excluded at first) | 4,617 | 9,234 |
 | 21 | `intl402` (excluded at first) | 1,662 | 3,324 |
@@ -3893,6 +4594,94 @@ every run passed, and with this block read over the front matter of the pinned c
 5 from 8 to 13 and 4 from 8 to 18, and no other case changes its slice. Every moved case goes to
 slice 13 or 18 and every case that comes in leaves slice 19, so slices 1 to 19 still hold 44,931
 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 11 had 1,281 cases and 1,833 runs by its rules (its `dir`, `feature` and `flag` lines, the
+lines of the close of slice 2 that gave it 4 cases, and the order of delivery). 1,294 cases and
+1,846 runs are what slice 11 counts after its close: no case needs a later slice (the paragraph
+"Slice 11's cases that need a later slice"), and 13 cases (13 runs) come into it from slice 19 by
+the lines of the same paragraph ("A case that comes into a slice from one delivered later"
+above). Measured on 2026-11-29 with the slice line of `task test262-expected` on the code of the
+slice, `test262-slice 11 1294 1846 0 0 1294 1294 0 0`, every run passed, and with the same check
+(`awk -f slices.awk` over this block and the inventory's `meta.tsv`, counting slice `11`): `11
+1294 1846`. Every case that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases
+and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 12 had 381 cases and 760 runs by its rules (its `dir`, `feature` and `flag` lines, the
+lines of the closes of slices 2, 3, 4, 6, 9 and 10 that gave it 64 cases, and the order of
+delivery). 391 cases and 779 runs are what slice 12 counts after its close: no case needs a later
+slice (the paragraph "Slice 12's cases that need a later slice"), and 10 cases (19 runs) come
+into it, 1 from slice 15 and 9 from slice 19, by the lines of the same paragraph ("A case that
+comes into a slice from one delivered later" above). Measured on 2026-11-29 with the slice line of
+`task test262-expected` on the code of the slice, `test262-slice 12 391 779 0 0 391 391 0 0`,
+every run passed, and with the same check (`awk -f slices.awk` over this block and the
+inventory's `meta.tsv`, counting slice `12`): `12 391 779`. Every case that comes in leaves slice
+15 or 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to
+53,801 and 103,360.
+
+Slice 13 had 3,066 cases and 6,088 runs by its rules (its `dir`, `feature` and `flag` lines, the
+lines of the closes of slices 3, 6, 8 and 10 that gave it 22 cases, and the order of delivery).
+3,206 cases and 6,361 runs are what slice 13 counts after its close: no case needs a later slice
+(the paragraph "Slice 13's cases that need a later slice"), and 140 cases (273 runs) come into
+it from slice 19, by the lines of the same paragraph ("A case that comes into a slice from one
+delivered later" above). Measured on 2026-11-30 with the slice line of `task test262-expected` on
+the code of the slice, `test262-slice 13 3206 6361 0 0 3206 3206 0 0`, every run passed, and with
+the same check (`awk -f slices.awk` over this block and the inventory's `meta.tsv`, counting
+slice `13`): `13 3206 6361`. Every case that comes in leaves slice 19, so slices 1 to 19 still
+hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 16 had 82 cases and 164 runs by its rules (`dir test/built-ins/WeakRef/ 16`, `dir
+test/built-ins/FinalizationRegistry/ 16`, `feature WeakRef 16`, `feature FinalizationRegistry 16`,
+`feature host-gc-required 16`, and the order of delivery; the 15 cases with `host-gc-required` are
+all under `test/staging/`, which `dir test/staging/ 19` counts in the slice delivered last among
+the slices of their lines, 19). 97 cases and 192 runs are what slice 16 counts after its close: no
+case needs a later slice (the paragraph "Slice 16's cases that need a later slice"), and 15 cases
+(28 runs) come into it from slice 19 by the lines of the paragraph "Slice 16's cases that come in
+from later slices" ("A case that comes into a slice from one delivered later" above). Measured on
+2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
+`test262-slice 16 97 192 0 0 97 97 0 0`, every run passed; the line equals the line of the block
+after "Its output on this document:", which `task test262` compares with the runner's. Every case
+that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22
+lines still sum to 53,801 and 103,360.
+
+Slice 17 had 35 cases and 35 runs by its rules (its one line, `feature tail-call-optimization 17`,
+and the order of delivery); 31 of the cases carry `onlyStrict` and 4 `noStrict`, so each runs once.
+35 cases and 35 runs are what slice 17 counts after its close: no case needs a later slice and no
+case comes into it (the paragraph "Slice 17's cases that need a later slice"). Measured on
+2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
+`test262-slice 17 35 35 0 0 35 35 0 0`, every run passed. No case changes its slice, so slices 1 to
+19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 15 had 1,093 cases and 2,168 runs by its rules (its six `dir` lines, its six `feature` lines
+and the order of delivery; the plan of the slice counted 1,094 and 2,170 before the close of slice
+12 took `built-ins/Iterator/prototype/Symbol.iterator/return-val.js`). 1,304 cases and 2,589 runs
+are what slice 15 counts after its close: no case needs a later slice (the paragraph "Slice 15's
+cases that need a later slice"), and 211 cases (421 runs) come into it from slice 19, by the lines
+of the same paragraph ("A case that comes into a slice from one delivered later" above). Measured
+on 2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
+`test262-slice 15 1304 2589 0 0 1304 1304 0 0`, every run passed, and with the same check (`awk -f
+slices.awk` over this block and the inventory's `meta.tsv`, counting slice `15`): `15 1304 2589`.
+Every case that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases and 85,794
+runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 18 had 1,138 cases and 1,459 runs by its rules (`dir test/annexB/ 18`, its five `feature`
+lines `__proto__`, `__getter__`, `__setter__`, `caller` and `IsHTMLDDA`, the four lines of slice 8's
+close that gave it `private-getter-is-not-a-own-property` and `private-setter-is-not-a-own-property`
+of `expressions/class/elements/` and `statements/class/elements/`, and the order of delivery; the
+closes of slices 5, 7 and 10 had taken 21 cases from the 1,155 of the plan, and the four lines of
+slice 8 gave it 4: 1,155 - 21 + 4). 1,201 cases and 1,571
+runs are what slice 18 counts after its close: no case needs a later slice (the paragraph "Slice
+18's cases that need a later slice"), and 63 cases (112 runs) come into it from slice 19 by the
+lines of the paragraph "Slice 18's cases that come in from later slices" ("A case that comes into a
+slice from one delivered later" above). Measured on 2026-11-30 with the slice line of `task
+test262-expected` on the code of the slice, `test262-slice 18 1201 1571 0 0 1201 1201 0 0`, every
+run passed; the line equals the line of the block after "Its output on this document:", which
+`task test262` compares with the runner's. Every case that comes in leaves slice 19, so slices 1 to
+19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+The closes of slices 15, 16 and 18 were joined: slice 19 gave 211 cases (421 runs) to slice 15, 15
+cases (28 runs) to slice 16 and 63 cases (112 runs) to slice 18, and counts 634 cases and 1,143
+runs after the three (923 - 211 - 15 - 63 and 1,704 - 421 - 28 - 112); the same 22 of its cases
+fail before and after.
 
 What each slice builds, and the directories it raises most (paths under `test/`, cases):
 
@@ -4735,6 +5524,492 @@ after 8 (`built-ins/Proxy/revocable/tco-fn-realm`, `tail-call-optimization`, sli
 slice 15; `staging/sm/Reflect/defineProperty`, `IsHTMLDDA`, slice 18), and
 `staging/sm/Array/for_of_1`, which holds the token `.__proto__` of slice 18. Slice 19 passes 755
 cases on the base of this close and 607 after it: the 148 that come in leave it.
+
+**Slice 11's cases that need a later slice.** Measured at the close of slice 11 (2026-11-29,
+`story:slice-11-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the stories of the slice that
+change a file the runner builds were merged (`640c105b`): none of the 1,281 cases of slice 11
+fails, in none of its 1,833 runs. No case of slice 11 needs a later slice: no case moves,
+`conformance/test262/moves.tsv` and `later-parts.tsv` gain no line, and
+`docs/plan/slice-11/close-later.tsv` stays empty. The three tokens of slice 11 in
+`later-parts.tsv` (`import.meta`, `import` and `export`, whose items name refusals the parser no
+longer makes) stay: they are the evidence of the 4 cases the close of slice 2 moved here, which
+`test262-moves-check` finds in the cases. The 4 cases of slice 12 under
+`language/expressions/dynamic-import/import-attributes/` that call `import()` with a second
+argument (`docs/plan/slice-12/close-slice-11.cases.txt`) carry the feature `BigInt` and stay in
+slice 12: on the code of slice 11, the 3 that pass a BigInt literal fail in both runs on its
+refusal, and `2nd-param-with-undefined`, which has none, passes in both.
+
+13 cases (13 runs) come into slice 11, by the rule "A case that comes into a slice from one
+delivered later" above. Each is counted by the block in slice 19 (`dir test/staging/ 19`), failed
+at the start of the slice (`f962c324`, the last full run before the first story of the slice),
+passes in every run on the code of the slice, has no `feature` or `flag` line of a slice delivered
+after 11 (11 have only the flag `module`, slice 11; `staging/top-level-await/tla-hang-entry` has
+the feature `top-level-await`, slice 11, and the flags `module` and `async`, slice 10;
+`sm/misc/future-reserved-words` has only the flag `noStrict`, which has no line), and holds no
+token of a slice delivered after 11 of `conformance/test262/later-parts.tsv`, read as
+`test262-moves-check` reads a case; none names a harness file in `includes`. By directory under
+`test/staging/`: `sm/module/` 5, `sm/fields/` 3, `sm/async-functions/` 2, and 1 each of
+`sm/expressions/`, `sm/misc/` and `top-level-await/`. Every case of `test/staging/sm/module/`
+comes in (its 5 files that are not `_FIXTURE` files), and the directory gets one line `dir
+test/staging/sm/module/ 11`; each of the other 8 gets a line `dir <file> 11`. All 13 are listed
+in `docs/plan/slice-11/close-into-11.tsv` with the slice they leave, the line that takes them, the
+runner's message of their failed run at the start and the part of slice 11 they failed on; each
+passes in every one of its runs (the close's check (4) over that file), and none has a line of
+`moves.tsv`. The 12 module cases failed with `a module run is not made before slice 11`;
+`sm/misc/future-reserved-words` failed with `counted refusal: 8 refusal(s)`: it evaluates code
+that uses `import` and `export` as names and must be a `SyntaxError`, which the parser refused
+before the slice. Two other cases of slices delivered after 11 failed at the start and pass in
+every run now, and stay in their slice with no line, each with a `feature` line of a slice
+delivered after 11: `language/statements/for-of/head-await-using-bound-names-in-stmt`
+(`explicit-resource-management`, slice 15) and
+`language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined` (`BigInt`, slice
+12). The first is a negative case (a `SyntaxError` at parse) that passes on another parse error
+than the one it is written for: its run ends with `parse: SyntaxError: unexpected token x
+(18:18)` in the head `for (await using x of [])`, since the parser reads no `using` declaration
+before slice 15, and not on the `var x` of the body that declares `x` again. Slice 19 passes 620
+cases on the base of this close and 607 after it: the 13 that come in leave it.
+
+**Slice 12's cases that need a later slice.** Measured at the close of slice 12 (2026-11-29,
+`story:slice-12-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+and the close of slice 11 were merged (`ce8b09cb`; the run before the close was made on `aa906455`,
+the same code): none of the 381 cases of slice 12 fails, in none of its 760 runs. At the start of
+the slice (`f962c324`, the last full run before its first story) 342 of the 381 failed, and none of
+the 71,670 runs of all slices that passed then fails now. No case of slice 12 needs a later slice:
+no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line, and
+`docs/plan/slice-12/close-later.tsv` stays empty. The five tokens of slice 12 in `later-parts.tsv`
+that name "BigInt literal is not supported before slice 12" (`42n`, `0n`, `4n`, `1n`, `2n`) stay,
+though the parser makes no such refusal any more: they are the evidence of 56 of the 64 cases that
+earlier closes moved into slice 12, which `test262-moves-check` finds in the cases, and it never
+compares their item (the third field) with a source. The 4 cases under
+`language/expressions/dynamic-import/import-attributes/` that call `import()` with a second
+argument (`docs/plan/slice-12/close-slice-11.cases.txt`) pass in both of their runs, 8 runs, on the
+code of slices 11 and 12.
+
+10 cases (19 runs) come into slice 12, by the rule "A case that comes into a slice from one
+delivered later" above. The run before the close shows 12 cases of slices delivered after 12
+that did not pass in every run at the start and pass in every run now (1,271 cases of slice 11
+do too; they are that slice's own). Each of the 10 is counted by the block in
+slice 15 (1) or 19 (9), failed in every run at the start on the refusal "BigInt literal is not
+supported before slice 12" (the optional chain case on 8 such refusals), passes in every run on the
+code of the slice, has no `feature` or `flag` line of a slice delivered after 12 (`Symbol.iterator`
+is slice 6; the flag `noStrict` of `short-circuit-compound-assignment` has no line), and holds no
+token of a slice delivered after 12 of `conformance/test262/later-parts.tsv`, read as
+`test262-moves-check` reads a case; the only one that names a harness file in `includes` is
+`staging/sm/BigInt/property-name` (`compareArray.js`, which holds none). By directory: `staging/sm/BigInt/`
+5, `staging/sm/expressions/` 2, `staging/sm/fields/` 1, `staging/sm/syntax/` 1 and
+`built-ins/Iterator/` 1 (`prototype/Symbol.iterator/return-val`, which calls `@@iterator` of
+`%IteratorPrototype%` with a BigInt `this` value and needs nothing of slice 15). Every case of
+`test/staging/sm/BigInt/` comes in (its 5 files), and the directory gets one line `dir
+test/staging/sm/BigInt/ 12`; each of the other 5 gets a line `dir <file> 12`. All 10 are listed in
+`docs/plan/slice-12/close-into-12.tsv` with the slice they leave, the line that takes them, the
+runner's message of their failed run at the start and the part of slice 12 they failed on; each
+passes in every one of its runs (the close's check (4) over that file), and none has a line of
+`moves.tsv`. Two other cases of slices delivered after 12 failed at the start and pass in every
+run now, and stay in their slice with no line, each with a `feature` line of a slice delivered
+after 12. `staging/sm/Iterator/prototype/take-drop-throw-eagerly-on-non-integer` (`iterator-helpers`,
+slice 15; its directory line gives 19, which is delivered after 15, so the case stays in 19): it
+passes because its BigInt literal parses, and a line `dir <file> 12` would count it in 15, not in
+12. `language/statements/for-of/head-await-using-bound-names-in-stmt` (`explicit-resource-management`,
+slice 15) is a negative case that passes on another parse error than the one it is written for,
+as the paragraph "Slice 11's cases that need a later slice" says. Slice 15 passes 87 cases on the
+base of this close and 86 after it, slice 19 passes 617 and 608: the 10 that come in leave them.
+
+**Slice 13's cases that need a later slice.** Measured at the close of slice 13 (2026-11-30,
+`story:slice-13-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+were merged (`32c5b36a`; the join's run before the close was made on `dbb4b8a1`, which differs
+from it in `expected.txt` and `expected.digest` only): none of the 3,066 cases of slice 13 fails,
+in none of its 6,088 runs. At the start of the slice (`2fd4ca91`, the last full run before the
+first unit of slices 13 to 19) all 3,066 failed in every run, 6,088 of 6,088, since no
+`ArrayBuffer`, typed array or `DataView` could be made, and none of the 74,176 runs of all slices
+that passed then fails now. The 14 cases of `docs/plan/slice-13/close-joint.cases.txt`, which read
+the parts of two stories, pass in all 28 of their runs; each of the 16 story lists and the four
+guard lists passes with no run that failed, regressed or is missing. No case of slice 13 needs a
+later slice: no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line,
+and `docs/plan/slice-13/close-later.tsv` stays empty. The 14 tokens of slice 13 in
+`later-parts.tsv` (`ArrayBuffer`, `DataView` and the twelve names of the typed arrays) stay: they
+are the evidence of the 22 cases that the closes of slices 3 (14), 6 (2), 8 (5) and 10 (1) moved
+here, which `test262-moves-check` finds in the cases.
+
+140 cases (273 runs) come into slice 13, by the rule "A case that comes into a slice from one
+delivered later" above. The run before the close shows 5,588 cases that did not pass in every
+run at the start and pass in every run now: 3,066 of slice 13, 34 of slice 17 (its own story),
+and 2,488 of slices 15, 16, 18 and 19. Of the 2,488, 2,334 are on a story list of their own slice
+and fail at the start on a name of that slice. 11 of them, all of slice 19, fail at the start on
+a value of slice 13 and stay in 19: they are on the lists `later-16.cases.txt` (5; the flag
+`host-gc-required`, slice 16) and `later-18.cases.txt` (6; the token `.__proto__` of `annex-b`,
+slice 18), so each needs a later slice as well. The other 154 are on no list of their own slice
+or on a list that waits for slice 13. 140 are the cases of
+`docs/plan/slice-19/later-13.cases.txt`; each is counted by the block in slice 19 (`dir
+test/staging/ 19`), failed in every run at the start on a missing value of slice 13 (a
+`ReferenceError` for `Int8Array` 69, `Int32Array` 19, `Float64Array` 16, `ArrayBuffer` 16,
+`Uint8Array` 8, `Float32Array` 3, `Uint8ClampedArray` 2, `DataView` 1 and `BigInt64Array` 1; `the
+value is not a function` for `Math.f16round` 1; and 4 whose assertion read a `ReferenceError` where
+it expected a `TypeError` or a `RangeError`), passes in every run on the code of the slice, and
+has no `feature` or `flag` line of a slice delivered after 13 (134 carry no feature; the other 6
+carry `TypedArray`, `Float16Array`, `Float32Array`, `Float64Array` or `uint8array-base64`, slice
+13, and `Symbol`, slice 6; the flags `noStrict` and `onlyStrict` have no line). Its text holds no token of a slice delivered after 13 of
+`conformance/test262/later-parts.tsv` but two. `SharedArrayBuffer` (slice 14) is named by 55 of
+them, in the case file behind a test of the name (5) or in the harness file
+`sm/non262-TypedArray-shell.js`, which makes its shared constructors only when `typeof
+SharedArrayBuffer === "function"` (52; two cases do both), and no global `SharedArrayBuffer`
+exists on the code of slice 13, so no branch that makes one runs; `Atomics` (slice 14) is named by
+1, in a comment of `testTypedArray.js`. By directory under `test/staging/`: `sm/TypedArray/` 93,
+`sm/Math/` 17 (15 through the harness file `sm/non262-Math-shell.js`, which makes a
+`Float64Array`, one with a `Float32Array` and `f16round`), `sm/extensions/` 8, `sm/ArrayBuffer/`
+5, `sm/Reflect/` 4, `sm/Array/` 3, `sm/DataView/` 3, `sm/Symbol/` 2, and 1 each of `sm/class/`,
+`sm/generators/`, `sm/object/`, `sm/Proxy/` and `Uint8Array/fromBase64/`. Every case of
+`test/staging/sm/ArrayBuffer/` (its 5 files) and of `test/staging/sm/DataView/` (its 3) comes in,
+and each directory gets one line, `dir test/staging/sm/ArrayBuffer/ 13` and `dir
+test/staging/sm/DataView/ 13`; `sm/TypedArray/` holds 96 cases and 3 of them wait for slice 18, so
+it gets no directory line, and each of the other 132 cases gets a line `dir <file> 13`: 134 lines
+in all. All 140 are listed in `docs/plan/slice-13/close-into-13.tsv` with the slice they leave
+(19), the line that takes them, the runner's message of their failed run at the start and the part
+of slice 13 they failed on; each passes in every one of its runs (the close's check (4) over that
+file), and none has a line of `moves.tsv`. The 14 others of the 154 stay in their slice with no
+line. 2 are of slice 16 (`built-ins/Map/valid-keys` and `built-ins/Set/valid-values`, the list
+`docs/plan/slice-16/close-slice-13.cases.txt`): they fail at the start on `Int32Array`, and have
+the feature `WeakRef`, slice 16, so a line `dir <file> 13` would count them in 16, not in 13. 1 is
+of slice 18 (`annexB/built-ins/TypedArrayConstructors/from/iterator-method-emulates-undefined`,
+the feature `IsHTMLDDA`, slice 18). 11 are of slice 15 (`DisposableStack` and
+`AsyncDisposableStack` `prototype/*/this-does-not-have-internal-*-state` 10, and
+`Iterator/concat/result-is-iterator-helper` 1): they fail at the start on a name of slice 15 and
+need nothing of slice 13. Slice 19 passes 1,041 cases on the base of this close and 901 after it:
+the 140 that come in leave it.
+
+`conformance/test262/sections.txt` gains no line. The outcomes that the stories of the slice
+deliver and a clause of ECMA-262 does not give are limits of the agent's budgets, decision 3: a
+loop over a typed array ends in `Terminated(StepBudget)` at its budget; a byte length over what
+the memory budget leaves is a `RangeError` that the script can catch (HOST-11, HOST-231 and
+HOST-232, which the draft allows for `CreateByteDataBlock`); `Uint8Array.fromBase64` over a String
+longer than the room the memory budget leaves ends in `Terminated(MemoryBudget)` where the clause
+ends in a `SyntaxError`; and the own keys of a typed array of 2^32 elements or more end in
+`Terminated(EngineFault)`. No case of test262 reaches one of them, since every case of the slice
+passes, and the file holds no section for the typed arrays (it has `sec-arraybuffer-objects` and
+`sec-dataview-objects` only, each with every case passing), so no `omit` line is decided here.
+The features of the cases of slice 13 that have no `feature` line of the block are
+`cross-realm` (22 cases), `change-array-by-copy` (11), `Array.prototype.values` (3),
+`Array.prototype.flatMap` (2) and `array-find-from-last` (2); each such case also carries a
+feature or a directory of slice 13, so none is in the slice by one of them.
+
+**Slice 16's cases that need a later slice.** Measured at the close of slice 16 (2026-11-30,
+`story:slice-16-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the closes of slices 13 and 18
+and the other stories of the slice were merged (`32234d50`, with the files of this close; the run
+before the close was made on `dd56a2c9`, the close of slice 13): none of the 82 cases of slice 16
+fails, in none of its 164 runs. At the start of the slice (`2fd4ca91`, the last full run before the
+first unit of slices 13 to 19) all 82 failed in every run, 164 of 164, since the runner had neither
+`WeakRef` nor `FinalizationRegistry`, and none of the 74,176 runs of all slices that passed then
+fails now. The two story lists (`story-weak-ref.cases.txt` 31 cases, `story-registry.cases.txt` 45)
+and the two guard lists (`guard-collector.cases.txt` 227, `guard-jobs.cases.txt` 643, cases of other
+slices that a collection or a job can change) pass with no failed run; the 4 cases of
+`story-close.cases.txt` (a method of one global called with an instance of the other as `this`, or
+a registry made with a callback that is not callable) and the 2 of `close-slice-13.cases.txt`
+(`built-ins/Map/valid-keys` and `built-ins/Set/valid-values`, which build the four typed arrays of
+slice 13 and then a `WeakRef` as a key) pass in all 12 of their runs. No case of slice 16 needs a
+later slice: no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line (the
+two lines of slice 16, `WeakRef` and `FinalizationRegistry`, stay), and
+`docs/plan/slice-16/close-later.tsv` stays empty.
+
+`conformance/test262/sections.txt` gains no line. The two sections of the slice,
+`sec-weak-ref-objects` and `sec-finalization-registry-objects`, read `complete 29 29 0` and
+`complete 47 47 0`, and no `omit` line names either. The outcomes that the stories deliver and a
+clause of ECMA-262 does not give are the engine's own, not a part a later slice builds: a
+`WeakRef` target stays alive until a checkpoint that returns normally with no code running
+(ClearKeptObjects, `html:perform-a-microtask-checkpoint`), a cleanup job is one entry with one step
+budget, and a collection runs only at the safe points the budgets give (decision 4). No case of
+test262 reaches a limit of them, since every case passes.
+
+**Slice 16's cases that come in from later slices.** 15 cases (28 runs) come into slice 16, by the
+rule "A case that comes into a slice from one delivered later" above, all from slice 19. The run
+before the close shows 5,588 cases that did not pass in every run at the start and pass in every
+run now (3,206 of slice 13, 1,007 of slice 15, 82 of slice 16, 34 of slice 17, 966 of slice 18 and
+293 of slice 19); on the code of this close, 215 cases of slices 14 and 19 pass in every run and
+failed at the start, and none of slice 14. Of the 215, 211 are on `docs/plan/slice-19/
+later-15.cases.txt` (slice 15's close sorts them), 4 are on the lists of the stories of slice 19,
+and 15 are on `later-16.cases.txt`, which holds the 15 cases with the feature `host-gc-required`.
+(The 63 cases of the same 293 that the close of slice 18 took are counted in slice 18 by the block
+of this branch.) Each of the 15 is counted by the block in slice 19 (`dir test/staging/ 19`: the
+feature line `host-gc-required 16` names an earlier slice, so the longer `dir` line of 19 is the
+slice delivered last among their lines), failed at the start (28 of 28 runs) on a missing part of
+slice 16 or of slice 13, passes in every run on the code of the slice, and has no `feature` or
+`flag` line of a slice delivered after 16: the feature is `host-gc-required` (slice 16), the flag
+`noStrict` of 2 of them has no line, and 4 name the include `detachArrayBuffer.js`, a harness file.
+All 15 call `gc()`, the runner's `$262.gc` (`Cx::request_collection`); 3 also name a `WeakMap`, and
+5 failed at the start first on a name of slice 13, `ArrayBuffer` 4 (the three
+`*-arguments-detaching` cases and `typedarray-set-detach`) and `Uint8Array` 1 (`dataview`),
+which slice 13 delivers. The first failure at the start, by case: `the value is not a function`
+10 (`gc` was no function), `ArrayBuffer is not defined` 4 and `Uint8Array is not defined` 1. By
+directory under `test/staging/sm/`: `extensions/` 8, `regress/` 3, `generators/` 2, `object/` 1
+and `statements/` 1. No directory comes in whole, so each case gets a line `dir <file> 16`: 15
+lines, after the lines of slice 18 in the block. All 15 are listed in `docs/plan/slice-16/
+close-into-16.tsv` with the slice they leave (19), the line that takes them, the runner's message
+of their failed run at the start and the part of slice 16 they failed on, and on
+`docs/plan/slice-16/story-close.cases.txt`; each passes in every one of its runs (the close's
+check (4) over that file), and none has a line of `moves.tsv`. The case
+`staging/sm/extensions/recursion.js`, which the paragraph of slice 17 says stays in slice 19, is
+one of the 15: it needs `$262.gc` and nothing of slice 17, and it comes into slice 16 here. No
+case of slice 19 that still fails (22 cases, the same 22 before and after) calls `gc()` or names
+`WeakRef`, `FinalizationRegistry` or `host-gc-required`, so none of them waits for slice 16. Slice
+19 passes 838 cases on the base of this close and 823 after it: the 15 that come in leave it.
+
+**Slice 17's cases that need a later slice.** Measured at the close of slice 17 (2026-11-30,
+`story:slice-17-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after
+`story:tail-calls-replace-the-frame` was merged (`887c437a`; the run before the close was made on
+`a3160ff5`, a head that holds that story): none of the 35 cases of slice 17 fails, in none of its
+35 runs. At the start of the slice (`2fd4ca91`, the last full run before its first story) 34 of
+the 35 failed, every one with `threw RangeError: frame_depth exceeded` (a recursion of 100,000
+calls on the frame stack); the 35th, `built-ins/Proxy/revocable/tco-fn-realm`, passed then
+already. None of the 85,556 runs of all slices that passed at the start fails now. No case of
+slice 17 needs a later slice: no case moves, `conformance/test262/moves.tsv` and
+`later-parts.tsv` gain no line, and `docs/plan/slice-17/close-later.tsv` stays empty. None of the
+35 case files, nor `harness/tcoHelper.js`, which 34 of them include, holds a token of a slice
+delivered after 17 of `later-parts.tsv`; their features are `tail-call-optimization`, `Proxy`
+(slice 9) and `coalesce-expression`. No case of slice 18 or 19 includes `tcoHelper.js`; the one
+other case that names it is `test/harness/tcoHelper.js`, the helper's own test, in slice 1.
+
+No case comes into slice 17, and `docs/plan/slice-17/close-into-17.tsv` is empty. 251 cases
+did not pass in every run at the start and pass in every run on the base, 5 of slice 13, 31 of
+slice 16, 34 of slice 17, 142 of slice 18 and 39 of slice 19 (the cases that the list of the
+story read, counted in the slice the block gives them). The 34 of slice 17 pass by the story of
+this slice; the 217 others pass by the stories of their own slices. The rule "A case that comes into a slice from one delivered later" takes a case
+that the code of the slice makes pass, and what slice 17 builds is the replacement of the frame:
+the failure of such a case at the start is the message `frame_depth exceeded`. No case of
+another slice has that message at the start, and none fails with it on the base. The one case of
+the 251 with "recursion" in its path, `staging/sm/extensions/recursion.js` (slice 19, `noStrict`,
+`host-gc-required`), failed at the start with `threw TypeError: the value is not a function`. It
+holds two recursions and neither is a tail call: `function eval() { eval(); }`, called from
+`DoWhile_3` inside a `try` whose `catch` is empty, in non-strict code; and `test`, `foopy`,
+`for (var i of f())` and the generator `f`, which calls `test` again, inside a `try` whose
+`catch` calls `$262.gc()` once the depth `RangeError` is caught. The runner did not provide
+`$262.gc` at the start and provides it since the unit of slice 16 that added `WeakRef`, so the
+`catch` threw the `TypeError` at the start and runs now. It stays in slice 19, with no line.
+
+The section of ECMA-262 that slice 17 completes, `sec-tail-position-calls` (15.10), is listed in
+`conformance/test262/sections.txt` with 18 `path` lines, prefixes that name only its 35 cases
+(`call/tco-`, `coalesce/tco-`, `comma/tco-`, `conditional/tco-`, `logical-and/tco-`,
+`logical-or/tco-`, `tagged-template/tco-` and `tco-pos.js` under `language/expressions/`;
+`block/`, `do-while/`, `for/`, `if/`, `switch/`, `try/` and `while/tco-`, `labeled/tco.js` and
+`return/tco.js` under `language/statements/`; `built-ins/Proxy/revocable/tco-fn-realm.js`), and
+with two `decision-3` omissions, like the line of `[[Call]]` (`frame-depth-limit`: a recursion
+not in tail position still ends in the `RangeError`). Each omission is a form for which the
+draft performs `PrepareForTailCall` (15.10.3) and that the engine runs as an ordinary call
+(section 3, "Tail calls"), so that a recursion through it ends in the smaller of `frame_depth`
+and `reentry_depth` and is not eliminated:
+
+- `tail-call-in-construct-frame`, on the sentences "Not replaced ... a frame that [[Construct]]
+  made (its return rule needs it)" and "a derived constructor" in the list of code that has no
+  tail call. A call in tail position of a constructor's body is a call in a `FunctionBody` for
+  which `EvaluateCall` (13.3.6.2) performs `PrepareForTailCall`; the draft's `IsInTailPosition`
+  excludes constructors. The engine decides it by the frame, not by the kind of code: the
+  compiler emits a `TailCall` instruction in every body that is not a derived constructor's, and
+  the interpreter runs it as a `Call` when the running frame is one that [[Construct]] made (a
+  base class, a plain function called with `new`, `Reflect.construct`); the call in a derived
+  constructor is compiled as a `Call`. The same function called without `new` is eliminated. The
+  omission costs one frame per `new`. A recursion that goes through a constructed frame holds a
+  `new` of the constructor, and `new` is never a tail call (15.10.2 returns false for `new
+  MemberExpression Arguments` and for `NewExpression`), so the omission cannot make a recursion
+  overflow that would end otherwise: it grows by one frame per cycle and ends in `frame_depth`
+  either way.
+- `tail-call-through-builtin-callee`, on the sentence "Not replaced ... a builtin, host, bound or
+  Proxy callee (each keeps the re-entry it made)". The draft performs `PrepareForTailCall` for
+  `Function.prototype.apply` (20.2.3.1, when `argArray` is `undefined` or `null`),
+  `Function.prototype.call` (20.2.3.3) and `Reflect.apply` (28.1.1), and in `EvaluateCall`
+  (13.3.6.2) for any callee in tail position, a bound function (10.4.1.1) and a Proxy (10.5.12)
+  among them. The engine calls the function from Rust in each of these, so a recursion through
+  one ends in the smaller of `frame_depth` and `reentry_depth`. A direct `eval` is not in this
+  line: the draft evaluates it through `PerformEval` before it reads `IsInTailPosition`
+  (13.3.6.1), so it is no tail call.
+
+The rest of what section 3 says is no tail call is no omission, because the draft makes it no
+tail call either: the `try` block of a `try` with a `catch` clause, and the `try` and `catch`
+blocks of a `try` with a `finally` block (15.10.2, the `TryStatement` rules: only the `catch`
+block of the first and the `finally` block of the second count); the body of a `for`-`of` (15.10.2
+returns false for its three heads); a script, eval code and module code (15.10.1, step 2: not
+within a function body); a generator, an async function and an async generator (15.10.1, steps 4
+to 6 of the eight the pinned draft numbers, and step 7 for the body of an async arrow function);
+a class field initializer and a static block (not a function body); and the code after a `using`
+declaration in a block (15.10.2, Note 3: no `using` is compiled on this head, and the story that
+compiles it raises the compiler's tail blocker around the rest of the block). A section with an
+omission is `incomplete` in `expected.txt`: the line is `test262-section sec-tail-position-calls
+incomplete 35 35 2`. The `[[Call]]` section
+`sec-ecmascript-function-objects-call-thisargument-argumentslist` holds the 6 cases of `call/tco-`
+as well, and reads `92 92 1`.
+
+**Slice 15's cases that need a later slice.** Measured at the close of slice 15 (2026-11-30,
+`story:slice-15-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+were merged (`6781c115`; the run before the close was made on `4d53363b`, which differs from it in
+tests and documents only: no file under `crates/*/src`): none of the 1,093 cases of slice 15
+fails, in none of its 2,168 runs. At the start of the slice (`2fd4ca91`, the last full run before
+the first unit of slices 13 to 19) 1,007 of the 1,093 failed in at least one run, 2,003 of 2,168
+runs, and none of them with a refusal of the runner: no `Iterator` helper, `DisposableStack`,
+`AsyncDisposableStack`, `SuppressedError`, `Symbol.dispose` or `using` declaration existed. None
+of the 74,176 runs of all slices that passed then fails now. No case of slice 15 needs a later
+slice: no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line, and
+every line of `docs/plan/slice-15/close-later.tsv` is settled by its case passing. Those are the
+11 joint cases that need the methods of two stories (`Iterator/concat/result-is-iterator-helper`,
+which needs `concat` and `map`, and the ten `this-does-not-have-internal-*state-*` cases of
+`DisposableStack` and `AsyncDisposableStack`, each of which constructs the other stack): all 22
+of their runs failed at the start and pass now. The 122 cases of
+`docs/plan/slice-15/held.cases.txt`, which the parser refused with the grammar's `unexpected
+token` at the start (233 runs, none passing), then held with the message of the hold until the two
+run stories lifted the holds of `using` and `await using`, pass in all 233 runs, and no failed run
+of the whole run ends in `unexpected token`. Each of the ten story lists and the two
+guard lists passes with no run that failed, regressed or is missing; `lists.sh` over the run
+before the close prints `slice 1093 lists 1093 incoming 0`. The 86 cases of slice 15 that passed
+at the start (7 of them the lookahead cases of `using` and `await using`) still pass.
+
+211 cases (421 runs) come into slice 15, by the rule "A case that comes into a slice from one
+delivered later" above. The run before the close shows 5,588 cases that did not pass in every run
+at the start and pass in every run now: 3,206 of slice 13 (the close of slice 13), 1,007 of
+slice 15, 34 of slice 17, and 1,341 of slices 16, 18 and 19 (82, 966 and 293). Of the 1,341,
+1,049 are on a story list of their own slice (80 of 16, 965 of 18, 4 of 19), and none of them
+fails at the start on a part of slice 15. The other 292 are on no story list of their slice: 211
+are the cases of `docs/plan/slice-19/later-15.cases.txt`, 78 of slice 19 are on `later-16` (15)
+and `later-18` (63), 2 are of slice 16 (`docs/plan/slice-16/close-slice-13.cases.txt`) and 1 is of
+slice 18. The 211 of `later-15.cases.txt` (all its lines) are counted by the block in slice 19
+(`dir test/staging/ 19`), fail in at least one run at the start on a missing part of slice 15
+(117 with `ReferenceError: Iterator is not defined`, 27 with the parse error `unexpected token`
+at the name after `using` or `await using`, and 67 on a missing method, property or global of
+`Iterator`, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError` or `Symbol.dispose`),
+pass in every run on the code of the slice, and have no `feature` or `flag` line of a slice
+delivered after 15 (their features are `iterator-helpers` 164 and `explicit-resource-management`
+47, slice 15, `Symbol.iterator` 7 and `Symbol`, slice 6, and `globalThis` 2, no line; their flags
+`async` 31, slice 10, and `module` 1, slice 11).
+Their text, and the harness files they include, hold no token of `later-parts.tsv` of slice 14,
+16 or 18. By directory under `test/staging/`: `sm/Iterator/` 164 (`prototype/` 136, `from/` 20 and
+8 files), by part of the slice 164 `Iterator` helpers, and `explicit-resource-management/` 47
+(`await using` 24, `AsyncDisposableStack` 12, `DisposableStack` 7, `using` 3 and
+`Symbol/dispose/prop-desc` 1). Six directories have every one of their cases coming in, and each
+gets one line: `dir test/staging/sm/Iterator/from/ 15`, `prototype/drop/` (3 cases), `prototype/
+flatMap/` (8), `prototype/map/` (20), `prototype/take/` (4) and `prototype/toArray/` (10), in all
+65 cases; each of the other 146 cases gets a line `dir <file> 15`: 152 lines in all. All 211 are
+listed in `docs/plan/slice-15/close-into-15.tsv` with the slice they leave (19), the line that
+takes them, the runner's message of their first failed run at the start and the part of slice 15
+they failed on; each passes in every one of its runs (the close's check (4) over that file), and
+none has a line of `moves.tsv`. The 16 other cases of `test/staging/sm/Iterator/` and
+`test/staging/explicit-resource-management/` stay in slice 19 with no line: 12 passed at the start
+already (`explicit-resource-management/Symbol/dispose/cross-realm` and the five
+`async-disposable-stack-*-on-disposed-stack` and `-disposed-getter` cases, and
+`sm/Iterator/prototype/` `every`, `find`, `forEach` and `some` `fn-not-callable-throws`,
+`reduce/empty-iterator-without-initial-value-throws` and `take-drop-throw-eagerly-on-non-integer`),
+so the rule, which takes a case that failed at the start, does not name them; 4 carry the feature
+`IsHTMLDDA`, slice 18 (`sm/Iterator/prototype/every`, `filter`, `find` and `some`
+`coerce-result-to-boolean`), so a line `dir <file> 15` would count them in 18 and not in 15. The
+81 other candidates (of the 292) stay in their slice with no line: 24 by a feature or a flag of
+slice 16 or 18 (`host-gc-required` 15, `IsHTMLDDA` 7 and `WeakRef` 2; the 4 above are among
+them; `Map/valid-keys` and `Set/valid-values` of slice 16 fail at the start on `Int32Array`, slice
+13, and carry `WeakRef`), and 57 of `later-18.cases.txt` that fail at the start on a part of slice
+13 or 18 (`__proto__`, the `__define[GS]etter__` and `RegExp.prototype.compile` forms, a
+block-level function in Annex B, an `ArrayBuffer` or typed array that was missing) and on no part
+of slice 15: the two that name an iterator (`sm/String/matchAll` and `sm/Symbol/toStringTag`)
+name the iterators of strings, regular expressions and collections, not `Iterator`. Slice 19
+passes 901 cases on the base of this close and 690 after it: the 211 that come in leave it.
+
+`conformance/test262/sections.txt` gains no line. The outcomes that the stories of the slice
+deliver and a clause of ECMA-262 does not give are limits of the agent's budgets, decision 3: a
+helper round, a stack method and the loop of a disposal are charged to the step budget, and an
+`Iterator.prototype.toArray` or a `chunks` or `windows` buffer of an endless iterator, or a stack
+that takes resources without end, ends in `Terminated(MemoryBudget)` where the clause lets the
+list grow; `chunks` and `windows` take a size up to 2^32 - 1, as the clause says, and the buffer
+grows to that size and no further; `take` and `drop` have no limit of swell's own (NaN, a value
+above 2^53 - 1 and a negative integer are a `RangeError`, as the draft says). No case of test262
+reaches one of them, since every case of the slice passes, and the file holds the two sections
+of the stacks only (`sec-disposablestack-objects` and `sec-asyncdisposablestack-objects`, each
+with every case passing) and none for `Iterator`, `SuppressedError` or `using`, so no `omit`
+line is decided here. The features of the cases of slice 15 that have no `feature` line of the
+block are `globalThis` (13 cases, and 2 of those that come in) and `cross-realm` (8); each such
+case also carries `iterator-helpers` or `explicit-resource-management`, so none is in the slice by
+one of them. `Iterator.prototype.join` stays excluded (`exclude Iterator.prototype.join stage3`
+in the block, `exclude Iterator.prototype.join stage3 decision-1` in `features.txt`): its 18
+files under `test/built-ins/Iterator/prototype/join/` are in no count.
+
+**Slice 18's cases that need a later slice.** Measured at the close of slice 18 (2026-11-30,
+`story:slice-18-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+were merged (`6781c115`, with the files of this close; the run before the close, the base run, was
+made on `4d53363b`, the close of slice 13): none of the 1,138 cases of slice 18 fails, in none of
+its 1,459 runs. At the start of the slice (`2fd4ca91`, the last full run before the first unit of
+slices 13 to 19) 966 of the 1,138 failed, 1,263 of the 1,459 runs; 172 passed. None of the 74,176
+runs of all slices that passed then fails now. No case of slice 18 needs a later slice: no case
+moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line. `docs/plan/slice-18/
+close-later.tsv` keeps its one line, as a list: `annexB/built-ins/TypedArrayConstructors/from/
+iterator-method-emulates-undefined` needs `$262.IsHTMLDDA` (`story:annexb-html-dda`) and the typed
+arrays of slice 13; it counts in slice 18 and passes in both modes since slice 13 is delivered (the
+base run and this run: 2 runs, both `Passed`; at the start both failed on `Float64Array is not
+defined`). Slice 13 is delivered before 18, so no line of `moves.tsv` could move it.
+
+A real `caller` is not built. `f.caller` of a non-strict function is an own property with the value
+`undefined` (`story:annexb-function-caller`): a real value (the nearest non-strict calling
+function, else `null`) is a non-standard extension that hands a callee a reference to its caller,
+ECMA-262 asks for none and test262 asserts none. 13 cases of slice 19 assert another value
+(`staging/sm/extensions/{censor-strict-caller,function-caller-skips-eval-frames,function-properties,
+arguments-property-access-in-function}`, `Function/function-caller-restrictions` and
+`regress/{regress-577648-1,regress-577648-2,regress-584355,regress-586482-1..5}`). 12 of them fail
+on the code of slice 18 (`regress-584355` in both modes, so 13 failed runs) and stay slice 19's,
+which excludes them by name. `regress/regress-586482-5` passes with `undefined` and comes into
+slice 18 by the paragraph below.
+
+`conformance/test262/sections.txt` loses one line and gains one. The omission `omit
+sec-block-level-function-declarations-web-legacy-compatibility-semantics
+var-binding-of-block-functions section-12-slice-18` is removed: slice 18 builds the part (B.3.2 for
+function, script and eval code, the three `path` lines above it stay and the section's cases are
+run, not omitted). The section is still `incomplete`, `test262-section
+sec-block-level-function-declarations-web-legacy-compatibility-semantics incomplete 781 781 1`,
+because of the one omission that slice 18 records,
+`arguments-named-block-function-in-arrow-function`,
+under the same section: in an arrow function, which has no binding `arguments` of its own, a block
+function named `arguments` is not stored when its declaration is evaluated, where SetMutableBinding
+in `sec-web-compat-functiondeclarationinstantiation` (B.3.2.1) would make the binding there; the
+compiler resolves names ahead, so the arrow reads the enclosing function's `arguments`. The test
+`block_function_tables::a_block_function_named_arguments_in_an_arrow_function_is_not_stored` pins it
+and no case of test262 reaches it. It is a standing deviation of decision 3 (the item "The `var`
+binding of B.3.2"), not a part that a later slice delivers, so its decision is `decision-3`. The
+file has no `section` line for `sec-web-compat-functiondeclarationinstantiation`, which would need
+paths of its own, and the three paths of the section of B.3.2 already hold its cases.
+
+**Slice 18's cases that come in from later slices.** 63 cases (112 runs) come into slice 18, by the
+rule "A case that comes into a slice from one delivered later" above, all from slice 19. The base run
+shows 5,588 cases that did not pass in every run at the start and pass in every run now: 3,206 of
+slice 13, 1,007 of slice 15, 82 of slice 16, 34 of slice 17, 966 of slice 18 (the stories of the
+slice) and 293 of slice 19. Of the 293, 211 are on `docs/plan/slice-19/later-15.cases.txt` and 15 on
+`later-16.cases.txt` (the closes of slices 15 and 16 sort them; none of the 226 names a part of
+slice 18), 4 are on the lists of the stories of slice 19, and 63 are on `later-18.cases.txt`, which
+holds the 77 cases of slice 19 that use a token of slice 18 (`.__proto__`, an Annex B method, a
+block function, `IsHTMLDDA`). Each of the 63 is counted by the block in slice 19 (`dir test/staging/
+19`), failed in every run at the start (112 of 112) on a missing part of slice 18, passes in every
+run on the code of the slice, and has no `feature` or `flag` line of a slice delivered after 18: the
+features are `IsHTMLDDA` (slice 18; 6 cases), with `iterator-helpers` (slice 15) in 4 of them, and
+the flag `noStrict` (14 cases, one run each) has no line. The first failure at the start, by case:
+`the value is not a function` 18, an assertion on a missing property or value 16, `Cannot use a
+property of undefined` 9, a counted refusal of the parser or its "not supported before slice 18" 8,
+a `ReferenceError` for `ArrayBuffer` or `Int8Array` 6 (a part of slice 13, which slice 13's close
+left in slice 19 because the case needs a part of slice 18 as well), a `ReferenceError` for another
+name 3, `Cannot convert undefined or null to object` 2 and the `TypeError` "'caller', 'callee' and
+'arguments' may not be accessed" 1. By the part of slice 18 they use: `__proto__` 26 (the accessor of
+`Object.prototype`, the `__proto__` of an object literal and of a destructuring pattern; 7 of the
+26 also name a part of slice 13, `ArrayBuffer` or the typed arrays through
+`sm/non262-TypedArray-shell.js`), a method of B.2 by name 17 (`RegExp.prototype.compile` 9,
+`__defineGetter__` and `__defineSetter__` 6, `substr` 2 and `Date.prototype.setYear` 1), a function
+declaration in a block, an `if` clause or a label 14 (B.3.2 to B.3.5) and `IsHTMLDDA` 6. By
+directory under `test/staging/sm/`: `lexical-environment/` 9, `RegExp/` 8, `regress/` 8, `extensions/` 7,
+`Function/` 5, `Iterator/prototype/{every,filter,find,some}/` 4,
+`expressions/` 3, `TypedArray/` 3, `Date/` 2, `generators/` 2, `object/` 2, `Proxy/` 2, `syntax/` 2,
+and 1 each of `class/`, `misc/`, `statements/`, `strict/`, `String/` and `Symbol/`. No directory
+comes in whole, so each case gets a line `dir <file> 18`: 63 lines. All 63 are listed in
+`docs/plan/slice-18/close-into-18.tsv` with the slice they leave (19), the line that takes them, the
+runner's message of their failed run at the start and the part of slice 18 they failed on; each
+passes in every one of its runs (the close's check (4) over that file), and none has a line of
+`moves.tsv`. The 14 others of the 77 stay in slice 19, failing: the 12 cases of the real `caller`
+above (their 13 runs), and `lexical-environment/block-scoped-functions-annex-b-arguments` and
+`regress/regress-602621`, two cases of a block function named `arguments`, which the reread of the
+Annex B cases of slice 19 takes. `regress/regress-586482-5`, the thirteenth of the `caller` cases,
+is one of the 63 (`noStrict`, one run). Slice 19 passes 901 cases on the base of this close and 838
+after it: the 63 that come in leave it, and the same 22 cases fail before and after.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21
@@ -7003,6 +8278,385 @@ dir test/staging/sm/fields/init-order.js 8
 dir test/staging/sm/fields/scopes.js 8
 dir test/staging/sm/syntax/class-error.js 8
 dir test/staging/sm/syntax/keyword-unescaped-requirement.js 8
+dir test/staging/sm/async-functions/async-contains-unicode-escape-module.js 11
+dir test/staging/sm/async-functions/async-function-declaration-in-modules.js 11
+dir test/staging/sm/expressions/optional-chain-first-expression-module.js 11
+dir test/staging/sm/fields/await-identifier-module-1.js 11
+dir test/staging/sm/fields/await-identifier-module-2.js 11
+dir test/staging/sm/fields/await-identifier-module-3.js 11
+dir test/staging/sm/misc/future-reserved-words.js 11
+dir test/staging/sm/module/ 11
+dir test/staging/top-level-await/tla-hang-entry.js 11
+dir test/built-ins/Iterator/prototype/Symbol.iterator/return-val.js 12
+dir test/staging/sm/BigInt/ 12
+dir test/staging/sm/expressions/optional-chain-first-expression.js 12
+dir test/staging/sm/expressions/short-circuit-compound-assignment.js 12
+dir test/staging/sm/fields/numeric-fields.js 12
+dir test/staging/sm/syntax/syntax-parsed-arrow-then-bigint.js 12
+dir test/staging/Uint8Array/fromBase64/invalid-options.js 13
+dir test/staging/sm/Array/fill.js 13
+dir test/staging/sm/Array/from_errors.js 13
+dir test/staging/sm/Array/sort-typedarray-with-own-length.js 13
+dir test/staging/sm/ArrayBuffer/ 13
+dir test/staging/sm/DataView/ 13
+dir test/staging/sm/Math/acosh-approx.js 13
+dir test/staging/sm/Math/acosh-exact.js 13
+dir test/staging/sm/Math/asinh-approx.js 13
+dir test/staging/sm/Math/atanh-approx.js 13
+dir test/staging/sm/Math/atanh-exact.js 13
+dir test/staging/sm/Math/cbrt-approx.js 13
+dir test/staging/sm/Math/cosh-approx.js 13
+dir test/staging/sm/Math/expm1-approx.js 13
+dir test/staging/sm/Math/f16round.js 13
+dir test/staging/sm/Math/fround.js 13
+dir test/staging/sm/Math/log10-approx.js 13
+dir test/staging/sm/Math/log1p-approx.js 13
+dir test/staging/sm/Math/log1p-exact.js 13
+dir test/staging/sm/Math/log2-approx.js 13
+dir test/staging/sm/Math/sinh-approx.js 13
+dir test/staging/sm/Math/tanh-approx.js 13
+dir test/staging/sm/Math/trunc.js 13
+dir test/staging/sm/Proxy/revoked-get-function-realm-typeerror.js 13
+dir test/staging/sm/Reflect/get.js 13
+dir test/staging/sm/Reflect/isExtensible.js 13
+dir test/staging/sm/Reflect/ownKeys.js 13
+dir test/staging/sm/Reflect/preventExtensions.js 13
+dir test/staging/sm/Symbol/species.js 13
+dir test/staging/sm/Symbol/typed-arrays.js 13
+dir test/staging/sm/TypedArray/Tconstructor-fromTypedArray-byteLength.js 13
+dir test/staging/sm/TypedArray/at.js 13
+dir test/staging/sm/TypedArray/bug1526838.js 13
+dir test/staging/sm/TypedArray/constructor-ArrayBuffer-species-wrap.js 13
+dir test/staging/sm/TypedArray/constructor-ArrayBuffer-species.js 13
+dir test/staging/sm/TypedArray/constructor-buffer-sequence.js 13
+dir test/staging/sm/TypedArray/constructor-byteoffsets-bounds.js 13
+dir test/staging/sm/TypedArray/constructor-iterator-primitive.js 13
+dir test/staging/sm/TypedArray/constructor-non-detached.js 13
+dir test/staging/sm/TypedArray/constructor-not-callable.js 13
+dir test/staging/sm/TypedArray/constructor-typedarray-species-other-global.js 13
+dir test/staging/sm/TypedArray/constructor-undefined-args.js 13
+dir test/staging/sm/TypedArray/constructor_bad-args.js 13
+dir test/staging/sm/TypedArray/detached-array-buffer-checks.js 13
+dir test/staging/sm/TypedArray/element-setting-converts-using-ToNumber.js 13
+dir test/staging/sm/TypedArray/entries.js 13
+dir test/staging/sm/TypedArray/every-and-some.js 13
+dir test/staging/sm/TypedArray/fill-detached.js 13
+dir test/staging/sm/TypedArray/fill.js 13
+dir test/staging/sm/TypedArray/filter-species.js 13
+dir test/staging/sm/TypedArray/find-and-findIndex.js 13
+dir test/staging/sm/TypedArray/findLast-and-findLastIndex.js 13
+dir test/staging/sm/TypedArray/forEach.js 13
+dir test/staging/sm/TypedArray/from_basics.js 13
+dir test/staging/sm/TypedArray/from_constructor.js 13
+dir test/staging/sm/TypedArray/from_errors.js 13
+dir test/staging/sm/TypedArray/from_iterable.js 13
+dir test/staging/sm/TypedArray/from_mapping.js 13
+dir test/staging/sm/TypedArray/from_realms.js 13
+dir test/staging/sm/TypedArray/from_string.js 13
+dir test/staging/sm/TypedArray/from_this.js 13
+dir test/staging/sm/TypedArray/from_typedarray_fastpath_detached.js 13
+dir test/staging/sm/TypedArray/getter-name.js 13
+dir test/staging/sm/TypedArray/includes.js 13
+dir test/staging/sm/TypedArray/indexOf-and-lastIndexOf.js 13
+dir test/staging/sm/TypedArray/indexOf-never-returns-negative-zero.js 13
+dir test/staging/sm/TypedArray/iterator-next-with-detached.js 13
+dir test/staging/sm/TypedArray/iterator.js 13
+dir test/staging/sm/TypedArray/join.js 13
+dir test/staging/sm/TypedArray/keys.js 13
+dir test/staging/sm/TypedArray/lastIndexOf-never-returns-negative-zero.js 13
+dir test/staging/sm/TypedArray/map-and-filter.js 13
+dir test/staging/sm/TypedArray/map-species.js 13
+dir test/staging/sm/TypedArray/object-defineproperty.js 13
+dir test/staging/sm/TypedArray/prototype-constructor-identity.js 13
+dir test/staging/sm/TypedArray/reduce-and-reduceRight.js 13
+dir test/staging/sm/TypedArray/reverse.js 13
+dir test/staging/sm/TypedArray/seal-and-freeze.js 13
+dir test/staging/sm/TypedArray/set-detached-bigint.js 13
+dir test/staging/sm/TypedArray/set-detached.js 13
+dir test/staging/sm/TypedArray/set-negative-offset.js 13
+dir test/staging/sm/TypedArray/set-same-buffer-different-source-target-types.js 13
+dir test/staging/sm/TypedArray/set-tointeger.js 13
+dir test/staging/sm/TypedArray/set-toobject.js 13
+dir test/staging/sm/TypedArray/set-with-receiver.js 13
+dir test/staging/sm/TypedArray/set-wrapped.js 13
+dir test/staging/sm/TypedArray/set.js 13
+dir test/staging/sm/TypedArray/slice-bitwise-same.js 13
+dir test/staging/sm/TypedArray/slice-conversion.js 13
+dir test/staging/sm/TypedArray/slice-detached.js 13
+dir test/staging/sm/TypedArray/slice-memcpy.js 13
+dir test/staging/sm/TypedArray/slice-species.js 13
+dir test/staging/sm/TypedArray/slice.js 13
+dir test/staging/sm/TypedArray/sort-negative-nan.js 13
+dir test/staging/sm/TypedArray/sort-non-function.js 13
+dir test/staging/sm/TypedArray/sort_byteoffset.js 13
+dir test/staging/sm/TypedArray/sort_comparators.js 13
+dir test/staging/sm/TypedArray/sort_compare_nan.js 13
+dir test/staging/sm/TypedArray/sort_errors.js 13
+dir test/staging/sm/TypedArray/sort_globals.js 13
+dir test/staging/sm/TypedArray/sort_large_countingsort.js 13
+dir test/staging/sm/TypedArray/sort_modifications.js 13
+dir test/staging/sm/TypedArray/sort_small.js 13
+dir test/staging/sm/TypedArray/sort_snans.js 13
+dir test/staging/sm/TypedArray/sort_sorted.js 13
+dir test/staging/sm/TypedArray/sort_stable.js 13
+dir test/staging/sm/TypedArray/sorting_buffer_access.js 13
+dir test/staging/sm/TypedArray/subarray-species.js 13
+dir test/staging/sm/TypedArray/subarray.js 13
+dir test/staging/sm/TypedArray/test-integrity-level-detached.js 13
+dir test/staging/sm/TypedArray/test-integrity-level.js 13
+dir test/staging/sm/TypedArray/toLocaleString-detached.js 13
+dir test/staging/sm/TypedArray/toLocaleString-nointl.js 13
+dir test/staging/sm/TypedArray/toLocaleString.js 13
+dir test/staging/sm/TypedArray/toReversed-detached.js 13
+dir test/staging/sm/TypedArray/toSorted-detached.js 13
+dir test/staging/sm/TypedArray/toString.js 13
+dir test/staging/sm/TypedArray/toStringTag-cross-compartment.js 13
+dir test/staging/sm/TypedArray/uint8clamped-constructor.js 13
+dir test/staging/sm/TypedArray/values.js 13
+dir test/staging/sm/TypedArray/with-detached.js 13
+dir test/staging/sm/TypedArray/with.js 13
+dir test/staging/sm/TypedArray/write-out-of-bounds-tonumber.js 13
+dir test/staging/sm/class/extendBuiltinConstructors.js 13
+dir test/staging/sm/extensions/TypedArray-set-object-funky-length-detaches.js 13
+dir test/staging/sm/extensions/TypedArray-subarray-arguments-detaching.js 13
+dir test/staging/sm/extensions/arraybuffer-prototype.js 13
+dir test/staging/sm/extensions/element-setting-ToNumber-detaches.js 13
+dir test/staging/sm/extensions/reviver-mutates-holder-array-nonnative.js 13
+dir test/staging/sm/extensions/reviver-mutates-holder-object-nonnative.js 13
+dir test/staging/sm/extensions/typedarray-copyWithin-arguments-detaching.js 13
+dir test/staging/sm/extensions/typedarray-subarray-of-subarray.js 13
+dir test/staging/sm/generators/iterator-next-non-object.js 13
+dir test/staging/sm/object/values-entries-typedarray.js 13
+dir test/staging/explicit-resource-management/Symbol/dispose/prop-desc.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-adopt-and-defer-not-callable.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-adopt.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-async-dispose-symbol-throws.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-constructor-and-prototype.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-defer.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose-async-resolved-by-undefined.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose-on-disposed-stack.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose-sync-calls.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose-throws-suppressed-error.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-move.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-use.js 15
+dir test/staging/explicit-resource-management/async-disposal-from-sync-method-returning-a-promise.js 15
+dir test/staging/explicit-resource-management/await-using-dispose-method-throws-after-await.js 15
+dir test/staging/explicit-resource-management/await-using-dispose-method-throws.js 15
+dir test/staging/explicit-resource-management/await-using-in-async-function-call-with-await.js 15
+dir test/staging/explicit-resource-management/await-using-in-async-function-call-without-await.js 15
+dir test/staging/explicit-resource-management/await-using-in-async-generator-body.js 15
+dir test/staging/explicit-resource-management/await-using-in-block.js 15
+dir test/staging/explicit-resource-management/await-using-in-for-in-statement.js 15
+dir test/staging/explicit-resource-management/await-using-in-for-of-statement.js 15
+dir test/staging/explicit-resource-management/await-using-in-for-statement.js 15
+dir test/staging/explicit-resource-management/await-using-in-top-level-module.js 15
+dir test/staging/explicit-resource-management/await-using-mixed-async-throws.js 15
+dir test/staging/explicit-resource-management/await-using-mixed-sync-throws.js 15
+dir test/staging/explicit-resource-management/await-using-mixed-throws-suppressed-error-from-sync-and-async-disposals.js 15
+dir test/staging/explicit-resource-management/await-using-mixed-throws-suppressed-error.js 15
+dir test/staging/explicit-resource-management/await-using-throws-from-symbol-dispose.js 15
+dir test/staging/explicit-resource-management/await-using-throws-suppressed-error-from-disposals.js 15
+dir test/staging/explicit-resource-management/await-using-throws-suppressed-error-from-try-and-disposal.js 15
+dir test/staging/explicit-resource-management/await-using-throws-suppressed-error-of-undefined.js 15
+dir test/staging/explicit-resource-management/await-using-user-code-throws-after.js 15
+dir test/staging/explicit-resource-management/await-using-user-code-throws-before.js 15
+dir test/staging/explicit-resource-management/await-using-with-no-async-dispose-method.js 15
+dir test/staging/explicit-resource-management/await-using-with-sync-dispose-method.js 15
+dir test/staging/explicit-resource-management/call-dispose-methods.js 15
+dir test/staging/explicit-resource-management/disposable-stack-adopt-and-defer.js 15
+dir test/staging/explicit-resource-management/disposable-stack-constructor-and-prototype.js 15
+dir test/staging/explicit-resource-management/disposable-stack-dispose-return-undefined.js 15
+dir test/staging/explicit-resource-management/disposable-stack-disposed-getter.js 15
+dir test/staging/explicit-resource-management/disposable-stack-move.js 15
+dir test/staging/explicit-resource-management/disposable-stack-re-entry.js 15
+dir test/staging/explicit-resource-management/disposable-stack-use-and-dispose.js 15
+dir test/staging/explicit-resource-management/exception-handling.js 15
+dir test/staging/explicit-resource-management/mixed-call-dispose-methods.js 15
+dir test/staging/explicit-resource-management/using-with-null-or-undefined.js 15
+dir test/staging/sm/Iterator/constructor-subclassable.js 15
+dir test/staging/sm/Iterator/constructor-throw-when-called-directly.js 15
+dir test/staging/sm/Iterator/constructor-throw-without-new.js 15
+dir test/staging/sm/Iterator/constructor.js 15
+dir test/staging/sm/Iterator/from/ 15
+dir test/staging/sm/Iterator/iterator.js 15
+dir test/staging/sm/Iterator/length.js 15
+dir test/staging/sm/Iterator/name.js 15
+dir test/staging/sm/Iterator/proto.js 15
+dir test/staging/sm/Iterator/prototype/drop/ 15
+dir test/staging/sm/Iterator/prototype/every/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/every/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/every/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/every/fn-throws-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/every/length.js 15
+dir test/staging/sm/Iterator/prototype/every/name.js 15
+dir test/staging/sm/Iterator/prototype/every/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/every/proxy.js 15
+dir test/staging/sm/Iterator/prototype/every/return-true-if-all-match.js 15
+dir test/staging/sm/Iterator/prototype/every/short-circuit-on-false.js 15
+dir test/staging/sm/Iterator/prototype/every/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/every/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/filter/length.js 15
+dir test/staging/sm/Iterator/prototype/filter/name.js 15
+dir test/staging/sm/Iterator/prototype/find/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/find/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/find/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/find/fn-throws-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/find/length.js 15
+dir test/staging/sm/Iterator/prototype/find/name.js 15
+dir test/staging/sm/Iterator/prototype/find/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/find/proxy.js 15
+dir test/staging/sm/Iterator/prototype/find/return-undefined-if-none-match.js 15
+dir test/staging/sm/Iterator/prototype/find/short-circuit-on-match.js 15
+dir test/staging/sm/Iterator/prototype/find/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/find/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/flatMap/ 15
+dir test/staging/sm/Iterator/prototype/forEach/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/forEach/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/forEach/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/forEach/fn-throws-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/forEach/forEach.js 15
+dir test/staging/sm/Iterator/prototype/forEach/length.js 15
+dir test/staging/sm/Iterator/prototype/forEach/name.js 15
+dir test/staging/sm/Iterator/prototype/forEach/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/forEach/proxy.js 15
+dir test/staging/sm/Iterator/prototype/forEach/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/forEach/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/generator-methods-throw-on-iterator-helpers.js 15
+dir test/staging/sm/Iterator/prototype/iterator-helper-methods-throw-on-generators.js 15
+dir test/staging/sm/Iterator/prototype/iterator-helpers-from-other-global.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-from-other-global.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-handle-empty-iterators.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-interleaved.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-closed-on-call-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-closed-on-yield-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-not-closed-on-next-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-not-closed-on-value-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-returns-done-generator-finishes.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-multiple-return-close-iterator-once.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-pass-through-lastValue.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-pass-value-through-chain.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-proxy-accesses.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-reentry-not-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-return-closes-iterator.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-return-new-iterator-result.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-eagerly-on-next-non-callable.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-eagerly-on-non-callable.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-eagerly-on-non-iterator.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-next-done-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-next-not-object.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-on-reentry.js 15
+dir test/staging/sm/Iterator/prototype/map/ 15
+dir test/staging/sm/Iterator/prototype/reduce/accumulator-set-to-initial-value.js 15
+dir test/staging/sm/Iterator/prototype/reduce/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/reduce/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/reduce/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/reduce/iterator-empty-return-initial-value.js 15
+dir test/staging/sm/Iterator/prototype/reduce/iterator-next-return-non-object-throws.js 15
+dir test/staging/sm/Iterator/prototype/reduce/left-associative.js 15
+dir test/staging/sm/Iterator/prototype/reduce/length.js 15
+dir test/staging/sm/Iterator/prototype/reduce/name.js 15
+dir test/staging/sm/Iterator/prototype/reduce/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/reduce/no-initial-value-set-accumulator-to-first-value.js 15
+dir test/staging/sm/Iterator/prototype/reduce/proxy.js 15
+dir test/staging/sm/Iterator/prototype/reduce/reduce.js 15
+dir test/staging/sm/Iterator/prototype/reduce/reducer-not-callable-throws.js 15
+dir test/staging/sm/Iterator/prototype/reduce/reducer-throws-iterator-closed.js 15
+dir test/staging/sm/Iterator/prototype/reduce/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/reduce/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/some/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/some/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/some/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/some/fn-throws-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/some/length.js 15
+dir test/staging/sm/Iterator/prototype/some/name.js 15
+dir test/staging/sm/Iterator/prototype/some/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/some/proxy.js 15
+dir test/staging/sm/Iterator/prototype/some/return-false-if-none-match.js 15
+dir test/staging/sm/Iterator/prototype/some/short-circuit-on-true.js 15
+dir test/staging/sm/Iterator/prototype/some/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/some/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/take-drop-throw-eagerly-on-negative.js 15
+dir test/staging/sm/Iterator/prototype/take/ 15
+dir test/staging/sm/Iterator/prototype/toArray/ 15
+dir test/staging/sm/Date/prototype-is-not-a-date.js 18
+dir test/staging/sm/Date/setTime-argument-shortcircuiting.js 18
+dir test/staging/sm/Function/function-name-for.js 18
+dir test/staging/sm/Function/function-name-property.js 18
+dir test/staging/sm/Function/function-toString-builtin-name.js 18
+dir test/staging/sm/Function/function-toString-builtin.js 18
+dir test/staging/sm/Function/has-instance-jitted.js 18
+dir test/staging/sm/Iterator/prototype/every/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/filter/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/find/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/some/coerce-result-to-boolean.js 18
+dir test/staging/sm/Proxy/proxy-__proto__.js 18
+dir test/staging/sm/Proxy/regress-bug950407.js 18
+dir test/staging/sm/RegExp/compile-lastIndex.js 18
+dir test/staging/sm/RegExp/constructor-ordering.js 18
+dir test/staging/sm/RegExp/flags-param-handling.js 18
+dir test/staging/sm/RegExp/match-local-tolength-recompilation.js 18
+dir test/staging/sm/RegExp/prototype.js 18
+dir test/staging/sm/RegExp/replace-compile-elembase.js 18
+dir test/staging/sm/RegExp/replace-compile.js 18
+dir test/staging/sm/RegExp/replace-local-tolength-recompilation.js 18
+dir test/staging/sm/String/matchAll.js 18
+dir test/staging/sm/Symbol/toStringTag.js 18
+dir test/staging/sm/TypedArray/from_surfaces.js 18
+dir test/staging/sm/TypedArray/has-property-op.js 18
+dir test/staging/sm/TypedArray/of.js 18
+dir test/staging/sm/class/methodsPrototype.js 18
+dir test/staging/sm/expressions/destructuring-object-__proto__-1.js 18
+dir test/staging/sm/expressions/destructuring-object-__proto__-2.js 18
+dir test/staging/sm/expressions/nullish-coalescing.js 18
+dir test/staging/sm/extensions/__proto__.js 18
+dir test/staging/sm/extensions/array-inherited-__proto__.js 18
+dir test/staging/sm/extensions/destructuring-for-inof-__proto__.js 18
+dir test/staging/sm/extensions/es5ish-defineGetter-defineSetter.js 18
+dir test/staging/sm/extensions/getOwnPropertyNames-__proto__.js 18
+dir test/staging/sm/extensions/mutable-proto-special-form.js 18
+dir test/staging/sm/extensions/regress-469625-01.js 18
+dir test/staging/sm/generators/runtime.js 18
+dir test/staging/sm/generators/yield-star-throw-htmldda.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-eval.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-if.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-label.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-notapplicable.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-parameter.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-same-name.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-with.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-deprecated-redecl.js 18
+dir test/staging/sm/misc/explicit-undefined-optional-argument.js 18
+dir test/staging/sm/object/defineGetter-defineSetter.js 18
+dir test/staging/sm/object/getter-name.js 18
+dir test/staging/sm/regress/regress-428366.js 18
+dir test/staging/sm/regress/regress-452189.js 18
+dir test/staging/sm/regress/regress-503860.js 18
+dir test/staging/sm/regress/regress-554955-5.js 18
+dir test/staging/sm/regress/regress-571014.js 18
+dir test/staging/sm/regress/regress-586482-5.js 18
+dir test/staging/sm/regress/regress-593256.js 18
+dir test/staging/sm/regress/regress-665355.js 18
+dir test/staging/sm/statements/for-in-with-declaration.js 18
+dir test/staging/sm/strict/strict-function-statements.js 18
+dir test/staging/sm/syntax/declaration-forbidden-in-label.js 18
+dir test/staging/sm/syntax/linefeed-at-eof-in-unterminated-string-or-template.js 18
+dir test/staging/sm/extensions/ArrayBuffer-slice-arguments-detaching.js 16
+dir test/staging/sm/extensions/DataView-construct-arguments-detaching.js 16
+dir test/staging/sm/extensions/DataView-set-arguments-detaching.js 16
+dir test/staging/sm/extensions/dataview.js 16
+dir test/staging/sm/extensions/recursion.js 16
+dir test/staging/sm/extensions/regress-650753.js 16
+dir test/staging/sm/extensions/typedarray-set-detach.js 16
+dir test/staging/sm/extensions/weakmap.js 16
+dir test/staging/sm/generators/gen-with-call-obj.js 16
+dir test/staging/sm/generators/iteration.js 16
+dir test/staging/sm/object/clear-dictionary-accessor-getset.js 16
+dir test/staging/sm/regress/regress-1507322-deep-weakmap.js 16
+dir test/staging/sm/regress/regress-592556-c35.js 16
+dir test/staging/sm/regress/regress-596103.js 16
+dir test/staging/sm/statements/for-in-with-gc-and-unvisited-deletion.js 16
 dir test/built-ins/Number/ 4
 dir test/built-ins/Math/ 4
 dir test/built-ins/Date/ 4
@@ -7359,8 +9013,7 @@ works for both.
 
 ## Not checked
 
-- Whether ECMA-262 words an allowance for a `RangeError` when a `BigInt` result is too large, or
-  for an implementation limit on pattern nesting.
+- Whether ECMA-262 words an allowance for an implementation limit on pattern nesting.
 - The licence text of the Unicode data, and where the 17.0.0 emoji sequence files are published.
 - The time test262 takes and every speed cost, in this document's text. Corrected on 2026-11-23
   from "The Rust stack one re-entry needs ...: no code exists.": the Rust stack is measured
@@ -7479,15 +9132,15 @@ Its output on this document:
 08 9478 18803
 09 1858 3678
 10 3759 7258
-11 1281 1833
-12 381 760
-13 3066 6088
+11 1294 1846
+12 391 779
+13 3206 6361
 14 598 1192
-15 1094 2170
-16 82 164
+15 1304 2589
+16 97 192
 17 35 35
-18 1138 1459
-19 1085 2007
+18 1201 1571
+19 634 1143
 20 4617 9234
 21 1662 3324
 x-stage3 2591 5008

@@ -95,12 +95,16 @@ reads the system clock and files), have none (it answers from what its embedder 
 emulate it. `crates/swell/tests/emulated_host.rs` is an emulated host of the last kind: a test
 host in the integration-test binary of `swell`, which links `std` and its system allocator, that
 calls no system API (its source names no `std` path, nothing of HOST-2's scan and no output
-macro of the `std` prelude); its clock stands still, its seeds are fixed and its jobs are kept
-in memory. No host of the repository is built without `std`: a program that runs the engine
-without `std` needs a global allocator, and one over a fixed block needs `unsafe impl
-GlobalAlloc`, which `#![forbid(unsafe_code)]` rules out in every crate here; a host library
-without `std` would need neither an allocator nor an entry point, and would run nothing. Module
-loading from memory, the third part of such a host, is slice 11 and not delivered. The crates
+macro of the `std` prelude); its clock stands still, its seeds are fixed, its jobs are kept in
+memory and its modules come from a map in memory, one module per specifier. No host of the
+repository is built without `std`: a program that runs the engine without `std` needs a global
+allocator, and one over a fixed block needs `unsafe impl GlobalAlloc`, which
+`#![forbid(unsafe_code)]` rules out in every crate here; a host library without `std` would
+need neither an allocator nor an entry point, and would run nothing. Module loading from memory
+is the third part of such a host: its load hook answers each request from that map and
+finishes it inside the hook, and a specifier the map lacks is finished with a `TypeError` the
+host makes. A hook cannot make a root of a module, so the host keeps the modules its hook
+parsed as handles and reads one before it answers with it (HOST-196). The crates
 name no allocator: the program that links them provides it, the shell the system's and an
 embedder its own. In place of such a host the gate holds: HOST-2's source scan; a build of
 `swell` and every crate it depends on for `x86_64-unknown-none`, a target without `std` (`task
@@ -187,7 +191,8 @@ nested entry that got a fresh budget would let a script loop for ever through on
 function. `string_length` is a String's length as 6.1.4 measures it: "up to a maximum length
 of 2^53 - 1 elements" (`ecma262:sec-ecmascript-language-types-string-type`); a value above
 2^53 - 1 acts as 2^53 - 1. A String from source text or from the host is bounded by the memory
-budget, not by `string_length`.
+budget, not by `string_length`. A call in tail position of strict code replaces its execution
+context, so it does not count against `frame_depth` again (HOST-226).
 
 A builtin charges steps in proportion to its work and before it (`engine.md` decision 3, "The
 step budget"); added on 2026-11-22: a comparison of two Strings and a String made a property key
@@ -280,6 +285,24 @@ limit off; `AGENTS.md`: "Each limit ends in an outcome the host reads"); a wall-
 **HOST-10** (swell:D2) A script that allocates without end (`var a = []; while (true) a.push({});`) with `memory_bytes` M and a step budget large enough answers `Terminated(MemoryBudget)`, and `heap_bytes()` then reads at most M. [slice 1]
 
 **HOST-11** (ecma262:sec-createbytedatablock) `new ArrayBuffer(n)` with n larger than what is left of the memory budget throws a `RangeError` the script can catch, and the agent stays `Alive`. [slice 13]
+
+Where a data block is made (`new ArrayBuffer(n)`, `maxByteLength`, `resize`, `transfer`,
+`transferToFixedLength`, and the `slice` of a species that makes a buffer), the memory budget
+and the allocator are asked before any byte is written: a refusal of a data block is a
+`RangeError` the script can catch, and the agent stays `Alive`. The record of the buffer
+object is charged as every object is, and the budget refusing that record ends the run in
+`Terminated(MemoryBudget)` as it does for any object. A resizable buffer charges its length,
+not its `maxByteLength`: the max is asked of the budget and of the allocator and given back
+before the block is made, and a resize charges the bytes it adds. A zero-fill and a copy of
+bytes charge one step per 64 bytes before the work, and a resize charges its steps before it
+reserves the room, so a run that the step budget cuts leaves nothing charged. The same rule
+binds every later allocation of a data block (the `grow` of a shared buffer in slice 14).
+
+**HOST-230** (ecma262:sec-detacharraybuffer) A host function that calls `cx.detach_array_buffer` on an `ArrayBuffer` whose detach key is `undefined` gets `Ok` with a normal completion, and `byteLength` then reads 0 and `detached` reads true; on a value that is not an `ArrayBuffer` it gets `Ok` with a `Throw` completion of a `TypeError` and detaches nothing. [slice 13]
+
+**HOST-231** (ecma262:sec-createbytedatablock) `resize`, `transfer` and `transferToFixedLength` of a buffer to a length larger than what is left of the memory budget throw a `RangeError` the script can catch, nothing stays charged, the buffer keeps its length, and the agent stays `Alive`. [slice 13]
+
+**HOST-232** (ecma262:sec-allocatetypedarraybuffer) `new Uint8Array(n)`, and every typed array constructor given a length, whose byte length is larger than what is left of the memory budget throws a `RangeError` the script can catch, and the agent stays `Alive`. The room is what is left for the bytes the script sizes (the byte length of the buffer); a record of the engine that does not fit, such as the typed array's own object, which the script does not size, ends the run in `Terminated(MemoryBudget)`. The test holds both sides: a byte length over the room throws the `RangeError`, and a byte length that fits while the record does not ends in `Terminated(MemoryBudget)`. No constant of the engine sets the boundary. [slice 13]
 
 **HOST-12** (swell:D2) With `memory_bytes` 0, `create_realm` answers `Terminated(MemoryBudget)` and the agent stays `Alive`. [slice 1]
 
@@ -462,6 +485,7 @@ impl<'a, H: Host> Cx<'a, H> {   // the same methods on HookCx
     pub fn root(&mut self, value: Value) -> Result<Root, HostError>;
     pub fn get(&mut self, root: &Root) -> Result<Value, HostError>;
     pub fn realm_ref(&self, realm: &Realm) -> Result<RealmRef, HostError>;
+    pub fn module_ref(&self, module: &Module) -> Result<ModuleRef, HostError>;   // slice 11
     pub fn new_string(&mut self, text: &str) -> Completion<StringRef>;
     pub fn new_string_utf16(&mut self, units: &[u16]) -> Completion<StringRef>;
     pub fn to_utf16(&self, string: StringRef) -> Result<Vec<u16>, HostError>;
@@ -545,6 +569,28 @@ own, for a list no host needs to grow).
 **HOST-201** (ecma262:sec-properties-of-aggregate-error-instances) After the script `throw new AggregateError([new TypeError("t")], "m")` answered `Throw`, `error_summary` of its root answers kind `AggregateError` and message `[0x6D]`, also when the script set the error's prototype to `null` before the throw; the rejection reason of the promise the script `Promise.any([])` answers, read with `promise_state` with no checkpoint between (PerformPromiseAny rejects it at once), answers kind `AggregateError` and message `None`; `ErrorKind::AggregateError.name()` answers `"AggregateError"`, and `ErrorKind::ALL` holds seven kinds and not `AggregateError`. [slice 10]
 
 **HOST-202** (swell:D4) `new_error(realm, ErrorKind::AggregateError, "m")` runs no code and answers an object for which the script `e instanceof AggregateError && Object.getPrototypeOf(e) === AggregateError.prototype && Array.isArray(e.errors) && e.errors.length === 0 && e.message === "m" && !Object.prototype.propertyIsEnumerable.call(e, "errors")`, run in that realm with `e` a global holding it, answers `true`, and `error_summary` of it answers kind `AggregateError`. [slice 10]
+
+**The kind of a SuppressedError.** Added on 2026-11-30 for slice 15. What a host sees:
+
+- `ErrorKind` has the variant `SuppressedError` after `AggregateError`
+  (`ecma262:sec-suppressederror-objects`). `ErrorKind::name` answers "SuppressedError" for it.
+  `ErrorKind::ALL` does not hold it, as it does not hold `AggregateError`. The enum stays
+  `#[non_exhaustive]`, so the variant is no break; the line
+  `ErrorKind::SuppressedError SuppressedError` is in `conformance/host/surface.txt`.
+- `error_summary` (decision 13) of a SuppressedError, made by a script
+  (`ecma262:sec-suppressederror`) or by the engine (DisposeResources,
+  `ecma262:sec-disposeresources`), answers kind `SuppressedError` and its own message, if it has
+  one. Its `error` and `suppressed` are own data properties
+  (CreateNonEnumerableDataPropertyOrThrow), not part of the kind or of [[ErrorData]]: the host
+  reads them as any property, with `cx.get`.
+- `new_error(realm, ErrorKind::SuppressedError, message)` makes, without running code, the object
+  `new SuppressedError(undefined, undefined, message)` makes in that realm: its [[Prototype]] is
+  the realm's `%SuppressedError.prototype%`, it has the own properties `message`, `error` and
+  `suppressed` in that order, the last two holding undefined, each writable, configurable and
+  not enumerable. It charges the object.
+- The host interface has no `WellKnownSymbol::Dispose` or `WellKnownSymbol::AsyncDispose`: a host
+  that needs the symbols reads `Symbol.dispose` and `Symbol.asyncDispose` as any other property
+  of the `Symbol` constructor; a later story adds them if a host asks.
 
 **HOST-28** (swell:D4) An object held only by a `Root` survives `collect`, and the root then reads the same object. [slice 1]
 
@@ -666,7 +712,7 @@ answers finding 5.
 | `link` on a module whose [[Status]] is `new` | Link step 1: "Assert: module.[[Status]] is one of unlinked, linked, evaluating-async, or evaluated." (`ecma262:sec-moduledeclarationlinking`) | `Err(ModuleStatus { found: New })` |
 | `evaluate_module` on `new` or `unlinked` | Evaluate step 2: "Assert: module.[[Status]] is one of linked, evaluating-async, or evaluated." (`ecma262:sec-moduleevaluation`) | `Err(ModuleStatus { found })` |
 | `cx.evaluate_module` while another Evaluate runs in the agent | Evaluate step 1: "Assert: This call to Evaluate is not happening at the same time as another call to Evaluate within the surrounding agent." | `Err(EvaluationInProgress)` |
-| `evaluate_module` on a module whose graph holds a module cut by a termination | none (decision 10) | `Err(ModuleTerminated)` |
+| `evaluate_module` on a module a termination left `evaluating`, or on a `linked` module whose graph reaches one | none (decision 10) | `Err(ModuleTerminated)` |
 | any handle of another agent | an agent's constituents "belong exclusively to that agent" (`ecma262:sec-agents`) | `Err(ForeignHandle)` |
 | a freed handle or a released root | none | `Err(StaleHandle)` |
 | a value of the wrong kind where the interface needs a kind (`promise_state` of a non-promise) | none | `Err(WrongKind { expected })` |
@@ -711,6 +757,14 @@ the `Ok` or `Abrupt::Throw` value of an override (decision 15), is HOST-222.
 **HOST-43** (ecma262:sec-moduleevaluation) `evaluate_module` of a module whose status is `New` or `Unlinked` answers `Err(HostError::ModuleStatus { found })` with that status and runs no module code. [slice 11]
 
 **HOST-44** (ecma262:sec-moduleevaluation) A host function called by module code during `evaluate_module` that calls `cx.evaluate_module` of any module answers `Err(HostError::EvaluationInProgress)`, and the outer evaluation continues. [slice 11]
+
+**HOST-225** (swell:D11) A host function called by module code during `evaluate_module` that calls `cx.perform_microtask_checkpoint` gets `Normal` with both counts 0 at once: no job runs, the outer evaluation continues, and the checkpoint the host makes after `evaluate_module` returned runs the queued jobs in their order. [slice 11]
+
+**HOST-226** (ecma262:sec-tail-position-calls) With `frame_depth` 8, the script `"use strict"; function f(n) { return n === 0 ? 0 : f(n - 1); } f(m)` answers `Normal(0)` for any `m`, and the script `"use strict"; function f(n) { return n === 0 ? 0 : 1 + f(n - 1); } f(m)` with an `m` above 8 answers `Throw` of a `RangeError` of its realm. [slice 17]
+
+**HOST-227** (ecma262:sec-tail-position-calls) With `steps_per_entry` set to n, the script `"use strict"; function f() { return f(); } try { f(); } catch (e) { x = 1; }` answers `Terminated(StepBudget)`, `last_entry_steps()` reads n and the global `x` stays `undefined`, for any n. [slice 17]
+
+**HOST-228** (ecma262:sec-tail-position-calls) `interrupt()` called from another thread while the script `"use strict"; function f() { return f(); } f();` runs, and `interrupt()` called by a host function `h` in tail position (`"use strict"; function f() { return h(); } f();`, `h` answering `Ok` or `Err(Abrupt::Throw(v))`), makes the script answer `Terminated(Interrupted)` with `is_set()` false after. [slice 17]
 
 **HOST-45** (swell:D6) A `Realm` of agent A given to `parse_script` of agent B answers `Err(HostError::ForeignHandle)`; so does a `Root` or `Script` of A given to any call of B. [slice 1]
 
@@ -948,13 +1002,52 @@ fn host_finalize_import_meta(cx: &mut HookCx<'_, Self>, import_meta: ObjectRef, 
 A dropped `LoadRequest` releases its roots at the next safe point; its graph's promise then
 never settles, which is the host's choice.
 
+A finish made by host code that a walk of the loader called (the hook
+`host_load_imported_module`, and what it runs) does not continue the graph in a walk of its
+own: it leaves its ContinueModuleLoading for that walk, which takes the continuations when the
+host code returns to it, in the order of the finishes, each with its whole subtree before the
+next and all of them before the next request of the module whose hook call it was. A finish
+with no walk below (after `load_requested_modules` returned, from a job, from a host function)
+continues the graph before it returns. So the Rust stack does not grow with the graph
+(`engine.md` decision 3, "Modules", item 1) and `reentry_depth` changes nothing a host sees of
+a load. For a host that finishes, inside a hook call, only the request of that call, the hook
+calls come in the order of the draft's recursion, depth first. Rejected: a walk nested in each
+finish made inside a hook, counted against `reentry_depth`, with the hand-over only at the
+bound; a host that finishes several requests in one hook call then gets other hook calls and
+another end of its graph at a small `reentry_depth` than at a large one.
+
+The referrer of an `import()` is GetActiveScriptOrModule, read in this order: the frames from
+the top down to those below the running entry of the microtask queue, each answering its script
+or module, where eval code and a `Function` body answer what was active when they were made
+and one made with nothing active is passed over; then the ScriptOrModule component of that
+running entry, for a promise job what GetActiveScriptOrModule answered when the job was queued
+and for a host microtask nothing; then, outside every entry or with nothing found, the current
+realm (HOST-65, HOST-66). A checkpoint a host function asks for inside a script's run does not
+read the frames of that script. The request of an `import()` roots its referrer until it is
+finished or dropped.
+
+An `import()` in a module whose request equals one of the module's static requests
+(ModuleRequestsEqual) uses that request's place in the module's [[LoadedModules]]. Every other
+request of an `import()` is an entry of the [[LoadedModules]] of its referrer: the realm's own
+list, which lives as long as the realm, or a list in a box of the script record or of the
+module record (past its static requests), made at its first such request and freed with the
+record, its bytes given back. A script record holds one pointer for that list, 8 bytes more per
+script, and nothing more until its first `import()`. The record's trace keeps the modules of
+its entries alive; a module that reaches its referrer again (it holds a function of the script
+that imported it) is freed with it once nothing else holds either. So the same specifier asked
+by two scripts is two requests and two hook calls, and a host that wants one module per
+specifier keeps its own map. An attribute key of an `import()` that the host does not list in
+`SUPPORTED_IMPORT_ATTRIBUTES` rejects the promise with a `TypeError` and makes no hook call
+(`ecma262:sec-evaluate-import-call`), where a static request rejects its graph with a
+`SyntaxError` (HOST-58).
+
 **HOST-56** (ecma262:sec-InnerModuleLoading) `load_requested_modules` calls `host_load_imported_module` once for each request of each `new` module of the graph that has no loaded module yet and whose attribute keys are all in `SUPPORTED_IMPORT_ATTRIBUTES`, in the order of [[RequestedModules]]. [slice 11]
 
 **HOST-57** (ecma262:sec-HostLoadImportedModule) The `LoadRequest` carries the specifier and attributes as written in the source, the referring module, and the `host_defined` value given to `load_requested_modules`. [slice 11]
 
 **HOST-58** (ecma262:sec-InnerModuleLoading) A request with an attribute key not in `SUPPORTED_IMPORT_ATTRIBUTES` causes no hook call, and the promise of `load_requested_modules` is rejected with a `SyntaxError`. [slice 11]
 
-**HOST-59** (ecma262:sec-HostLoadImportedModule) A load finished inside the hook through `cx.finish_loading_imported_module` continues the graph's loading before the hook returns, and the result equals that of a load finished after `load_requested_modules` returned. [slice 11]
+**HOST-59** (ecma262:sec-HostLoadImportedModule) A load finished by host code that a walk of the loader called (the hook `host_load_imported_module`, and what it runs) continues the graph's loading when that host code returns to the walk, the finishes of one call in their order and before the next request of the same module, at every `reentry_depth`; a load finished with no walk below continues before the finish returns; the result equals that of a load finished after `load_requested_modules` returned. [slice 11]
 
 **HOST-60** (ecma262:sec-InnerModuleLoading) When the last pending load of a graph is finished with a module, every module the graph visited whose status was `New` reads `Unlinked`, and the promise reads `Fulfilled(undefined)`. [slice 11]
 
@@ -1017,14 +1110,27 @@ step of the draft meets a state its assertions exclude.
   function (`Array.fromAsync`) whose steps ran leaves its promise pending for good and closes no
   iterator; one suspended at an Await is continued by a later checkpoint (HOST-208).
 - **Module evaluation.** Every module on the evaluation stack (status `evaluating`) stays
-  `evaluating` and is marked terminated; `evaluate_module` of any module whose graph reaches a
-  marked module answers `Err(ModuleTerminated)`. Left unmarked, the next Evaluate would meet
+  `evaluating` and is marked terminated; `evaluate_module` of a marked module, or of a linked
+  module whose graph reaches one, answers `Err(ModuleTerminated)`. A module the walk had not
+  reached stays `linked`, with no [[TopLevelCapability]] kept, and no promise of the call stays
+  pending. `link` is not refused: a marked module is past linking, an importer loaded later
+  links against it, and its `evaluate_module` is the call that is refused; an importer that
+  is not linked answers its status first (HOST-43). The walk that looks for a marked module
+  runs only after a termination in the agent and does not enter an `evaluated` module, below
+  which every module ended its evaluation. Left unmarked, the next Evaluate would meet
   "Assert: module.[[Status]] is one of linked, evaluating-async, or evaluated." (Evaluate step
   2), and an importer would pass it by "If module.[[Status]] is evaluating, return index."
   (`ecma262:sec-innermoduleevaluation`) and run against uninitialised bindings. Setting it to
   `evaluated` would need an [[EvaluationError]], a thrown value the engine does not have. A
   module in `evaluating-async` whose execution was cut keeps its status and its promise stays
-  pending.
+  pending. So does a module that the job of AsyncModuleExecutionFulfilled had gathered and
+  not yet run when a termination cut that job, whichever graph it belongs to, and a module
+  whose resumption a depth bound refused (`engine.md` decision 3, "`async` functions on
+  suspended frames", item 4): nothing runs them later, as nothing settles the requests a
+  cut drain left. A checkpoint that a host function makes while an `evaluate_module` runs
+  takes no job (HOST-225): a settling job would meet modules that are still `evaluating`,
+  which AsyncModuleExecutionFulfilled asserts it never does ("Assert:
+  module.[[Status]] is evaluating-async.", `ecma262:sec-async-module-execution-fulfilled`).
 - **Linking** runs no ECMAScript code, so a termination during Link (steps or memory) resets
   the stack's modules to `unlinked` as Link does for an abrupt completion: "For each Cyclic
   Module Record requiredModule of stack, do ... Set requiredModule.[[Status]] to unlinked."
@@ -1082,7 +1188,7 @@ entry and does not count on what the run left.
 
 **HOST-73** (ecma262:sec-generatorvalidate) A generator whose body was running when the run ended in `Terminated(StepBudget)` throws a `TypeError` from its next `next()` in a later entry. [slice 7]
 
-**HOST-74** (ecma262:sec-moduleevaluation) A module graph whose evaluation ended in `Terminated` leaves each module that was evaluating at `Evaluating` with `module_terminated` true, and `evaluate_module` of it or of a module importing it answers `Err(HostError::ModuleTerminated)` without running code. [slice 11]
+**HOST-74** (ecma262:sec-moduleevaluation) A module graph whose evaluation ended in `Terminated` leaves each module that was evaluating at `Evaluating` with `module_terminated` true, and `evaluate_module` of it, or of a `Linked` module whose graph reaches it, answers `Err(HostError::ModuleTerminated)` without running code; an importer that is `New` or `Unlinked` answers as HOST-43 says, and `link` of it links it. [slice 11]
 
 **HOST-75** (ecma262:sec-moduledeclarationlinking) A `link` that ends in `Terminated` leaves every module of the graph that was `Unlinked` before the call at `Unlinked`, and a later `link` with a larger budget answers `Normal(())`. [slice 11]
 
@@ -1099,6 +1205,14 @@ entry and does not count on what the run left.
 **HOST-206** (swell:D4) Requests queued on an async generator are charged until the generator is freed, and bounded by the memory budget alone: after the script `var g = (async function* () { await new Promise(function () {}); })(); g.next(); for (var i = 0; i < 1000; i++) g.next(); 0`, `heap_bytes()` exceeds its reading before the loop by at least 1,000 times 64 bytes; after the script `g = null` one `collect()` gives at least that back; and with `steps_per_entry` 10^9 the script `var h = (async function* () { await new Promise(function () {}); })(); h.next(); for (;;) h.next();` ends in `Terminated(MemoryBudget)`. [slice 10]
 
 **HOST-208** (swell:D10) A built-in async function cut by a termination leaves its promise pending for good: the script `var p = Array.fromAsync({ length: 2, 0: 0, get 1() { for (;;) {} } }); p` answers `Normal` with the promise p; the next checkpoint answers `Terminated(StepBudget)`; `promise_state` of p reads `Pending` after it and after a later checkpoint, which answers `Normal` with both counts 0. And the script `var q = Array.fromAsync({ length: 1, 0: new Promise(function (r) { globalThis.res = r; }) }); q`, then the script `for (;;) {}`, which ends in `Terminated(StepBudget)`, then the script `res(3)` and a checkpoint fulfil q with an array whose element 0 is 3. [slice 10]
+
+**HOST-280** (swell:D6) A termination (step budget, memory budget, depth or interrupt) that ends a call to an Iterator helper's `next` or `return`, or the call into the underlying iterator or callback that the helper made, runs no `return` method of any underlying iterator and no other script; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-281** (swell:D6) A termination (step budget, memory budget, depth or interrupt) inside `DisposableStack.prototype.dispose`, or inside a dispose method that it calls, ends the call with that termination and runs no further dispose method and no other script; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-283** (swell:D6) A termination (step budget, memory budget, depth or interrupt) that occurs while a `using` scope is exited, in the disposal itself or in a dispose method it calls, ends the run with that termination: no further dispose method of the scope runs and no handler of the program (a `catch`, a `finally`, an outer `using` scope) is entered; `state()` then reads what any other termination leaves. [slice 15]
+
+**HOST-282** (swell:D6) A termination (step budget, memory budget, depth or interrupt) while `AsyncDisposableStack.prototype.disposeAsync` runs, in its steps or in a dispose method it called, ends the run with that termination, runs no further dispose method and no other script, and leaves the promise the call returned pending; `state()` then reads what any other termination leaves. [slice 15]
 
 ## 11. Jobs and the microtask checkpoint
 
@@ -1136,6 +1250,12 @@ Why:
   ("Perform ClearKeptObjects().", `html:perform-a-microtask-checkpoint`). The host performs
   HTML's other steps (notify about rejected promises, Indexed Database clean-up) after the call
   returns; they run no script, so the order is not observable.
+- The checkpoint performs ClearKeptObjects at its end only when it returns normally and no
+  synchronous execution is under way: a checkpoint made through `with_cx` or
+  `Agent::perform_microtask_checkpoint` empties the kept list; a checkpoint a host function
+  makes inside a running script, call or job runs its jobs and leaves the list, because the
+  code that called the host function may still `deref()` what it holds (added on 2026-11-30
+  with `WeakRef`).
 - A checkpoint called while a checkpoint runs returns at once with nothing run: "If the event
   loop's performing a microtask checkpoint is true, then return." (`html:perform-a-microtask-checkpoint`).
 
@@ -1184,6 +1304,38 @@ fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Self>, job
 performs its "host-defined steps for reporting the error" (`ecma262:sec-weakref-host-hooks`).
 A dropped `Job` releases its roots. The test262 runner answers `host_enqueue_timeout_job` by
 running the job when the queue is otherwise empty (`engine.md` decision 11).
+
+Added on 2026-11-30 with slice 16, the cleanup job. `run_job` of a cleanup job runs
+CleanupFinalizationRegistry as one outermost entry in the job's realm, with one step budget:
+the walk over the cells and every callback it calls spend from the same `steps_per_entry`, and
+`last_entry_steps()` after the job reads their sum. A job over more cells than the budget
+allows ends `Terminated(StepBudget)`; the cells not yet called stay (section 18). Each emptied
+cell is removed before its callback is called; a callback that throws ends the job with `Throw`
+and the cells behind it stay for a later job (HOST-87). The callbacks of one job run in
+registration order; a cell that a collection empties behind the walk during the job waits for
+the next job. `run_job` answers `Normal(())`, `Throw`, `Terminated`, `Err(ForeignHandle)` for
+a job of another agent and `Err(StaleHandle)` for a job whose realm was released. `run_job` of
+a cleanup job calls neither `host_prepare_to_run_job` nor `host_clean_up_after_job`: those are
+the host's side of "queue a global task", and the host calls what it needs around `run_job`
+itself.
+
+Added on 2026-11-30 with slice 14, the generic and the timeout job. `run_job` of a token the
+engine handed to `host_enqueue_generic_job` or `host_enqueue_timeout_job` runs it as one
+outermost entry in the token's realm with one step budget, and spends one step of it before
+anything else: a budget of 0 leaves the promise pending. A generic job fulfils its promise with
+"ok" or "timed-out". A token whose realm was released answers `Err(StaleHandle)` and runs
+nothing; a token of another agent answers `Err(ForeignHandle)` and leaves both root tables as
+they were (HOST-154). `Cx` and `HookCx` have no `run_job` (HOST-88, HOST-151): the tokens are
+run on the `Agent` alone. A termination cuts a job where it stands, as it cuts any entry
+(HOST-208 has the same for a built-in async function). For a generic job: the answer is the
+termination; the token is spent; the agent stays `Alive`; the promise is settled or pending,
+never anything between; the reactions that reached `host_enqueue_promise_job` are the first of
+the promise's list, in its order and each once, and the rest of the list is not run; the token's
+root is released. A host that needs every reaction gives the job's entry a step budget above the
+count of reactions. One generic token for each promise is the caller's duty (`Atomics.waitAsync`
+makes a promise for each waiter): a second token of a promise the first one fulfilled ends, when
+the host runs it, in `Terminated(EngineFault)` and faults the agent. No caller makes a token
+before `story:atomics-wait-notify-and-wait-async`.
 
 **A host microtask's realm.** Added on 2026-11-23 for slice 10. A host microtask runs with a
 realm, as every entry does (decision 7): the realm it was queued with is the current realm of
@@ -1335,6 +1487,12 @@ by the flag answers `Parsed::Terminated(Interrupted)` from `parse_script` and `c
 `Terminated(Interrupted)` from `eval` and `Function`; everything it charged is credited, no
 `SyntaxError` object is made and `refusals()` does not move. For `eval` and `Function` the read
 at the start comes after HostEnsureCanCompileStrings has answered.
+
+Added on 2026-11-29 for slice 12: one BigInt operation is charged once, before it computes,
+and reads no interrupt while it computes. Its charge is what bounds it: the lower bound of
+the result's bit length against `bigint_bits`, then its limb operations as steps, then its
+result and scratch as bytes of the memory budget. An interrupt set while it computes ends the
+run at the next place the step budget is checked.
 
 Rejected: clearing the flag at the start of every entry; an interrupt that faults the agent.
 
@@ -1709,12 +1867,29 @@ function's record is charged before it is made with the boxes of its steps and o
 the sweep that frees the function credits them. A host function costs at most
 `HOST_FUNCTION_LIVE_BYTES` = 576 bytes of `live_bytes()` plus its data, a property definition
 `PROPERTY_LIVE_BYTES` = 448; a realm of 300 host functions and 40 host objects with 600
-definitions raises `heap_bytes()` by at most `BINDINGS_REALM_HEAP_BYTES` = 506,112, arena growth
-included (a host object: decision 15). Each is a public constant of `host/limits.rs`; a test
-compares the values written here with the constants. Each value is the rise the test
+definitions raises `live_bytes()` by at most `BINDINGS_REALM_LIVE_BYTES` = 330,240 (a host
+object: decision 15), both readings after two collections with every binding rooted. The
+bindings of that ceiling are the test's: 287 members spread over 13 interface prototype objects
+(at most 24 definitions on one), 273 properties over 27 other host objects and 14 definitions
+on the global; an object that takes more follows `PROPERTY_LIVE_BYTES` and the rule below (the
+287 members on one object and the 273 properties on one other raise the rise to 337,540 and
+343,812). A
+property list and its index map grow by doubling, so an object that takes definitions past 64,
+128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or 50,176 bytes, each step twice the
+one before. The ceiling covers the steps up to 256 and the global's list up to 512 entries: it
+holds while the global holds fewer than 499 own properties at the first reading; at 499 to 512
+the rise read 337,408, over it by 7,168, and is at most the value plus 50,176. The rise of
+`heap_bytes()` has no constant: an arena doubles when it is full, so that rise is the bytes of
+the new records plus the free room the last doublings left, and the realm `create_realm` made
+sets the size of a doubling (read on 2026-11-30 at a realm of 440 places: 398,621 on the realm
+alone, 534,941 with it padded by 200 host functions; records of that day, not claims about a
+later engine). No bound of the rise of `heap_bytes()` can be computed from two readings; a host
+that sets `memory_bytes` for its bindings reads `heap_bytes()` after it built them once, in an
+agent without that budget. Each is a public constant of `host/limits.rs`; a test compares the
+values written here with the constants. Each value is the rise the test
 `tests/host_objects.rs` measures plus an eighth, rounded up to a multiple of 64, as the
-constants' doc comments say. A release that raises a ceiling names it under the changelog's
-Host interface heading. Steps: making a host function or a host object spends no step and leaves
+constants' doc comments say. A release that raises a ceiling names it under the
+changelog's Host interface heading. Steps: making a host function or a host object spends no step and leaves
 the counter of the running entry unchanged; defining a property that does not compact spends
 none; `set_prototype_of` spends one per object on the new prototype's chain; a call of a host
 function spends one step at its entry besides the instructions of the call, which is 2 fewer than
@@ -1735,7 +1910,7 @@ a call of a script function with an empty body, and what the host charges with
 
 **HOST-186** (swell:D14) After a realm's setup, `new_host_function` with a name of at most 32 code units and data of a `T` raises `live_bytes()` by at most `HOST_FUNCTION_LIVE_BYTES` plus `size_of::<T>()`, and by the same amount for each further function of the same name length and type; `new_host_object` with data of a `T` by at most `HOST_OBJECT_LIVE_BYTES` plus `size_of::<T>()`; 300 definitions of new properties on one host object by at most 300 × `PROPERTY_LIVE_BYTES`; once the host drops them and `collect` ran twice, `live_bytes()` reads its value from before them. [slice 6]
 
-**HOST-187** (swell:D14) A realm with 300 host functions and 40 host objects whose properties are defined in `with_cx` raises `heap_bytes()`, from its reading after `create_realm` and before the first `with_cx`, by at most `BINDINGS_REALM_HEAP_BYTES`; with the baseline `last_entry_steps()` read after a `with_cx` whose last call began an entry (a `define_property_or_throw`, which reads 0 after it), a `with_cx` of only `new_host_function` or only `new_host_object` calls leaves `last_entry_steps()` unchanged; `set_prototype_of` with a new prototype whose chain has k objects reads k; three of its host functions, bound after the `heap_bytes()` reading as the global data properties `f0`, `f150` and `f299`, make the scripts `f0()`, `f150()` and `f299()` spend the same `last_entry_steps()`, which is 2 less than that of the script `g()` of a script function `g` with an empty body; once the realm's roots are dropped and `collect` ran twice, `live_bytes()` reads its value from before `create_realm` (the three bindings are properties of the realm's global and go with it), and building the same realm again, with the same bindings and the same scripts as the first build, leaves `heap_bytes()` after its scripts at most where the first build's scripts left it. [slice 6]
+**HOST-187** (swell:D14) A realm with 300 host functions and 40 host objects whose properties are defined in `with_cx` (287 members spread over 13 interface prototype objects, at most 24 definitions on one, 273 properties spread over 27 other host objects, and 14 definitions on the global, whose own properties at the first reading are fewer than 499) raises `live_bytes()`, from its reading after `create_realm` and two collections and before the first `with_cx`, to its reading after the last definition and two collections with every host function, every host object and the global rooted, by at most `BINDINGS_REALM_LIVE_BYTES`; one more collection reads that second value again, and every host function can be called and every host object read through the root the host holds after the readings; the ceiling is of that spread and of that window: a property list and its index map grow by doubling, so a list that passes 64, 128, 256 or 512 own properties adds 6,272, 12,544, 25,088 or 50,176 bytes, which the ceiling covers up to 256 and, for the global's list, up to 512 entries, so that the global at 499 to 512 own properties at the first reading, or the 287 members on one prototype object and the 273 properties on one other, raise `live_bytes()` over the ceiling and by at most the ceiling plus the step of the list, and an object that takes more definitions follows `PROPERTY_LIVE_BYTES` and that rule (the rise of `heap_bytes()` has no bound: the arenas double and the realm sets the size of a doubling); with the baseline `last_entry_steps()` read after a `with_cx` whose last call began an entry (a `define_property_or_throw`, which reads 0 after it), a `with_cx` of only `new_host_function` or only `new_host_object` calls leaves `last_entry_steps()` unchanged; `set_prototype_of` with a new prototype whose chain has k objects reads k; three of its host functions, bound after the `heap_bytes()` reading as the global data properties `f0`, `f150` and `f299`, make the scripts `f0()`, `f150()` and `f299()` spend the same `last_entry_steps()`, which is 2 less than that of the script `g()` of a script function `g` with an empty body; once the realm's roots are dropped and `collect` ran twice, `live_bytes()` reads its value from before `create_realm` (the three bindings are properties of the realm's global and go with it), and building the same realm again, with the same bindings and the same scripts as the first build, leaves `heap_bytes()` after its scripts at most where the first build's scripts left it. [slice 6]
 
 ## 15. Host objects: brand, host data, `trace`, overrides
 
@@ -1743,8 +1918,9 @@ a call of a script function with an empty body, and what the host charges with
 Rust type that implements `HostData`, and optionally a table of internal-method overrides.
 The engine traces host data through `HostData::trace`. After each override returns, the engine
 checks the result against the invariants of 6.1.7.3, read as facts of the object's own
-earlier answers, and a broken invariant ends the run with `Terminated(EngineFault)`. An
-object may carry [[IsHTMLDDA]].** (`engine.md` decision 9, kept.)
+earlier answers, and a broken invariant ends the run with `Terminated(EngineFault)`. A
+host function may carry [[IsHTMLDDA]] (`Cx::new_html_dda_function`); a host object never
+does.** (`engine.md` decision 9; the slot is on a host function since slice 18.)
 
 Why: "Any implementation provided exotic objects must also maintain these invariants for those
 objects. Violation of these invariants may cause ECMAScript code to have unpredictable
@@ -1858,7 +2034,6 @@ pub struct HostObjectSpec<H: Host> {
     /// `Some(kind)` gives the object an [[ErrorData]] slot of that kind.
     pub error_kind: Option<ErrorKind>,
     pub overrides: Option<&'static Overrides<H>>,
-    pub is_html_dda: bool,
 }
 /// The intrinsics a host can name: the closed list of decision 7.
 #[non_exhaustive]
@@ -1931,7 +2106,17 @@ box is the host's to charge with `charge_host_bytes` (decision 14). Making one s
 
 **HOST-223** (swell:D6) A `host_ensure_can_add_private_element` is called before a private method or accessor is added to a host object with an override table, as before a private field; a `Throw` from it is the add's throw and the element is not added; a `Throw` value that holds a stale handle or a handle of another agent ends the run with `Terminated(EngineFault)`, no element is added, `state()` then reads `Faulted`, every entry point and read but `state()` and `refusals()` answers `Err(HostError::Faulted)`, and nothing panics. The same-kind duty of HOST-119 holds for the adds of methods and accessors: a getter and a setter of one name are one element and call the hook once, for the half that stands first in the source, and an element between the halves that the hook refuses leaves the accessor with its first half only. [slice 8]
 
-**HOST-115** (ecma262:sec-IsHTMLDDA-internal-slot) For a host object with `is_html_dda`, the script `typeof o` answers `"undefined"`, `!o` answers `true` and `o == null` answers `true`. [slice 18]
+`Cx::new_html_dda_function(realm, name, length, steps, data) -> Result<Completion<ObjectRef>,
+HostError>` makes a host function as `new_host_function` does (never a constructor) and gives
+it the [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`). The flag is a field of the
+record every host function carries in its behaviour; the record is inline, so the function's
+byte charge is that of the same function without the slot. `HostObjectSpec` has no field for
+the slot (the field `is_html_dda` is removed in slice 18): a host object made by
+`new_host_object` never has it.
+
+**HOST-115** (ecma262:sec-IsHTMLDDA-internal-slot) A host function made with the [[IsHTMLDDA]] slot is `"undefined"` to `typeof`, `false` to ToBoolean and equal to `null` and `undefined` by `==` in both orders; it is an object to `===`, `Object.is`, `??`, `?.` and a default parameter. [slice 18]
+
+**HOST-320** (ecma262:sec-IsHTMLDDA-internal-slot) A host function made by `new_html_dda_function` answers `typeof` `"undefined"`, ToBoolean `false` and `== null` true, is callable, and is an ordinary function in every other operation. [slice 18]
 
 ## 16. The hook trait
 
@@ -2013,7 +2198,7 @@ HostEnsureCanAddPrivateElement where the draft says "If the host is a web browse
 
 **HOST-121** (ecma262:sec-host-promise-rejection-tracker) The script `Promise.reject(1)` calls `host_promise_rejection_tracker` with `Reject`, and adding a handler to that promise in a later entry calls it with `Handle`. [slice 10]
 
-**HOST-122** (ecma262:sec-hostresizearraybuffer) `buffer.resize(n)` on a resizable `ArrayBuffer` calls `host_resize_array_buffer` with n; after `Handled` the engine does not resize and `byteLength` reads what the host set, after `Unhandled` the engine resizes to n. [slice 13]
+**HOST-122** (ecma262:sec-hostresizearraybuffer) `buffer.resize(n)` on a resizable `ArrayBuffer` calls `host_resize_array_buffer` with n; after `Handled` the engine does not resize and `byteLength` reads the length the buffer had before the call (a hook has no method that sets a buffer's length: the host that answers `Handled` has taken the resize over), after `Unhandled` the engine resizes to n. [slice 13]
 
 **HOST-123** (ecma262:sec-hostgrowsharedarraybuffer) `sab.grow(n)` calls `host_grow_shared_array_buffer` with n, and `Unhandled` makes the engine grow the buffer to n. [slice 14]
 
@@ -2159,9 +2344,10 @@ then the mechanism.
 **`collect` runs a full collection at the call. The collector's roots are those of `engine.md`
 decision 4, the host's roots and the agent's [[KeptAlive]] list. When a collection empties a
 cell of a FinalizationRegistry, the engine calls `host_enqueue_finalization_registry_cleanup_job`
-once for that registry in that collection. Collections at other times start only at safe
-points, triggered by bytes allocated, never by time.** The timing of `WeakRef` clearing beyond
-what the draft fixes is completed by slice 16.
+at most once for that registry in that collection, after the sweep. Collections at other
+times start only at safe points, triggered by bytes allocated, never by time.** The timing
+of `WeakRef` clearing beyond what the draft fixes is stated by the five requirements marked
+`[slice 16]`, which slice 16 delivered.
 
 Why: the draft leaves the choice open: "Let enqueueCleanup be an implementation-defined choice
 of either true or false." (`ecma262:sec-weakref-execution`); choosing true each time keeps
@@ -2169,6 +2355,44 @@ cleanup deterministic. Neither ClearKeptObjects nor cleanup "may interrupt synch
 ECMAScript execution" (`ecma262:sec-weakref-processing-model`), so `collect` runs no code. A
 `deref`ed target is kept: "it adds the target to a list that will point strongly at the target
 until ClearKeptObjects is called" (`ecma262:sec-addtokeptobjects`).
+
+Added on 2026-11-30 with slice 16, the order of a collection: mark; the weak tables; the
+targets of WeakRefs and the cells of FinalizationRegistries cleared when their target is
+unmarked; the sweep; then the hooks. `host_enqueue_finalization_registry_cleanup_job` is called
+after the sweep, never inside the passes, for each reachable registry that has a cell with an
+empty target and that the host holds no job of, in the registries' slot order. The `Job` it
+receives holds a root of the registry, so the registry lives until the job is dropped or run.
+The collection allocates nothing for the calls: the bytes of the one job a registry may have
+are charged with the registry.
+
+A registry has at most one job at a time. While the host holds a job of a registry (neither
+run nor dropped), no collection calls the hook for that registry again, whatever dies
+meanwhile; the job, when run, calls the callback for every cell that is empty by then,
+including cells a later collection emptied. A job that is dropped without being run, a job
+whose callback threw, and a job that ended `Terminated` leave the cells they did not take in
+the registry. The next collection that finds the registry reachable and the host holding no
+job of it hands the host a new job for them, with no further target having to die. A registry
+nothing reaches is swept with its cells and calls nothing.
+
+A cell is removed before its callback is called, which is the order of the draft's
+CleanupFinalizationRegistry (remove, then `? HostCallJobCallback`). So a job cut by the step
+budget or the memory budget between the removal and the callback's first instruction, and a
+callback that cannot be called (a revoked Proxy), lose that one cell: never more than one for a
+job, and no cell is called twice.
+
+`unregister` inside callbacks: a running job keeps the cells removed behind its cursor until
+it ends, so an `unregister` in every callback also visits those, and the steps of such a job
+grow with the square of the cells (60 cells 4,980 steps, 240 cells 63,120). The charge follows
+the work.
+
+Added on 2026-11-30 with slice 16: `Cx::request_collection(&mut self)` asks the agent for a
+collection at its next safe point; if the entry ends first, the collection runs at the end of
+the outermost entry. It never collects inside the call, spends no step, runs no code and
+answers nothing; several requests before that point make one collection. The test262 host's
+`$262.gc()` calls it. A WeakRef target that `deref()` returned, or that the constructor was
+given, stays alive until the microtask checkpoint that returns normally with no synchronous
+execution under way (ClearKeptObjects), so a script cannot observe a cleared target in the
+entry that made or read it; HOST-89 and HOST-131 are tested by that rule.
 
 ```rust
 impl<H: Host> Agent<H> {
@@ -2178,7 +2402,7 @@ impl<H: Host> Agent<H> {
 
 **HOST-129** (ecma262:sec-weakref-processing-model) `collect` runs no ECMAScript code and calls no hook other than `host_enqueue_finalization_registry_cleanup_job`. [slice 1]
 
-**HOST-130** (ecma262:sec-weakref-execution) After `collect` frees a target registered with a FinalizationRegistry, `host_enqueue_finalization_registry_cleanup_job` has been called exactly once for that registry in that collection. [slice 16]
+**HOST-130** (ecma262:sec-weakref-execution) After `collect` frees a target registered with a FinalizationRegistry that is still reachable, `host_enqueue_finalization_registry_cleanup_job` has been called for that registry in that collection at most once, and exactly once when the host holds no job of that registry; a job the host dropped, or one that ended in a throw or a termination, leaves its cells, and the next collection that finds the registry reachable and no job of it held calls the hook once for them, whether or not it freed a target. [slice 16]
 
 **HOST-131** (ecma262:sec-addtokeptobjects) A target returned by `deref()` survives every `collect` until the next checkpoint returns, even when nothing else reaches it. [slice 16]
 

@@ -476,7 +476,9 @@ impl<H: Host> Agent<H> {
             Slots::Executor { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => Err(self.fault()),
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => Err(self.fault()),
         }
     }
 
@@ -495,6 +497,19 @@ impl<H: Host> Agent<H> {
         }
         // b. Let promise be promiseOrEmpty.[[Value]]. c. Set promiseOrEmpty.[[Value]] to empty.
         already_resolved.set(true);
+        self.resolve_promise(promise, resolution)?;
+        // m. Return undefined.
+        Ok(Value::Undefined)
+    }
+
+    /// Steps 2.d to 2.l of CreateResolvingFunctions (`#sec-createresolvingfunctions`): what a
+    /// resolve function of `promise` not called before does with `resolution`, also for a
+    /// promise whose resolving functions only the engine reaches (`module/dynamic.rs`).
+    pub(crate) fn resolve_promise(
+        &mut self,
+        promise: ObjectRef,
+        resolution: Value,
+    ) -> Completion<()> {
         // d. If SameValue(resolution, promise) is true, then
         if self.same_value(resolution, Value::Object(promise))? {
             // i. Let selfResolutionError be a newly created TypeError object.
@@ -507,13 +522,13 @@ impl<H: Host> Agent<H> {
             };
             // ii. Perform RejectPromise(promise, selfResolutionError). iii. Return undefined.
             self.reject_promise(promise, error)?;
-            return Ok(Value::Undefined);
+            return Ok(());
         }
         // e. If resolution is not an Object, then perform FulfillPromise(promise, resolution) and
         // return undefined.
         let Value::Object(object) = resolution else {
             self.fulfill_promise(promise, resolution)?;
-            return Ok(Value::Undefined);
+            return Ok(());
         };
         // f. Let then be Completion(Get(resolution, "then")).
         let key = self.name_key("then")?;
@@ -523,7 +538,7 @@ impl<H: Host> Agent<H> {
             // then.[[Value]]) and return undefined.
             Err(Abrupt::Throw(reason)) => {
                 self.reject_promise(promise, reason)?;
-                return Ok(Value::Undefined);
+                return Ok(());
             }
             Err(abrupt) => return Err(abrupt),
         };
@@ -531,11 +546,11 @@ impl<H: Host> Agent<H> {
         // perform FulfillPromise(promise, resolution) and return undefined.
         let Value::Object(then_action) = then else {
             self.fulfill_promise(promise, resolution)?;
-            return Ok(Value::Undefined);
+            return Ok(());
         };
         if !self.is_callable(then)? {
             self.fulfill_promise(promise, resolution)?;
-            return Ok(Value::Undefined);
+            return Ok(());
         }
         // j. Let thenJobCallback be HostMakeJobCallback(thenAction).
         let then_job_callback = self.host_make_job_callback(then_action)?;
@@ -544,8 +559,7 @@ impl<H: Host> Agent<H> {
             self.new_promise_resolve_thenable_job(promise, resolution, then_job_callback)?;
         // l. Perform HostEnqueuePromiseJob(job.[[Job]], job.[[Realm]]).
         self.enqueue_promise_job(job, realm)?;
-        // m. Return undefined.
-        Ok(Value::Undefined)
+        Ok(())
     }
 
     /// rejectSteps of CreateResolvingFunctions (`#sec-createresolvingfunctions`, step 4) called
@@ -580,7 +594,9 @@ impl<H: Host> Agent<H> {
             Slots::Resolving { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => {
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => {
                 return Err(self.fault());
             }
         };
@@ -605,7 +621,9 @@ impl<H: Host> Agent<H> {
             Slots::Resolving { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => {
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => {
                 return Err(self.fault());
             }
         }

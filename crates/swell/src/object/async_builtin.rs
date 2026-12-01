@@ -5,7 +5,9 @@
 //! closure of the steps): the call answers a promise once the steps reach their first Await or
 //! their end, and each Await (`#sec-await`) suspends the steps until a job of the awaited
 //! promise continues them. `Array.fromAsync` (`builtins/array/from_async.rs`) is the one such
-//! builtin of slice 10.
+//! builtin of slice 10, and `AsyncDisposableStack.prototype.disposeAsync`
+//! (`builtins/async_disposable_stack.rs`) the second, of slice 15: its state is a box of its own
+//! inside the box of the steps, charged beside it ([`AsyncBuiltinSteps::extra_bytes`]).
 //!
 //! The activation is an internal kind of object, `ObjectKind::AsyncBuiltinActivation`, with a
 //! null [[Prototype]], which no instruction and no read hands to a script or a host. Its kind
@@ -40,6 +42,7 @@
 //! pending for good (item 3).
 
 use crate::builtins::array::from_async::FromAsync;
+use crate::builtins::async_disposable_stack::DisposeAsyncState;
 use crate::heap::collect::Mark;
 use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion};
@@ -66,6 +69,11 @@ pub(crate) enum AsyncBuiltinState {
 pub(crate) enum AsyncBuiltinSteps {
     /// `Array.fromAsync` (`#sec-array.fromasync`, `builtins/array/from_async.rs`).
     FromAsync(FromAsync),
+    /// `AsyncDisposableStack.prototype.disposeAsync`
+    /// (`#sec-asyncdisposablestack.prototype.disposeasync`,
+    /// `builtins/async_disposable_stack.rs`): the state is a box of its own, so the variant keeps
+    /// the fixed size.
+    DisposeAsync(Box<DisposeAsyncState>),
 }
 
 impl AsyncBuiltinSteps {
@@ -73,6 +81,16 @@ impl AsyncBuiltinSteps {
     fn trace(&self, mark: &mut Mark) {
         match self {
             AsyncBuiltinSteps::FromAsync(state) => state.trace(mark),
+            AsyncBuiltinSteps::DisposeAsync(state) => state.trace(mark),
+        }
+    }
+
+    /// The bytes of what the state holds in a box of its own beyond [`steps_box_bytes`], charged
+    /// with the activation as owned bytes: none for a state that lies in the variant itself.
+    fn extra_bytes(&self) -> u64 {
+        match self {
+            AsyncBuiltinSteps::FromAsync(_) => 0,
+            AsyncBuiltinSteps::DisposeAsync(_) => DisposeAsyncState::box_bytes(),
         }
     }
 }
@@ -165,6 +183,7 @@ impl<H: Host> Agent<H> {
         let prototype = self.current_intrinsic(Intrinsic::PromisePrototype)?;
         let promise = self.new_promise_object(prototype)?;
         let mark = self.keep(Value::Object(promise));
+        let owned_bytes = steps_box_bytes().saturating_add(steps.extra_bytes());
         let made = self
             .create_resolving_functions(promise)
             .and_then(|(resolve, reject)| {
@@ -180,7 +199,7 @@ impl<H: Host> Agent<H> {
                 });
                 match self
                     .heap
-                    .new_object(ObjectRecord::new(None, kind), steps_box_bytes())
+                    .new_object(ObjectRecord::new(None, kind), owned_bytes)
                 {
                     Ok(activation) => Ok(activation),
                     Err(_) => Err(self.terminate(Termination::MemoryBudget)),
@@ -346,7 +365,9 @@ impl<H: Host> Agent<H> {
             Slots::Resolving { .. }
             | Slots::Executor { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => {
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => {
                 return Err(self.fault());
             }
         };
@@ -359,11 +380,13 @@ impl<H: Host> Agent<H> {
             record.state = AsyncBuiltinState::Running;
             match record.steps.as_ref() {
                 AsyncBuiltinSteps::FromAsync(_) => Builtin::FromAsync,
+                AsyncBuiltinSteps::DisposeAsync(_) => Builtin::DisposeAsync,
             }
         };
         let mark = self.keep(Value::Object(activation));
         let reached = match builtin {
             Builtin::FromAsync => self.array_from_async_continue(activation, kind, argument),
+            Builtin::DisposeAsync => self.dispose_async_continue(activation, kind, argument),
         };
         let settled = self.async_builtin_settle(activation, reached);
         self.release(mark);
@@ -376,11 +399,21 @@ impl<H: Host> Agent<H> {
 #[derive(Clone, Copy)]
 enum Builtin {
     FromAsync,
+    DisposeAsync,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::steps_box_bytes;
+    use super::{AsyncBuiltinSteps, Reached, steps_box_bytes};
+    use crate::builtins::array::from_async::FromAsync;
+    use crate::builtins::async_disposable_stack::DisposeAsyncState;
+    use crate::host::hooks::test_host::{agent_with_realm, enter};
+    use crate::object::builtin_function::KEPT_VALUES;
+    use crate::realm::intrinsics::Intrinsic;
+    use crate::value::Value;
+    use crate::{Outcome, Parsed, Source};
+    use alloc::boxed::Box;
+    use alloc::format;
 
     /// The bytes of the box of an activation's state on this target, which the integration
     /// test `builtins_array_from_async::a_pending_from_async_is_charged_until_its_activation_is_freed`
@@ -392,5 +425,96 @@ mod tests {
     #[test]
     fn the_box_of_an_activation_keeps_its_size() {
         assert_eq!(steps_box_bytes(), STEPS_BOX_BYTES);
+    }
+
+    /// The state of `disposeAsync` lies in a box of its own, which the activation is charged
+    /// beside the box of the steps (`AsyncBuiltinSteps::extra_bytes`): a call whose steps are
+    /// `DisposeAsync` adds to the live reading exactly `DisposeAsyncState::box_bytes()` more than
+    /// a call of the same shape whose steps are `FromAsync` (the second round of each, after the
+    /// first made what the calls make once).
+    #[test]
+    fn the_state_box_of_dispose_async_is_charged_with_its_activation() {
+        let (mut agent, realm) = agent_with_realm();
+        enter(&mut agent, &realm);
+        let object = agent.current_intrinsic(Intrinsic::ObjectPrototype).unwrap();
+        let mut readings = [0u64; 2];
+        for _round in 0..2 {
+            let before = agent.heap.live_bytes();
+            let steps = AsyncBuiltinSteps::FromAsync(FromAsync::for_test(object));
+            agent
+                .start_async_builtin(steps, |_, _| Ok(Reached::Return(Value::Undefined)))
+                .unwrap();
+            let from_async = agent.heap.live_bytes() - before;
+            let before = agent.heap.live_bytes();
+            let steps = AsyncBuiltinSteps::DisposeAsync(Box::new(DisposeAsyncState::new()));
+            agent
+                .start_async_builtin(steps, |_, _| Ok(Reached::Return(Value::Undefined)))
+                .unwrap();
+            readings = [from_async, agent.heap.live_bytes() - before];
+        }
+        assert!(DisposeAsyncState::box_bytes() > 0);
+        assert_eq!(
+            readings[1].checked_sub(readings[0]),
+            Some(DisposeAsyncState::box_bytes()),
+            "{readings:?}"
+        );
+    }
+
+    /// The most values per resource that a whole `disposeAsync` of resources whose methods answer
+    /// a promise may keep (`Agent::keep`), the call that adds them to the stack and the jobs of
+    /// the awaits included: a constant, so that the work of a disposal is linear in its list. A
+    /// round that kept the whole list again would keep `3n` values in each of `n` rounds.
+    /// Measured: 19 values per resource at 100 and at 1,600 (1,909 and 30,409), the bound is 24.
+    const KEEPS_PER_RESOURCE: usize = 24;
+
+    /// The values `Agent::keep` was called with from the start of the script that `defer`s `n`
+    /// resources and calls `disposeAsync` to the end of the checkpoint that settles the call.
+    fn keeps_of_a_disposal_of(n: usize) -> usize {
+        let (mut agent, realm) = agent_with_realm();
+        let text = format!(
+            "var f = function () {{ }}, s = new AsyncDisposableStack(), p;\n\
+             for (var i = 0; i < {n}; i++) s.defer(f);\n\
+             p = s.disposeAsync();"
+        );
+        let script = match agent
+            .parse_script(&realm, Source::Utf8(&text), None)
+            .unwrap()
+        {
+            Parsed::Parsed(script) => script,
+            _ => panic!("the script did not parse"),
+        };
+        KEPT_VALUES.with(|count| count.set(0));
+        assert!(matches!(
+            agent.evaluate_script(&script).unwrap(),
+            Outcome::Normal(_)
+        ));
+        let report = match agent.perform_microtask_checkpoint().unwrap() {
+            Outcome::Normal(report) => report,
+            other => panic!("the checkpoint answered {other:?}"),
+        };
+        assert!(report.promise_jobs >= u64::try_from(n).unwrap());
+        KEPT_VALUES.with(|count| count.get())
+    }
+
+    /// A disposal of `n` awaited resources keeps at most `KEEPS_PER_RESOURCE * n` values at
+    /// `n` = 100 and at `n` = 1,600 (30 and 60 with a collection at every safe point): the rounds keep
+    /// what they read and what they make, not the list again each time.
+    #[test]
+    fn a_disposal_keeps_a_number_of_values_linear_in_its_list() {
+        // A collection at every safe point traces the whole heap at each step, so that the cost
+        // of a size is quadratic in that mode (36 CPU seconds at 1,600, 5.5 at 100 and 200): 30 and 60.
+        let sizes = if cfg!(feature = "collect-every-safe-point") {
+            [30, 60]
+        } else {
+            [100, 1_600]
+        };
+        for n in sizes {
+            let kept = keeps_of_a_disposal_of(n);
+            assert!(
+                kept <= KEEPS_PER_RESOURCE * n,
+                "{kept} values kept for {n} resources, at most {} allowed",
+                KEEPS_PER_RESOURCE * n
+            );
+        }
     }
 }

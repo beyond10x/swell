@@ -367,6 +367,35 @@ fn dynamic_function_scope_is_the_global_environment() {
     );
 }
 
+/// B.1.1 (`#sec-html-like-comments`) through CreateDynamicFunction (`#sec-createdynamicfunction`):
+/// the source text puts a line feed after the parameter text and around the body, so `<!--` in
+/// either part, `-->` at the start of the body, and `-->` after a line terminator of the
+/// parameter text are comments; `-->` after other parameter text is a SyntaxError. None of
+/// them is a refusal.
+#[test]
+fn function_reads_html_like_comments_in_its_parts() {
+    let mut agent = agent_with(limits()).unwrap();
+    let realm = realm(&mut agent);
+    for (source, expected) in [
+        ("Function(\"<!--\", \"\"); 1", Outcome::Normal("1".into())),
+        ("Function(\"\\n-->\", \"\"); 1", Outcome::Normal("1".into())),
+        ("Function(\"<!--\"); 2", Outcome::Normal("2".into())),
+        ("Function(\"\\n-->\"); 3", Outcome::Normal("3".into())),
+        ("Function(\"-->\"); 4", Outcome::Normal("4".into())),
+        (
+            "Function(\"a <!-- b\", \"return 5\")(); ",
+            Outcome::Normal("5".into()),
+        ),
+        (
+            "try { Function(\"-->\", \"\"); } catch (e) { e.name }",
+            Outcome::Normal("\"SyntaxError\"".into()),
+        ),
+    ] {
+        assert_eq!(eval_text(&mut agent, &realm, source), expected, "{source}");
+    }
+    assert_eq!(agent.refusals(), 0);
+}
+
 /// `%GeneratorFunction%`, which no global names: the `constructor` of
 /// `%GeneratorFunction.prototype%`, the [[Prototype]] of a generator function.
 const GENERATOR_FUNCTION: &str = "var GF = Object.getPrototypeOf(function* () {}).constructor;\n";
@@ -768,8 +797,8 @@ fn async_function_constructor_parses_await_in_its_body_only() {
 /// `host_ensure_can_compile_strings` once, before it parses, with the compilation type
 /// `Function`, the parts, the whole source text and the current realm. A throw of the hook is
 /// thrown by `AF`, called or constructed, before anything is parsed: a source that would not
-/// parse throws the hook's value, not a `SyntaxError`. A refusal of the parse (a construct of a
-/// later slice in the body) is a `SyntaxError` counted by `refusals()`.
+/// parse throws the hook's value, not a `SyntaxError`. A body that holds a function declaration
+/// as an if clause (Annex B.3.3) parses: `AF` makes the function and `refusals()` is unchanged.
 #[test]
 fn async_function_constructor_is_refused_by_the_hook_of_compile_strings() {
     let (answer, calls) = run_on_compile_host(
@@ -814,21 +843,13 @@ fn async_function_constructor_is_refused_by_the_hook_of_compile_strings() {
     let mut agent = agent_with(limits()).unwrap();
     let realm = realm(&mut agent);
     let before = agent.refusals();
-    let caught = eval_text(
+    let made = eval_text(
         &mut agent,
         &realm,
-        &format!(
-            "{ASYNC_FUNCTION}try {{ AF(\"1n\"); }} catch (e) {{ e.name + \": \" + e.message; }}"
-        ),
+        &format!("{ASYNC_FUNCTION}typeof AF(\"if (a) function f() {{}}\");"),
     );
-    let Outcome::Normal(caught) = caught else {
-        panic!("the script did not complete normally: {caught:?}");
-    };
-    assert!(
-        caught.starts_with("\"SyntaxError: BigInt literal is not supported before slice 12"),
-        "{caught}"
-    );
-    assert_eq!(agent.refusals(), before + 1);
+    assert_eq!(made, Outcome::Normal("\"function\"".to_string()));
+    assert_eq!(agent.refusals(), before);
 }
 
 /// `#sec-createdynamicfunction`, steps 15 and 28: the [[SourceText]] of the function is the
@@ -914,7 +935,9 @@ fn async_function_constructor_charges_its_parse_and_reads_the_interrupt() {
     let handle = agent.interrupt_handle();
     let set_by_hook = agent.interrupt_handle();
     agent.host_mut().state_mut::<CompileHost>().interrupt = Some(set_by_hook);
-    let source = format!("{ASYNC_FUNCTION}try {{ AF(\"a\", \"<!-- x\"); }} catch (e) {{}}");
+    let source = format!(
+        "{ASYNC_FUNCTION}try {{ AF(\"a\", \"if (a) function f() {{}}\"); }} catch (e) {{}}"
+    );
     let Parsed::Parsed(script) = agent
         .parse_script(&compile_realm, Source::Utf8(&source), None)
         .unwrap()
@@ -1193,8 +1216,8 @@ fn async_generator_function_constructor_parses_yield_and_await_in_its_body_only(
 /// `host_ensure_can_compile_strings` once, before it parses, with the compilation type
 /// `Function`, the parts, the whole source text and the current realm. A throw of the hook is
 /// thrown by `AGF`, called or constructed, before anything is parsed: a source that would not
-/// parse throws the hook's value, not a `SyntaxError`. A refusal of the parse (a construct of a
-/// later slice in the body) is a `SyntaxError` counted by `refusals()`.
+/// parse throws the hook's value, not a `SyntaxError`. A body that holds a function declaration
+/// as an if clause (Annex B.3.3) parses: `AGF` makes the function and `refusals()` is unchanged.
 #[test]
 fn async_generator_function_constructor_is_refused_by_the_hook_of_compile_strings() {
     let (answer, calls) = run_on_compile_host(
@@ -1239,21 +1262,13 @@ fn async_generator_function_constructor_is_refused_by_the_hook_of_compile_string
     let mut agent = agent_with(limits()).unwrap();
     let realm = realm(&mut agent);
     let before = agent.refusals();
-    let caught = eval_text(
+    let made = eval_text(
         &mut agent,
         &realm,
-        &format!(
-            "{ASYNC_GENERATOR_FUNCTION}try {{ AGF(\"1n\"); }} catch (e) {{ e.name + \": \" + e.message; }}"
-        ),
+        &format!("{ASYNC_GENERATOR_FUNCTION}typeof AGF(\"if (a) function f() {{}}\");"),
     );
-    let Outcome::Normal(caught) = caught else {
-        panic!("the script did not complete normally: {caught:?}");
-    };
-    assert!(
-        caught.starts_with("\"SyntaxError: BigInt literal is not supported before slice 12"),
-        "{caught}"
-    );
-    assert_eq!(agent.refusals(), before + 1);
+    assert_eq!(made, Outcome::Normal("\"function\"".to_string()));
+    assert_eq!(agent.refusals(), before);
 }
 
 /// `#sec-createdynamicfunction`, steps 15 and 28: the [[SourceText]] of the async generator
@@ -1342,8 +1357,9 @@ fn async_generator_function_constructor_charges_its_parse_and_reads_the_interrup
     let handle = agent.interrupt_handle();
     let set_by_hook = agent.interrupt_handle();
     agent.host_mut().state_mut::<CompileHost>().interrupt = Some(set_by_hook);
-    let source =
-        format!("{ASYNC_GENERATOR_FUNCTION}try {{ AGF(\"a\", \"<!-- x\"); }} catch (e) {{}}");
+    let source = format!(
+        "{ASYNC_GENERATOR_FUNCTION}try {{ AGF(\"a\", \"if (a) function f() {{}}\"); }} catch (e) {{}}"
+    );
     let Parsed::Parsed(script) = agent
         .parse_script(&compile_realm, Source::Utf8(&source), None)
         .unwrap()

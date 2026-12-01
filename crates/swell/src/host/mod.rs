@@ -20,6 +20,7 @@ pub(crate) mod hooks;
 pub(crate) mod host_bytes;
 pub(crate) mod host_object;
 pub(crate) mod interrupt;
+pub(crate) mod job;
 pub(crate) mod jobs;
 pub(crate) mod limits;
 pub(crate) mod outcome;
@@ -39,10 +40,13 @@ use crate::object::host_overrides::Overridden;
 use crate::object::property::{Descriptor, Key, Property, Slot};
 use crate::object::{ObjectKind, ObjectRecord};
 use crate::realm::intrinsics::Intrinsic;
-use crate::value::{ObjectRef, PropertyKey, Realm, RealmRef, Root, ScriptRef, StringRef, Value};
+use crate::value::{
+    Module, ModuleRef, ObjectRef, PropertyKey, Realm, RealmRef, Root, ScriptRef, StringRef, Value,
+};
 
 /// The kind of an error object (20.5.5, `#sec-native-error-types-used-in-this-standard`,
-/// `Error`, and `AggregateError`, `#sec-aggregate-error-objects`), for `new_error`. Its variants
+/// `Error`, `AggregateError`, `#sec-aggregate-error-objects`, and `SuppressedError`,
+/// `#sec-suppressederror-objects`), for `new_error`. Its variants
 /// follow a list of the draft that grows, so it is `#[non_exhaustive]`: a `match` outside swell
 /// has a wildcard arm (`docs/design/host-interface.md`, "The kind of an AggregateError, and kinds
 /// to come").
@@ -57,6 +61,7 @@ pub enum ErrorKind {
     TypeError,
     UriError,
     AggregateError,
+    SuppressedError,
 }
 
 impl ErrorKind {
@@ -82,6 +87,7 @@ impl ErrorKind {
             ErrorKind::TypeError => "TypeError",
             ErrorKind::UriError => "URIError",
             ErrorKind::AggregateError => "AggregateError",
+            ErrorKind::SuppressedError => "SuppressedError",
         }
     }
 }
@@ -213,8 +219,8 @@ impl<H: Host> Agent<H> {
         let value = self.heap.roots.get(root)?;
         // A value that names a record is handed out to the running scope, as a new String is,
         // so that it outlives a drop of `root` until the scope ends (HOST-170). The collector
-        // reports no primitive, so none is recorded.
-        if let Value::String(_) | Value::Symbol(_) | Value::Object(_) = value {
+        // reports no other value, so none is recorded.
+        if let Value::String(_) | Value::Symbol(_) | Value::BigInt(_) | Value::Object(_) = value {
             self.hand_out(value);
         }
         Ok(value)
@@ -304,6 +310,7 @@ impl<H: Host> Agent<H> {
                     brand: spec.brand,
                     data,
                     error_kind: spec.error_kind,
+                    is_html_dda: false,
                 }),
             );
             match self.heap.new_object(record, owned) {
@@ -400,6 +407,119 @@ impl<H: Host> Agent<H> {
         Ok(RealmRef {
             handle: self.live_realm(realm)?,
         })
+    }
+
+    fn scoped_module_ref(&self, module: &Module) -> Result<ModuleRef, HostError> {
+        self.alive()?;
+        let handle = self.heap.roots.get_module(&module.0)?;
+        self.module_record(handle)?;
+        Ok(ModuleRef { handle })
+    }
+
+    fn scoped_parse_module(
+        &mut self,
+        realm: RealmRef,
+        source: Source<'_>,
+        host_defined: Option<HostDefined>,
+    ) -> Result<Parsed<ModuleRef>, HostError> {
+        self.alive()?;
+        self.host_realm(realm.handle).map_err(host_error)?;
+        if let Err(abrupt) = self.running().and_then(|()| self.check_interrupt()) {
+            return Ok(Parsed::Terminated(crate::script::parse_termination(abrupt)));
+        }
+        Ok(
+            match self.parse_module_in(realm.handle, source, host_defined) {
+                Ok(crate::module::ModuleAnswer::Module(handle)) => {
+                    self.scoped_modules.push(handle);
+                    Parsed::Parsed(ModuleRef { handle })
+                }
+                Ok(crate::module::ModuleAnswer::Errors(errors)) => Parsed::Errors(
+                    errors
+                        .into_iter()
+                        .map(|error| self.heap.roots.add(error))
+                        .collect(),
+                ),
+                Err(abrupt) => {
+                    let termination = crate::script::parse_termination(abrupt);
+                    self.terminate(termination);
+                    Parsed::Terminated(termination)
+                }
+            },
+        )
+    }
+
+    #[expect(
+        clippy::result_large_err,
+        reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"
+    )]
+    fn scoped_finish(
+        &mut self,
+        request: LoadRequest,
+        result: Result<ModuleRef, Value>,
+    ) -> Result<Completion<()>, FinishError> {
+        let checked = self.alive().and_then(|()| {
+            if request.key != self.heap.key {
+                return Err(HostError::ForeignHandle);
+            }
+            match result {
+                Ok(module) => {
+                    self.module_record(module.handle)?;
+                    Ok(Ok(module.handle))
+                }
+                Err(value) => {
+                    self.heap.check_value(value).map_err(host_error)?;
+                    Ok(Err(value))
+                }
+            }
+        });
+        let result = match checked {
+            Ok(result) => result,
+            Err(error) => {
+                return Err(FinishError {
+                    error: agent::finish_error_kind(error),
+                    request,
+                });
+            }
+        };
+        if let Err(abrupt) = self.running() {
+            return Ok(Err(abrupt));
+        }
+        if self.finish_not_json(&request, result) {
+            return Err(FinishError {
+                error: FinishErrorKind::NotJsonModule,
+                request,
+            });
+        }
+        if self.finish_mismatch(&request, result) {
+            return Err(FinishError {
+                error: FinishErrorKind::ModuleMismatch,
+                request,
+            });
+        }
+        Ok(self.finish_load(request, result))
+    }
+
+    /// ParseJSONModule of `source` in `realm` for `Cx` and `HookCx`, as
+    /// [`Agent::parse_json_module`] answers it, over scoped handles, on the running entry's
+    /// steps: the module as a `ModuleRef` valid until the outermost entry ends, or the thrown
+    /// `SyntaxError`, handed out. `begins` is `Cx`'s start of an operation that spends steps
+    /// (`Agent::begin`); `HookCx` runs inside an entry and does not start one.
+    fn scoped_parse_json_module(
+        &mut self,
+        realm: RealmRef,
+        source: Source<'_>,
+        begins: bool,
+    ) -> Result<Completion<ModuleRef>, HostError> {
+        self.alive()?;
+        self.host_realm(realm.handle).map_err(host_error)?;
+        let started = if begins { self.begin() } else { self.running() };
+        let completion = started
+            .and_then(|()| self.parse_json_module_in(realm.handle, source))
+            .map(|handle| {
+                self.scoped_modules.push(handle);
+                ModuleRef { handle }
+            });
+        Ok(hand_out_throw(self, completion))
     }
 
     fn scoped_new_error(
@@ -616,6 +736,93 @@ macro_rules! scoped_methods {
                 self.agent.scoped_realm_ref(realm)
             }
 
+            /// The scoped handle of `module`.
+            pub fn module_ref(&self, module: &Module) -> Result<ModuleRef, HostError> {
+                self.agent.scoped_module_ref(module)
+            }
+
+            /// ParseModule (`#sec-parsemodule`) of `source` in `realm`, as
+            /// [`Agent::parse_module`] answers it, over scoped handles: the module as a
+            /// `ModuleRef` valid until the outermost entry ends, or the parse errors as roots.
+            /// It runs no code and spends no step; a run already terminated answers its
+            /// termination; it reads the interrupt flag at its start, as `Cx::parse_script`
+            /// does.
+            pub fn parse_module(
+                &mut self,
+                realm: RealmRef,
+                source: Source<'_>,
+                host_defined: Option<HostDefined>,
+            ) -> Result<Parsed<ModuleRef>, HostError> {
+                self.agent.scoped_parse_module(realm, source, host_defined)
+            }
+
+            /// FinishLoadingImportedModule (`#sec-FinishLoadingImportedModule`) of `request`
+            /// with `result`, as [`Agent::finish_loading_imported_module`] does it, inside the
+            /// running entry. Made by host code that a walk of the loader called (the hook
+            /// `host_load_imported_module`, and what it runs), it leaves the graph's loading to
+            /// that walk, which goes on with it when the host code returns, the finishes of one
+            /// call in their order and before the next request of the same module, at every
+            /// `reentry_depth`; made with no walk below, the graph's loading goes on before it
+            /// returns (HOST-59, `module/loading.rs`, "Walks do not nest"). The handles are
+            /// checked first, then the sticky termination, then the kind of the module for a
+            /// request with `type: "json"` (HOST-64), then the referrer's module for the
+            /// request (HOST-63).
+            #[expect(
+                clippy::result_large_err,
+                reason = "docs/design/host-interface.md section 9 hands the request back by value in FinishError; an error path"
+            )]
+            pub fn finish_loading_imported_module(
+                &mut self,
+                request: LoadRequest,
+                result: Result<ModuleRef, Value>,
+            ) -> Result<Completion<()>, FinishError> {
+                self.agent.scoped_finish(request, result)
+            }
+
+            /// The [[HostDefined]] of `module`, as [`Agent::module_host_defined`] reads it.
+            pub fn module_host_defined(
+                &self,
+                module: ModuleRef,
+            ) -> Result<Option<HostDefined>, HostError> {
+                self.agent.alive()?;
+                Ok(self.agent.module_record(module.handle)?.host_defined())
+            }
+
+            /// The [[RequestedModules]] of `module`, as [`Agent::requested_modules`] reads
+            /// them.
+            pub fn requested_modules(
+                &self,
+                module: ModuleRef,
+            ) -> Result<Vec<(Vec<u16>, Vec<ImportAttribute>)>, HostError> {
+                self.agent.alive()?;
+                self.agent.module_requests(module.handle)
+            }
+
+            /// The [[Status]] of `module`, as [`Agent::module_status`] reads it.
+            pub fn module_status(&self, module: ModuleRef) -> Result<ModuleStatus, HostError> {
+                self.agent.alive()?;
+                Ok(self.agent.module_record(module.handle)?.status)
+            }
+
+            /// Whether a terminated evaluation left `module` `Evaluating`, as
+            /// [`Agent::module_terminated`] reads it (HOST-74).
+            pub fn module_terminated(&self, module: ModuleRef) -> Result<bool, HostError> {
+                self.agent.alive()?;
+                Ok(self.agent.module_record(module.handle)?.link.module_terminated)
+            }
+
+            /// [[EvaluationError]] of `module`'s evaluation as a new root, as
+            /// [`Agent::module_evaluation_error`] reads it: a read, the root its one
+            /// allocation.
+            pub fn module_evaluation_error(
+                &mut self,
+                module: ModuleRef,
+            ) -> Result<Option<Root>, HostError> {
+                self.agent.alive()?;
+                let error = self.agent.module_evaluation_error_value(module.handle)?;
+                Ok(error.map(|error| self.agent.heap.roots.add(error)))
+            }
+
             /// A new error object of `kind` of `realm` whose "message" is `message`, as
             /// `new kind(message)` in that realm makes one (20.5).
             pub fn new_error(
@@ -714,6 +921,19 @@ macro_rules! scoped_methods {
 scoped_methods!(Cx);
 scoped_methods!(HookCx);
 
+impl<H: Host> HookCx<'_, H> {
+    /// ParseJSONModule (`#sec-parse-json-module`) of `source` in `realm`, as
+    /// [`Cx::parse_json_module`] answers it, inside the entry that runs the hook, on its steps:
+    /// the load hook makes the module it finishes a request with `type: "json"` with (HOST-64).
+    pub fn parse_json_module(
+        &mut self,
+        realm: RealmRef,
+        source: Source<'_>,
+    ) -> Result<Completion<ModuleRef>, HostError> {
+        self.agent.scoped_parse_json_module(realm, source, false)
+    }
+}
+
 /// The operations of `Cx` that can run code (decision 14). Each checks its handles first, then
 /// the sticky termination; the values it answers, thrown ones included, are handed out.
 impl<H: Host> Cx<'_, H> {
@@ -736,6 +956,31 @@ impl<H: Host> Cx<'_, H> {
             let function =
                 agent.create_host_function(realm.handle, name, length, steps, constructor, data)?;
             agent.hand_out(Value::Object(function));
+            Ok(function)
+        }))
+    }
+
+    /// A host function of `realm` as [`Cx::new_host_function`] makes it (not a constructor),
+    /// with an [[IsHTMLDDA]] internal slot (`#sec-IsHTMLDDA-internal-slot`, B.3.6): `typeof`
+    /// answers `"undefined"` for it, ToBoolean `false`, and `==` with `null` or `undefined`
+    /// `true`; it is an ordinary function in every other operation. Its byte charge is that of
+    /// the same function without the slot.
+    pub fn new_html_dda_function(
+        &mut self,
+        realm: RealmRef,
+        name: &str,
+        length: u32,
+        steps: HostFn<H>,
+        data: Option<Box<dyn HostData>>,
+    ) -> Result<Completion<ObjectRef>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        agent.host_realm(realm.handle).map_err(host_error)?;
+        Ok(agent.running().and_then(|()| {
+            let function =
+                agent.create_host_function(realm.handle, name, length, steps, false, data)?;
+            agent.hand_out(Value::Object(function));
+            agent.set_host_function_html_dda(function)?;
             Ok(function)
         }))
     }
@@ -929,6 +1174,17 @@ impl<H: Host> Cx<'_, H> {
         Ok(hand_out_throw(agent, completion))
     }
 
+    /// DetachArrayBuffer (`#sec-detacharraybuffer`) of `buffer` with no key.
+    pub fn detach_array_buffer(&mut self, buffer: ObjectRef) -> Result<Completion<()>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        agent.check_object(buffer)?;
+        let completion = agent
+            .begin()
+            .and_then(|()| agent.host_detach_array_buffer(buffer));
+        Ok(hand_out_throw(agent, completion))
+    }
+
     /// ToPrimitive (`#sec-toprimitive`).
     pub fn to_primitive(
         &mut self,
@@ -1054,6 +1310,63 @@ impl<H: Host> Cx<'_, H> {
         Ok(agent.hand_out_completion(completion))
     }
 
+    /// Link() (`#sec-moduledeclarationlinking`) of `module` and its graph, as
+    /// [`Agent::link`] answers it, inside the running entry, on its steps: the `SyntaxError`
+    /// it throws, of the current realm, is handed out; a module a terminated evaluation left
+    /// answers `Err(ModuleStatus { found: Evaluating })`. It runs no code and calls no hook.
+    /// `HookCx` has no `link`.
+    pub fn link(&mut self, module: ModuleRef) -> Result<Completion<()>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        let status = agent.module_record(module.handle)?.status;
+        crate::module::link::linkable(status)?;
+        let completion = agent
+            .begin()
+            .and_then(|()| agent.link_module(module.handle));
+        Ok(hand_out_throw(agent, completion))
+    }
+
+    /// Evaluate() (`#sec-moduleevaluation`) of `module` and its graph, as
+    /// [`Agent::evaluate_module`] answers it, inside the running entry, on its steps: the
+    /// promise, handed out. Called by host code while an evaluation runs (a host function
+    /// module code called, and what it runs) it answers `Err(EvaluationInProgress)` and the
+    /// outer evaluation goes on (HOST-44). Inside a run it is a re-entry, counted against
+    /// `reentry_depth` as `evaluate_script` is. The checks, their order and their cost are
+    /// `module/evaluate.rs`, "Which call runs". `HookCx` has no `evaluate_module` (HOST-150).
+    pub fn evaluate_module(&mut self, module: ModuleRef) -> Result<Completion<Value>, HostError> {
+        let agent = &mut *self.agent;
+        agent.alive()?;
+        let record = agent.module_record(module.handle)?;
+        let (status, terminated) = (record.status, record.link.module_terminated);
+        if agent.evaluating {
+            return Err(HostError::EvaluationInProgress);
+        }
+        crate::module::evaluate::evaluable(status, terminated)?;
+        match agent
+            .begin()
+            .and_then(|()| agent.reaches_terminated(module.handle))
+        {
+            Ok(true) => return Err(HostError::ModuleTerminated),
+            Ok(false) => {}
+            Err(abrupt) => return Ok(Err(abrupt)),
+        }
+        let completion = agent.evaluate_module_guarded(module.handle);
+        Ok(agent.hand_out_completion(completion))
+    }
+
+    /// ParseJSONModule (`#sec-parse-json-module`) of `source` in `realm`, as
+    /// [`Agent::parse_json_module`] answers it, inside the running entry, on its steps: the
+    /// module as a `ModuleRef` valid until the outermost entry ends, or the `SyntaxError` of
+    /// `realm` it throws, handed out. `realm` is the current realm while it parses, also from a
+    /// host function of another realm. It runs no code and calls no hook.
+    pub fn parse_json_module(
+        &mut self,
+        realm: RealmRef,
+        source: Source<'_>,
+    ) -> Result<Completion<ModuleRef>, HostError> {
+        self.agent.scoped_parse_json_module(realm, source, true)
+    }
+
     /// Queue the host microtask `task` behind every queued entry, with the current realm of this
     /// `Cx` as its realm (decision 11, "A host microtask's realm"; decision 7): inside a host
     /// function that function's [[Realm]], inside `with_cx` the realm `with_cx` took, inside a
@@ -1078,21 +1391,38 @@ impl<H: Host> Cx<'_, H> {
 
     /// HTML's microtask checkpoint through `cx` (decision 11): while a checkpoint runs it answers
     /// both counts 0 at once and runs nothing (HOST-81, "If the event loop's performing a
-    /// microtask checkpoint is true, then return", `html:perform-a-microtask-checkpoint`).
+    /// microtask checkpoint is true, then return", `html:perform-a-microtask-checkpoint`), and
+    /// so it does while an `evaluate_module` runs (HOST-225): a settling job of a module with
+    /// top-level `await` would meet modules that are still `evaluating`, which
+    /// AsyncModuleExecutionFulfilled asserts it never does; the jobs stay queued for the
+    /// checkpoint the host makes after the evaluation returned.
     /// Otherwise it runs the loop of `Agent::perform_microtask_checkpoint`: from `with_cx` as an
     /// outermost entry of its own, from a host function inside the running entry, on its steps
     /// (HOST-193), each entry's scope inside the host function's, which keeps what it was handed
     /// before. A termination is the run's, sticky until the outermost entry ends; an entry that
     /// calls into code re-enters above the caller's frames, counted against `reentry_depth` as
-    /// every call from a host function is.
+    /// every call from a host function is. Only a checkpoint made from `with_cx`, with no host
+    /// function running, performs ClearKeptObjects at its end; one made from a host function
+    /// inside a running entry runs its jobs and leaves the list of kept objects.
     pub fn perform_microtask_checkpoint(&mut self) -> Completion<CheckpointReport> {
         let agent = &mut *self.agent;
         agent.running()?;
-        if agent.checkpointing {
+        if agent.checkpointing || agent.evaluating {
             return Ok(CheckpointReport::default());
         }
         agent.begin()?;
         agent.checkpoint()
+    }
+
+    /// Ask for a full collection (`$262.gc` of the test262 host, `docs/design/host-interface.md`,
+    /// section 18). The collection runs at the next safe point of the running entry, or at the
+    /// end of the outermost entry when no safe point comes first: a collection inside this
+    /// call would free what the host function's own caller still holds unrooted. It spends no
+    /// step, runs no code and calls no hook; several requests before that point make one
+    /// collection.
+    pub fn request_collection(&mut self) {
+        self.agent.collect_requested = true;
+        self.agent.collect_pending = true;
     }
 
     /// NewPromiseCapability(%Promise%) (`#sec-newpromisecapability`) of the current realm of

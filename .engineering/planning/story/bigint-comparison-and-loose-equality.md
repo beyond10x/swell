@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:bigint-comparison-and-loose-equality
 kind: story
-status: active
+status: implemented
 title: 'BigInt in IsLooselyEqual and IsLessThan: comparisons with BigInts, Numbers and Strings'
 summary: The BigInt steps of ops/testing.rs is_loosely_equal and is_less_than; order 3; 42 cases.
 relations:
@@ -13,10 +13,11 @@ scope:
   path: crates/swell/src/ops/testing.rs
 - confidence: inferred
   path: crates/swell/tests/bigint_comparison.rs
-revision: 9
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:00Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:00Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-29T21:38:03Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -58,3 +59,37 @@ test262. The full run is not the unit's: the unit runs the runner on a part of t
 ## Out of scope
 
 Strict equality and SameValue of BigInts (`story:bigint-values-and-literals`); the arithmetic operators (`story:bigint-arithmetic-and-bitwise-operators`); wrapper objects and `BigInt.prototype.valueOf` (`story:bigint-constructor-and-prototype`); the two cases that compare with a wrapper object (`story:bigint-json-number-and-joined-cases`).
+
+## As delivered
+
+Delivered on `impl/bigcompare` at `f8b7ee2c` (base `74a3eab6`; `c32cb0ea` the work,
+`e3fb7efd` and `f8b7ee2c` two corrections), after two adversary passes
+(`review-result:adversary-bigcompare-pass-1`, `review-result:adversary-bigcompare-pass-2`)
+and the coordinator's read (`review-result:bigcompare-coordinator-read`). Where the code
+differs from the text above, the code holds:
+
+- Size: 4 files, 1,435 lines added; `bigint_comparison.rs` holds 18 tests (the text above
+  counts 6), the `mod tests` of `ops/testing.rs` 7.
+- StringToBigInt (`string_to_bigint`, private to `crates/swell/src/ops/testing.rs`) is
+  the two halves of `swell_num::bigint::string_to_bigint` (`scan_string`,
+  `scanned_value`) with the limit and the charge between them, and answers the value with
+  its `Charge`, which the caller holds until its comparison returns.
+- The limit of the temporary, added by a ruling after pass 1: after the value is computed
+  its exact bit length is compared with `bigint_bits` too, and a longer value throws the
+  `RangeError` the lower bound throws (the engine's design, decision 6: "compares the
+  exact length after"). The lower bound alone lets a decimal String through whose value
+  is a few bits over the limit.
+- The orders: `bigint_order` (two records; one record answers without a step),
+  `bigint_order_with` (a record and the temporary) and `bigint_number_order` (a record
+  and a Number), all private to that file. Two BigInts of one sign and one limb count
+  charge a step per limb past the first before the limbs are read; signs or lengths that
+  differ charge none. Against a finite Number the charge is the upper bound of
+  `cmp_f64_cost`, at most 15 steps, made also when the signs or the bit lengths decide.
+- `is_less_than` converts both primitives by ToNumeric, the left one first; a pair that
+  is neither two Numbers, two BigInts nor one of each is an engine fault, which no
+  script reaches.
+- The second table of `no_script_with_a_bigint_reaches_an_engine_fault`'s file
+  (`crates/swell/tests/bigint_values.rs`) holds the five answers of comparison and loose
+  equality as the specification gives them.
+- The part run of the story's check on the last head: 1,275 cases, 2,373 runs, `passed
+  1275 bound 1275 B 1241 F 34 R 0`.

@@ -120,6 +120,10 @@ pub(crate) enum BuiltinId {
     /// `AggregateError ( errors, message [ , options ] )` (20.5.7.1.1), whose steps take
     /// `errors` before `message` (`story:promise-statics-finally-and-aggregate-error`).
     AggregateErrorConstructor,
+    /// `SuppressedError ( error, suppressed, message )` (20.5.8.1.1), whose steps take `error`
+    /// and `suppressed` before `message`
+    /// (`story:resources-symbols-suppressed-error-and-disposal-core`).
+    SuppressedErrorConstructor,
     /// The builtins of `%AsyncGeneratorPrototype%` and the two functions of
     /// AsyncGeneratorAwaitReturn, with the slots [`Slots::Await`]
     /// (`story:async-generators-and-their-request-queue`).
@@ -137,6 +141,37 @@ pub(crate) enum BuiltinId {
     WeakMap(crate::builtins::weak_map::WeakMapBuiltin),
     /// `%WeakSet%` and the functions of `%WeakSet.prototype%` (`story:weak-map-and-weak-set`).
     WeakSet(crate::builtins::weak_set::WeakSetBuiltin),
+    /// `%WeakRef%` and `%WeakRef.prototype.deref%` (`story:weak-ref-and-kept-objects`).
+    WeakRef(crate::builtins::weak_ref::WeakRefBuiltin),
+    /// onFulfilled and onRejected of ExecuteAsyncModule (`#sec-execute-async-module`, steps 3
+    /// to 7: `ReactionType::Fulfill` and `ReactionType::Reject`), with the slots
+    /// [`Slots::AsyncModule`] that hold the module (`module/async_eval.rs`,
+    /// `story:top-level-await`).
+    AsyncModule(crate::object::promise::ReactionType),
+    /// linkAndEvaluateClosure, fulfilledClosure and rejectedClosure of ContinueDynamicImport
+    /// (`#sec-ContinueDynamicImport`), with the slots [`Slots::DynamicImport`] that hold the
+    /// module and the promise of the `import()` (`module/dynamic.rs`, `story:dynamic-import`).
+    DynamicImport(crate::module::dynamic::DynamicImportStep),
+    /// `%BigInt%` and the functions of `%BigInt.prototype%`
+    /// (`story:bigint-constructor-and-prototype`).
+    BigInt(crate::builtins::bigint::BigIntBuiltin),
+    /// `%ArrayBuffer%` and the functions of `%ArrayBuffer.prototype%` (`story:array-buffer`).
+    ArrayBuffer(crate::builtins::array_buffer::ArrayBufferBuiltin),
+    /// The functions of the typed arrays: `%TypedArray%`, the twelve constructors and the
+    /// functions of `%TypedArray.prototype%` (`story:typed-array-ground`).
+    TypedArray(crate::builtins::typed_array::TypedArrayBuiltin),
+    /// `%DataView%` and the functions of `%DataView.prototype%` (stub of `story:array-buffer`,
+    /// filled by `story:data-view-ground`).
+    DataView(crate::builtins::data_view::DataViewBuiltin),
+    /// `%DisposableStack%` and the functions of `%DisposableStack.prototype%`
+    /// (`story:disposable-stack`).
+    DisposableStack(crate::builtins::disposable_stack::DisposableStackBuiltin),
+    /// `%FinalizationRegistry%` and the functions of `%FinalizationRegistry.prototype%`
+    /// (`story:finalization-registry-and-cleanup-jobs`).
+    FinalizationRegistry(crate::builtins::finalization_registry::FinalizationRegistryBuiltin),
+    /// `%AsyncDisposableStack%` and the functions of `%AsyncDisposableStack.prototype%`
+    /// (`story:async-disposable-stack`).
+    AsyncDisposableStack(crate::builtins::async_disposable_stack::AsyncDisposableStackBuiltin),
 }
 
 /// A part of [`Agent::run_builtin`], which picks it for a [`BuiltinId`] of its groups.
@@ -279,6 +314,13 @@ pub(crate) enum Slots {
     /// revokerClosure of `Proxy.revocable` (`#sec-proxy.revocable`, step 3): [[RevocableProxy]],
     /// the Proxy it revokes, `None` once it has run.
     Revocable { proxy: Option<ObjectRef> },
+    /// onFulfilled or onRejected of ExecuteAsyncModule (`#sec-execute-async-module`): the
+    /// module whose body's promise they react to (`module/async_eval.rs`).
+    AsyncModule { module: Handle },
+    /// A closure of ContinueDynamicImport (`#sec-ContinueDynamicImport`): the module loaded
+    /// for the `import()` and the promise of its PromiseCapability Record, whose resolving
+    /// functions only the engine reaches (`module/dynamic.rs`).
+    DynamicImport { module: Handle, promise: ObjectRef },
 }
 
 impl Slots {
@@ -297,6 +339,11 @@ impl Slots {
                     mark.object(*proxy);
                 }
             }
+            Slots::AsyncModule { module } => mark.push(Item::Module(*module)),
+            Slots::DynamicImport { module, promise } => {
+                mark.push(Item::Module(*module));
+                mark.object(*promise);
+            }
         }
     }
 
@@ -309,7 +356,9 @@ impl Slots {
             Slots::Executor { .. }
             | Slots::Await { .. }
             | Slots::AsyncFromSync(_)
-            | Slots::Revocable { .. } => 0,
+            | Slots::Revocable { .. }
+            | Slots::AsyncModule { .. }
+            | Slots::DynamicImport { .. } => 0,
         };
         u64::try_from(size_of::<Slots>().saturating_add(shared)).unwrap_or(u64::MAX)
     }
@@ -329,6 +378,7 @@ pub(crate) struct BuiltinFunction {
 impl BuiltinFunction {
     /// Kind site of the collector: [[Realm]], [[InitialName]], what a host function's data
     /// lists, and the slots of a built-in function with slots.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/builtin_function.rs BuiltinFunction::trace");
         if let Some(realm) = self.realm {
@@ -416,9 +466,18 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// The values [`Agent::keep`] was called with in this thread, for the library tests that
+    /// hold the work of an operation to a count linear in its input.
+    pub(crate) static KEPT_VALUES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 impl<H: Host> Agent<H> {
     /// Keep `value` alive until [`Agent::release`] of the mark this answers.
     pub(crate) fn keep(&mut self, value: Value) -> usize {
+        #[cfg(test)]
+        KEPT_VALUES.with(|count| count.set(count.get() + 1));
         let mark = self.kept.len();
         self.kept.push(value);
         mark
@@ -562,6 +621,7 @@ impl<H: Host> Agent<H> {
             brand: Brand(0),
             data: Some(Box::new(FunctionData(data))),
             error_kind: None,
+            is_html_dda: false,
         });
         let made = self.create_builtin_function(
             Behaviour::Host {
@@ -582,6 +642,31 @@ impl<H: Host> Agent<H> {
             self.heap.accounting.credit(bytes);
         }
         recorded
+    }
+
+    /// Gives the host function `function` the [[IsHTMLDDA]] internal slot
+    /// (`#sec-IsHTMLDDA-internal-slot`): sets the flag of the record in its
+    /// [`Behaviour::Host`], making the record (brand 0, no data) when the function has none.
+    /// The record sits inline in the behaviour, so the byte charge of the function does not
+    /// change. A function that is not a host function is a broken invariant.
+    pub(crate) fn set_host_function_html_dda(&mut self, function: ObjectRef) -> Completion<()> {
+        let set = match &mut self.engine_object_mut(function)?.kind {
+            ObjectKind::BuiltinFunction(BuiltinFunction {
+                behaviour: Behaviour::Host { data, .. },
+                ..
+            }) => {
+                data.get_or_insert_with(|| HostObject {
+                    brand: Brand(0),
+                    data: None,
+                    error_kind: None,
+                    is_html_dda: false,
+                })
+                .is_html_dda = true;
+                true
+            }
+            _ => false,
+        };
+        if set { Ok(()) } else { Err(self.fault()) }
     }
 
     /// A built-in function with slots (CreateBuiltinFunction ( behaviour, length, "", « ... »
@@ -807,7 +892,9 @@ impl<H: Host> Agent<H> {
     /// (measured on x86_64 with rustc 1.99.1). The groups are in the parts in the order of
     /// [`BuiltinId`]; a new group goes into the last part while it holds fewer than nine, else
     /// into a new part with an arm of its own here: nine arms keep a part and this frame within
-    /// the 1,360 bytes every route passed before.
+    /// the 1,360 bytes every route passed before. Part d holds nine groups, part e eight
+    /// (`DynamicImport`, `BigInt`, `ArrayBuffer`, `TypedArray`, `DataView`, `DisposableStack`,
+    /// `FinalizationRegistry` and `AsyncDisposableStack`).
     fn run_builtin(
         &mut self,
         id: BuiltinId,
@@ -846,12 +933,23 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_) => Self::run_builtin_part_c,
             BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
-            | BuiltinId::WeakSet(_) => Self::run_builtin_part_d,
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
+            | BuiltinId::AsyncModule(_) => Self::run_builtin_part_d,
+            BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_)
+            | BuiltinId::ArrayBuffer(_)
+            | BuiltinId::TypedArray(_)
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Self::run_builtin_part_e,
         };
         part(self, id, function, this, args, new_target)
     }
@@ -904,12 +1002,23 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
-            | BuiltinId::WeakSet(_) => Err(self.fault()),
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
+            | BuiltinId::AsyncModule(_)
+            | BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_)
+            | BuiltinId::ArrayBuffer(_)
+            | BuiltinId::TypedArray(_)
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -956,12 +1065,23 @@ impl<H: Host> Agent<H> {
             | BuiltinId::AsyncIteration(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
-            | BuiltinId::WeakSet(_) => Err(self.fault()),
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
+            | BuiltinId::AsyncModule(_)
+            | BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_)
+            | BuiltinId::ArrayBuffer(_)
+            | BuiltinId::TypedArray(_)
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1018,12 +1138,23 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Symbol(_)
             | BuiltinId::PromiseStatics(_)
             | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
             | BuiltinId::AsyncGenerator(_)
             | BuiltinId::AsyncGeneratorFunction
             | BuiltinId::AsyncBuiltinAwait(_)
             | BuiltinId::Reflect(_)
             | BuiltinId::WeakMap(_)
-            | BuiltinId::WeakSet(_) => Err(self.fault()),
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
+            | BuiltinId::AsyncModule(_)
+            | BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_)
+            | BuiltinId::ArrayBuffer(_)
+            | BuiltinId::TypedArray(_)
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
         }
     }
 
@@ -1042,8 +1173,8 @@ impl<H: Host> Agent<H> {
             BuiltinId::PromiseStatics(id) => {
                 self.run_promise_statics_builtin(id, function, this, args)
             }
-            BuiltinId::AggregateErrorConstructor => {
-                self.aggregate_error_constructor(function, args, new_target)
+            BuiltinId::AggregateErrorConstructor | BuiltinId::SuppressedErrorConstructor => {
+                self.extra_error_constructor(id, function, args, new_target)
             }
             BuiltinId::AsyncGenerator(id) => {
                 self.run_async_generator_builtin(id, function, this, args)
@@ -1057,6 +1188,8 @@ impl<H: Host> Agent<H> {
             BuiltinId::Reflect(id) => self.run_reflect_builtin(id, args),
             BuiltinId::WeakMap(id) => self.run_weak_map_builtin(id, this, args, new_target),
             BuiltinId::WeakSet(id) => self.run_weak_set_builtin(id, this, args, new_target),
+            BuiltinId::WeakRef(id) => self.run_weak_ref_builtin(id, this, args, new_target),
+            BuiltinId::AsyncModule(kind) => self.async_module_function(kind, function, args),
             BuiltinId::FunctionPrototype
             | BuiltinId::ThrowTypeError
             | BuiltinId::ErrorConstructor(_)
@@ -1083,7 +1216,82 @@ impl<H: Host> Agent<H> {
             | BuiltinId::Promise(_)
             | BuiltinId::Await(_)
             | BuiltinId::AsyncFunction
-            | BuiltinId::AsyncIteration(_) => Err(self.fault()),
+            | BuiltinId::AsyncIteration(_)
+            | BuiltinId::DynamicImport(_)
+            | BuiltinId::BigInt(_)
+            | BuiltinId::ArrayBuffer(_)
+            | BuiltinId::TypedArray(_)
+            | BuiltinId::DataView(_)
+            | BuiltinId::DisposableStack(_)
+            | BuiltinId::FinalizationRegistry(_)
+            | BuiltinId::AsyncDisposableStack(_) => Err(self.fault()),
+        }
+    }
+
+    /// A part of [`Agent::run_builtin`]: the steps of the builtins of its groups, an engine fault
+    /// for an `id` of another part.
+    #[inline(never)]
+    fn run_builtin_part_e(
+        &mut self,
+        id: BuiltinId,
+        function: ObjectRef,
+        this: Value,
+        args: &[Value],
+        new_target: Option<ObjectRef>,
+    ) -> Completion<Value> {
+        match id {
+            BuiltinId::DynamicImport(step) => self.dynamic_import_function(step, function, args),
+            BuiltinId::BigInt(id) => self.run_bigint_builtin(id, this, args, new_target),
+            BuiltinId::ArrayBuffer(id) => self.run_array_buffer_builtin(id, this, args, new_target),
+            BuiltinId::TypedArray(id) => self.run_typed_array_builtin(id, this, args, new_target),
+            BuiltinId::DataView(id) => self.run_data_view_builtin(id, this, args, new_target),
+            BuiltinId::DisposableStack(id) => {
+                self.run_disposable_stack_builtin(id, this, args, new_target)
+            }
+            BuiltinId::FinalizationRegistry(id) => {
+                self.run_finalization_registry_builtin(id, this, args, new_target)
+            }
+            BuiltinId::AsyncDisposableStack(id) => {
+                self.run_async_disposable_stack_builtin(id, this, args, new_target)
+            }
+            BuiltinId::FunctionPrototype
+            | BuiltinId::ThrowTypeError
+            | BuiltinId::ErrorConstructor(_)
+            | BuiltinId::ErrorPrototypeToString
+            | BuiltinId::ErrorIsError
+            | BuiltinId::Object(_)
+            | BuiltinId::Function(_)
+            | BuiltinId::Array(_)
+            | BuiltinId::String(_)
+            | BuiltinId::Math(_)
+            | BuiltinId::Date(_)
+            | BuiltinId::Json(_)
+            | BuiltinId::Map(_)
+            | BuiltinId::Set(_)
+            | BuiltinId::Number(_)
+            | BuiltinId::Boolean(_)
+            | BuiltinId::Global(_)
+            | BuiltinId::Symbol(_)
+            | BuiltinId::Iterator(_)
+            | BuiltinId::RegExp(_)
+            | BuiltinId::Proxy(_)
+            | BuiltinId::Generator(_)
+            | BuiltinId::GeneratorFunction
+            | BuiltinId::Promise(_)
+            | BuiltinId::Await(_)
+            | BuiltinId::AsyncFunction
+            | BuiltinId::AsyncIteration(_)
+            | BuiltinId::PromiseStatics(_)
+            | BuiltinId::AggregateErrorConstructor
+            | BuiltinId::SuppressedErrorConstructor
+            | BuiltinId::AsyncGenerator(_)
+            | BuiltinId::AsyncGeneratorFunction
+            | BuiltinId::AsyncBuiltinAwait(_)
+            | BuiltinId::Reflect(_)
+            | BuiltinId::WeakMap(_)
+            | BuiltinId::WeakSet(_)
+            | BuiltinId::WeakRef(_)
+            | BuiltinId::AsyncModule(_) => Err(self.fault()),
         }
     }
 
@@ -1400,12 +1608,20 @@ mod tests {
         use crate::builtins::async_iteration::AsyncFromSyncSlots;
         let unwrap = Slots::AsyncFromSync(AsyncFromSyncSlots::Unwrap { done: false });
         let close = Slots::AsyncFromSync(AsyncFromSyncSlots::Close { iterator: object });
+        let module = Slots::AsyncModule {
+            module: crate::heap::arena::Handle {
+                key: 0,
+                index: 0,
+                generation: 0,
+            },
+        };
         let size = size_of::<Slots>();
         assert_eq!(resolving.bytes(), 44, "the slots are {size} bytes");
         assert_eq!(executor.bytes(), 32, "the slots are {size} bytes");
         assert_eq!(awaiting.bytes(), 32, "the slots are {size} bytes");
         assert_eq!(unwrap.bytes(), 32, "the slots are {size} bytes");
         assert_eq!(close.bytes(), 32, "the slots are {size} bytes");
+        assert_eq!(module.bytes(), 32, "the slots are {size} bytes");
     }
 
     /// The bytes an element function and a closure of `finally` are charged for their slots,

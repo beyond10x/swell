@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T05:19:15Z",
+  "actor": "human:operator",
+  "artifact": "story:module-determinism-and-emulated-loading",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's runs on the head of its second correction d0ea79e7: the filter of determinism, emulated_host and host_types of the test binary of the crate swell runs 57 tests in the default mode and 57 with a collection at every safe point, all passed (determinism 8, emulated_host 18, host_types 31); the formatter and clippy exit 0; the check of the generated test main exits 0; host-requirements-check reads 225 requirement(s), 225 line(s): 205 test, 20 pending; no file under crates/swell/src differs from the base 11b6b0bc; the mutants of the two passes each fail a named test (the cycle's root not lowered, the sorted list of the waiting modules reversed, the sort dropped, the module a referrer already holds ignored, the properties of import.meta reversed, the host emptying its parsed modules at each load); the test of HOST-159 alone read 0.106 to 0.109 CPU seconds in the default mode and 0.932 to 1.070 with a collection at every safe point; the full run on wave/big-3 at 378d971a, the head with this unit merged: test262 total 53801 8982 7 44812 37884 6926 2 and test262-slice 11 1281 1833 0 0 1281 798 483 0, against the run before the merge no run passes anew and none fails anew; not reached by the test of HOST-159: the check of HOST-64 and a load hook call with attributes (the corpus asks its JSON modules without the attribute type), and no test makes a kept handle of the emulated host go stale",
+    "reference": "conformance/test262/expected.digest at 378d971a"
+  }
+}

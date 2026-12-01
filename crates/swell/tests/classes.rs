@@ -505,21 +505,24 @@ fn a_class_made_in_a_loop_is_charged_and_freed() {
         with_classes >= with_functions + 8 * HELD,
         "{with_classes} with classes, {with_functions} with functions"
     );
-    // The memory budget: [`ROOM`] above what a fresh agent and realm hold.
+    // The memory budget: [`ROOM`] above what a fresh agent and realm hold with the script that
+    // fills the room parsed and kept, as the agent under the budget holds it: the parse takes
+    // slots of the arena of Strings and, where a realm fills it to its capacity, grows it by
+    // tens of KiB, which no `ROOM` holds.
+    let filler =
+        "(function () { var keep = []; for (;;) keep.push(class { m() {} static s() {} }); })();";
     let fresh = {
         let mut agent = support::host::agent().unwrap();
-        let _realm = support::host::realm(&mut agent);
+        let realm = support::host::realm(&mut agent);
+        let _kept = parse(&mut agent, &realm, filler);
+        assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
         agent.heap_bytes().unwrap()
     };
     let mut small = limits();
     small.memory_bytes = fresh + ROOM;
     let mut agent = agent_with(small).unwrap();
     let small_realm = support::host::realm(&mut agent);
-    let kept = parse(
-        &mut agent,
-        &small_realm,
-        "(function () { var keep = []; for (;;) keep.push(class { m() {} static s() {} }); })();",
-    );
+    let kept = parse(&mut agent, &small_realm, filler);
     let mut readings = Vec::new();
     for _ in 0..3 {
         let outcome = agent.evaluate_script(&kept).unwrap();
@@ -581,7 +584,7 @@ fn a_method_recursion_stops_at_frame_depth() {
         limits.reentry_depth = 8;
         limits.steps_per_entry = 5_000;
     }
-    let source = "class A { m(n) { return this.m(n + 1); } static s(n) { return A.s(n + 1); }\n\
+    let source = "class A { m(n) { return 1 + this.m(n + 1); } static s(n) { return 1 + A.s(n + 1); }\n\
                    get g() { return this.g; } }\n\
          class B { constructor() { new B(); } }\n\
          function range(f) { try { f(); } catch (e) { return e instanceof RangeError; } return false; }\n\
@@ -951,12 +954,13 @@ fn a_computed_key_names_its_anonymous_class_before_the_elements() {
                    [2]: class { static get name() { return \"g\"; } }, [3]: class { static z() {} } };\n\
          var f = { [s1]: function () {}, [s2]: () => {}, [\"g\"]: function () {}, [4]: () => {} };\n\
          var keys = function (x) { return Reflect.ownKeys(x).map(String).join(); };\n\
+         var tail = (function () { return this === undefined; })() ? \"\" : \",caller\";\n\
          o[s1].name === \"[desc]\" && keys(o[s1]) === \"length,name,prototype,m\"\n\
            && o[s2].name === \"\" && keys(o[s2]) === \"length,name,prototype\"\n\
            && typeof o[1].name === \"function\" && keys(o[1]) === \"length,name,prototype\"\n\
            && o[2].name === \"g\" && keys(o[2]) === \"length,name,prototype\"\n\
            && o[3].name === \"3\" && keys(o[3]) === \"length,name,prototype,z\"\n\
-           && f[s1].name === \"[desc]\" && keys(f[s1]) === \"length,name,prototype\"\n\
+           && f[s1].name === \"[desc]\" && keys(f[s1]) === \"length,name,prototype\" + tail\n\
            && f[s2].name === \"\" && keys(f[s2]) === \"length,name\"\n\
            && f.g.name === \"g\" && f[4].name === \"4\" && keys(f[4]) === \"length,name\";",
     );

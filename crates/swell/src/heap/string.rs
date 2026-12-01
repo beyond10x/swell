@@ -112,6 +112,26 @@ impl CodeUnits<'_> {
         }
     }
 
+    /// Whether every code unit is below 0x100: the form [`Heap::new_string_from_units`] chooses
+    /// for them is Latin-1.
+    fn all_latin1(self) -> bool {
+        match self {
+            CodeUnits::Latin1(_) => true,
+            CodeUnits::Utf16(units) => units.iter().all(|&u| u < 0x100),
+        }
+    }
+
+    /// Append the code units, every one of them below 0x100 ([`CodeUnits::all_latin1`]), to
+    /// `out` as bytes; `out` has room for them.
+    fn extend_latin1_into(self, out: &mut Vec<u8>) {
+        match self {
+            CodeUnits::Latin1(bytes) => out.extend_from_slice(bytes),
+            CodeUnits::Utf16(units) => {
+                out.extend(units.iter().map(|&u| u8::try_from(u).unwrap_or(u8::MAX)));
+            }
+        }
+    }
+
     /// Feed `state` the number of code units, then each unit as two little-endian bytes, in
     /// pieces of at most [`HASH_PIECE`] units: the same bytes for either form.
     fn hash_into<H: Hasher>(self, state: &mut H) {
@@ -153,6 +173,7 @@ pub(crate) enum HeapString {
 
 impl HeapString {
     /// Kind site of the collector: a String holds no handle.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("heap/string.rs HeapString::trace");
     }
@@ -286,6 +307,46 @@ impl Heap {
             })
         };
         self.new_string_record(built?, bytes)
+    }
+
+    /// A new String of the code units of `left` followed by those of `right`, the
+    /// string-concatenation of ECMA-262 6.1.4, copied once, from both records into the new one,
+    /// in the form [`Heap::new_string_from_units`] chooses for those units (Latin-1 exactly when
+    /// every unit is below 0x100) and with the same charge: its size is checked before it is
+    /// copied. `None` when a handle names no String. The caller checks `string_length` and
+    /// charges the steps.
+    pub(crate) fn new_string_concat(
+        &mut self,
+        left: StringRef,
+        right: StringRef,
+    ) -> Option<Result<StringRef, OverBudget>> {
+        let (Ok(left), Ok(right)) = (
+            self.strings.get(left.handle),
+            self.strings.get(right.handle),
+        ) else {
+            return None;
+        };
+        let (left, right) = (left.units(), right.units());
+        let len = left.len().saturating_add(right.len());
+        let latin1 = left.all_latin1() && right.all_latin1();
+        let bytes = owned_bytes(len, latin1);
+        if let Err(over) = self.accounting.check(bytes) {
+            return Some(Err(over));
+        }
+        let built = if latin1 {
+            room(len).map(|mut out: Vec<u8>| {
+                left.extend_latin1_into(&mut out);
+                right.extend_latin1_into(&mut out);
+                HeapString::Latin1(out.into_boxed_slice())
+            })
+        } else {
+            room(len).map(|mut out: Vec<u16>| {
+                left.extend_into(&mut out);
+                right.extend_into(&mut out);
+                HeapString::Utf16(out.into_boxed_slice())
+            })
+        };
+        Some(built.and_then(|built| self.new_string_record(built, bytes)))
     }
 
     /// The atom of `units` if the table has one, or `None`: hashed and compared in place, in
@@ -613,6 +674,62 @@ mod tests {
                 .to_rust_string_lossy(),
             "a\u{FF}"
         );
+    }
+
+    /// `Heap::new_string_concat` makes the String that `new_string_from_units` makes of the units
+    /// of both records one after the other: the same form (Latin-1 exactly when every unit is
+    /// below 0x100), the same units and the same bytes charged, for each pair of storage kinds,
+    /// an empty side, and a record of 16-bit units whose units are all below 0x100, which no
+    /// constructor makes and which a concatenation with a Latin-1 record still makes Latin-1.
+    #[test]
+    fn a_concatenation_is_the_string_of_both_records_units() {
+        let sides: [(&[u16], bool); 7] = [
+            (&[], true),
+            (&[0x61, 0x62], true),
+            (&[0x61, 0xFF], true),
+            (&[0x61, 0xFF], false),
+            (&[0x20AC], false),
+            (&[0xD800, 0x61], false),
+            (&[0x41; 40], true),
+        ];
+        let mut agent = agent();
+        let heap = &mut agent.heap;
+        for &(left_units, left_latin1) in &sides {
+            for &(right_units, right_latin1) in &sides {
+                let left_bytes = super::owned_bytes(left_units.len(), left_latin1);
+                let left = heap
+                    .new_string_record(record(left_units, left_latin1), left_bytes)
+                    .unwrap();
+                let right_bytes = super::owned_bytes(right_units.len(), right_latin1);
+                let right = heap
+                    .new_string_record(record(right_units, right_latin1), right_bytes)
+                    .unwrap();
+                let units: Vec<u16> = left_units.iter().chain(right_units).copied().collect();
+
+                let before = heap.bytes();
+                let growth = heap.strings.growth_bytes();
+                let made = heap.new_string_concat(left, right).unwrap().unwrap();
+                let charged = heap.bytes() - before - growth;
+
+                let before = heap.bytes();
+                let growth = heap.strings.growth_bytes();
+                let expected = heap.new_string_from_units(&units).unwrap();
+                let expected_charge = heap.bytes() - before - growth;
+
+                let case =
+                    format!("{left_units:x?} ({left_latin1}) + {right_units:x?} ({right_latin1})");
+                let made = heap.strings.get(made.handle).unwrap();
+                let expected = heap.strings.get(expected.handle).unwrap();
+                assert_eq!(
+                    matches!(made, HeapString::Latin1(_)),
+                    matches!(expected, HeapString::Latin1(_)),
+                    "{case}: the form"
+                );
+                assert!(made.equals(&units), "{case}: the units");
+                assert!(made.equals_string(expected), "{case}: the units");
+                assert_eq!(charged, expected_charge, "{case}: the bytes charged");
+            }
+        }
     }
 
     /// An atom is one String per sequence of code units, and the table holds it weakly: once

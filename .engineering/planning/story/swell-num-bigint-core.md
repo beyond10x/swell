@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:swell-num-bigint-core
 kind: story
-status: active
+status: implemented
 title: 'swell-num BigInt: the signed type, Karatsuba, Knuth division, text, Numbers and costs'
 summary: crates/num/src/bigint.rs on Nat with fallible reservations, cost and bit bounds per operation, limb-op counter; decision 6 settled; order 1; no case.
 relations:
@@ -27,10 +27,11 @@ scope:
   path: crates/num/tests/support/pairs.rs
 - confidence: cited
   path: docs/design/engine.md
-revision: 12
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:11Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:12Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-28T13:23:46Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -88,3 +89,62 @@ The 16 tests named in Change pass, run by the binaries of this change and not as
 ## Out of scope
 
 Powers, shifts, the bitwise operations, `asIntN` and `asUintN` (`story:swell-num-bigint-powers-shifts-and-bits`); the heap record, charges and the limit check in the engine (`story:bigint-values-and-literals`); the omission lines of `conformance/test262/sections.txt` (`story:slice-12-conformance-close`); every engine and frontend file.
+
+## As delivered
+
+Delivered on `impl/bigcore` at `c4561caf` (base `191775ed`; `c535fa46` the work, `88a48da6`
+and `bf90e790` two corrections, `5eef3603`, `0c65441a`, `e06733e3` and `c4561caf` the
+design's paragraph of decision 6), after two adversary passes
+(`review-result:adversary-bigcore-pass-1`, `review-result:adversary-bigcore-pass-2`) and
+the coordinator's read (`review-result:bigcore-coordinator-read`). Where the code differs
+from the text above, the code holds, and the stories that build on it read this list:
+
+- Files: `crates/num/src/bigint.rs` and `bigint/{div,mul,number,radix,text}.rs`;
+  `crates/num/tests/bigint.rs`, `crates/num/tests/support/{pairs,oracle}.rs`.
+- Every computing operation takes `counter: &mut Counter` as its last argument: `neg`,
+  `add`, `sub`, `mul`, `div`, `rem`, `div_rem`, `to_radix`, `from_radix_digits`, and the
+  conversions `to_f64(&self, counter)`, `from_f64(value, counter)` and `cmp_f64(&self,
+  value, counter)`. `Counter::new()`, `limb_ops()`, `add_backs()`, `peak_limbs()`.
+- The counter follows the limbs held at once: every buffer is told to it when made and
+  when dropped or handed over as the result. After an operation answered `Alloc` the limbs
+  it had told stay counted; the peak of one operation is read from a new counter.
+- Construction is fallible: `from_u64`, `from_i64`, `from_limbs(&[u64], negative)` and
+  `try_clone()` answer `Result<BigInt, Alloc>`; `BigInt::zero()` cannot fail. `div`, `rem`
+  and `div_rem` answer `Result<_, Division>` with `Division::{ByZero, Alloc}`.
+- `BigInt::room()` is the capacity of the limbs; the room of every result is at most
+  `result_limbs` of its cost, and `try_clone()` gives a copy whose room is its limbs.
+- The cost form: `<op>_cost(...) -> Cost { limb_ops, scratch_limbs, result_limbs }`, upper
+  bounds that saturate at `u64::MAX` and never answer a finite value below the real one,
+  and `<op>_bits(...) -> (u64, u64)`. The names: `neg_cost`, `add_cost`, `sub_cost`,
+  `mul_cost`, `div_cost`, `rem_cost`, `to_radix_cost`, `from_radix_digits_cost`,
+  `to_f64_cost`, `cmp_f64_cost`, `from_f64_cost`; `add_bits`, `sub_bits`, `mul_bits`,
+  `div_bits`, `rem_bits`, `from_radix_digits_bits`; `to_radix_len`. Each ends within a
+  number of steps polylogarithmic in its arguments.
+- `add_bits(a, b, same_sign)` and `sub_bits`: the upper bound for operands of opposite
+  signs (for `sub`: of like signs) is `max(a, b)` (the text above: `max(a, b) + 1`).
+- `mul_cost(a, b).limb_ops` equals the counter of `mul`; both count functions
+  (`schoolbook_mul_count`, `karatsuba_mul_count`) stay at most 2·a·b + 64.
+  `KARATSUBA_THRESHOLD` is 24 (`u64`), the first length at which Karatsuba counts fewer
+  limb operations; at 25 it counts more than schoolbook and `mul` takes Karatsuba there.
+- A text is read in two calls (the text above: one call and a cost by the text's length):
+  `scan_string(units)` or `scan_literal(text)` gives a `Scanned { radix, negative, digits,
+  start, end }` with no allocation and no limb operation, and `scanned_value(scanned, text,
+  counter)` gives the value at the cost `from_radix_digits_cost(scanned.digits,
+  scanned.radix)`. The engine charges the scan a step per unit of the text.
+  `string_to_bigint` and `literal_value` are the one-call forms. `string_to_bigint_cost`
+  and `literal_value_cost` do not exist.
+- A `Scanned` that does not fit its text answers without a panic and within that cost; one
+  with a radix outside 2 to 36 gives 0n. The other functions of the text take a radix
+  below 2 as 2 and one above 36 as 36.
+- `cmp_f64_cost(limbs)` counts `min(limbs, 16)` limb operations.
+- The clause numbers of the text above differ from the pinned draft `74c33d40`:
+  `BigInt::toString` is 6.1.6.2.18, IsLessThan 7.2.12 and IsLooselyEqual 7.2.13. The code
+  cites the anchors (`#sec-numeric-types-bigint-tostring`, `#sec-islessthan`,
+  `#sec-islooselyequal`).
+- The test `every_cost_function_is_held_by_the_cost_test` reads the source files, asserts
+  that `bigint/` holds the files it lists, and fails for a public `*_cost` function that
+  the cost test's list `HELD_COSTS` does not name: a story that adds a file or a cost
+  function to `bigint/` adds it to both lists.
+- Each test stays under 1.5 CPU seconds alone in the default mode and under 2.5 at its
+  full count (`SWELL_FULL_COUNTS=1`): the 60 tests of `bigint::` sum to 8.944 s and 21.710
+  s. The story's filter of `swell-num --test main` runs 121 tests, `--lib` 8.

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:json-modules
 kind: story
-status: active
+status: implemented
 title: 'JSON modules: parse_json_module, the synthetic record, the NotJsonModule check and the runner''s .json loads'
 summary: parse_json_module and the synthetic kind with one default export; finish answers NotJsonModule for a source-text module on a type json request; the runner supports the attribute type and loads .json files; HOST-64. Order 5; 10 cases.
 relations:
@@ -33,10 +33,11 @@ scope:
   path: crates/test262/tests/fixtures/modules-json
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:05Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:05Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-29T03:17:31Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -87,3 +88,68 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 A JSON module imported as a namespace and `import()` with `type: "json"` (`json-via-namespace.js` and the rest: `story:dynamic-import`); the command-line host's JSON modules (`story:cli-module-loader` names where they go); `import text` and `import bytes` (stage 3, excluded); CSS modules (HTML's).
+
+## As delivered
+
+Delivered on `impl/jsonmod` at `c5effc45` (base `1c35ca30`; `69d920d5` the work, `df4969c5`
+the design text of the record and of the runner, `96b4b8f5` and `c5effc45` two
+corrections), after two adversary passes (`review-result:adversary-jsonmod-pass-1`,
+`review-result:adversary-jsonmod-pass-2`) and the coordinator's read
+(`review-result:jsonmod-coordinator-read`). Where the code differs from the text above, the
+code holds, and the stories that build on it read this list:
+
+- Size: 55 files, 3,059 lines added, 384 of them under `crates/swell/src`;
+  `crates/swell/tests/json_modules.rs` holds 37 tests (the text above counts 5), and
+  `swell-test262 --test main` has 39 tests of `run::`, 36 on the unit's base (the text
+  above: 33 with the unit, 32 before it).
+- `parse_json_module` is on `Agent` (an outermost entry, a safe point), on `Cx` and on
+  `HookCx` (on the steps of the running entry). It makes a module record of the synthetic
+  kind, `New`, with no request and no [[HostDefined]]; its one export `default` is the
+  value ParseJSON makes of the text, as `JSON.parse` without a reviver makes it, with its
+  charges. No script code runs, and the value and a thrown error are of the realm given.
+- A text that is not JSON throws a `SyntaxError` with the message `JSON module: the text
+  is not JSON at code unit N`, at the code unit where `JSON.parse` throws; the parser is
+  one and the caller gives the prefix. The JSON parser has no nesting limit.
+- For a UTF-8 text the copy is charged to the memory budget before the step per code
+  unit: a text over both budgets ends in `MemoryBudget`, where `JSON.parse` ends in
+  `StepBudget`.
+- A request asks for a JSON module by the attribute `type: "json"`; it reaches the load
+  hook only on a host whose `SUPPORTED_IMPORT_ATTRIBUTES` names `type`. Such a request
+  finished with a module of `parse_module` answers `FinishError { error: NotJsonModule,
+  request }` through `Agent`, `Cx` and inside the hook, nothing changed (HOST-64). A
+  request without `type` finished with a JSON module answers `Normal(())`. One specifier
+  with and without `type: "json"` is two requests and two modules.
+- Linking makes the module's environment once and the module `Linked`; a later link finds
+  the environment and makes none (the draft's Link makes a new one at each link; a script
+  can tell only through an importer evaluated before another graph evaluated the module).
+  Evaluation sets `default` and makes the module `Evaluated`. A named import of a JSON
+  module is a `SyntaxError` of `link`.
+- HOST-75 holds for a JSON module (`crates/swell/src/module/link.rs`, which the text above
+  does not name): a `link` that ends in `Terminated` sets a JSON module this call made
+  `Linked` back to `Unlinked`, and the module keeps its environment; one that another
+  graph linked before the call stays `Linked`. After a `link` that throws, a JSON module
+  the call made `Linked` stays `Linked`, as a component of its own.
+- `SyntheticState` holds the value, 16 bytes; `ModuleRecord` is 208 bytes on the unit's
+  branch (192 on the base).
+- The runner: a request with `type: "json"` is finished with `parse_json_module` of the
+  file, one with another `type` with a thrown `TypeError`, one without it with the file
+  parsed as source text; one module per path and kind. `RunnerHost::load_cause` and the
+  cause `a JSON module is not loaded before story:json-modules` are gone. Fixture trees:
+  `modules-json` (2 cases), `modules-json-kinds` (13), `modules-json-rejected` (6).
+- `crates/swell/tests/fuzz.rs`: the module operations draw one more operation in each of
+  the three places, inside their share; the sequences of a fixed seed changed from the
+  first module draw on.
+- `crates/swell/tests/json_modules.rs` has a host type of its own with
+  `SUPPORTED_IMPORT_ATTRIBUTES = &["type"]`, one more copy of the engine in the test
+  binary.
+- Tests of the requirements: HOST-64; `conformance/host/requirements.txt` has 224 lines on
+  the unit's branch, 199 with a test.
+- Written beyond the text above: `crates/swell/src/module/link.rs` (the undo),
+  `crates/swell/src/module/mod.rs` (the two size tests),
+  `crates/swell/src/builtins/json/parse.rs` (the prefix of the message),
+  `crates/test262/src/run.rs` (the dead field),
+  `docs/design/engine.md` (the coordinator's commit).
+- The part run reads `passed 87 bound 87 B 79 F 8 R 0`; the story's list has 10 cases.
+- Not done: an interrupt in the middle of the walk of `link` has no test (no code runs
+  inside the walk to set one); the 13 error sites of the parser have no text each (34
+  texts that are not JSON went through both callers).

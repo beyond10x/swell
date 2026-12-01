@@ -48,8 +48,8 @@ pub struct SymbolRef {
     pub(crate) handle: Handle,
 }
 
-/// A handle to a BigInt (6.1.6.2, `#sec-ecmascript-language-types-bigint-type`). No BigInt
-/// exists before slice 12.
+/// A handle to a BigInt (6.1.6.2, `#sec-ecmascript-language-types-bigint-type`), a record of the
+/// heap (`heap/bigint.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BigIntRef {
     pub(crate) handle: Handle,
@@ -97,9 +97,10 @@ pub struct Realm(pub(crate) Root);
 #[derive(Debug)]
 pub struct Script(pub(crate) Root);
 
-/// A module (16.2), held through a root. Made by `parse_module` (slice 11).
+/// A module (16.2), held through a root. Made by `parse_module`
+/// (`story:module-records-loading-and-module-runs`).
 #[derive(Debug)]
-pub struct Module(#[expect(dead_code, reason = "modules: slice 11")] Root);
+pub struct Module(pub(crate) Root);
 
 /// A realm, as a scoped handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

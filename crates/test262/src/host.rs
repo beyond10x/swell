@@ -1,8 +1,14 @@
 //! The runner's host (design, decision 11; test262 `INTERPRETING.md`, "Host-Defined
 //! Functions"): the [`Host`] of every agent the runner makes, and the two host-defined globals
-//! a case may call, `print` and `$262` with `createRealm`, `evalScript` and `global`. The other
-//! members of `$262` come with their slices: `detachArrayBuffer` (13), `gc` (16), `IsHTMLDDA`
-//! (18), `AbstractModuleSource` (11); `agent` is excluded (decision 1).
+//! a case may call, `print` and `$262` with `createRealm`, `evalScript`, `gc`, `IsHTMLDDA`,
+//! `global` and `detachArrayBuffer`. The other member of `$262` comes with its slice:
+//! `AbstractModuleSource` (11); `agent` is excluded (decision 1).
+//!
+//! `$262.gc()` asks for a full collection (`Cx::request_collection`) and answers `undefined`:
+//! the collection runs at the next safe point of the running entry, or at the end of the entry.
+//! A target that a `WeakRef` made or `deref()` read is kept until the microtask checkpoint
+//! after the case's script returns (`#sec-clear-kept-objects`), so a case cannot see such a
+//! target cleared before its script ends.
 //!
 //! `$262.evalScript(sourceText)` follows the steps `INTERPRETING.md` gives: ParseScript
 //! (`#sec-parse-script`) of the string in the current realm; if that answers a list of errors,
@@ -29,14 +35,29 @@
 //! function to create a realm in its own agent, a `create_realm` on `Cx` (or a hook the engine
 //! calls back), which the host interface does not have; then `createRealm` makes its realm when
 //! it is called, and the realms made before the run and the runs made again go.
+//!
+//! The loader of a module run (design, decision 11): `host_load_imported_module` resolves the specifier `./name` (or `./dir/name`, `../name`)
+//! against the directory of the referring module's file, which the module's [[HostDefined]]
+//! names ([`ModulePath`]), within the directory of the case; it reads and parses each file once
+//! a run (one module per resolved path, so a cycle loads each file once) and finishes every load
+//! inside the hook. The host supports the import attribute `type` (`SUPPORTED_IMPORT_ATTRIBUTES`):
+//! a request with `type` `"json"` is finished with `parse_json_module` of the file, a request
+//! whose `type` is another value with a thrown `TypeError`, and a request without `type` with
+//! the file parsed as source text, a `.json` file too, whose parse fails as any invalid
+//! module's (`story:json-modules`). A file that cannot be read is finished with a thrown
+//! `Error` naming its path.
 
+use std::any::Any;
 use std::collections::VecDeque;
+use std::fs;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use swell::{
-    Abrupt, Agent, Brand, Completion, Cx, HookCx, Host, HostCall, HostError, HostObjectSpec,
-    InterruptHandle, Job, LoadRequest, ObjectRef, Outcome, Parsed, PropertyDescriptor, PropertyKey,
-    Prototype, Realm, RealmRef, Root, Source, Termination, Value, ValueKind,
+    Abrupt, Agent, Brand, Completion, Cx, ErrorKind, HookCx, Host, HostCall, HostData, HostDefined,
+    HostError, HostObjectSpec, InterruptHandle, Job, LoadRequest, Module, ModuleRef, ObjectRef,
+    Outcome, Parsed, PropertyDescriptor, PropertyKey, Prototype, Realm, RealmRef, Referrer, Root,
+    Source, Termination, Tracer, Value, ValueKind,
 };
 use swell_syntax::{MessageKind, message_kind};
 
@@ -79,13 +100,202 @@ pub(crate) struct RunnerHost {
     pub(crate) interrupt: Option<InterruptHandle>,
     /// What `print` received, each as its string value.
     pub(crate) printed: Vec<String>,
-    /// The generic and timeout jobs and the module loads the engine handed over: kept, never
-    /// performed. The jobs come with `Atomics.waitAsync` (slice 14), the loads with slice 11.
+    /// The generic and timeout jobs the engine handed over: kept, never performed. They come
+    /// with `Atomics.waitAsync` (slice 14).
     jobs: Vec<Job>,
-    loads: Vec<LoadRequest>,
+    /// The case of the run, for the loader.
+    pub(crate) module_case: Option<ModuleCase>,
+    /// The modules the loader parsed during the run, one per resolved path and kind (`true`
+    /// for a JSON module): handles the [[LoadedModules]] of their referrers keep alive, read
+    /// again only while the agent still has their module. A module's referrers hold it only
+    /// as long as they live (a script's list goes with the script), so a handle can outlive
+    /// its module; a handle carries its slot's generation, so `module_status` answers an error
+    /// for it, and the loader drops it and parses the file anew.
+    pub(crate) loaded: Vec<(String, bool, ModuleRef)>,
+    /// What the run's clock answers at its next read, in nanoseconds since the epoch
+    /// (`host_system_utc_epoch_nanoseconds`).
+    clock: i128,
+}
+
+/// What the run's clock moves at every read: 1 ms, in nanoseconds.
+const CLOCK_STEP: i128 = 1_000_000;
+
+/// The [[HostDefined]] of every module of a module run: the path of its file, relative to the
+/// checkout, which the loader resolves a request of the module against.
+pub(crate) struct ModulePath(pub(crate) String);
+
+impl HostData for ModulePath {
+    fn trace(&self, _tracer: &mut Tracer<'_>) {}
+}
+
+/// The case of a run: the checkout, the case's path in it, which a request of the case's
+/// script, of the code it evaluates and of the realm resolves against, and, for a module run,
+/// its module.
+pub(crate) struct ModuleCase {
+    pub(crate) checkout: PathBuf,
+    pub(crate) path: String,
+    pub(crate) module: Option<Rc<Module>>,
+}
+
+/// The path of the module whose [[HostDefined]] is `host_defined`, when it is a [`ModulePath`].
+pub(crate) fn module_path(host_defined: Option<HostDefined>) -> Option<String> {
+    let any: Rc<dyn Any> = host_defined?;
+    any.downcast_ref::<ModulePath>().map(|path| path.0.clone())
+}
+
+/// The specifier `specifier` (`./name`, `./dir/name`, `../name`) resolved against the
+/// directory of `referrer`, a path relative to the checkout; `None` for another form or a path
+/// outside the directory `root`.
+fn resolve(referrer: &str, specifier: &str, root: &str) -> Option<String> {
+    if !(specifier.starts_with("./") || specifier.starts_with("../")) {
+        return None;
+    }
+    let mut parts: Vec<&str> = referrer.split('/').collect();
+    parts.pop();
+    for part in specifier.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    let path = parts.join("/");
+    let within = path
+        .strip_prefix(root)
+        .is_some_and(|rest| rest.starts_with('/'));
+    within.then_some(path)
+}
+
+/// The directory of the file `path`, relative to the checkout.
+fn directory(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(directory, _)| directory)
+}
+
+/// The value of the attribute `type` of `request`, when it has one.
+fn type_attribute(request: &LoadRequest) -> Option<String> {
+    request
+        .attributes()
+        .iter()
+        .find(|attribute| attribute.key.iter().copied().eq("type".encode_utf16()))
+        .map(|attribute| String::from_utf16_lossy(&attribute.value))
+}
+
+/// The answer of the loader to `request` (design, decision 11): the module of the resolved
+/// path and kind (the case's own, one the run loaded, or the file parsed now: a JSON module
+/// for `type` `"json"`, else a source text module), or a value to throw: a `TypeError` for
+/// another `type`, an `Error` naming a file that cannot be read or a specifier that names no
+/// file within the case's directory, the first parse error of the file, or the `SyntaxError`
+/// of a JSON text that is not JSON. `None` when the agent ended the parse or the error could
+/// not be made: the request is dropped and the graph's promise stays pending.
+fn load(
+    cx: &mut HookCx<'_, RunnerHost>,
+    request: &LoadRequest,
+) -> Option<Result<ModuleRef, Value>> {
+    let specifier = String::from_utf16_lossy(request.specifier());
+    let json = match type_attribute(request) {
+        None => false,
+        Some(kind) if kind == "json" => true,
+        Some(kind) => {
+            let message = format!("{specifier}: the module type {kind:?} is not supported");
+            return throw(cx, ErrorKind::TypeError, &message);
+        }
+    };
+    let Some(case) = cx.host().module_case.as_ref() else {
+        return throw(cx, ErrorKind::Error, "a load outside a run");
+    };
+    let (checkout, case_path, case_module) = (
+        case.checkout.clone(),
+        case.path.clone(),
+        case.module.as_ref().map(Rc::clone),
+    );
+    // The script of the case, the code it evaluates and the realm resolve against the case's
+    // path (`story:dynamic-import`).
+    let referrer = match request.referrer() {
+        Referrer::Module(module) => module_path(cx.module_host_defined(module).ok().flatten()),
+        Referrer::Script(_) | Referrer::Realm(_) => Some(case_path.clone()),
+    };
+    let Some(path) = referrer.and_then(|r| resolve(&r, &specifier, directory(&case_path))) else {
+        let message = format!("{specifier}: names no file within the case's directory");
+        return throw(cx, ErrorKind::Error, &message);
+    };
+    if path == case_path
+        && !json
+        && let Some(case_module) = case_module
+    {
+        return cx.module_ref(&case_module).ok().map(Ok);
+    }
+    let found = cx
+        .host()
+        .loaded
+        .iter()
+        .find(|(p, j, _)| *p == path && *j == json)
+        .map(|(_, _, module)| *module);
+    if let Some(module) = found {
+        if cx.module_status(module).is_ok() {
+            return Some(Ok(module));
+        }
+        cx.host_mut()
+            .loaded
+            .retain(|(p, j, _)| !(*p == path && *j == json));
+    }
+    let text = match fs::read_to_string(checkout.join(&path)) {
+        Ok(text) => text,
+        Err(error) => {
+            let message = format!("{path}: cannot be read: {error}");
+            return throw(cx, ErrorKind::Error, &message);
+        }
+    };
+    let realm = first_realm(cx)?;
+    if json {
+        return match cx.parse_json_module(realm, Source::Utf8(&text)).ok()? {
+            Ok(module) => {
+                cx.host_mut().loaded.push((path, true, module));
+                Some(Ok(module))
+            }
+            Err(Abrupt::Throw(thrown)) => Some(Err(thrown)),
+            Err(Abrupt::Terminated(_)) => None,
+        };
+    }
+    let defined: HostDefined = Rc::new(ModulePath(path.clone()));
+    match cx
+        .parse_module(realm, Source::Utf8(&text), Some(defined))
+        .ok()?
+    {
+        Parsed::Parsed(module) => {
+            cx.host_mut().loaded.push((path, false, module));
+            Some(Ok(module))
+        }
+        Parsed::Errors(errors) => cx.get(errors.first()?).ok().map(Err),
+        Parsed::Terminated(_) => None,
+    }
+}
+
+/// The first realm of the run, where the loader parses its files and makes its errors.
+fn first_realm(cx: &mut HookCx<'_, RunnerHost>) -> Option<RealmRef> {
+    let realm = cx.host().realms.first().map(Rc::clone)?;
+    cx.realm_ref(&realm).ok()
+}
+
+/// A new error of `kind` with `message`, as the loader's answer.
+fn throw(
+    cx: &mut HookCx<'_, RunnerHost>,
+    kind: ErrorKind,
+    message: &str,
+) -> Option<Result<ModuleRef, Value>> {
+    let realm = first_realm(cx)?;
+    match cx.new_error(realm, kind, message) {
+        Ok(Ok(error)) => Some(Err(Value::Object(error))),
+        _ => None,
+    }
 }
 
 impl Host for RunnerHost {
+    /// The key of the attribute that names a module's type, the one key this host supports
+    /// (`story:json-modules`).
+    const SUPPORTED_IMPORT_ATTRIBUTES: &'static [&'static str] = &["type"];
+
     fn host_enqueue_generic_job(cx: &mut HookCx<'_, Self>, job: Job) {
         cx.host_mut().jobs.push(job);
     }
@@ -98,13 +308,24 @@ impl Host for RunnerHost {
         cx.host_mut().jobs.push(job);
     }
 
+    /// The loader: every load is finished inside the hook. A request the engine hands back
+    /// (`FinishError`) is dropped, which leaves the graph's promise pending, and the run fails
+    /// on that.
     fn host_load_imported_module(cx: &mut HookCx<'_, Self>, request: LoadRequest) {
-        cx.host_mut().loads.push(request);
+        if let Some(result) = load(cx, &request) {
+            drop(cx.finish_loading_imported_module(request, result));
+        }
     }
 
-    /// A fixed instant, the epoch: the lines the runner prints do not depend on when it runs.
-    fn host_system_utc_epoch_nanoseconds(_cx: &mut HookCx<'_, Self>, _global: ObjectRef) -> i128 {
-        0
+    /// The run's clock: 0 at the first read of the run and 1 ms more at every read after, one
+    /// count for every realm of the run. It moves so that a case that waits for the clock (a
+    /// loop until `Date.now()` moved) ends; it counts reads, not time, so the lines the runner
+    /// prints do not depend on when it runs.
+    fn host_system_utc_epoch_nanoseconds(cx: &mut HookCx<'_, Self>, _global: ObjectRef) -> i128 {
+        let host = cx.host_mut();
+        let now = host.clock;
+        host.clock = now.saturating_add(CLOCK_STEP);
+        now
     }
 }
 
@@ -191,10 +412,33 @@ fn install(
             Ok(function) => function,
             Err(abrupt) => return Ok(Err(abrupt)),
         };
+    let gc = match cx.new_host_function(realm_ref, "gc", 0, gc_steps, false, None)? {
+        Ok(function) => function,
+        Err(abrupt) => return Ok(Err(abrupt)),
+    };
+    let html_dda =
+        match cx.new_html_dda_function(realm_ref, "IsHTMLDDA", 0, html_dda_steps, None)? {
+            Ok(function) => function,
+            Err(abrupt) => return Ok(Err(abrupt)),
+        };
+    let detach = match cx.new_host_function(
+        realm_ref,
+        "detachArrayBuffer",
+        1,
+        detach_array_buffer_steps,
+        false,
+        None,
+    )? {
+        Ok(function) => function,
+        Err(abrupt) => return Ok(Err(abrupt)),
+    };
     for (object, name, value) in [
         (dollar, "createRealm", Value::Object(create_realm)),
         (dollar, "evalScript", Value::Object(eval_script)),
+        (dollar, "gc", Value::Object(gc)),
+        (dollar, "IsHTMLDDA", Value::Object(html_dda)),
         (dollar, "global", Value::Object(global)),
+        (dollar, "detachArrayBuffer", Value::Object(detach)),
         (global, "print", Value::Object(print)),
         (global, "$262", Value::Object(dollar)),
     ] {
@@ -262,6 +506,13 @@ fn print_steps(cx: &mut Cx<'_, RunnerHost>, call: HostCall<'_>) -> Completion<Va
     Ok(Value::Undefined)
 }
 
+/// `$262.IsHTMLDDA` (`INTERPRETING.md`, "Host-Defined Functions"; `#sec-IsHTMLDDA-internal-slot`):
+/// a function with the [[IsHTMLDDA]] slot that answers `null` when called with no argument or
+/// with `""`, and for every other call too.
+fn html_dda_steps(_cx: &mut Cx<'_, RunnerHost>, _call: HostCall<'_>) -> Completion<Value> {
+    Ok(Value::Null)
+}
+
 /// `$262.createRealm()`: the `$262` of the next realm made for it. With none left, the run is
 /// marked to be made again with more and is interrupted.
 fn create_realm_steps(cx: &mut Cx<'_, RunnerHost>, _call: HostCall<'_>) -> Completion<Value> {
@@ -276,6 +527,13 @@ fn create_realm_steps(cx: &mut Cx<'_, RunnerHost>, _call: HostCall<'_>) -> Compl
     let value = fault_on_host_error(cx.get(&dollar))?;
     cx.host_mut().kept.push(dollar);
     Ok(value)
+}
+
+/// `$262.gc()` (`INTERPRETING.md`, "Host-Defined Functions"): a request for a full collection,
+/// served at the next safe point or at the end of the entry; answers `undefined`.
+fn gc_steps(cx: &mut Cx<'_, RunnerHost>, _call: HostCall<'_>) -> Completion<Value> {
+    cx.request_collection();
+    Ok(Value::Undefined)
 }
 
 /// `$262.evalScript(sourceText)` (`INTERPRETING.md`, "Host-Defined Functions"): ToString
@@ -304,6 +562,16 @@ fn eval_script_steps(cx: &mut Cx<'_, RunnerHost>, call: HostCall<'_>) -> Complet
         Parsed::Terminated(termination) => return Err(Abrupt::Terminated(termination)),
     };
     fault_on_host_error(cx.evaluate_script(script))?
+}
+
+/// `$262.detachArrayBuffer(buffer)` (`INTERPRETING.md`, "Host-Defined Functions"): the
+/// DetachArrayBuffer (`#sec-detacharraybuffer`) of the ArrayBuffer, with no key, and null. A
+/// value that is not an ArrayBuffer is a `TypeError`.
+fn detach_array_buffer_steps(cx: &mut Cx<'_, RunnerHost>, call: HostCall<'_>) -> Completion<Value> {
+    let buffer = call.args.first().copied().unwrap_or(Value::Undefined);
+    let object = fault_on_host_error(cx.to_object(buffer))??;
+    fault_on_host_error(cx.detach_array_buffer(object))??;
+    Ok(Value::Null)
 }
 
 /// The realm of the `evalScript` function `callee`: the realm the host keeps at the index of

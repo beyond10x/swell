@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T09:19:26Z",
+  "actor": "human:operator",
+  "artifact": "story:cli-module-loader",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the full run on wave/big-3 at db586d13, the head with this unit merged: test262 total 53801 8982 7 44812 38370 6440 2 and test262-slice 11 1294 1846 0 0 1294 1294 0 0; against the run before the merge no run changes its outcome (85556 run lines in both, 0 pass anew, 0 fail anew); the story has no case of test262; on the unit head b6b05c42, by the unit runs: the test binary of the crate swell-cli runs 84 tests, all passed, and 83 with a collection at every safe point, the older test a_memory_budget_exits_4 left out; the formatter and clippy exit 0; ten mutants of the loader and of the exit statuses each fail a named test; read by the coordinator: the diff of correction 2 in crates/cli/src and the page website/docs/embedding.md; not done: a file that grows between the read of its length and the read of its text, a socket, and the pass 1 mutants planted again on the last head",
+    "reference": "crates/cli/tests/shell.rs at db586d13"
+  }
+}

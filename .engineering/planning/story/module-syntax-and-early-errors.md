@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:module-syntax-and-early-errors
 kind: story
-status: active
+status: implemented
 title: 'The parser''s Module goal: import and export declarations of every form, attributes and module early errors, with namespace imports and top-level await held'
 summary: swell_syntax::parse_module, the Module goal (strict, no HTML-like comments), every import and export form with attributes and string names, the five lists of entries, module early errors; import and export in a Script become SyntaxErrors; holds namespace import and top-level await with held sources of the Module goal. Order 1; 3 cases.
 relations:
@@ -44,10 +44,11 @@ scope:
   path: crates/syntax/tests/sources/refused/export-declaration.js
 - confidence: cited
   path: crates/syntax/tests/sources/refused/import-declaration.js
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:09Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:10Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-28T10:14:55Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -102,3 +103,56 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 `import()` and `import.meta` (`story:import-call-and-import-meta-syntax`); compiling a module (`story:module-code-compiles`); module records, `Agent::parse_module` and the runner's module runs (`story:module-records-loading-and-module-runs`); lifting the holds (`story:module-namespace-objects`, `story:top-level-await`); HTML-like comments in a Script (slice 18).
+
+## As delivered
+
+Delivered on `impl/modsyntax` at `e70216ea` (base `191775ed`; `c0c5dcc8` the work,
+`34f8fde6`, `d35d8ea7` and `e70216ea` three corrections), after two adversary passes
+(`review-result:adversary-modsyntax-pass-1`, `review-result:adversary-modsyntax-pass-2`)
+and the coordinator's read (`review-result:modsyntax-coordinator-read`). Where the code
+differs from the text above, the code holds, and the stories that build on it read this
+list:
+
+- Attributes of a module request are sorted by key in UTF-16 order, as
+  WithClauseToAttributes of the pinned draft says (the text above: source order). Two
+  requests with the same specifier and the same attributes in another order are one
+  request.
+- `module_request` of an import or export entry is an index into `Module::requests`, which
+  holds each request once, in order of first appearance.
+- The entry tables of the pinned draft are tables 54 and 56 (the text above: 61 and 63).
+- `import * as ns from "a"; export { ns };` is an indirect export entry whose import name
+  is the namespace, as ParseModule of the pinned draft says.
+- `Module::body` holds each statement-list item and, for an export, the statement it
+  holds; `export default <expression>` is a `Stmt::Expression`.
+- A nameless `export default function () {}` or `class {}` has the name `None` and the
+  local export entry `*default*`: under the flag `default_declaration`, which only
+  `parser/module.rs` sets, `binding_identifier` of `parser/statement.rs` answers an empty
+  name at a token that is no name, and `parser/module.rs` takes it off the declaration.
+- `Module` is a type of `crates/syntax/src/lib.rs` with the fields `items`, `body`,
+  `requests`, `import_entries`, `local_export_entries`, `indirect_export_entries`,
+  `star_export_entries`, `top_level_await` and `scope`.
+- `Parser::hold(construct, slice, span)` takes the span. The parser has the flags `module`,
+  `top_level_await` and `default_declaration`; the lexer has `module`.
+- `import(` and `import.` at the start of a module item go through `statement()` and reach
+  the refusal arms of a Script, unchanged.
+- A legacy octal escape or `\8`, `\9` in a module specifier or an attribute string is an
+  error of the parser.
+- `Module::scope` is the scope analysis of a Script over `Module::body`. Against the
+  draft's lists of a module it differs in three places, each of which
+  `story:module-code-compiles` makes from the tree: the names of top-level function
+  declarations are among its var names (lexical in a module); it holds no import binding
+  (they are in `Module::import_entries`); it holds no `*default*` binding of a default
+  expression or of a nameless default declaration, and no nameless default function to
+  instantiate.
+- `crates/compiler/tests/compile.rs` joined the writes: its test
+  `held_sources_compile_once_nothing_in_them_is_held` reads a held source named `module-*`
+  through `parse_module`, and for such a source with nothing held it panics until
+  `story:module-code-compiles`.
+- Tests: 38 in `modules::` (the text above: 16) and 5 in the test module of
+  `parser/module.rs`; 43 new tests in 1.647 CPU seconds together. The two library cases
+  `held_forms_answer_their_module_once_lifted` and `held_refusals_stand_at_the_first_token`
+  read the tree behind the three holds, so the stories that lift a hold find the entries,
+  the flag and the spans of those forms held already.
+- The part run: `passed 988 bound 988 B 986 F 2 R 0`, `test262-slice 11 3 6 0 0 3 3 0 0`.
+- `conformance/test262/later-parts.tsv` names the old refusal messages of the tokens
+  `import` and `export`; `story:slice-11-conformance-close` writes that file.

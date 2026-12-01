@@ -1,0 +1,14 @@
+script locals 0
+  declare 0
+  0000 2:8 GetGlobal "specifier"
+  0001 2:1 ImportCall
+  0002 2:1 StoreCompletion
+  0003 0:0 LoadCompletion
+  0004 0:0 Return
+
+function 0 declaration "f" length 0 locals 0
+  0000 3:30 String "./a.js"
+  0001 3:23 ImportCall
+  0002 3:16 Return
+  0003 3:1 Undefined
+  0004 3:1 Return

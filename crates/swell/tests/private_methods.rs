@@ -472,12 +472,12 @@ fn instances() -> u64 {
     }
 }
 
-/// The room above a fresh agent and realm that the memory budget of
+/// The room above a fresh agent and realm with its script parsed that the memory budget of
 /// [`instances_are_charged_to_the_memory_budget`] leaves: 256 KiB, a few thousand instances, and
-/// 20 KiB with a collection at every safe point (for the time: 32 KiB took 0.8 s a round there;
-/// 16 KiB, `classes::ROOM`, does not hold the parse of the script).
+/// 14 KiB with a collection at every safe point (for the time: 32 KiB took 0.8 s a round there;
+/// 12 KiB does not hold what the parse holds for a while above what it keeps).
 const ROOM: u64 = if cfg!(feature = "collect-every-safe-point") {
-    20 * 1024
+    14 * 1024
 } else {
     256 * 1024
 };
@@ -539,22 +539,22 @@ fn instances_are_charged_to_the_memory_budget() {
         with_private >= with_plain + 16 * count,
         "{with_private} with private methods, {with_plain} without"
     );
-    // The memory budget: [`ROOM`] above what a fresh agent and realm hold.
+    // The memory budget: [`ROOM`] above what a fresh agent and realm hold with the script
+    // parsed. The parse grows arenas by steps that fit no size of the realm, so a budget read
+    // before it met the parse at 200 host functions of `task test-realm-sizes`.
+    let source = "(function () { class P { #m() {} get #a() { return 1; } }\n\
+                  var keep = []; for (;;) keep.push(new P(), new P(), new P(), new P()); })();";
     let fresh = {
         let mut agent = support::host::agent().unwrap();
-        let _realm = support::host::realm(&mut agent);
+        let realm = support::host::realm(&mut agent);
+        let _kept = parse(&mut agent, &realm, source);
         agent.heap_bytes().unwrap()
     };
     let mut small = limits();
     small.memory_bytes = fresh + ROOM;
     let mut agent = agent_with(small).unwrap();
     let small_realm = support::host::realm(&mut agent);
-    let kept = parse(
-        &mut agent,
-        &small_realm,
-        "(function () { class P { #m() {} get #a() { return 1; } }\n\
-           var keep = []; for (;;) keep.push(new P(), new P(), new P(), new P()); })();",
-    );
+    let kept = parse(&mut agent, &small_realm, source);
     let mut readings = Vec::new();
     for _ in 0..3 {
         let outcome = agent.evaluate_script(&kept).unwrap();
@@ -582,8 +582,8 @@ fn a_private_method_recursion_stops_at_frame_depth() {
         limits.steps_per_entry = 5_000;
     }
     let source = "class A {\n\
-           #m(n) { return this.#m(n + 1); }\n\
-           static #s(n) { return A.#s(n + 1); }\n\
+           #m(n) { return 1 + this.#m(n + 1); }\n\
+           static #s(n) { return 1 + A.#s(n + 1); }\n\
            get #g() { return this.#g; }\n\
            set #t(v) { this.#t = v; }\n\
            m() { return this.#m(0); } static s() { return A.#s(0); }\n\
@@ -1045,19 +1045,63 @@ var ca = new A(), cb = new B(), ce = new E(), cf = new F();\n\
     let setup = format!(
         "{NAMED_OUTSIDE_ASCII}var ca = new A(), started = 0, answer = \"\", pads = [];\n0;"
     );
+    // A Number answer is written by Rust, not by ToString of the engine: the String that
+    // `describe` makes for it takes room under the budget the sweep fits, and ended a run of the
+    // sweep in the budget at 128 and 136 host functions of `task test-realm-sizes`.
+    let go = |agent: &mut Agent<TestHost>, r: &swell::Realm, script: &swell::Script| {
+        let outcome = agent.evaluate_script(script).unwrap();
+        if let HostOutcome::Normal(root) = &outcome {
+            let value = agent.with_cx(r, |cx| cx.get(root).unwrap()).unwrap();
+            if let Value::Number(number) = value {
+                return Outcome::Normal(number.to_string());
+            }
+        }
+        describe(agent, r, outcome)
+    };
+    let set = |_: &mut Agent<TestHost>, units: u64| PAD_UNITS.store(units, Ordering::Relaxed);
+    let collect = |agent: &mut Agent<TestHost>| {
+        assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
+    };
+    let none = Outcome::Normal("\"none\"".to_string());
+    // What the agent under the budget does before the sweep, in this order: the host function,
+    // the setup, the parses of the six scripts and three runs of the lookup, each followed by a
+    // collection. The base's agent does it too, before its reading is taken, so the base holds
+    // what these take: the records and the Strings of the parses, and a growth of an arena or a
+    // table where the realm's size has one at its capacity (tens of KiB, a step the sweep's
+    // window of bytes would otherwise meet at one size of the realm and not at the next).
+    let prepare = |agent: &mut Agent<TestHost>, r: &swell::Realm| {
+        support::script::define_function(agent, r, "padUnits", 0, pad_units, false);
+        assert_eq!(eval_text(agent, r, &setup), zero);
+        let scripts = [
+            "started = 0; (function () { var h = \"x\".repeat(padUnits()); started = 1; answer = ca.m(\"this.#ä\"); })(); 0;",
+            "started;",
+            "answer;",
+            "answer = \"\"; 0;",
+            "pads.push(\"x\".repeat(padUnits())); 0;",
+            "pads.pop(); 0;",
+        ]
+        .map(|source| parse(agent, r, source));
+        let [run, _, answer, clear, _, _] = &scripts;
+        for _ in 0..3 {
+            set(agent, 0);
+            assert_eq!(go(agent, r, run), zero);
+            assert_eq!(go(agent, r, answer), none);
+            assert_eq!(go(agent, r, clear), zero);
+            collect(agent);
+        }
+        // Free slots of the arena of Strings for the sweep's pads (it pushes about 45 of them
+        // at most) and for the answers `go` reads: a realm that leaves a slot or two free after
+        // a collection has the arena full after the first pad, and the next String is a step of
+        // tens of KiB, which no room of the sweep holds.
+        support::host::leave_free_string_slots(agent, r, 128);
+        collect(agent);
+        scripts
+    };
     let base = {
         let mut probe = agent().unwrap();
         let r = realm(&mut probe);
-        assert_eq!(eval_text(&mut probe, &r, &setup), zero);
-        assert_eq!(
-            eval_text(
-                &mut probe,
-                &r,
-                "answer = ca.m(\"this.#ä\"); answer = \"\"; 0;"
-            ),
-            zero
-        );
-        assert!(matches!(probe.collect(), Ok(HostOutcome::Normal(_))));
+        let _scripts = prepare(&mut probe, &r);
+        collect(&mut probe);
         probe.heap_bytes().unwrap()
     };
     let mut l = limits();
@@ -1065,53 +1109,27 @@ var ca = new A(), cb = new B(), ce = new E(), cf = new F();\n\
     let budget = l.memory_bytes;
     let mut agent = agent_with(l).unwrap();
     let r = realm(&mut agent);
-    support::script::define_function(&mut agent, &r, "padUnits", 0, pad_units, false);
-    assert_eq!(eval_text(&mut agent, &r, &setup), zero);
-    let scripts = [
-        "started = 0; (function () { var h = \"x\".repeat(padUnits()); started = 1; answer = ca.m(\"this.#ä\"); })(); 0;",
-        "started;",
-        "answer;",
-        "answer = \"\"; 0;",
-        "pads.push(\"x\".repeat(padUnits())); 0;",
-        "pads.pop(); 0;",
-    ]
-    .map(|source| parse(&mut agent, &r, source));
+    let scripts = prepare(&mut agent, &r);
     let [run, started, answer, clear, push, pop] = &scripts;
-    let go = |agent: &mut Agent<TestHost>, script: &swell::Script| {
-        let outcome = agent.evaluate_script(script).unwrap();
-        describe(agent, &r, outcome)
-    };
-    let set = |_: &mut Agent<TestHost>, units: u64| PAD_UNITS.store(units, Ordering::Relaxed);
-    let collect = |agent: &mut Agent<TestHost>| {
-        assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
-    };
-    let none = Outcome::Normal("\"none\"".to_string());
-    for _ in 0..3 {
-        set(&mut agent, 0);
-        assert_eq!(go(&mut agent, run), zero);
-        assert_eq!(go(&mut agent, answer), none);
-        assert_eq!(go(&mut agent, clear), zero);
-        collect(&mut agent);
-    }
     // The bytes a code unit of `"x".repeat` costs, after a first push grew `pads`: 8 bytes
     // are `step` units.
     set(&mut agent, 4096);
-    assert_eq!(go(&mut agent, push), zero);
-    assert_eq!(go(&mut agent, pop), zero);
+    assert_eq!(go(&mut agent, &r, push), zero);
+    assert_eq!(go(&mut agent, &r, pop), zero);
     collect(&mut agent);
     let held = agent.heap_bytes().unwrap();
-    assert_eq!(go(&mut agent, push), zero);
+    assert_eq!(go(&mut agent, &r, push), zero);
     collect(&mut agent);
     let per_unit = (agent.heap_bytes().unwrap() - held).div_ceil(4096).max(1);
     let step = (8 / per_unit).max(1);
-    assert_eq!(go(&mut agent, pop), zero);
+    assert_eq!(go(&mut agent, &r, pop), zero);
     collect(&mut agent);
     let room_now = |agent: &Agent<TestHost>| budget.saturating_sub(agent.heap_bytes().unwrap());
     let (mut target, mut answered, mut ended, mut rounds) = (2048u64, 0u32, 0u32, 0u32);
     while answered == 0 && target < (32 << 10) {
         rounds += 1;
         while room_now(&agent) < target {
-            assert_eq!(go(&mut agent, pop), zero);
+            assert_eq!(go(&mut agent, &r, pop), zero);
             collect(&mut agent);
         }
         let mut shift = 0;
@@ -1122,7 +1140,7 @@ var ca = new A(), cb = new B(), ce = new E(), cf = new F();\n\
                 break;
             }
             set(&mut agent, units);
-            if go(&mut agent, push) == zero {
+            if go(&mut agent, &r, push) == zero {
                 shift = 0;
             } else {
                 shift += 1;
@@ -1135,10 +1153,10 @@ var ca = new A(), cb = new B(), ce = new E(), cf = new F();\n\
         let (mut u, mut before) = (0u64, 0u32);
         while before < 8 {
             set(&mut agent, u);
-            let outcome = go(&mut agent, run);
-            let began = go(&mut agent, started) == Outcome::Normal("1".to_string());
+            let outcome = go(&mut agent, &r, run);
+            let began = go(&mut agent, &r, started) == Outcome::Normal("1".to_string());
             if outcome == zero {
-                assert_eq!(go(&mut agent, answer), none, "{target} {u}");
+                assert_eq!(go(&mut agent, &r, answer), none, "{target} {u}");
                 answered += 1;
             } else {
                 assert_eq!(
@@ -1146,14 +1164,17 @@ var ca = new A(), cb = new B(), ce = new E(), cf = new F();\n\
                     Outcome::Terminated(Termination::MemoryBudget),
                     "{target} {u}"
                 );
-                assert_eq!(go(&mut agent, answer), Outcome::Normal("\"\"".to_string()));
+                assert_eq!(
+                    go(&mut agent, &r, answer),
+                    Outcome::Normal("\"\"".to_string())
+                );
                 if began {
                     ended += 1;
                 } else {
                     before += 1;
                 }
             }
-            assert_eq!(go(&mut agent, clear), zero);
+            assert_eq!(go(&mut agent, &r, clear), zero);
             set(&mut agent, 0);
             collect(&mut agent);
             assert_eq!(
@@ -2168,6 +2189,17 @@ const LEVELS: &str = "class A { #a() { return 1; } static check(o) { return o.#a
      static check(o) { try { o.#b(); o.#c(); o.#d(); o.#e(); o.#f(); return A.check(o); } catch (e) { return 'partial'; } } }\n\
    var keep = null; 0;";
 
+/// The failed constructions [`memory_budget_at_every_8_bytes_across_two_levels`] repeats at its
+/// last budget: 1,000, the full count, in the lane `slow` (`SWELL_FULL_COUNTS=1`); 100 otherwise.
+#[cfg(not(feature = "collect-every-safe-point"))]
+fn repeated_failures() -> usize {
+    if std::env::var("SWELL_FULL_COUNTS").is_ok_and(|value| value == "1") {
+        1_000
+    } else {
+        100
+    }
+}
+
 /// The length of `h` in [`memory_budget_at_every_8_bytes_across_two_levels`], read
 /// by the host function `padLength`, so that the entry that makes it is parsed once.
 #[cfg(not(feature = "collect-every-safe-point"))]
@@ -2193,18 +2225,82 @@ fn pad_length(
 /// in a row answered. Every run answers (and `B.check(keep)` reads every element) or ends in the
 /// memory budget (and `keep` stays `null`); after each, `keep = null` and a collection give
 /// `heap_bytes()` back its reading after the round's pads. At the last `u` whose construction
-/// started and ended in the budget, 1,000 failed constructions, each with a collection, leave
-/// the reading of that round too.
+/// started and ended in the budget, [`repeated_failures`] failed constructions, each with a
+/// collection, leave the reading of that round too: 1,000 in the lane `slow`
+/// (`SWELL_FULL_COUNTS=1`), 100 in the gate. The sweep reads the reading after every one of its
+/// runs, so a charge left over by a failure is seen at its first run; the repetition adds the
+/// failures beyond the sweep's own, for a charge that a count of failures brings (a table that
+/// grows at its n-th entry). At 1,000 the loop took 0.85 CPU seconds of the test's 1.39 alone in
+/// the default mode (measured on 2026-11-30).
 #[cfg(not(feature = "collect-every-safe-point"))]
 #[test]
 fn memory_budget_at_every_8_bytes_across_two_levels() {
     use std::sync::atomic::Ordering;
     let zero = Outcome::Normal("0".to_string());
     let done = Outcome::Normal("true".to_string());
+    // What the agent under the budget does before the sweep, in this order: the host function,
+    // the setup, the parses of the eight scripts and three constructions, each followed by a
+    // collection. The base's agent does it too, before its reading is taken, so the base holds
+    // what these take: the records and the Strings of the parses, the table of the names, and a
+    // growth of an arena or a table where the realm's size has one at its capacity (tens of KiB,
+    // which the 64 KiB above the base do not hold once and the sweep's window meets at one size
+    // of the realm and not at the next).
+    let prepare = |agent: &mut Agent<TestHost>, r: &swell::Realm| {
+        support::script::define_function(agent, r, "padLength", 0, pad_length, false);
+        assert_eq!(
+            eval_text(agent, r, &format!("var started = 0, pads = []; {LEVELS}")),
+            zero
+        );
+        let scripts = [
+            "started = 0; (function () { var h = \"x\".repeat(padLength()); started = 1; keep = new B(); })(); 0;",
+            "started;",
+            "B.check(keep);",
+            "keep === null;",
+            "keep = null; 0;",
+            "pads.pop(); 0;",
+            "pads.push(\"x\".repeat(padLength())); 0;",
+            "keep = new B(); 0;",
+        ]
+        .map(|source| parse(agent, r, source));
+        let [run, started, check, unset, clear, pop, push, make] = &scripts;
+        for _ in 0..3 {
+            for script in [make, clear] {
+                let outcome = agent.evaluate_script(script).unwrap();
+                assert_eq!(describe(agent, r, outcome), zero);
+            }
+            assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
+        }
+        // Every script of the sweep once, with a pad of 8 code units: the entry that makes `h`
+        // (a call, an environment and a function) takes slots the constructions above do not,
+        // and where an arena of the realm is full to its capacity its first run grows it by
+        // tens of KiB (115,672 bytes at 86 host functions): in the base's agent as well as in
+        // the agent under the budget, that growth is in the base.
+        PAD_LENGTH.store(8, Ordering::Relaxed);
+        for (script, wanted) in [
+            (run, &zero),
+            (started, &Outcome::Normal("1".to_string())),
+            (check, &done),
+            (clear, &zero),
+            (unset, &done),
+            (push, &zero),
+            (pop, &zero),
+        ] {
+            let outcome = agent.evaluate_script(script).unwrap();
+            assert_eq!(&describe(agent, r, outcome), wanted);
+        }
+        PAD_LENGTH.store(0, Ordering::Relaxed);
+        assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
+        // Free slots of the arena of Strings for the sweep's pads (it pushes about 20 a round)
+        // and for the answers `describe` makes: see the same call in
+        // `a_direct_eval_finds_a_name_outside_ascii_and_through_escapes`.
+        support::host::leave_free_string_slots(agent, r, 128);
+        assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
+        scripts
+    };
     let base = {
         let mut probe = support::host::agent().unwrap();
         let r = realm(&mut probe);
-        assert_eq!(eval_text(&mut probe, &r, LEVELS), zero);
+        let _scripts = prepare(&mut probe, &r);
         assert!(matches!(probe.collect(), Ok(HostOutcome::Normal(_))));
         probe.heap_bytes().unwrap()
     };
@@ -2213,36 +2309,12 @@ fn memory_budget_at_every_8_bytes_across_two_levels() {
     let budget = l.memory_bytes;
     let mut agent = agent_with(l).unwrap();
     let r = realm(&mut agent);
-    support::script::define_function(&mut agent, &r, "padLength", 0, pad_length, false);
-    assert_eq!(
-        eval_text(
-            &mut agent,
-            &r,
-            &format!("var started = 0, pads = []; {LEVELS}")
-        ),
-        zero
-    );
-    let scripts = [
-        "started = 0; (function () { var h = \"x\".repeat(padLength()); started = 1; keep = new B(); })(); 0;",
-        "started;",
-        "B.check(keep);",
-        "keep === null;",
-        "keep = null; 0;",
-        "pads.pop(); 0;",
-        "pads.push(\"x\".repeat(padLength())); 0;",
-        "keep = new B(); 0;",
-    ]
-    .map(|source| parse(&mut agent, &r, source));
-    let [run, started, check, unset, clear, pop, push, make] = &scripts;
+    let scripts = prepare(&mut agent, &r);
+    let [run, started, check, unset, clear, pop, push, _] = &scripts;
     let go = |agent: &mut Agent<TestHost>, script: &swell::Script| {
         let outcome = agent.evaluate_script(script).unwrap();
         describe(agent, &r, outcome)
     };
-    for _ in 0..3 {
-        assert_eq!(go(&mut agent, make), zero);
-        assert_eq!(go(&mut agent, clear), zero);
-        assert!(matches!(agent.collect(), Ok(HostOutcome::Normal(_))));
-    }
     let room_now = |agent: &Agent<TestHost>| budget.saturating_sub(agent.heap_bytes().unwrap());
     let (mut target, mut streak, mut ended, mut before, mut answered) =
         (2048u64, 0u32, 0u32, 0u32, 0u32);
@@ -2321,7 +2393,7 @@ fn memory_budget_at_every_8_bytes_across_two_levels() {
         "the last failure was in an earlier round"
     );
     PAD_LENGTH.store(u, Ordering::Relaxed);
-    for _ in 0..1_000 {
+    for _ in 0..repeated_failures() {
         assert_eq!(
             go(&mut agent, run),
             Outcome::Terminated(Termination::MemoryBudget)

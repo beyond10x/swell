@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:swell-num-bigint-powers-shifts-and-bits
 kind: story
-status: active
+status: implemented
 title: 'swell-num BigInt: exponentiation, shifts, two''s complement bitwise operations, asIntN and asUintN'
 summary: pow.rs, shift.rs, bitwise.rs under crates/num/src/bigint/ with their cost and bit bounds; order 2; no case.
 relations:
@@ -19,10 +19,11 @@ scope:
   path: crates/num/src/bigint/shift.rs
 - confidence: inferred
   path: crates/num/tests/bigint_ops.rs
-revision: 9
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:12Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:13Z", actor: "human:operator", revision: 9, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-28T19:00:49Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -66,3 +67,59 @@ The 11 tests named in Change pass, run by the binaries of this change and not as
 ## Out of scope
 
 The operators of the language and their charges (`story:bigint-arithmetic-and-bitwise-operators`); `BigInt.asIntN` and `asUintN` as builtins, with `ToIndex` and the limit (`story:bigint-constructor-and-prototype`); anything outside `crates/num/`.
+
+## As delivered
+
+Delivered on `impl/bigpow` at `3fc50893` (base `64def947`; `3976bf9a` the work, `f671282f`
+and `9c316258` two corrections, `3fc50893` the design's sentences of decision 6), after two
+adversary passes (`review-result:adversary-bigpow-pass-1`,
+`review-result:adversary-bigpow-pass-2`) and the coordinator's read
+(`review-result:bigpow-coordinator-read`). Where the code differs from the text above, the
+code holds, and the stories that build on it read this list:
+
+- Files: `crates/num/src/bigint/{pow,shift,bitwise}.rs`; `crates/num/tests/bigint_ops.rs`
+  (2,047 lines; the text above: about 280). `crates/num/src/bigint.rs` has the three `mod`
+  lines where the formatter sorts them (the text above: appended after the core's), the
+  re-exports and three bullets of its module doc. `crates/num/tests/bigint.rs` has the new
+  files and cost functions in the two lists of
+  `every_cost_function_is_held_by_the_cost_test`.
+- Every operation takes the counter as its last argument, as the core's do:
+  `x.pow(&e, c) -> Result<BigInt, Power>` with `Power::{NegativeExponent, Alloc}`;
+  `x.shl(&s, c)` and `x.shr(&s, c) -> Result<BigInt, Alloc>`; `x.and(&y, c)`, `x.or(&y, c)`,
+  `x.xor(&y, c)`, `x.not(c)`; `as_int_n(bits, &x, c)` and `as_uint_n(bits, &x, c) ->
+  Result<BigInt, Alloc>`.
+- Costs and bit bounds: `pow_cost(&base, &e)` and `pow_bits(&base, &e)` (both 0 for a
+  negative exponent); `shift_cost(&x, &s, left)` and `shift_bits(&x, &s, left)` with `left`
+  true for `<<`; `bitwise_cost(a_limbs, b_limbs)` (for `not`: `bitwise_cost(a_limbs, 0)`)
+  and `bitwise_bits(Bitwise::{And, Or, Xor, Not}, a_bits, a_negative, b_bits, b_negative)`;
+  `as_n_cost(bits, bit_len, negative, signed)` and `as_n_bits(bits, bit_len, negative,
+  signed)`.
+- A power multiplies untrimmed operands whose lengths the base's bit length b and the
+  exponent decide alone (⌈b·k / 64⌉ limbs for base^k), in two buffers of the length of its
+  last product, both reserved before the first limb operation: its count of limb
+  operations equals `pow_cost`. A base of 0, 1 or −1 costs one limb operation whatever the
+  exponent; an exponent longer than 64 bits with any other base is `Power::Alloc`. For a
+  base of 2 the operands have about twice the limbs of the value and the result keeps about
+  twice the room (`a_power_of_2_works_on_twice_the_limbs_of_its_value`).
+- `pow`, `shl`, `shr` (a negative count is a left shift) and `as_uint_n` have no limit of
+  their own and reserve what their arguments ask (`as_uint_n(2^32, −1n)`: 2^26 limbs): the
+  caller compares the lower bound of `pow_bits`, `shift_bits` or `as_n_bits` with its limit
+  and charges the cost before it calls. A left shift of a non-zero value by a count longer
+  than 64 bits is `Err(Alloc)` before anything is reserved; a right shift by any count
+  answers 0n or −1n without a loop over the count.
+- A left shift counts the zero limbs written below the shifted value.
+- `bitwise_bits`: a lower bound is a bound to refuse by, the fewest bits a result of these
+  lengths can have, and not the result's length; the doc says per key (operation, signs,
+  order of the bit lengths) whether both bounds are reached at every pair of lengths.
+  Tightened beyond the text above where the result's length is fixed: `and` of two
+  non-negative operands of equal bits; `and` of mixed signs whose negative operand has
+  fewer bits; `xor` of two non-negative operands; `xor` of two negative operands of
+  different bits; `xor` of mixed signs whose non-negative operand has more bits.
+- Every operation tells the counter of every buffer it frees: run twice on one counter it
+  peaks as once, and its peak equals the sum of its buffers.
+- Tests: `bigint_ops::` 25 (the text above: 11); `swell-num --test main` 238. The
+  acceptance's "the 16 of `bigint::`" are 60. The unit's operations are not in the core's
+  three shared tests (the ends of `u64`, the peak as a sum, each bound reached):
+  `bigint_ops.rs` holds each under the same or a like name.
+- In the pinned draft BigIntBitwiseOp is 6.1.6.2.14 and the three operators .15 to .17
+  (the text above: .17 and .18 to .20); the code cites anchors.

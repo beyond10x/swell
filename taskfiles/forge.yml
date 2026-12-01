@@ -9,17 +9,311 @@ vars:
 
 tasks:
   forge-check:
-    desc: Fail when the gate's compiler or check-runner's variables differ from what the forge's runner has, or when the release workflow and its documents disagree; runs toolchain-check, runner-env-check and release-targets-check.
+    desc: Fail when the gate's compiler or check-runner's variables differ from what the forge's runner has, when a job of the lane's workflow installs fewer tools than the gate's, when the lane's jobs do not run each part of task slow once, when a job starts a cargo call before the toolchain's proxy has run alone, when a job runs a task that reads the pinned test262 checkout before it is fetched, or when the release workflow and its documents disagree; runs toolchain-check, workflow-tools-check, slow-jobs-check, slow-proxy-check, slow-fetch-check, runner-env-check and release-targets-check.
     summary: |
       The local gate equals the forge (the organization's rule of that name; story
-      local-gate-equals-forge). Runs toolchain-check, then runner-env-check, then
-      release-targets-check (story releases-ship-static-binaries); each prints its line, and
-      the first that fails stops it. Reads no build output and builds nothing.
+      local-gate-equals-forge). Runs toolchain-check, then workflow-tools-check (story
+      the-lane-slow-installs-every-tool-the-gate-installs), then slow-jobs-check (story
+      the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices), then
+      slow-proxy-check (the same story, its forge run of 2026-12-01), then slow-fetch-check (the
+      same story, its forge run 46609860831), then runner-env-check,
+      then release-targets-check (story releases-ship-static-binaries); each
+      prints its line, and the first that fails stops it. Reads no build output and builds
+      nothing.
     silent: true
     cmds:
       - task: toolchain-check
+      - task: workflow-tools-check
+      - task: slow-jobs-check
+      - task: slow-proxy-check
+      - task: slow-fetch-check
       - task: runner-env-check
       - task: release-targets-check
+
+  workflow-tools-check:
+    desc: Fail when a step "Install ..." of check.yml is not a step of each job of slow.yml with the same name, env and run.
+    summary: |
+      Fail when a job of the lane's workflow installs fewer tools than the gate's (story
+      the-lane-slow-installs-every-tool-the-gate-installs). The lane slow runs planted scripts
+      that call the tools the gate installs; a tool its workflow does not install fails there on
+      the forge only, where the build node has every tool installed. The lane runs as three jobs,
+      each on a runner of its own (the operator's choices of 2026-12-01, story
+      the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices), so every step of
+      CHECK_WORKFLOW (default .github/workflows/check.yml) whose name starts with "Install "
+      must be a step of each job of SLOW_WORKFLOW (default .github/workflows/slow.yml) with the
+      same name, the same env and the same run (the keys if, id and the like may differ:
+      check.yml skips an install for a change that is only planning or site, the lane never
+      does). In CHECK_WORKFLOW a step's first job gives its env and run.
+
+      Both files are read as text, under the key steps:, with awk; nothing of the forge is
+      called. A job is a key two columns in under the top-level key jobs:. A step is a line "-
+      <key>:" at the indent of the first one under steps:; its keys stand two columns right of
+      the dash; the lines of env and run are the lines of their blocks, blank lines inside
+      included, compared as written after the key's indent.
+
+      A step a job of the lane lacks is named as "workflow-tools-check: <slow>: the job <job>
+      lacks the step "<name>" that <check>:<line> has". An env or run that differs is named as
+      "workflow-tools-check: <slow>:<line>: the step "<name>" of the job <job> differs in
+      env|run from <check>:<line>: <slow text> against <check text>" (the first line that
+      differs; "nothing" where a block is shorter). A missing file, a CHECK_WORKFLOW with no
+      step "Install ..." and a SLOW_WORKFLOW with no job fail too. It prints
+      "workflow-tools-check: <n> install step(s) of <check> are in each of the <k> job(s) of
+      <slow> with the same name, env and run".
+      tests/gate/workflow-tools-check-refuses-a-lane-without-a-tool-of-the-gate.sh holds it,
+      with a second job that lacks the step "Install ess" among its cases.
+    silent: true
+    vars:
+      CHECK_WORKFLOW: '{{.CHECK_WORKFLOW | default ".github/workflows/check.yml"}}'
+      SLOW_WORKFLOW: '{{.SLOW_WORKFLOW | default ".github/workflows/slow.yml"}}'
+    env:
+      CHECK_WORKFLOW: '{{.CHECK_WORKFLOW}}'
+      SLOW_WORKFLOW: '{{.SLOW_WORKFLOW}}'
+    cmds:
+      - |
+        for f in "$CHECK_WORKFLOW" "$SLOW_WORKFLOW"; do
+          [ -f "$f" ] || { echo "workflow-tools-check: $f is missing"; exit 1; }
+        done
+        awk '
+          function close_step(  k, i, n) {
+            if (open && name ~ /^Install /) {
+              for (k = 1; k <= 2; k++) {
+                n = cnt[k]
+                while (n > 0 && txt[k, n] == "") n--
+                cnt[k] = n
+              }
+              if (!((f, job, name) in seen)) {
+                seen[f, job, name] = 1
+                if (!((f, name) in first)) {
+                  first[f, name] = job
+                  nsteps[f]++
+                  order[f, nsteps[f]] = name
+                }
+                at[f, job, name] = namenr
+                for (k = 1; k <= 2; k++) {
+                  size[f, job, name, k] = cnt[k]
+                  for (i = 1; i <= cnt[k]; i++) { body[f, job, name, k, i] = txt[k, i]; nr[f, job, name, k, i] = lnr[k, i] }
+                }
+              }
+            }
+            open = 0; name = ""; cnt[1] = 0; cnt[2] = 0; key = 0
+          }
+          function keyline(s, nrn,  k, v) {
+            key = 0
+            if (match(s, /^[A-Za-z_-]+:/) == 0) return
+            k = substr(s, 1, RLENGTH - 1)
+            v = substr(s, RLENGTH + 1)
+            sub(/^[ \t]+/, "", v)
+            if (k == "name") {
+              gsub(/^["\047]|["\047]$/, "", v)
+              name = v; namenr = nrn
+            } else if (k == "env" || k == "run") {
+              key = (k == "env") ? 1 : 2
+              if (v != "") { cnt[key]++; txt[key, cnt[key]] = v; lnr[key, cnt[key]] = nrn }
+            }
+          }
+          FNR == 1 { close_step(); f++; file[f] = FILENAME; instep = 0; sind = -1; injobs = 0; job = "" }
+          {
+            line = $0
+            sub(/[ \t\r]+$/, "", line)
+            ind = line; sub(/[^ ].*$/, "", ind); ind = length(ind)
+            text = substr(line, ind + 1)
+          }
+          ind == 0 && line != "" && text !~ /^#/ { close_step(); instep = 0; injobs = (text == "jobs:"); job = ""; next }
+          injobs && ind == 2 && text ~ /^[A-Za-z0-9_-]+:$/ {
+            close_step(); instep = 0; sind = -1
+            job = substr(text, 1, length(text) - 1)
+            if (!((f, job) in isjob)) { isjob[f, job] = 1; njobs[f]++; jobs[f, njobs[f]] = job }
+            next
+          }
+          !instep {
+            if (line ~ /^ *steps:$/) instep = 1
+            next
+          }
+          line == "" { if (key) { cnt[key]++; txt[key, cnt[key]] = ""; lnr[key, cnt[key]] = FNR }; next }
+          text ~ /^#/ && ind <= sind + 2 { next }
+          sind < 0 && text ~ /^- / { sind = ind }
+          ind < sind || (ind == sind && text !~ /^- /) { close_step(); instep = 0; next }
+          ind == sind && text ~ /^- / {
+            close_step(); open = 1
+            keyline(substr(text, 3), FNR)
+            next
+          }
+          !open { next }
+          ind == sind + 2 { keyline(text, FNR); next }
+          ind > sind + 2 && key {
+            cnt[key]++
+            txt[key, cnt[key]] = substr(line, sind + 3)
+            lnr[key, cnt[key]] = FNR
+          }
+          END {
+            close_step()
+            if (f != 2) { print "workflow-tools-check: awk read " f " file(s), not 2"; exit 1 }
+            chk = file[1]; slw = file[2]
+            if (nsteps[1] == 0) { print "workflow-tools-check: " chk " has no step whose name starts with \"Install \""; exit 1 }
+            if (njobs[2] == 0) { print "workflow-tools-check: " slw " has no job under jobs:"; exit 1 }
+            bad = 0
+            for (s = 1; s <= nsteps[1]; s++) {
+              nm = order[1, s]
+              rj = first[1, nm]
+              for (jj = 1; jj <= njobs[2]; jj++) {
+                j = jobs[2, jj]
+                if (!((2, j, nm) in seen)) {
+                  print "workflow-tools-check: " slw ": the job " j " lacks the step \"" nm "\" that " chk ":" at[1, rj, nm] " has"
+                  bad++
+                  continue
+                }
+                for (k = 1; k <= 2; k++) {
+                  a = size[2, j, nm, k]; b = size[1, rj, nm, k]
+                  n = (a > b) ? a : b
+                  for (i = 1; i <= n; i++) {
+                    x = (i <= a) ? body[2, j, nm, k, i] : "nothing"
+                    y = (i <= b) ? body[1, rj, nm, k, i] : "nothing"
+                    if (x != y || i > a || i > b) {
+                      sx = (i <= a) ? nr[2, j, nm, k, i] : at[2, j, nm]
+                      sy = (i <= b) ? nr[1, rj, nm, k, i] : at[1, rj, nm]
+                      sub(/^[ \t]+/, "", x); sub(/^[ \t]+/, "", y)
+                      print "workflow-tools-check: " slw ":" sx ": the step \"" nm "\" of the job " j " differs in " ((k == 1) ? "env" : "run") " from " chk ":" sy ": " x " against " y
+                      bad++
+                      break
+                    }
+                  }
+                }
+              }
+            }
+            if (bad) exit 1
+            print "workflow-tools-check: " nsteps[1] " install step(s) of " chk " are in each of the " njobs[2] " job(s) of " slw " with the same name, env and run"
+          }
+        ' "$CHECK_WORKFLOW" "$SLOW_WORKFLOW"
+
+  slow-jobs-check:
+    desc: Fail when the jobs of slow.yml do not run, together, each part of task slow exactly once.
+    summary: |
+      The lane slow runs as three jobs of .github/workflows/slow.yml (the operator's choices of
+      2026-12-01, story the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices),
+      each running one task of task slow (slow-job-test262, slow-job-tests,
+      slow-job-realm-sizes). A part that no job
+      runs is a check the forge never makes, with every job green; a part that two jobs run
+      costs its seconds twice and puts its time on a clock it was taken off. So the jobs of
+      SLOW_WORKFLOW (default .github/workflows/slow.yml) must run, together, each part of task
+      LANE_TASK (default slow) exactly once.
+
+      A part is a task that a task calls right before a call of gate-time with LABEL slow-time
+      (the part's line "slow-time <step> <seconds>"): slow-test262, test-stack-profiles,
+      slow-gate-selftest, slow-tests, slow-test-collect, slow-realm-sizes-build and
+      test-realm-sizes. The parts
+      of a task are the parts it calls and those of every task it calls, a task: or defer: of
+      its cmds, at any depth (a call deeper than 20 is not followed), each as often as it is
+      called. The tasks are read from Taskfile.yml and taskfiles/*.yml (TASK_FILES), the flat
+      names of their tasks: keys. A job of the workflow is a key two columns in under jobs:;
+      what it runs is every word after "task" in the lines of its run: keys (a word that starts
+      with "-" or holds "=" left out). All of it is read as text with awk
+      (taskfiles/slow-jobs.awk); nothing runs.
+
+      It fails, after every line, with "slow-jobs-check: <slow>: the part <part> of task slow is
+      run by no job" and "slow-jobs-check: <slow>: the part <part> of task slow is run <n> times,
+      by the job <job> and the job <job>" (or "by the job <job> <k> times"), with
+      "slow-jobs-check: <slow>: the job <job> runs <task>, which is no part of task slow" for a
+      part of another lane, and with "slow-jobs-check: task slow runs the part <part> <n>
+      times", "slow-jobs-check: task slow runs no part" and "slow-jobs-check: <slow> has no job"
+      for a task file or workflow it cannot read so. It prints "slow-jobs-check: the <k> job(s)
+      of <slow> run the <n> part(s) of task slow once each: <job>: <part> ...; <job>: ...".
+      tests/gate/slow-jobs-check-refuses-a-part-in-neither-job.sh and
+      tests/gate/slow-jobs-check-refuses-a-part-in-both-jobs.sh hold it.
+    silent: true
+    vars:
+      SLOW_WORKFLOW: '{{.SLOW_WORKFLOW | default ".github/workflows/slow.yml"}}'
+      LANE_TASK: '{{.LANE_TASK | default "slow"}}'
+      TASK_FILES: '{{.TASK_FILES | default "Taskfile.yml taskfiles/*.yml"}}'
+    cmds:
+      - |
+        slow={{shellQuote .SLOW_WORKFLOW}}
+        [ -f "$slow" ] || { echo "slow-jobs-check: $slow is missing"; exit 1; }
+        [ -f taskfiles/slow-jobs.awk ] || { echo "slow-jobs-check: taskfiles/slow-jobs.awk is missing"; exit 1; }
+        # shellcheck disable=SC2086
+        awk -v slow="$slow" -v lane={{shellQuote .LANE_TASK}} -f taskfiles/slow-jobs.awk {{.TASK_FILES}} "$slow"
+
+  slow-proxy-check:
+    desc: Fail when a task a job of slow.yml runs reaches its first cargo call before a call of the toolchain's proxy alone (rustc --version).
+    summary: |
+      Fail when a job of the lane's workflow starts a cargo call before it has called the
+      toolchain's proxy alone (the lane's forge run 46600822757 failed 14 s after its start:
+      rust-toolchain.toml names the component llvm-tools and the target x86_64-unknown-none,
+      which the workflow's toolchain step did not install, and two cargo calls started within
+      a second, the background builds of slow-collect-start and the foreground cargo of
+      slow-tests, each downloaded them: "could not rename 'downloaded' file"; the gate here
+      has the toolchain complete and never saw it). The local gate equals the forge: the
+      lane's jobs must install the toolchain's parts once, in one call that nothing runs
+      beside (slow-open's first command, "rustc --version"; the proxy installs every
+      component and target of rust-toolchain.toml that is missing, and makes no network
+      request when none is).
+
+      For each job of SLOW_WORKFLOW (default .github/workflows/slow.yml) the tasks of its
+      run: keys (the words after "task", as slow-jobs-check reads them) are walked in the
+      order they run (taskfiles/slow-jobs.awk with mode proxy, the tasks read from TASK_FILES,
+      default Taskfile.yml taskfiles/*.yml): a call of a task is followed where it stands, a
+      defer: is not a step, and a shell command is read line by line, outside comment lines and
+      lines of echo and printf. The first line met that is a command line of rustc or cargo
+      with --version or -V is the proxy call; the first line before it that holds the word
+      cargo (not part of a longer word or a path) is a cargo call. A job whose first cargo call
+      comes before the proxy call fails with "slow-proxy-check: <slow>: the job <job> runs task
+      <task>, whose first cargo call (task <task>: <line>) comes before any call of the
+      toolchain's proxy alone (rustc --version): ...", one line for each job; a run: task that
+      no task file has fails too, and so does a workflow with no job. It prints
+      "slow-proxy-check: the <k> job(s) of <slow> call the toolchain's proxy (rustc --version)
+      before their first cargo call: <job>: task <task>, the proxy in task <task>; ...".
+      Nothing runs.
+      tests/gate/slow-proxy-check-refuses-a-job-whose-first-cargo-call-has-no-proxy-call-before-it.sh
+      holds it.
+    silent: true
+    vars:
+      SLOW_WORKFLOW: '{{.SLOW_WORKFLOW | default ".github/workflows/slow.yml"}}'
+      TASK_FILES: '{{.TASK_FILES | default "Taskfile.yml taskfiles/*.yml"}}'
+    cmds:
+      - |
+        slow={{shellQuote .SLOW_WORKFLOW}}
+        [ -f "$slow" ] || { echo "slow-proxy-check: $slow is missing"; exit 1; }
+        [ -f taskfiles/slow-jobs.awk ] || { echo "slow-proxy-check: taskfiles/slow-jobs.awk is missing"; exit 1; }
+        # shellcheck disable=SC2086
+        awk -v slow="$slow" -v lane=slow -v mode=proxy -f taskfiles/slow-jobs.awk {{.TASK_FILES}} "$slow"
+
+  slow-fetch-check:
+    desc: Fail when a job of slow.yml runs a task that reads the pinned test262 checkout (slow-test262, gate-selftest) before a call of task test262-fetch.
+    summary: |
+      Fail when a job of the lane's workflow runs a task that reads the pinned test262 checkout
+      without the checkout fetched before it in that job (the lane's forge run 46609860831, the
+      head cd55c76e: when the lane became two jobs, the job of the tests ran the planted scripts
+      of tests/gate/ without the fetch slow-test262 had made before them in the one job, and
+      two of them, which read .cache/test262/<commit>, failed with "no pinned checkout at ...";
+      the tree here has the checkout, so the lane was green). The local gate equals the forge:
+      a runner has no checkout until a task fetches it.
+
+      For each job of SLOW_WORKFLOW (default .github/workflows/slow.yml) the tasks of its run:
+      keys are walked in the order they run (taskfiles/slow-jobs.awk with mode fetch, the tasks
+      read from TASK_FILES, default Taskfile.yml taskfiles/*.yml), a call of a task followed
+      where it stands; a shell command is read line by line, and the word after "task" or after
+      "$exe" that names a task is a call of it (slow-gate-selftest runs gate-selftest so). A
+      call of a task of SLOW_NEEDS_TEST262 (default "slow-test262 gate-selftest") before the
+      call of task test262-fetch in the job fails, unless the first step of that task is the
+      call of test262-fetch: "slow-fetch-check: <slow>: the job <job> runs task <task>, which
+      reads the pinned test262 checkout, before any call of task test262-fetch (...)", one line
+      for each task and job; a run: task that no task file has fails too, and so does a
+      workflow with no job. It prints "slow-fetch-check: the <k> job(s) of <slow> fetch the
+      pinned test262 checkout (task test262-fetch) before each task that reads it: <job>:
+      fetched; ... (the tasks that read it: <tasks>)". Nothing runs.
+      tests/gate/slow-fetch-check-refuses-a-job-that-runs-a-task-reading-the-checkout-before-it-is-fetched.sh
+      holds it.
+    silent: true
+    vars:
+      SLOW_WORKFLOW: '{{.SLOW_WORKFLOW | default ".github/workflows/slow.yml"}}'
+      TASK_FILES: '{{.TASK_FILES | default "Taskfile.yml taskfiles/*.yml"}}'
+      SLOW_NEEDS_TEST262: '{{.SLOW_NEEDS_TEST262 | default "slow-test262 gate-selftest"}}'
+    cmds:
+      - |
+        slow={{shellQuote .SLOW_WORKFLOW}}
+        [ -f "$slow" ] || { echo "slow-fetch-check: $slow is missing"; exit 1; }
+        [ -f taskfiles/slow-jobs.awk ] || { echo "slow-fetch-check: taskfiles/slow-jobs.awk is missing"; exit 1; }
+        # shellcheck disable=SC2086
+        awk -v slow="$slow" -v lane=slow -v mode=fetch -v needs={{shellQuote .SLOW_NEEDS_TEST262}} -f taskfiles/slow-jobs.awk {{.TASK_FILES}} "$slow"
 
   release-targets-check:
     desc: Fail when the release workflow does not build the release's seven targets, a musl and a Windows binary with the C runtime linked in and checked so, or when docs/releasing.md or website/docs/embedding.md names or counts other archives than it builds.
@@ -377,10 +671,12 @@ tasks:
       rust-toolchain.toml names", and a check.yml with no such step or two fails too. rustup
       would install them from the file when cargo first runs, as it did here; the inputs make
       the forge's install the same, in its toolchain step, whatever its rustup does. slow.yml
-      (components: clippy, task slow, which builds nothing for the bare target) and
-      release-build.yml (targets: the release target of its matrix, no task) are not compared:
-      neither runs a step that needs llvm-tools or x86_64-unknown-none, and rustup installs both
-      from the file there when cargo first runs. Then "${RUSTC:-rustc} --version" runs in the
+      (components: clippy, llvm-tools and targets: x86_64-unknown-none in each of its jobs, as
+      check.yml; two jobs of the lane start two cargo calls together, which is why
+      slow-proxy-check holds that slow-open calls the proxy alone first) and release-build.yml
+      (targets: the release target of its matrix, no task) are not compared: neither runs a
+      step that needs llvm-tools or x86_64-unknown-none, and rustup installs both from the file
+      there when cargo first runs. Then "${RUSTC:-rustc} --version" runs in the
       repository root, as cargo runs it in the gate; another version than the channel fails
       with "toolchain-check: rustc in the gate is <version>, <file> pins <channel>". A missing
       file fails too. It prints "toolchain-check: rustc <version>, the channel <file> pins; <n>

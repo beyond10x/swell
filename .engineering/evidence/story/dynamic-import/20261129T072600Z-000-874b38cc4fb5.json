@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T07:26:00Z",
+  "actor": "human:operator",
+  "artifact": "story:dynamic-import",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's runs on the head of its second correction 1d20b1e3: the test binary of the crate swell runs 2048 tests in the default mode and 2020 with a collection at every safe point, all passed; its library tests 307 and 303; swell-test262 --test main 77; clippy and the formatter exit 0; the check of the generated test main exits 0; host-requirements-check reads 225 requirement(s), 225 line(s): 207 test, 18 pending; on d3fea74b, from which the head differs in tests, doc comments and one assertion: swell-syntax --test main 133, swell-compiler --test main 38, test-realm-sizes 0 runs red, the story's part test262-slice 11 496 906 0 0 496 496 0 0 and the check passed 794 bound 794 B 311 F 483 R 0, exit 0; the mutants of the two passes each fail a named test of the unit (the job's component not read, a host microtask keeping the outer job, a queued job's component not traced, a module's own list not traced, the list entry found without its referrer, the options read before ToString, the trace of the loaded list, of the module of the settling closures and of the active script of dynamic code, the step per frame of the walk); the full run on wave/big-3 at d3cf0e7d, the head with this unit merged: test262 total 53801 8982 7 44812 38370 6440 2 and test262-slice 11 1281 1833 0 0 1281 1281 0 0, against the run before the merge 486 cases pass anew in 897 runs (483 of the story's list, so all 485 of it pass; one of slice 12, dynamic-import/import-attributes/2nd-param-with-undefined.js; two module cases of test/staging counted in slice 19) and no run fails anew; not held by a test: the sorting of several attributes of one import(), a finish made from another agent, a type mismatch through the runner's host",
+    "reference": "conformance/test262/expected.digest at d3cf0e7d"
+  }
+}

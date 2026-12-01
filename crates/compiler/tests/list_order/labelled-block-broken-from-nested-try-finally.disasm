@@ -1,0 +1,117 @@
+script locals 0
+  var "log"
+  0000 1:5 ResolveGlobal "log"
+  0001 1:11 NewArray
+  0002 1:5 PutGlobalRef "log"
+  0003 1:5 Pop
+  0004 2:6 Undefined
+  0005 2:6 StoreCompletion
+  0006 2:12 Undefined
+  0007 2:12 StoreCompletion
+  0008 2:18 Undefined
+  0009 2:18 Tag 3
+  0010 2:18 Jump 0013
+  0011 2:12 Undefined
+  0012 2:12 Tag 0
+  0013 2:12 LoadCompletion
+  0014 2:12 Undefined
+  0015 2:12 StoreCompletion
+  0016 2:39 GetGlobal "log"
+  0017 2:39 Dup
+  0018 2:39 GetNamed "push"
+  0019 2:48 Number 1
+  0020 2:39 Call 1
+  0021 2:39 StoreCompletion
+  0022 2:12 StoreCompletion
+  0023 2:12 JumpIfTag 3 0026
+  0024 2:12 EndFinally
+  0025 2:12 Jump 0030
+  0026 2:12 Pop
+  0027 2:12 Undefined
+  0028 2:12 Tag 3
+  0029 2:12 Jump 0032
+  0030 2:6 Undefined
+  0031 2:6 Tag 0
+  0032 2:6 LoadCompletion
+  0033 2:6 Undefined
+  0034 2:6 StoreCompletion
+  0035 2:66 GetGlobal "log"
+  0036 2:66 Dup
+  0037 2:66 GetNamed "push"
+  0038 2:75 Number 2
+  0039 2:66 Call 1
+  0040 2:66 StoreCompletion
+  0041 2:6 StoreCompletion
+  0042 2:6 JumpIfTag 3 0045
+  0043 2:6 EndFinally
+  0044 2:6 Jump 0047
+  0045 2:6 Pop
+  0046 2:6 Jump 0053
+  0047 2:81 GetGlobal "log"
+  0048 2:81 Dup
+  0049 2:81 GetNamed "push"
+  0050 2:90 Number 3
+  0051 2:81 Call 1
+  0052 2:81 StoreCompletion
+  0053 3:1 GetGlobal "log"
+  0054 3:1 Dup
+  0055 3:1 GetNamed "push"
+  0056 3:10 Number 4
+  0057 3:1 Call 1
+  0058 3:1 StoreCompletion
+  0059 4:6 Undefined
+  0060 4:6 StoreCompletion
+  0061 4:12 Undefined
+  0062 4:12 Tag 3
+  0063 4:12 Jump 0066
+  0064 4:6 Undefined
+  0065 4:6 Tag 0
+  0066 4:6 LoadCompletion
+  0067 4:6 Undefined
+  0068 4:6 StoreCompletion
+  0069 4:33 GetGlobal "log"
+  0070 4:33 Dup
+  0071 4:33 GetNamed "push"
+  0072 4:42 Number 5
+  0073 4:33 Call 1
+  0074 4:33 StoreCompletion
+  0075 4:6 StoreCompletion
+  0076 4:6 JumpIfTag 3 0079
+  0077 4:6 EndFinally
+  0078 4:6 Jump 0081
+  0079 4:6 Pop
+  0080 4:6 Jump 0081
+  0081 5:11 Undefined
+  0082 5:11 StoreCompletion
+  0083 5:17 Undefined
+  0084 5:17 Tag 3
+  0085 5:17 Jump 0088
+  0086 5:11 Undefined
+  0087 5:11 Tag 0
+  0088 5:11 LoadCompletion
+  0089 5:11 Undefined
+  0090 5:11 StoreCompletion
+  0091 5:38 Pop
+  0092 5:38 Pop
+  0093 5:38 Pop
+  0094 5:38 Jump 0101
+  0095 5:11 StoreCompletion
+  0096 5:11 JumpIfTag 3 0099
+  0097 5:11 EndFinally
+  0098 5:11 Jump 0101
+  0099 5:11 Pop
+  0100 5:11 Jump 0107
+  0101 5:51 GetGlobal "log"
+  0102 5:51 Dup
+  0103 5:51 GetNamed "push"
+  0104 5:60 Number 6
+  0105 5:51 Call 1
+  0106 5:51 StoreCompletion
+  0107 6:1 GetGlobal "log"
+  0108 6:1 StoreCompletion
+  0109 0:0 LoadCompletion
+  0110 0:0 Return
+  finally 0008..0011 -> 0013 items 0 envs 0
+  finally 0006..0030 -> 0032 items 0 envs 0
+  finally 0061..0064 -> 0066 items 0 envs 0
+  finally 0083..0086 -> 0088 items 0 envs 0

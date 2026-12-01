@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T08:47:07Z",
+  "actor": "human:operator",
+  "artifact": "story:slice-11-conformance-close",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the full run on wave/big-3 at c5ea6674, the head with this unit merged: test262 total 53801 8982 7 44812 38370 6440 2, test262-slice 11 1294 1846 0 0 1294 1294 0 0 and test262-slice 12 381 760 0 0 381 40 341 0; against the run before the merge no run changes its outcome (85556 run lines in both, 0 pass anew, 0 fail anew); the 13 cases that come in are counted in slice 11 and pass in every run; on the unit head 466fa846, read by the coordinator from the unit run lines: check (1) of the acceptance prints 0, check (4) exits 0, 1294 cases and 1846 runs counted in slice 11, close-into-11.tsv has 13 lines, no refusal of slice 11 left in the parser or the compiler and no comment of the builtins names slice 11; by the unit runs: checks (2), (3) and (5) with slice 1281 lists 1281 incoming 0, test262-moves-check with 2031 case(s) moved, host-requirements-check with slice 11 as delivered 208 test and 17 pending with none of slice 11; the adversary derived the 15 candidates, the 13 lines and the numbers of section 12 with scripts of its own and planted three mutants of the ESS target, each failing a test of the unit; not done: a second full run on the unit head after its correction, which changed two tests of the target and one sentence of the design",
+    "reference": "conformance/test262/expected.digest at 21bb5259"
+  }
+}

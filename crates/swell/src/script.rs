@@ -49,6 +49,7 @@ use alloc::rc::Rc;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use swell_compiler::CompileError;
 use swell_compiler::bytecode::Code;
@@ -56,14 +57,17 @@ use swell_syntax::Failure;
 use swell_syntax::ParseOptions;
 use swell_syntax::ledger::{Ledger, Stop};
 
-use crate::heap::accounting::Accounting;
+use crate::heap::accounting::{Accounting, Charge};
 use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
+use crate::heap::map::KeyedMap;
 use crate::host::agent::Agent;
 use crate::host::host_object::{Brand, HostData, HostObject, Tracer};
 use crate::host::outcome::{Abrupt, Completion, Termination};
 use crate::host::{ErrorKind, Host, HostDefined, InterruptHandle, Source};
 use crate::interp::frame::{Constructed, Frame, SlotValue, frame_bytes};
+use crate::module::ScriptOrModule;
+use crate::module::dynamic::{LoadedList, trace_loaded_list};
 use crate::object::property::{Key, array_index};
 use crate::value::{ObjectRef, StringRef, Value};
 
@@ -85,6 +89,10 @@ pub(crate) struct Compiled {
     /// The code is eval code or the code of a `Function` constructor, its positions counted in
     /// that code's own text (decision 13, `ErrorSite::dynamic`).
     pub(crate) dynamic: bool,
+    /// For dynamic code: what GetActiveScriptOrModule answered when its record was made, the
+    /// ScriptOrModule of the code's contexts (`module/dynamic.rs`, "The referrer"), set once
+    /// the record is stored; `None` for any other code and for code made with none active.
+    pub(crate) active: Cell<Option<ScriptOrModule>>,
 }
 
 /// The `[[HostDefined]]` value of a script, kept as the data of a [`HostObject`] so that its
@@ -97,9 +105,35 @@ impl HostData for ScriptHostDefined {
     }
 }
 
-/// A Script Record (16.1.4, Table 37): [[Realm]], [[ECMAScriptCode]] as compiled code, and
-/// [[HostDefined]]. [[LoadedModules]] comes with modules (slice 11). Every field is `Some` for a
-/// record made by ParseScript; the record of the tests of the collector has none.
+/// The host object that keeps `value` as the [[HostDefined]] of a script or module record.
+fn host_defined_object(value: HostDefined) -> HostObject {
+    HostObject {
+        brand: Brand(0),
+        data: Some(Box::new(ScriptHostDefined(value))),
+        error_kind: None,
+        is_html_dda: false,
+    }
+}
+
+/// The [[HostDefined]] `held` keeps, the same `Rc` the host gave.
+pub(crate) fn held_host_defined(held: Option<&HostObject>) -> Option<HostDefined> {
+    let data: &dyn core::any::Any = held?.data.as_deref()?;
+    data.downcast_ref::<ScriptHostDefined>()
+        .map(|kept| HostDefined::clone(&kept.0))
+}
+
+/// What a Script Record and a Module Record share ([`Agent::record_parts`]), with the bytes
+/// charged for them, which the record's store takes over.
+pub(crate) struct RecordParts {
+    pub(crate) compiled: Rc<Compiled>,
+    pub(crate) host_defined: Option<HostObject>,
+    pub(crate) templates: Vec<Option<ObjectRef>>,
+    pub(crate) owned: u64,
+}
+
+/// A Script Record (16.1.4, Table 37): [[Realm]], [[ECMAScriptCode]] as compiled code,
+/// [[LoadedModules]] and [[HostDefined]]. `realm`, `compiled` and `host_defined` are `Some` for
+/// a record made by ParseScript; the record of the tests of the collector has none.
 pub(crate) struct ScriptRecord {
     pub(crate) realm: Option<Handle>,
     pub(crate) compiled: Option<Rc<Compiled>>,
@@ -109,12 +143,17 @@ pub(crate) struct ScriptRecord {
     /// each tagged template site of the code by its number, `None` until the site's first
     /// evaluation (`interp/templates.rs`); charged with the record, freed with it.
     pub(crate) templates: Vec<Option<ObjectRef>>,
+    /// [[LoadedModules]]: the requests of the script's `import()` calls with their modules, a
+    /// box made at the first one (`module/dynamic.rs`, "[[LoadedModules]]"), freed with the
+    /// record.
+    pub(crate) loaded: Option<Box<LoadedList>>,
 }
 
 impl ScriptRecord {
     /// Kind site of the collector: [[Realm]], the atoms of the code's constants and of its
-    /// functions' names (the property keys are the same atoms), [[HostDefined]] and the
-    /// template objects of the sites evaluated.
+    /// functions' names (the property keys are the same atoms), [[HostDefined]], the template
+    /// objects of the sites evaluated, the script or module its code keeps as `active` and the
+    /// modules of [[LoadedModules]].
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("script.rs ScriptRecord::trace");
         if let Some(realm) = self.realm {
@@ -131,13 +170,25 @@ impl ScriptRecord {
         for &template in self.templates.iter().flatten() {
             mark.object(template);
         }
+        let key = mark.key();
+        if let Some(active) = self
+            .compiled
+            .as_ref()
+            .and_then(|compiled| compiled.active.get())
+        {
+            if let Some(script) = active.script_handle(key) {
+                mark.push(Item::Script(script));
+            }
+            if let Some(module) = active.module_handle(key) {
+                mark.push(Item::Module(module));
+            }
+        }
+        trace_loaded_list(self.loaded.as_deref(), mark);
     }
 
     /// The host-defined value.
     pub(crate) fn host_defined(&self) -> Option<HostDefined> {
-        let data: &dyn core::any::Any = self.host_defined.as_ref()?.data.as_deref()?;
-        data.downcast_ref::<ScriptHostDefined>()
-            .map(|held| HostDefined::clone(&held.0))
+        held_host_defined(self.host_defined.as_ref())
     }
 
     /// A Script Record, for the tests of the collector.
@@ -148,6 +199,7 @@ impl ScriptRecord {
             compiled: None,
             host_defined: None,
             templates: Vec::new(),
+            loaded: None,
         }
     }
 }
@@ -191,10 +243,16 @@ pub(crate) struct SourceCopy {
 /// memory budget and a refusal is `Stop::OverBudget`; a credit gives bytes back; a poll reads the
 /// interrupt flag and clears it as [`Agent::check_interrupt`] does, `Stop::Interrupted` when it
 /// was set. Under test, the countdown of [`Accounting::set_poll_countdown`] sets the flag at the
-/// poll it names, before the poll reads it.
+/// poll it names, before the poll reads it. A charge of steps goes to the running entry's step
+/// budget when the step runs inside one ([`Agent::entry_ledger`]: `eval` and the `Function`
+/// constructors), the interrupt read first as [`Agent::charge_steps`] reads it, and a refusal
+/// is `Stop::StepBudget`; the ledger of a host's parse ([`Agent::ledger`]) charges none, as
+/// ParseScript and ParseModule spend no step.
 pub(crate) struct AgentLedger<'a> {
     accounting: &'a mut Accounting,
     interrupt: &'a InterruptHandle,
+    /// The steps the running entry spent and its budget, inside an entry.
+    steps: Option<(&'a mut u64, u64)>,
 }
 
 impl Ledger for AgentLedger<'_> {
@@ -217,6 +275,22 @@ impl Ledger for AgentLedger<'_> {
             self.interrupt.clear();
             return Err(Stop::Interrupted);
         }
+        Ok(())
+    }
+
+    fn steps(&mut self, steps: u64) -> Result<(), Stop> {
+        let Some((spent, budget)) = &mut self.steps else {
+            return Ok(());
+        };
+        if self.interrupt.is_set() {
+            self.interrupt.clear();
+            return Err(Stop::Interrupted);
+        }
+        let total = spent.saturating_add(steps);
+        if total > *budget {
+            return Err(Stop::StepBudget);
+        }
+        **spent = total;
         Ok(())
     }
 }
@@ -243,11 +317,11 @@ fn record_bytes(strings: usize, functions: usize, host_defined: bool) -> u64 {
 
 /// A vector with room for exactly `n` elements, whose bytes are charged already; `None` when the
 /// allocator refuses.
-fn exact<T>(n: usize) -> Option<Vec<T>> {
+pub(crate) fn exact<T>(n: usize) -> Option<Vec<T>> {
     let mut v = Vec::new();
     #[expect(
         clippy::disallowed_methods,
-        reason = "charged by `make_script_record` with the record before it is reserved (`record_bytes`, the template sites)"
+        reason = "charged by `record_parts` with the record before it is reserved (`record_bytes`, the template sites, the extra lists of a module record)"
     )]
     v.try_reserve_exact(n).ok()?;
     Some(v)
@@ -278,15 +352,7 @@ impl<H: Host> Agent<H> {
         let options = ParseOptions {
             max_nesting: self.limits.parser_nesting,
         };
-        let copy = match source {
-            Source::Utf16(units) => {
-                self.source_copy(units.len(), |copy| copy.extend_from_slice(units))?
-            }
-            Source::Utf8(text) => {
-                let length = text.encode_utf16().count();
-                self.source_copy(length, |copy| copy.extend(text.encode_utf16()))?
-            }
-        };
+        let copy = self.copied_source(source)?;
         let parsed = swell_syntax::parse_script_with(&copy.units, options, &mut self.ledger());
         let (script, copy) = match self.parsed_tree(parsed, copy)? {
             ParsedTree::Tree(script, copy) => (script, copy),
@@ -304,11 +370,38 @@ impl<H: Host> Agent<H> {
             .map(ParseAnswer::Script)
     }
 
-    /// The ledger of a parse or compile step of this agent.
+    /// The copy of the code units of `source` a parse reads ([`Agent::source_copy`]).
+    pub(crate) fn copied_source(&mut self, source: Source<'_>) -> Completion<SourceCopy> {
+        match source {
+            Source::Utf16(units) => {
+                self.source_copy(units.len(), |copy| copy.extend_from_slice(units))
+            }
+            Source::Utf8(text) => {
+                let length = text.encode_utf16().count();
+                self.source_copy(length, |copy| copy.extend(text.encode_utf16()))
+            }
+        }
+    }
+
+    /// The ledger of a parse or compile step of this agent outside an entry with a step budget
+    /// (ParseScript, ParseModule): it charges no step. Outside an entry the conversion of a
+    /// BigInt literal is bounded by the source's length, which the memory budget bounds, and
+    /// reads no interrupt.
     pub(crate) fn ledger(&mut self) -> AgentLedger<'_> {
         AgentLedger {
             accounting: &mut self.heap.accounting,
             interrupt: &self.interrupt,
+            steps: None,
+        }
+    }
+
+    /// The ledger of a compile step a running entry causes (`eval`, the `Function`
+    /// constructors): as [`Agent::ledger`], and its steps charged to the entry's step budget.
+    pub(crate) fn entry_ledger(&mut self) -> AgentLedger<'_> {
+        AgentLedger {
+            accounting: &mut self.heap.accounting,
+            interrupt: &self.interrupt,
+            steps: Some((&mut self.steps, self.limits.steps_per_entry)),
         }
     }
 
@@ -449,12 +542,13 @@ impl<H: Host> Agent<H> {
     }
 
     /// The end of a parse or compile step its ledger stopped: over the budget the run ends in
-    /// `Terminated(MemoryBudget)`, at an interrupt in `Terminated(Interrupted)` (the ledger
-    /// cleared the flag as it read it).
+    /// `Terminated(MemoryBudget)`, over the step budget in `Terminated(StepBudget)`, at an
+    /// interrupt in `Terminated(Interrupted)` (the ledger cleared the flag as it read it).
     pub(crate) fn stopped(&mut self, stop: Stop) -> Abrupt {
         match stop {
             Stop::OverBudget => self.terminate(Termination::MemoryBudget),
             Stop::Interrupted => self.terminate(Termination::Interrupted),
+            Stop::StepBudget => self.terminate(Termination::StepBudget),
         }
     }
 
@@ -473,6 +567,59 @@ impl<H: Host> Agent<H> {
         host_defined: Option<HostDefined>,
         dynamic: bool,
     ) -> Completion<Handle> {
+        let parts = self.record_parts(code, copy, host_defined, dynamic, 0)?;
+        let owned = parts.owned;
+        let record = ScriptRecord {
+            realm: Some(realm),
+            compiled: Some(parts.compiled),
+            host_defined: parts.host_defined,
+            templates: parts.templates,
+            loaded: None,
+        };
+        let handle = match crate::heap::store_charged(
+            &mut self.heap.accounting,
+            &mut self.heap.scripts,
+            record,
+            owned,
+        ) {
+            Ok(handle) => handle,
+            Err(_) => {
+                self.heap.accounting.credit(owned);
+                return Err(self.terminate(Termination::MemoryBudget));
+            }
+        };
+        // The ScriptOrModule of eval code and of a `Function` body (`module/dynamic.rs`, "The
+        // referrer"), read once the record is made: a termination of its walk leaves a record
+        // no one holds, which the sweep frees and credits.
+        if dynamic {
+            let active = self.active_script_or_module()?;
+            if let Some(compiled) = self
+                .heap
+                .scripts
+                .get(handle)
+                .ok()
+                .and_then(|record| record.compiled.as_ref())
+            {
+                compiled.active.set(active);
+            }
+        }
+        Ok(handle)
+    }
+
+    /// What a Script Record and a Module Record share, made from `code` and the source `copy`
+    /// it was compiled from ([`Agent::make_script_record`]): the compiled code with its atoms,
+    /// the box of [[HostDefined]] and the template objects' list. The code's charge and the
+    /// copy's pass to the record with no credit and no check between; what the record owns
+    /// besides, `extra` bytes of the caller's lists included, is charged before it is
+    /// allocated. On every way out without the parts everything is credited.
+    pub(crate) fn record_parts(
+        &mut self,
+        code: Code,
+        copy: SourceCopy,
+        host_defined: Option<HostDefined>,
+        dynamic: bool,
+        extra: u64,
+    ) -> Completion<RecordParts> {
         let SourceCopy {
             units: source,
             charged: copy_charged,
@@ -485,7 +632,8 @@ impl<H: Host> Agent<H> {
             code.functions.len(),
             host_defined.is_some(),
         )
-        .saturating_add(vec_bytes::<Option<ObjectRef>>(code.template_sites.len()));
+        .saturating_add(vec_bytes::<Option<ObjectRef>>(code.template_sites.len()))
+        .saturating_add(extra);
         if self.heap.accounting.charge(own).is_err() {
             drop((code, source));
             self.heap.accounting.credit(taken);
@@ -506,9 +654,8 @@ impl<H: Host> Agent<H> {
             return Err(self.terminate(Termination::MemoryBudget));
         };
         templates.resize(code.template_sites.len(), None);
-        let record = ScriptRecord {
-            realm: Some(realm),
-            compiled: Some(Rc::new(Compiled {
+        Ok(RecordParts {
+            compiled: Rc::new(Compiled {
                 code,
                 source,
                 strings,
@@ -516,26 +663,12 @@ impl<H: Host> Agent<H> {
                 names,
                 name_keys,
                 dynamic,
-            })),
-            host_defined: host_defined.map(|value| HostObject {
-                brand: Brand(0),
-                data: Some(Box::new(ScriptHostDefined(value))),
-                error_kind: None,
+                active: Cell::new(None),
             }),
+            host_defined: host_defined.map(host_defined_object),
             templates,
-        };
-        match crate::heap::store_charged(
-            &mut self.heap.accounting,
-            &mut self.heap.scripts,
-            record,
             owned,
-        ) {
-            Ok(handle) => Ok(handle),
-            Err(_) => {
-                self.heap.accounting.credit(owned);
-                Err(self.terminate(Termination::MemoryBudget))
-            }
-        }
+        })
     }
 
     /// The atoms of the String constants of `code` and of its templates' names, with their
@@ -636,11 +769,12 @@ impl<H: Host> Agent<H> {
             function: None,
             new_target: None,
             realm,
-            script,
+            script: ScriptOrModule::script(script),
             strict,
             completion: Value::Undefined,
             constructed: Constructed::None,
             charged,
+            annex_b: None,
         };
         self.run_frame(frame, |agent| {
             agent.global_declaration_instantiation(&compiled, script, realm)
@@ -709,6 +843,10 @@ impl<H: Host> Agent<H> {
                 ));
             }
         }
+        // B.3.2.2 step 12: the block functions that get a `var` binding as well.
+        if !code.annex_b.is_empty() {
+            self.global_block_functions(compiled, realm)?;
+        }
         // Step 15: the lexical bindings, uninitialized until their declarations run.
         for lexical in &code.lexical {
             self.step()?;
@@ -719,7 +857,13 @@ impl<H: Host> Agent<H> {
         for &function in &code.function_declarations {
             self.step()?;
             let name = self.name_key_of(compiled, function)?;
-            let made = self.instantiate_function(compiled, script, realm, function, None)?;
+            let made = self.instantiate_function(
+                compiled,
+                ScriptOrModule::script(script),
+                realm,
+                function,
+                None,
+            )?;
             let keep = self.keep(Value::Object(made));
             let bound =
                 self.create_global_function_binding(realm, name, Value::Object(made), false);
@@ -733,6 +877,86 @@ impl<H: Host> Agent<H> {
             self.create_global_var_binding(realm, name, false)?;
         }
         Ok(())
+    }
+
+    /// GlobalDeclarationInstantiation of Annex B, step 12 of B.3.2.2
+    /// (`#sec-web-compat-globaldeclarationinstantiation`): for each block-level function
+    /// declaration `Code::annex_b[i]` of the script, in source order, a step; when the realm
+    /// has no lexical declaration of its name F and CanDeclareGlobalVar(F) answers true, F gets
+    /// a global `var` binding unless it is a name of a top-level function or `var` of the script
+    /// or of an earlier declaration (declaredFunctionOrVarNames), and bit `i` of the running
+    /// frame is set, which lets the declaration's `AnnexBStore` assign F when it is evaluated.
+    /// A declaration whose checks fail changes nothing and throws nothing. Both checks read
+    /// the global environment before step 15 binds this script's lexical names. The set of
+    /// declaredFunctionOrVarNames is charged as it grows and credited when the function
+    /// returns.
+    fn global_block_functions(&mut self, compiled: &Compiled, realm: Handle) -> Completion<()> {
+        let code = &compiled.code;
+        let mut declared = DeclaredNames {
+            set: KeyedMap::with_hasher(self.heap.hasher),
+            charge: Charge::default(),
+        };
+        for &function in &code.function_declarations {
+            self.step()?;
+            let name = self.name_key_of(compiled, function)?;
+            self.declare_name(&mut declared, name)?;
+        }
+        for &variable in &code.var_names {
+            self.step()?;
+            let name = self.string_key_of(compiled, variable)?;
+            self.declare_name(&mut declared, name)?;
+        }
+        for (index, entry) in code.annex_b.iter().enumerate() {
+            self.step()?;
+            let name = self.string_key_of(compiled, entry.name)?;
+            if self.has_lexical_declaration(realm, name)?
+                || !self.can_declare_global_var(realm, name)?
+            {
+                continue;
+            }
+            if self.declare_name(&mut declared, name)? {
+                self.create_global_var_binding(realm, name, false)?;
+            }
+            self.enable_annex_b(index)?;
+        }
+        Ok(())
+    }
+
+    /// Adds `name` to `declared` and answers whether it was not in it. The growth of the table
+    /// is charged before it is made, by the bytes of the room [`KeyedMap::growth_for`] answers;
+    /// over the budget the run ends in `Terminated(MemoryBudget)` and nothing is added.
+    fn declare_name(&mut self, declared: &mut DeclaredNames, name: Key) -> Completion<bool> {
+        if declared.set.get(&name).is_some() {
+            return Ok(false);
+        }
+        let room = match declared.set.growth_for(1) {
+            Ok(Some(room)) => KeyedMap::<Key, ()>::table_bytes_for(room),
+            Ok(None) => 0,
+            Err(_) => u64::MAX,
+        };
+        let more = room.saturating_sub(declared.charge.bytes());
+        if more > 0
+            && declared
+                .charge
+                .grow(&mut self.heap.accounting, more)
+                .is_err()
+        {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        if declared.set.insert(name, ()).is_err() {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        let held = declared.set.table_bytes();
+        let rest = held.saturating_sub(declared.charge.bytes());
+        if rest > 0
+            && declared
+                .charge
+                .grow(&mut self.heap.accounting, rest)
+                .is_err()
+        {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        Ok(true)
     }
 
     /// The `SyntaxError` of GlobalDeclarationInstantiation, steps 3 and 4, and of
@@ -770,6 +994,14 @@ impl<H: Host> Agent<H> {
     pub(crate) fn script_record_host_defined(&self, script: Handle) -> Option<HostDefined> {
         self.heap.scripts.get(script).ok()?.host_defined()
     }
+}
+
+/// declaredFunctionOrVarNames of B.3.2.2: the names of the top-level functions and `var`s of a
+/// script and of the block functions given a `var` binding, with the bytes charged for the room
+/// of the table, credited when it drops.
+struct DeclaredNames {
+    set: KeyedMap<Key, ()>,
+    charge: Charge,
 }
 
 /// The value of an abrupt completion that ended a parse: a throw cannot happen, since parsing

@@ -11,15 +11,13 @@ use std::time::Duration;
 use std::cell::{Cell, RefCell};
 
 use support::host::TestHost;
-use support::script::{
-    Outcome as Shown, define_function, describe, eval, eval_text, messages, parse,
-};
+use support::script::{Outcome as Shown, define_function, describe, eval, eval_text, parse};
+use support::scripted::{Hooks, Scripted};
 use swell::{
-    Abrupt, Agent, AgentState, Brand, Completion, Cx, HostCall, HostData, HostError,
+    Abrupt, Agent, AgentState, Brand, Completion, Cx, HookCx, HostCall, HostData, HostError,
     HostObjectSpec, InterruptHandle, ObjectRef, Outcome, Parsed, Prototype, Realm, RealmRef,
     Source, Termination, Tracer, Value,
 };
-use swell_syntax::{MessageKind, message_kind};
 
 fn send_and_sync<T: Send + Sync + 'static>(_: &T) {}
 
@@ -247,9 +245,11 @@ fn host_96_interrupt_set_in_a_host_function_ends_the_run_after_it() {
     );
 }
 
-/// A source the parser refuses (a BigInt literal, "... is not supported before slice <n>"):
-/// a parse of it that runs moves `refusals()` by 1 (HOST-164).
-const REFUSED: &str = "1n;";
+/// The source the interrupt tests parse: a function declaration as an if clause, which the
+/// parser refused until `story:annexb-if-and-labelled-functions` and now reads. No source is
+/// refused any more, so a parse of it that runs answers `Parsed` and leaves `refusals()` as it
+/// was (HOST-164).
+const IF_CLAUSE_FUNCTION: &str = "if (a) function f() {}";
 
 /// A parse's answer as text: `Parsed`, `Errors(<n>)` or `Terminated(<termination>)`.
 fn shown<T>(parsed: &Parsed<T>) -> String {
@@ -260,26 +260,15 @@ fn shown<T>(parsed: &Parsed<T>) -> String {
     }
 }
 
-/// `REFUSED` is refused: with no flag set, `parse_script` of it answers one `SyntaxError` whose
-/// message, without the position ` (<line>:<column>)` the engine appends, reads as a refusal
-/// to `swell_syntax::message_kind`, and `refusals()` moves by 1.
-fn assert_refused(agent: &mut Agent<TestHost>, realm: &Realm) {
+/// With no flag set, `parse_script` of `IF_CLAUSE_FUNCTION` answers `Parsed`, and `refusals()`
+/// does not move.
+fn assert_parses(agent: &mut Agent<TestHost>, realm: &Realm) {
     let before = agent.refusals();
-    let Parsed::Errors(errors) = agent
-        .parse_script(realm, Source::Utf8(REFUSED), None)
-        .unwrap()
-    else {
-        panic!("{REFUSED:?} was not refused");
-    };
-    let messages = messages(agent, realm, &errors);
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    let (message, position) = messages[0].rsplit_once(" (").unwrap();
-    assert_eq!(position, "1:2)", "{messages:?}");
-    assert!(
-        matches!(message_kind(message), MessageKind::Refusal { .. }),
-        "{messages:?}"
-    );
-    assert_eq!(agent.refusals(), before + 1);
+    let parsed = agent
+        .parse_script(realm, Source::Utf8(IF_CLAUSE_FUNCTION), None)
+        .unwrap();
+    assert_eq!(shown(&parsed), "Parsed");
+    assert_eq!(agent.refusals(), before);
 }
 
 /// HOST-166: `interrupt()` called while no entry runs makes the next `parse_script` answer
@@ -291,8 +280,8 @@ fn host_166_a_pending_interrupt_ends_parse_script_before_the_parse() {
     let mut agent = support::host::agent().unwrap();
     let realm = support::host::realm(&mut agent);
     let handle = agent.interrupt_handle();
-    let units: Vec<u16> = REFUSED.encode_utf16().collect();
-    for source in [Source::Utf8(REFUSED), Source::Utf16(&units)] {
+    let units: Vec<u16> = IF_CLAUSE_FUNCTION.encode_utf16().collect();
+    for source in [Source::Utf8(IF_CLAUSE_FUNCTION), Source::Utf16(&units)] {
         // An entry that spends steps first, so that the 0 below is the parse's own; its root is
         // held until the parse has answered.
         let ran = eval(&mut agent, &realm, "var i = 0; while (i < 10) i++; i;");
@@ -315,7 +304,7 @@ fn host_166_a_pending_interrupt_ends_parse_script_before_the_parse() {
         assert_eq!(agent.state(), AgentState::Alive);
         drop(ran);
     }
-    assert_refused(&mut agent, &realm);
+    assert_parses(&mut agent, &realm);
 }
 
 /// A flag that `parse_script` consumed does not end the next entry: the parse after it answers
@@ -352,7 +341,7 @@ thread_local! {
 }
 
 /// A host function that sets its agent's interrupt flag through the handle the host keeps,
-/// then parses `REFUSED` through `cx.parse_script`, records the answer and returns `1`.
+/// then parses `IF_CLAUSE_FUNCTION` through `cx.parse_script`, records the answer and returns `1`.
 fn interrupt_then_parse(cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Completion<Value> {
     cx.host_mut().count += 1;
     HANDLE.with(|slot| {
@@ -361,7 +350,9 @@ fn interrupt_then_parse(cx: &mut Cx<'_, TestHost>, _call: HostCall<'_>) -> Compl
         }
     });
     let realm = PARSE_REALM.with(Cell::get).unwrap();
-    let parsed = cx.parse_script(realm, Source::Utf8(REFUSED), None).unwrap();
+    let parsed = cx
+        .parse_script(realm, Source::Utf8(IF_CLAUSE_FUNCTION), None)
+        .unwrap();
     PARSE_ANSWER.with(|cell| cell.replace(Some(shown(&parsed))));
     Ok(Value::Number(1.0))
 }
@@ -400,7 +391,9 @@ fn host_167_an_interrupt_set_in_a_host_function_ends_its_cx_parse_script() {
         .with_cx(&realm, |cx| {
             let own = cx.realm_ref(&realm).unwrap();
             handle.interrupt();
-            let parsed = cx.parse_script(own, Source::Utf8(REFUSED), None).unwrap();
+            let parsed = cx
+                .parse_script(own, Source::Utf8(IF_CLAUSE_FUNCTION), None)
+                .unwrap();
             let after = cx.new_string("after").map(|_| ());
             (shown(&parsed), after)
         })
@@ -410,7 +403,7 @@ fn host_167_an_interrupt_set_in_a_host_function_ends_its_cx_parse_script() {
     assert_eq!(agent.refusals(), refusals);
     assert!(!handle.is_set());
 
-    // The next entry runs afresh, and `REFUSED` is refused when no flag is set.
+    // The next entry runs afresh, and the source is parsed when no flag is set.
     assert_eq!(
         eval_text(&mut agent, &realm, "1;"),
         Shown::Normal("1".to_string())
@@ -418,12 +411,15 @@ fn host_167_an_interrupt_set_in_a_host_function_ends_its_cx_parse_script() {
     let counted = agent
         .with_cx(&realm, |cx| {
             let own = cx.realm_ref(&realm).unwrap();
-            shown(&cx.parse_script(own, Source::Utf8(REFUSED), None).unwrap())
+            shown(
+                &cx.parse_script(own, Source::Utf8(IF_CLAUSE_FUNCTION), None)
+                    .unwrap(),
+            )
         })
         .unwrap();
-    assert_eq!(counted, "Errors(1)");
-    assert_eq!(agent.refusals(), refusals + 1);
-    assert_refused(&mut agent, &realm);
+    assert_eq!(counted, "Parsed");
+    assert_eq!(agent.refusals(), refusals);
+    assert_parses(&mut agent, &realm);
 }
 
 thread_local! {
@@ -651,4 +647,85 @@ fn host_221_an_interrupt_set_in_a_host_function_reached_from_rust_ends_the_run()
         .map(|(got, _)| got)
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+thread_local! {
+    /// The handle `clock_interrupting` sets once.
+    static CLOCK_HANDLE: Cell<Option<InterruptHandle>> = const { Cell::new(None) };
+}
+
+/// A clock hook that sets its agent's interrupt flag (the handle in `CLOCK_HANDLE`, once) and
+/// answers the epoch.
+fn clock_interrupting(_cx: &mut HookCx<'_, Scripted>, _global: ObjectRef) -> i128 {
+    CLOCK_HANDLE.with(|slot| {
+        if let Some(handle) = slot.take() {
+            handle.interrupt();
+        }
+    });
+    0
+}
+
+/// The hooks of [`an_interrupt_a_getter_left_set_ends_the_run_at_the_next_store_with_a_walk`].
+const CLOCK_HOOKS: Hooks = Hooks {
+    host_system_utc_epoch_nanoseconds: clock_interrupting,
+    ..Hooks::PROVIDED
+};
+
+/// The completion value of `source` in `realm` as text, `Terminated(<reason>)` for a run that
+/// was ended.
+fn scripted_text(agent: &mut Agent<Scripted>, realm: &Realm, source: &str) -> String {
+    let script = match agent
+        .parse_script(realm, Source::Utf8(source), None)
+        .unwrap()
+    {
+        Parsed::Parsed(script) => script,
+        other => panic!("{source:?} answered {other:?}"),
+    };
+    match agent.evaluate_script(&script).unwrap() {
+        Outcome::Normal(root) => agent
+            .with_cx(realm, |cx| match cx.get(&root).unwrap() {
+                Value::String(string) => cx.to_rust_string_lossy(string).unwrap(),
+                other => format!("{other:?}"),
+            })
+            .unwrap(),
+        Outcome::Terminated(termination) => format!("Terminated({termination:?})"),
+        other => panic!("{source:?} answered {other:?}"),
+    }
+}
+
+/// An interrupt set where no check reads it right after: the clock hook of `Date.now`, which
+/// a getter runs (a builtin called from Rust is followed by no check; a host function is,
+/// HOST-221). The run goes on to `a[i] = v`, a store at the end of an Array within the room of
+/// its storage whose walk over the prototype chain has steps, in a stretch of the plain loop
+/// (`interp/plain.rs`): the plain loop hands it to the dispatch, whose charge of the walk's
+/// steps reads the flag and ends the run before the store, as `Agent::charge_steps` does
+/// (story `slow-test262-keeps-room-under-its-bound-on-the-slower-runner`). A store made with
+/// the flag set would leave `a` one longer, and the run would end at the return after it.
+#[test]
+fn an_interrupt_a_getter_left_set_ends_the_run_at_the_next_store_with_a_walk() {
+    let mut agent = Agent::new(
+        Scripted::new((), CLOCK_HOOKS),
+        support::host::limits(),
+        support::host::seeds(),
+    )
+    .unwrap();
+    let realm = match support::host::create_realm(&mut agent, None, None).unwrap() {
+        Outcome::Normal(realm) => realm,
+        other => panic!("create_realm answered {other:?}"),
+    };
+    let setup = "var a = [1, 2, 3]; a.pop();\n\
+                 var o = {}; Object.defineProperty(o, 'p', { get: Date.now });\n\
+                 function f(a, o) { var i = 2; var v = o.p; a[i] = v; return 'stored'; }\n\
+                 String(f([1, 2], o) + ',' + a.length);";
+    assert_eq!(scripted_text(&mut agent, &realm, setup), "stored,2");
+    CLOCK_HANDLE.with(|slot| slot.set(Some(agent.interrupt_handle())));
+    assert_eq!(
+        scripted_text(&mut agent, &realm, "f(a, o);"),
+        "Terminated(Interrupted)"
+    );
+    assert!(!agent.interrupt_handle().is_set());
+    assert_eq!(
+        scripted_text(&mut agent, &realm, "String(a.length + ',' + a[2]);"),
+        "2,undefined"
+    );
 }

@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T02:35:46Z",
+  "actor": "human:operator",
+  "artifact": "story:top-level-await",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at cb3d6292, exit 0 on its first run: 19 test binaries: 2922 passed, 0 failed, 3 ignored; test-collect: 2 test binaries: 2246 passed, 0 failed, 3 ignored; test-faults: 1 test binaries: 3 passed; gate-selftest: 119 passed, 0 failed; host-surface: 55 change(s) since 0.12.0, each named; host-requirements: 225 requirement(s), 225 line(s): 203 test, 22 pending, 0 omitted; gate-time test-steps 91.0 of 120, cpu 368.2, load 33.70 on 32 cores",
+    "reference": "wave/big-3 cb3d6292"
+  }
+}

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cli-module-loader
 kind: story
-status: active
+status: implemented
 title: The command-line host runs a module file and its static imports from disk
 summary: 'swell --module <file>: the shell''s load hook reads ./ and ../ specifiers beside the referring module''s file (its path the module''s HostDefined), one module per path, every load finished inside the hook; a dynamic request or one with an attribute stays pending; top-level await through the checkpoint the shell performs; import() and JSON modules in the shell go to a later slice, decided at its decomposition. Order 7; no case.'
 relations:
@@ -24,10 +24,11 @@ scope:
   path: crates/cli/tests/shell.rs
 - confidence: cited
   path: website/docs/embedding.md
-revision: 8
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:02Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:03Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-29T09:19:31Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -82,3 +83,58 @@ test262: no case moves; the story writes no file the runner reads.
 ## Out of scope
 
 `import()` and JSON modules in the shell (the entry of `waves.md` named in Context, written at the close); an event loop, generic and timeout jobs (slice 14); a resolver of URLs or packages (the host's own choice, not this shell's).
+
+## As delivered
+
+Delivered on `impl/cliloader` at `b6b05c42` (base `5f09f906`; `6de5f28e` the work,
+`5c025f31` and `b6b05c42` two corrections), after two adversary passes
+(`review-result:adversary-cliloader-pass-1`, `review-result:adversary-cliloader-pass-2`)
+and the coordinator's read (`review-result:cliloader-coordinator-read`). Where the code
+differs from the text above, the code holds:
+
+- Size: 18 files, 2,046 lines added; `crates/cli/tests/shell.rs` holds 84 tests (the
+  text above counts 28), 13 fixture files under `crates/cli/tests/fixtures/modules/`;
+  the cases of the two passes write their files at run time under the test's own
+  temporary directory.
+- An import with an attribute does not stay pending, by a ruling before the start: the
+  shell lists no supported attribute, so a static import with `with { type: "json" }`
+  is refused by the engine with a `SyntaxError` before the hook and the run exits 1
+  (`an_import_with_an_attribute_exits_1_with_a_syntax_error`), and an `import()` with an
+  attribute rejects with a `TypeError`. An `import()` without an attribute stays pending
+  from a module, a script file, eval code and a promise job; the hook keeps a request
+  only when it is dynamic.
+- The loader's map from a canonical path to its module holds module handles, not roots;
+  every loaded module stays alive through the [[LoadedModules]] of the root module,
+  which the run holds. A cycle, a self-import, several spellings of one path and a
+  symbolic link give one module, and each body runs once. Two hard links to one file
+  are two modules.
+- The loader reads only a regular file: after `canonicalize`, a path whose metadata is
+  not a regular file (a FIFO, a device, a directory) is refused unopened with the
+  `TypeError` `cannot load "<specifier>": not a regular file`.
+- The length of an imported file is charged to the memory budget before it is read
+  (`charge_host_bytes`); a file longer than the budget has left ends the run with exit
+  4, unread. The charge is dropped after the parse and credited at the agent's next
+  host charge or sweep. The read stops one byte past the charged length, and a file
+  that holds more than its length says (a file under `/proc`, one that grew) is refused
+  with a `TypeError`. The map and the text of the file named on the command line are
+  charged to no budget.
+- A specifier that is not well-formed UTF-16 is refused before it is resolved.
+- Exit statuses: a file an import names that cannot be loaded rejects with a `TypeError`
+  and the run exits 1; one that does not parse rejects with its first `SyntaxError` and
+  exits 1; a budget that ends its load gives that budget's status. Statuses 2 and 64 are
+  of the file the command line names.
+- Status 5 is read from the kind and the message of the uncaught throw that ends the
+  run: a `RangeError` of `frame_depth` or `reentry_depth`, and now a `SyntaxError` of
+  `parser_nesting`, also from an imported file or `eval` code (an uncaught nesting error
+  of `eval` exited 1 before this story). A script that throws those words itself gets 5
+  too (`story:the-shell-tells-a-limit-error-from-a-script-error-with-its-words`, a
+  backlog draft). A promise job that throws ends no run and changes no status.
+- The line `swell: the module's imports did not finish loading` stays as a defence and
+  is reached by no test: every static load is finished inside the hook.
+- 2 tests carry `#[cfg(target_os = "linux")]` (they read files under `/proc`) and 8
+  `#[cfg(unix)]`.
+- Older and not closed here, each a backlog draft: the file named on the command line
+  is read whole whatever it is
+  (`story:the-shell-refuses-a-root-file-that-is-no-regular-file`); two budget tests of
+  the crate do not end within the bound with a collection at every safe point
+  (`story:the-shell-budget-tests-end-in-the-collect-mode`).

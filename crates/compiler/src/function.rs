@@ -55,7 +55,7 @@ use swell_syntax::ast::{Ast, BindingTarget, ExprId, Function, FunctionId, Functi
 use swell_syntax::ledger::Meter;
 
 use crate::bytecode::{FunctionTemplate, Handler, HandlerKind, Instruction, SlotName, TAG_RETURN};
-use crate::resolve::{Binding, FunctionInfo, Resolution, Site};
+use crate::resolve::{Binding, FunctionInfo, LexicalPlace, Resolution, Site};
 use crate::{
     Body, Chain, CompileError, Compiler, Constants, Control, Label, Task, malformed, release_jumps,
 };
@@ -109,6 +109,16 @@ pub(crate) fn compile_function(
     let mut c = Compiler::new(ast, resolution, constants, false, f.strict, m);
     c.this_binding = resolution.sites.get(&Site::This(id)).cloned();
     c.derived = resolution.derived_constructors.contains(&id);
+    // A generator has no test here: `generator_body` pushes a `Control::Finally` entry around the
+    // body, which blocks the tail position of every `return` in it (`tail.rs`). An async
+    // generator is also an async function. The compile table of `compile.rs` holds the rows
+    // `function*`, `async function*` and a generator method.
+    c.tail_allowed = info.async_slot.is_none()
+        && !c.derived
+        && !matches!(
+            f.kind,
+            FunctionKind::FieldInitializer | FunctionKind::StaticBlock
+        );
     let default_derived = resolution.default_derived_constructors.contains(&id);
     let region = match (info.async_slot, info.generator_slot) {
         (Some(slot), None) => Some((slot, async_start(&mut c, f, slot)?)),
@@ -124,6 +134,17 @@ pub(crate) fn compile_function(
         let store = match c.binding(Site::Declaration(*d))? {
             Binding::Local(n) => Instruction::SetLocal(n),
             Binding::Env { hops, slot } => Instruction::SetEnv { hops, slot },
+            // A parameter of a list that is not simple is a lexical binding, and every
+            // parameter is initialized by now: the declaration replaces its value
+            // (`#sec-functiondeclarationinstantiation`, step 36).
+            Binding::Lexical {
+                at: LexicalPlace::Local(n),
+                ..
+            } => Instruction::SetLocal(n),
+            Binding::Lexical {
+                at: LexicalPlace::Env { hops, slot },
+                ..
+            } => Instruction::SetEnv { hops, slot },
             _ => return Err(malformed("a function declaration's binding")),
         };
         c.emit(Instruction::Closure(d.0), span)?;
@@ -141,7 +162,7 @@ pub(crate) fn compile_function(
             crate::class::default_derived_constructor(&mut c, info.locals, f.span)?;
         }
         (None, _, None) => {
-            c.run(&f.body)?;
+            c.run_body(&f.body, f.span)?;
             c.emit(Instruction::Undefined, f.span)?;
             c.emit_return(f.span)?;
         }
@@ -198,7 +219,7 @@ fn generator_body(c: &mut Compiler<'_, '_>, f: &Function, slot: u32) -> Result<(
             closes: false,
         },
     )?;
-    c.run(&f.body)?;
+    c.run_body(&f.body, f.span)?;
     c.emit(Instruction::Undefined, span)?;
     c.exit_return(span)?;
     if let Some(Control::Finally { jumps, .. }) = c.control.pop() {
@@ -254,7 +275,7 @@ fn async_body(
     start: Label,
 ) -> Result<(), CompileError> {
     let span = f.span;
-    c.run(&f.body)?;
+    c.run_body(&f.body, f.span)?;
     c.emit(Instruction::Undefined, span)?;
     c.exit_return(span)?;
     let rejected = c.label();
@@ -294,7 +315,7 @@ fn async_generator_body(
     let (items, envs) = (c.items, c.envs);
     let start = c.label();
     c.bind(start)?;
-    c.run(&f.body)?;
+    c.run_body(&f.body, f.span)?;
     c.emit(Instruction::Undefined, span)?;
     c.exit_return(span)?;
     let rejected = c.label();

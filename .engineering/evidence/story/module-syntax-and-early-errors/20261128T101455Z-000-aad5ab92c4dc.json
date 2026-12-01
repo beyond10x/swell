@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T10:14:55Z",
+  "actor": "human:operator",
+  "artifact": "story:module-syntax-and-early-errors",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at a5388472, exit 0: 19 test binaries: 2610 passed, 0 failed, 1 ignored; gate-time test-steps 48.6 of 120, cpu 327.6; gate-selftest: 119 passed, 0 failed; swell-syntax --lib --test main on the unit head e70216ea: 134 tests run: 134 passed",
+    "reference": "wave/big-3 a5388472"
+  }
+}

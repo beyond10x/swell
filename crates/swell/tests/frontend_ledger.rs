@@ -159,8 +159,8 @@ fn eval_and_function_of_a_flat_source_end_in_memory_budget() {
 }
 
 /// HOST-168: an interrupt set by HostEnsureCanCompileStrings, which then answers `Ok(())`, ends
-/// `eval` and `Function` of a refused source in `Terminated(Interrupted)` before the source is
-/// copied or parsed: the `try` catches nothing and `refusals()` does not move.
+/// `eval` and `Function` of a source in `Terminated(Interrupted)` before the source is copied or
+/// parsed: the `try` catches nothing and `refusals()` does not move.
 #[test]
 fn host_168_an_interrupt_set_by_the_compile_strings_hook_ends_eval_before_its_parse() {
     for call in [
@@ -168,7 +168,7 @@ fn host_168_an_interrupt_set_by_the_compile_strings_hook_ends_eval_before_its_pa
         "try { Function(r); } catch (e) {}",
     ] {
         let (mut agent, realm) = agent(limits());
-        define(&mut agent, &realm, &[("r", "<!-- x")]);
+        define(&mut agent, &realm, &[("r", "if (a) function f() {}")]);
         let script = parsed(&mut agent, &realm, call);
         let handle = agent.interrupt_handle();
         agent.host_mut().state_mut::<LedgerHost>().interrupt = Some(handle);
@@ -183,11 +183,11 @@ fn host_168_an_interrupt_set_by_the_compile_strings_hook_ends_eval_before_its_pa
 }
 
 /// `eval` charges a step per code unit of its String before it copies it: a String of 100,000
-/// code units that ends in a refused construct, under 10,000 steps per entry, ends the run in
-/// `Terminated(StepBudget)` before the parse, so `refusals()` does not move.
+/// code units that ends in a function declaration as an if clause, under 10,000 steps per entry,
+/// ends the run in `Terminated(StepBudget)` before the parse, so `refusals()` does not move.
 #[test]
 fn eval_charges_a_step_per_code_unit_before_its_parse() {
-    let big = format!("{}<!-- x", "0;".repeat(49_997));
+    let big = format!("{}if (a) function f() {{}}", "0;".repeat(49_989));
     assert_eq!(big.len(), 100_000);
     let mut limits = limits();
     limits.steps_per_entry = 10_000;

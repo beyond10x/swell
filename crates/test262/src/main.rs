@@ -40,8 +40,13 @@
 //!   `--workers`. Files that do not make one whole run (a part missing or given twice, two
 //!   `n`, another `--run`, a case or a run missing, in two parts or unknown) are a command it
 //!   cannot carry out.
+//! - `swell-test262 yardstick` takes no argument and reads no file: it runs the fixed
+//!   computation of [`swell_test262::yardstick`], which calls nothing of the engine, and exits
+//!   0 when its result is the constant, or prints one line to standard error and exits 1 when
+//!   it is not. The lane `slow` reads the test262 count's CPU seconds in runs of it
+//!   (`taskfiles/slow-yardstick.sh`).
 //!
-//! Both name a case whose front matter cannot be read on standard error as
+//! `meta` and `count` name a case whose front matter cannot be read on standard error as
 //! `test262-error <path>: <reason>`. `count` then prints its problems and exits 1 when there is
 //! one: a feature `features.txt` does not list, a difference between `features.txt` and the
 //! features the checkout declares, an excluded feature listed as `run`, a line of the
@@ -62,7 +67,7 @@ use std::process::ExitCode;
 
 use swell_test262::count::{self, Loaded, RunLines};
 use swell_test262::parts::{self, Part};
-use swell_test262::{expected, features, run, sections, slices};
+use swell_test262::{expected, features, run, sections, slices, yardstick};
 
 const USAGE: &str = "usage: swell-test262 meta --test262 <checkout>\n       \
 swell-test262 count --test262 <checkout> --design <file> --features <file> \
@@ -71,7 +76,8 @@ swell-test262 count --test262 <checkout> --design <file> --features <file> \
 --part <k>/<n> --runs <file> [--workers <n>] [--run all|none]\n       \
 swell-test262 count --test262 <checkout> --design <file> --features <file> \
 --from-parts <directory or file> [--sections <file>] [--expected <file>] [--run all|none] \
-[--runs <file>]";
+[--runs <file>]\n       \
+swell-test262 yardstick";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -94,6 +100,12 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let Some((command, rest)) = args.split_first() else {
         return Err(USAGE.to_string());
     };
+    if command == "yardstick" {
+        if !rest.is_empty() {
+            return Err(format!("yardstick takes no argument\n{USAGE}"));
+        }
+        return Ok(yardstick());
+    }
     let options = options(rest)?;
     let given = |name: &str| options.iter().find(|(n, _)| n == name).map(|(_, v)| v);
     let get = |name: &str| -> Result<PathBuf, String> {
@@ -148,6 +160,20 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         source,
     };
     count(&checkout, &mut loaded, &inputs)
+}
+
+/// `swell-test262 yardstick`: [`yardstick::ROUNDS`] rounds of [`yardstick::mix`], exit 0 when
+/// the result is [`yardstick::RESULT`], otherwise one line on standard error and exit 1.
+fn yardstick() -> ExitCode {
+    let result = yardstick::mix(std::hint::black_box(yardstick::ROUNDS));
+    if result == yardstick::RESULT {
+        return ExitCode::SUCCESS;
+    }
+    eprintln_lossy(&format!(
+        "swell-test262 yardstick: the result {result:#018x} is not {:#018x}",
+        yardstick::RESULT
+    ));
+    ExitCode::from(1)
 }
 
 /// Where the outcomes of the runs come from, from the options: the engine, for every case or

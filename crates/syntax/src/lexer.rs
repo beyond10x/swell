@@ -17,8 +17,9 @@
 //!
 //! Private names (`#sec-names-and-keywords`) are read as one token, `#` and an identifier name.
 //!
-//! Refused here, each with the slice that brings it: BigInt literals (12) and the HTML-like
-//! comments of Annex B (`#sec-html-like-comments`, 18).
+//! The HTML-like comments of Annex B (`#sec-html-like-comments`) are trivia in the Script goal
+//! only: the Module goal has none, and lexes `<!--` and `-->` as the punctuators they are
+//! (`Lexer::module`).
 //!
 //! The lexer runs once over the source and every loop advances by at least one code unit, so its
 //! work is linear in the length of the source; a part lexed again at the parser's request (a
@@ -165,6 +166,10 @@ pub(crate) struct Lexer<'a, 'm> {
     /// The position at or past which the lexer polls next: every [`POLL_INTERVAL`] code units it
     /// advances, from its start.
     next_poll: usize,
+    /// Whether the source is lexed for the Module goal, which has no HTML-like comments
+    /// (`#sec-html-like-comments`: the extension holds when the goal is Script): `<!--` and
+    /// `-->` are then punctuators. Set by `parser/module.rs` before the first token.
+    pub(crate) module: bool,
 }
 
 impl<'a, 'm> Lexer<'a, 'm> {
@@ -176,6 +181,7 @@ impl<'a, 'm> Lexer<'a, 'm> {
             line_start: 0,
             m,
             next_poll: 0,
+            module: false,
         }
     }
 
@@ -237,10 +243,6 @@ impl<'a, 'm> Lexer<'a, 'm> {
         SyntaxError::new(message, self.line, self.column())
     }
 
-    fn refused(&self, construct: &str, slice: u32) -> SyntaxError {
-        SyntaxError::refused(construct, slice, self.line, self.column())
-    }
-
     /// Consumes the line terminator at the current position (CR LF as one,
     /// `LineTerminatorSequence`) and starts a new line.
     fn line_terminator(&mut self) {
@@ -290,6 +292,9 @@ impl<'a, 'm> Lexer<'a, 'm> {
             }
         }
         let mut newline = false;
+        // No token precedes the trivia of the first call: a `-->` after white space and comments
+        // on the first line is an HTMLCloseComment (`InputElementHashbangOrRegExp`).
+        let at_start = self.pos == 0;
         while let Some(c) = self.cur() {
             self.tick()?;
             if is_line_terminator(c) {
@@ -306,16 +311,23 @@ impl<'a, 'm> Lexer<'a, 'm> {
                 if self.multi_line_comment()? {
                     newline = true;
                 }
-            } else if (c == ascii(b'<')
-                && self.ahead(1) == Some(ascii(b'!'))
-                && self.ahead(2) == Some(ascii(b'-'))
-                && self.ahead(3) == Some(ascii(b'-')))
-                || (c == ascii(b'-')
-                    && (newline || self.pos == 0)
-                    && self.ahead(1) == Some(ascii(b'-'))
-                    && self.ahead(2) == Some(ascii(b'>')))
+            } else if !self.module
+                && ((c == ascii(b'<')
+                    && self.ahead(1) == Some(ascii(b'!'))
+                    && self.ahead(2) == Some(ascii(b'-'))
+                    && self.ahead(3) == Some(ascii(b'-')))
+                    || (c == ascii(b'-')
+                        && (newline || at_start)
+                        && self.ahead(1) == Some(ascii(b'-'))
+                        && self.ahead(2) == Some(ascii(b'>'))))
             {
-                return Err(self.refused("HTML-like comment", 18));
+                // `#sec-html-like-comments` (B.1.1): a SingleLineHTMLOpenComment, or a
+                // SingleLineHTMLCloseComment where only white space and comments precede it on
+                // its line, up to the line terminator, as a `//` comment.
+                while self.cur().is_some_and(|c| !is_line_terminator(c)) {
+                    self.pos += 1;
+                    self.tick()?;
+                }
             } else {
                 break;
             }
@@ -563,11 +575,14 @@ impl<'a, 'm> Lexer<'a, 'm> {
             integer = !self.decimal_tail()?;
             NumberForm::Decimal
         };
-        if self.cur() == Some(ascii(b'n'))
+        // `BigIntLiteralSuffix`: after an integer that is neither legacy octal nor non-octal
+        // decimal; after any other literal, `n` is an identifier start.
+        let bigint = self.cur() == Some(ascii(b'n'))
             && integer
-            && !matches!(form, NumberForm::LegacyOctal | NumberForm::NonOctalDecimal)
-        {
-            return Err(self.refused("BigInt literal", 12));
+            && !matches!(form, NumberForm::LegacyOctal | NumberForm::NonOctalDecimal);
+        let end = self.pos;
+        if bigint {
+            self.pos += 1;
         }
         if self
             .cur()
@@ -576,7 +591,7 @@ impl<'a, 'm> Lexer<'a, 'm> {
         {
             return Err(self.error("identifier start immediately after a numeric literal"));
         }
-        let digits = self.src.get(start..self.pos).unwrap_or(&[]);
+        let digits = self.src.get(start..end).unwrap_or(&[]);
         // Every code unit of a numeric literal is ASCII: one byte each.
         let mut text = Lexer::charged(self.m.string_with_capacity(digits.len()))?;
         text.extend(
@@ -584,7 +599,7 @@ impl<'a, 'm> Lexer<'a, 'm> {
                 .iter()
                 .map(|&u| char::from(u8::try_from(u).unwrap_or(b'?'))),
         );
-        Ok(TokenKind::Number(NumberLiteral { text, form }))
+        Ok(TokenKind::Number(NumberLiteral { text, form, bigint }))
     }
 
     /// The fraction and exponent of a decimal literal after its integer digits; whether there was

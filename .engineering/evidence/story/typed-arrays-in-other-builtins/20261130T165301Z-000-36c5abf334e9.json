@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T16:53:01Z",
+  "actor": "human:operator",
+  "artifact": "story:typed-arrays-in-other-builtins",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:taother-coordinator-read",
+    "review": "review-result:taother-coordinator-read",
+    "outcome": "no-op"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T11:58:55Z",
+  "actor": "human:operator",
+  "artifact": "story:module-code-compiles",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the part run over the guard list of the syntax on the unit branch at aae15afa: passed 985 bound 985 B 985 F 0 R 0 (the story has no case of test262); the full run on wave/big-3 at 22f1951f, the head with this unit and the unit of story:import-call-and-import-meta-syntax merged: test262 total 53801 8982 7 44812 37230 7580 2, the 130 cases passing anew are those of the other unit's list; each of the 19 loops of the module step and each of the 8 mutants of the two adversary passes fails a test of the unit",
+    "reference": "conformance/test262/expected.txt at 46286852"
+  }
+}

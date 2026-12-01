@@ -3,7 +3,8 @@
 //! OrdinaryCreateFromConstructor, with the slots of the ordinary objects of this part: the
 //! Boolean and Number objects ([[BooleanData]], [[NumberData]]), the Dates ([[DateValue]],
 //! `story:date-object-clock-and-time-value`), the Symbol objects
-//! ([[SymbolData]], `story:symbol-constructor-and-well-known-symbols`), the Error objects
+//! ([[SymbolData]], `story:symbol-constructor-and-well-known-symbols`), the BigInt objects
+//! ([[BigIntData]], `story:bigint-constructor-and-prototype`), the Error objects
 //! ([[ErrorData]]), the raw JSON objects ([[IsRawJSON]], `story:json-parse-and-raw-json`), the
 //! Array Iterators and String Iterators (`story:iterator-protocol-and-array-string-iterators`,
 //! `builtins/iterator.rs`), the RegExp String Iterators (`story:regexp-match-all-and-escape`,
@@ -24,7 +25,7 @@ use crate::host::Host;
 use crate::host::agent::Agent;
 use crate::host::outcome::Completion;
 use crate::realm::intrinsics::Intrinsic;
-use crate::value::{ObjectRef, StringRef, SymbolRef, Value};
+use crate::value::{BigIntRef, ObjectRef, StringRef, SymbolRef, Value};
 
 /// What an ordinary object holds beyond the common record.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +50,10 @@ pub(crate) enum OrdinaryData {
     /// of a Symbol makes (`#sec-toobject`): the object keeps its Symbol alive
     /// (`story:symbol-constructor-and-well-known-symbols`).
     Symbol(SymbolRef),
+    /// [[BigIntData]] of a BigInt object (`#sec-properties-of-bigint-instances`), which ToObject
+    /// of a BigInt makes (`#sec-toobject`): the object keeps its BigInt alive, a heap value of
+    /// its own shared with every other holder (`story:bigint-constructor-and-prototype`).
+    BigInt(BigIntRef),
     /// The slots of an Array Iterator (`#sec-properties-of-array-iterator-instances`, Table 70):
     /// [[IteratedArrayLike]], which the iterator keeps alive until it is set to undefined,
     /// [[ArrayLikeNextIndex]] and [[ArrayLikeIterationKind]].
@@ -63,6 +68,14 @@ pub(crate) enum OrdinaryData {
     StringIterator {
         iterated: Option<StringRef>,
         position: usize,
+    },
+    /// [[Iterated]] of a wrapper `Iterator.from` makes (`#sec-iterator.from`,
+    /// `#sec-%wrapforvaliditeratorprototype%-object`, `builtins/iterator/mod.rs`): the Iterator
+    /// Record of the iterator it wraps, its [[Iterator]] and its [[NextMethod]], read once and
+    /// immutable after the wrapper is made. [[Done]] is never read, so it is not held.
+    WrapForValidIterator {
+        iterator: ObjectRef,
+        next: Value,
     },
     /// The slots of a RegExp String Iterator (`#sec-createregexpstringiterator`, Table 69,
     /// `story:regexp-match-all-and-escape`, `builtins/regexp/match_all.rs`):
@@ -88,13 +101,15 @@ impl Ordinary {
         Ordinary { data }
     }
 
-    /// Kind site of the collector: [[SymbolData]], what an Array Iterator and a String Iterator
+    /// Kind site of the collector: [[SymbolData]], [[BigIntData]], what an Array Iterator and a String Iterator
     /// iterate, and the RegExp and the String of a RegExp String Iterator; the other slots hold
     /// no handle.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/ordinary.rs Ordinary::trace");
         match self.data {
             OrdinaryData::Symbol(symbol) => mark.value(Value::Symbol(symbol)),
+            OrdinaryData::BigInt(bigint) => mark.value(Value::BigInt(bigint)),
             OrdinaryData::ArrayIterator {
                 iterated: Some(array),
                 ..
@@ -103,6 +118,10 @@ impl Ordinary {
                 iterated: Some(string),
                 ..
             } => mark.value(Value::String(string)),
+            OrdinaryData::WrapForValidIterator { iterator, next } => {
+                mark.object(iterator);
+                mark.value(next);
+            }
             OrdinaryData::RegExpStringIterator { regexp, string, .. } => {
                 mark.object(regexp);
                 mark.value(Value::String(string));
@@ -327,11 +346,15 @@ impl<H: Host> Agent<H> {
     }
 
     /// Whether a walk of the chain hands over to `parent`'s own [[HasProperty]], [[Get]] or
-    /// [[Set]] instead of going on: a Proxy, and a host object whose override table has the
-    /// override of the method `walk` makes (`object/host_overrides.rs`).
+    /// [[Set]] instead of going on: a Proxy, a module namespace exotic object
+    /// (`object/module_namespace.rs`), a TypedArray (10.4.5: a canonical numeric key is answered
+    /// without a walk, `object/typed_array.rs`), and a host object whose override table has the override
+    /// of the method `walk` makes (`object/host_overrides.rs`).
     fn walk_hands_over_to(&mut self, parent: ObjectRef, walk: Walk) -> Completion<bool> {
         match self.kind_of(parent)? {
-            super::KindTag::Proxy => Ok(true),
+            super::KindTag::Proxy
+            | super::KindTag::ModuleNamespace
+            | super::KindTag::TypedArray => Ok(true),
             super::KindTag::Host => self.host_overrides_walk(parent, walk),
             _ => Ok(false),
         }

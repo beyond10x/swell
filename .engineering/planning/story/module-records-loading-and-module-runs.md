@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:module-records-loading-and-module-runs
 kind: story
-status: active
+status: implemented
 title: Module records, parse_module and the load hand-over with its LoadRequest token; the runner parses module cases and loads from the case's directory
 summary: The module record in crates/swell/src/module/ with an empty state file per later part, its arena and trace; the ScriptOrModule component of two kinds at every site; the LoadRequest payload as a sum; parse_module, load_requested_modules, finish_loading_imported_module, module_status and the reads; the runner's module run and loader; HOST-39, 56-63, 67, 76, 138, 153. Order 3; 193 cases.
 relations:
@@ -92,10 +92,11 @@ scope:
   path: crates/test262/tests/fixtures/modules-load
 - confidence: cited
   path: crates/test262/tests/run.rs
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:08Z", actor: "human:operator", revision: 10, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:08Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-28T19:00:49Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -152,3 +153,95 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 Linking, evaluation, the import slot kind of the environment, `negative` `resolution` and `runtime` of a module case, the HOST-157 line (`story:module-linking-and-evaluation`); module namespace objects (`story:module-namespace-objects`); top-level `await` (`story:top-level-await`); `import.meta` (`story:import-meta`); JSON modules and `parse_json_module` (`story:json-modules`); a load requested by `import()`, a script or realm referrer, HOST-55, HOST-65 and HOST-66 (`story:dynamic-import`); the ESS target's module commands (`story:ess-target-module-commands`); the command-line host's module loader (`story:cli-module-loader`).
+
+## As delivered
+
+Delivered on `impl/modrecords` at `bff56cba` (base `2833261f`; `98aeaa93` the work,
+`2e22036d` the counts of the runner's fixture tree, `9522c871` and `4544e88d` two
+corrections, `bff56cba` the design's words on HOST-59 and `module_ref`), after two adversary
+passes (`review-result:adversary-modrecords-pass-1`,
+`review-result:adversary-modrecords-pass-2`) and the coordinator's read
+(`review-result:modrecords-coordinator-read`). Where the code differs from the text above,
+the code holds, and the stories that build on it read this list:
+
+- Size: 71 files, 6,024 lines added (the text above: about 2,200), 2,060 of them under
+  `crates/swell/src`; `crates/swell/tests/modules.rs` holds 37 tests (the text above: 13).
+- `ScriptOrModule` (`crates/swell/src/module/mod.rs`) is an enum of 12 bytes, `Script {
+  index, generation }` or `Module { index, generation }`; the agent's key is read from the
+  heap. `Frame` (224 bytes), `EcmascriptFunction` (96), `SlotNames` (32),
+  `EnvironmentRecord` (168), `ObjectRecord` (208) and a job entry (160) kept their sizes;
+  the library test `the_types_that_hold_a_script_or_module_keep_their_sizes` holds them.
+  `ScriptOrModule::module()` and the variant `Module` carry `cfg_attr(not(test),
+  expect(dead_code))` until `story:module-linking-and-evaluation` makes the first module
+  frame and deletes both.
+- `ModuleRecord` (112 bytes): the `pub(crate)` fields `realm`, `compiled`, `templates`,
+  `status`, `loaded: Vec<Option<Handle>>` (one entry for each request, in the order of the
+  code's requests), `visited_by`, `link: LinkState`, `namespace`, `async_eval`,
+  `import_meta`, `synthetic`; `host_defined` is private and read through `host_defined()`.
+  `LinkState`, `NamespaceState`, `AsyncState`, `ImportMetaState` and `SyntheticState` are
+  empty structs with a `trace` the record's trace calls, each in the file of the story that
+  fills it (`link.rs`, `namespace.rs`, `async_eval.rs`, `import_meta.rs`, `json.rs`);
+  `module/dynamic.rs` holds `continue_dynamic_import`, which faults until
+  `story:dynamic-import` writes it.
+- The graph's promise is made and settled with no call: a promise object of the current
+  realm's `%Promise.prototype%` (`new_promise_object`), rooted in the graph's state,
+  settled by `fulfill_promise` and `reject_promise` (`crates/swell/src/ops/promise.rs`).
+  The draft's NewPromiseCapability and its two resolving functions are `!` calls that no
+  code but the loader reaches. So `load_requested_modules` answers no `Throw` at any
+  `reentry_depth` (HOST-39), no step is spent for the settle, and a script that patched
+  `Promise` changes nothing. `Capability` is `{ promise: Root }` and holds no resolving
+  function; `LoadPayload` is `{ Graph(Rc<GraphLoadingState>), Dynamic(Capability) }`.
+- A walk of the loader never nests (HOST-59, whose words changed with this unit). A finish
+  made by host code that a walk called (the hook `host_load_imported_module`, and what it
+  runs) leaves its ContinueModuleLoading on `Agent::load_left`; the walk takes the list
+  when the host code returns to it, the finishes in their order, each with its whole
+  subtree before the next and all before the next request of the module whose hook call it
+  was. A finish with no walk below (`Agent::walking` false) runs its walk before it
+  returns. Nothing of a load counts against `reentry_depth`. For a host that finishes,
+  inside a hook call, only the request of that call, the hook calls come in the order of
+  the draft's recursion; a host that finishes several requests in one hook call, or reads
+  the graph after its finish in the same call, sees the hook calls and the effects of
+  those finishes after its call returns. `load_requested` (the engine's
+  LoadRequestedModules) starts a walk and is reached only where none runs.
+- Steps and bytes: one step for each module visited, one for each request read and one for
+  each module that becomes `Unlinked`, each charged before it is spent; a graph of three
+  modules in a chain loads at 7 steps. The work stack, the list of continuations, the
+  graph's record with [[Visited]], [[LoadedModules]] and the copy of a request's specifier
+  and attributes are charged to the memory budget. A call that a budget ends leaves the
+  graph in one of two states: every module `New`, the promise pending and the graph ended
+  (HOST-76), or every module `Unlinked` and the promise fulfilled; a rejection likewise
+  (pending, or rejected with the value).
+- Entry points: `Agent::parse_module`, `load_requested_modules`,
+  `finish_loading_imported_module`, `module_host_defined`, `requested_modules`,
+  `module_status`; on `Cx` and `HookCx` `parse_module`, `finish_loading_imported_module`,
+  `module_host_defined`, `requested_modules`, `module_status` and, beyond the text above,
+  `module_ref` (the scoped handle of a `Module` the host kept; the design names it now).
+  `load_requested_modules` is the agent's alone. `FinishError` (168 bytes) hands the
+  request back; `FinishErrorKind` is `Faulted`, `StaleHandle`, `ForeignHandle`,
+  `ModuleMismatch` or `NotJsonModule`. `FaultPoint::ParseModule`.
+- Tests of the requirements: HOST-39, HOST-56 to HOST-63, HOST-67, HOST-76, HOST-138 and
+  HOST-153 (13 lines of `conformance/host/requirements.txt`; 20 lines stay pending for
+  slice 11). The test of HOST-59 is
+  `host_59_a_finish_under_a_walk_continues_when_the_hook_returns_one_outside_before_it_returns`
+  (the text above names its first form). HOST-157 stays pending until a module links.
+- The runner (`crates/test262/src/run.rs`, `run_module`): a case with the flag `module` is
+  parsed by `parse_module`; a parse negative is judged by `parse_judged`, which passes on an
+  error of the grammar alone (a refusal of a held construct and the nesting limit fail the
+  run); otherwise the graph is loaded and the run fails on the line `a module run is not
+  linked before story:module-linking-and-evaluation` (`NOT_LINKED`), which that story
+  replaces, with the expectation of `loads.js` in `a_fixture_is_loaded_and_is_no_case`.
+  The loader (`crates/test262/src/host.rs`: `load`, `resolve`, `ModulePath` as the
+  module's [[HostDefined]], `ModuleCase`) resolves `./` and `../` against the referring
+  file inside the case's directory, keeps one module for each path, finishes every load
+  inside the hook, and rejects a specifier that leaves the case's directory. Fixture trees:
+  `modules-load` (3 cases, with a `features.txt`, which every tree needs) and
+  `module-cases` (15 cases).
+- Outside the writes of the text above, by a ruling of the coordinator: the counts of the
+  fixture tree `crates/test262/tests/fixtures/tree` in
+  `crates/test262/tests/{expected,runner,sections}.rs` and
+  `crates/test262/tests/fixtures/{expected,expected-changed-count}.txt`.
+- `crates/swell/tests/fuzz.rs`: the three module operations take one share of each roll (1
+  of 25 at the top level, 1 of 37 of a `Cx`, 1 of 13 of a `HookCx`); the eight parts of
+  `fuzz::host_3_` take 0.66 to 1.08 CPU seconds each alone in the default mode.
+- Not done: the lists `Agent::scoped_scripts` and `Agent::scoped_modules` are not charged
+  (`story:the-scoped-lists-of-an-entry-are-charged`, a draft).

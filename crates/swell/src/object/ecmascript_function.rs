@@ -40,6 +40,7 @@ use crate::host::Host;
 use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion, Termination};
 use crate::interp::frame::{Constructed, Frame, SlotValue, frame_bytes};
+use crate::module::ScriptOrModule;
 use crate::object::arguments::Mapping;
 use crate::object::builtin_function::Activation;
 use crate::object::class_constructor::{
@@ -63,7 +64,7 @@ pub(crate) struct EcmascriptFunction {
     /// [[Realm]].
     pub(crate) realm: Option<Handle>,
     /// [[ScriptOrModule]].
-    pub(crate) script: Option<Handle>,
+    pub(crate) script: Option<ScriptOrModule>,
     /// [[HomeObject]]: the object of an accessor or a plain method of an object literal
     /// (MakeMethod, `#sec-makemethod`).
     pub(crate) home_object: Option<ObjectRef>,
@@ -112,6 +113,7 @@ impl EcmascriptFunction {
     /// Kind site of the collector: [[Environment]], [[Realm]], [[ScriptOrModule]] (which holds
     /// the code's constants), [[HomeObject]], the three values an arrow function keeps and the
     /// initializer of a class constructor's box.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("object/ecmascript_function.rs EcmascriptFunction::trace");
         if let Some(environment) = self.environment {
@@ -121,7 +123,7 @@ impl EcmascriptFunction {
             mark.push(Item::Realm(realm));
         }
         if let Some(script) = self.script {
-            mark.push(Item::Script(script));
+            script.trace(mark);
         }
         if let Some(home) = self.home_object {
             mark.object(home);
@@ -172,7 +174,7 @@ impl EcmascriptFunction {
 struct Callee {
     environment: Option<Handle>,
     realm: Handle,
-    script: Handle,
+    script: ScriptOrModule,
     compiled: Rc<Compiled>,
     template: u32,
     strict: bool,
@@ -513,6 +515,7 @@ impl<H: Host> Agent<H> {
             completion: Value::Undefined,
             constructed,
             charged,
+            annex_b: None,
         })
     }
 
@@ -658,10 +661,13 @@ impl<H: Host> Agent<H> {
     /// with `%AsyncGeneratorFunction.prototype%` and `%AsyncGeneratorPrototype%` of `realm`.
     /// A named function expression that refers to its own name gets an environment of one
     /// immutable binding holding it.
+    /// A non-strict declaration or expression (not a generator or async function) gets an own
+    /// `caller` { [[Value]]: undefined, [[Writable]]: false, [[Enumerable]]: false,
+    /// [[Configurable]]: true } (`#sec-forbidden-extensions`).
     pub(crate) fn instantiate_function(
         &mut self,
         compiled: &Rc<Compiled>,
-        script: Handle,
+        script: ScriptOrModule,
         realm: Handle,
         index: u32,
         env: Option<Handle>,
@@ -787,6 +793,20 @@ impl<H: Host> Agent<H> {
                 function,
                 prototype_key,
                 Property::data(Value::Object(made), true, false, false),
+            )?;
+        }
+        if constructor && !strict {
+            // Forbidden Extensions (`#sec-forbidden-extensions`): an ordinary non-strict function
+            // (a declaration, an expression, `Function(...)`) has an own "caller" that never
+            // holds a function, so never a strict one. The real caller is not built; the value
+            // is undefined. Strict functions, arrows, methods, accessors, generators, async
+            // functions and class constructors find the poisoned accessor of
+            // `%Function.prototype%` instead.
+            let caller_key = self.name_key("caller")?;
+            self.add_property(
+                function,
+                caller_key,
+                Property::data(Value::Undefined, false, false, true),
             )?;
         }
         Ok(function)

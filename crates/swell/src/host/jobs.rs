@@ -25,8 +25,17 @@
 //! once the entry is queued. The bytes are credited when the checkpoint takes the entry off,
 //! whether the job then runs to its end or a termination ends it, or when
 //! `Agent::clear_microtasks` drops it; an entry a terminated checkpoint left queued stays
-//! charged. The script or module is recorded and traced; no step of this part reads the active
-//! script or module, which `import()` of a later slice does.
+//! charged. The script or module is GetActiveScriptOrModule at the enqueue
+//! (`module/dynamic.rs`, "The referrer"), recorded and traced.
+//!
+//! While an entry runs, `Agent::running_job` holds the number of frames below it and its
+//! ScriptOrModule component ([`RunningJob`]): the promise job's, and none for a host microtask
+//! (the host's code is no script). GetActiveScriptOrModule walks the frames down to that floor
+//! and answers the component when no frame above it has one, so the job makes the script or
+//! module that queued it active again (`#sec-hostenqueuepromisejob`): for eval code a job
+//! calls with no frame of its own, for a host function the job calls, and for a job queued
+//! while a job runs no frame. The frames of the script below a checkpoint that a host function
+//! asked for are below the floor and are not read.
 //!
 //! A promise job runs with its values on the kept stack and the [[HostDefined]] of its
 //! JobCallback in `Agent::running_host_defined`, so a collection inside it keeps them; with its
@@ -49,14 +58,15 @@
 //!
 //! Root site of the collector: [`trace_roots`], called from the root site of `host/agent.rs`,
 //! reports the realm of every queued host microtask, every value, realm and script of every
-//! queued promise job with the [[HostDefined]] of its JobCallbacks, and the [[HostDefined]] of
-//! the promise jobs that run.
+//! queued promise job with the [[HostDefined]] of its JobCallbacks, the [[HostDefined]] of
+//! the promise jobs that run and the ScriptOrModule component of the entry that runs.
 
 use super::agent::Agent;
 use super::outcome::Abrupt;
 use super::{Completion, Cx, HookCx, Host, HostError, Termination};
 use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
+use crate::module::ScriptOrModule;
 use crate::object::promise::HOST_DEFINED_BYTES;
 use crate::ops::promise::PromiseJob;
 use crate::value::RealmRef;
@@ -89,8 +99,17 @@ pub(crate) enum Entry<H: Host> {
         job: PromiseJob,
         realm: Option<Handle>,
         queued_realm: Option<Handle>,
-        script: Option<Handle>,
+        script: Option<ScriptOrModule>,
     },
+}
+
+/// The entry of the queue that runs, for GetActiveScriptOrModule (the module documentation):
+/// the number of frames below it, which it does not read, and its ScriptOrModule component,
+/// none for a host microtask.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RunningJob {
+    pub(crate) floor: usize,
+    pub(crate) script: Option<ScriptOrModule>,
 }
 
 /// The bytes of one entry of the queue's capacity.
@@ -107,8 +126,12 @@ pub(crate) fn promise_job_bytes<H: Host>() -> u64 {
 /// Root site of the collector: the realm of every queued host microtask, so that a realm the
 /// host dropped lives until its microtask is taken off; every value, realm and script of every
 /// queued promise job and the [[HostDefined]] of its JobCallbacks, through `HostData::trace`;
-/// and the [[HostDefined]] of the promise jobs that run.
+/// the [[HostDefined]] of the promise jobs that run; and the script or module of the entry that
+/// runs, which the queue no longer holds.
 pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
+    if let Some(script) = agent.running_job.and_then(|job| job.script) {
+        script.trace(mark);
+    }
     for entry in &agent.microtasks {
         match entry {
             Entry::HostMicrotask { realm, .. } => mark.push(Item::Realm(*realm)),
@@ -123,7 +146,7 @@ pub(crate) fn trace_roots<H: Host>(agent: &Agent<H>, mark: &mut Mark) {
                     mark.push(Item::Realm(*realm));
                 }
                 if let Some(script) = script {
-                    mark.push(Item::Script(*script));
+                    script.trace(mark);
                 }
             }
         }
@@ -219,8 +242,8 @@ impl<H: Host> Agent<H> {
 
     /// HostEnqueuePromiseJob ( job, realm ) (`#sec-hostenqueuepromisejob`): one step, charged
     /// before the entry is made; the bytes of the entry; the entry queued behind every entry with
-    /// the realm current now and the active script or module (the script of the innermost frame,
-    /// none outside every script); then `host_enqueue_promise_job` with `realm` (HOST-83), in a
+    /// the realm current now and the active script or module (GetActiveScriptOrModule, a step
+    /// per frame it passes over); then `host_enqueue_promise_job` with `realm` (HOST-83), in a
     /// hook scope. A refused step, entry charge or growth of the queue's capacity ends the run
     /// with nothing queued and the entry's bytes credited; a queue the allocator cannot grow
     /// faults the agent.
@@ -230,6 +253,7 @@ impl<H: Host> Agent<H> {
         realm: Option<Handle>,
     ) -> Completion<()> {
         self.charge_steps(1)?;
+        let script = self.active_script_or_module()?;
         let bytes = promise_job_bytes::<H>();
         self.charge_bytes(bytes)?;
         match self.reserve_entry() {
@@ -244,7 +268,6 @@ impl<H: Host> Agent<H> {
             }
         }
         let queued_realm = self.realm_slot();
-        let script = self.interp.frames.last().map(|frame| frame.script);
         self.microtasks.push_back(Entry::PromiseJob {
             job,
             realm,
@@ -304,16 +327,28 @@ impl<H: Host> Agent<H> {
             };
             let scope = self.scope.len();
             let scripts = self.scoped_scripts.len();
+            let modules = self.scoped_modules.len();
             let ran = self.run_entry(entry, &mut report);
             self.scope.truncate(scope);
             self.scoped_scripts.truncate(scripts);
+            self.scoped_modules.truncate(modules);
             ran?;
             if self.safe_point().is_err() {
                 return Err(self.fault());
             }
         }
         // ClearKeptObjects (`#sec-clear-kept-objects`, `html:perform-a-microtask-checkpoint`):
-        // the agent keeps no object for a WeakRef before slice 16, so there is nothing to clear.
+        // the queue is empty and the loop left normally, and no synchronous execution is under
+        // way: no builtin activation is running (`activations` is what `begin` reads to tell an
+        // outermost entry) and no proxy trap is on the stack. Then the agent's [[KeptAlive]]
+        // list is emptied and its room credited. A checkpoint a host function makes inside a
+        // running script or call runs its jobs and leaves the list, since the code that called
+        // the host function may still deref() what it holds. A termination left through `?`
+        // above, and a checkpoint asked for inside a running checkpoint or evaluation, which
+        // returned before the loop (`Cx::perform_microtask_checkpoint`), never reach this line.
+        if self.activations.is_empty() && self.interp.proxy_nesting == 0 {
+            self.clear_kept_objects();
+        }
         if self.microtasks.capacity() > SPARE_ENTRIES {
             self.microtasks.shrink_to(SPARE_ENTRIES);
             self.release_queue_room();
@@ -335,7 +370,9 @@ impl<H: Host> Agent<H> {
                 }
                 let saved = self.realm_slot();
                 self.set_realm_slot(Some(realm));
+                let job = self.enter_job(None);
                 task(&mut Cx { agent: self });
+                self.running_job = job;
                 self.set_realm_slot(saved);
                 self.running()?;
                 report.host_microtasks = report.host_microtasks.saturating_add(1);
@@ -345,14 +382,27 @@ impl<H: Host> Agent<H> {
                 job,
                 realm,
                 queued_realm,
-                script: _,
+                script,
             } => {
                 self.heap.accounting.credit(promise_job_bytes::<H>());
-                self.run_promise_entry(&job, realm, queued_realm)?;
+                let saved = self.enter_job(script);
+                let ran = self.run_promise_entry(&job, realm, queued_realm);
+                self.running_job = saved;
+                ran?;
                 report.promise_jobs = report.promise_jobs.saturating_add(1);
                 Ok(())
             }
         }
+    }
+
+    /// Make the entry about to run, whose ScriptOrModule component is `script`, the running one,
+    /// above the frames there are now; answers the one it replaces, which the caller puts back
+    /// once the entry is done, on every way out.
+    fn enter_job(&mut self, script: Option<ScriptOrModule>) -> Option<RunningJob> {
+        self.running_job.replace(RunningJob {
+            floor: self.interp.frames.len(),
+            script,
+        })
     }
 
     /// Run the promise job `job` taken off the queue, whose entry was credited: its values on

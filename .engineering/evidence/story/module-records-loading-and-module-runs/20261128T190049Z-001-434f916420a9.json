@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T19:00:49Z",
+  "actor": "human:operator",
+  "artifact": "story:module-records-loading-and-module-runs",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at 4f56200b, exit 0: 19 test binaries: 2776 passed, 0 failed, 2 ignored; test-collect: 2 test binaries: 2106 passed, 0 failed, 2 ignored; gate-selftest: 119 passed, 0 failed; host-surface: 44 change(s) since 0.12.0, each named; gate-time test-steps 61.5 of 120, cpu 304.3, load 26.04 on 32 cores; the run before it on the same head exited 201 on one line, gate-time test-steps 120.9 of 120 at a load of 35.26 on 32 cores, with every test passing; the first gate of the join, on 80819c5d, exited 201 because the changelog did not name HOST-59 as changed",
+    "reference": "wave/big-3 4f56200b"
+  }
+}

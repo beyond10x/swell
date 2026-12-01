@@ -1,4 +1,5 @@
-//! The command line of `swell`: one flag per field of `Limits`, `--timeout`, `-e` and `--help`.
+//! The command line of `swell`: one flag per field of `Limits`, `--timeout`, `-e`, `--module`
+//! and `--help`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -25,8 +26,12 @@ pub const DEFAULT_LIMITS: Limits = Limits {
 pub const USAGE: &str = "\
 usage: swell [flags] <file.js>
        swell [flags] -e <source>
+       swell [flags] --module <file.mjs>
 
-Runs one script in a new agent and realm, then its promise jobs. print(...) writes its
+Runs one script in a new agent and realm, then its promise jobs; a promise job that throws
+ends no run and changes no exit status. With --module it runs the
+file as a module, with the files beside it that its static imports name (./ and ../
+specifiers); an import() and an import with an attribute are not loaded. print(...) writes its
 arguments, each converted to a string, joined by a space and ended by a newline, to standard
 output; console.log is the same function. Date.now() reads the system clock.
 
@@ -40,18 +45,23 @@ flags (a number is decimal, or max for the largest value of its type; 0 is a lim
   --bigint-bits <n>    bigint_bits, bits of a BigInt made at run time (default 1073741824)
   --timeout <ms>       interrupt the run after <ms> milliseconds of wall time (default none)
   -e <source>          run <source> instead of a file
+  --module <file>      run <file> as a module, with the files its static imports name
   --version            print swell and the version of the package
   -h, --help           print this text
 
 exit status:
   0   the script and its jobs ended normally
-  1   an uncaught throw (its message on standard error)
-  2   a syntax error
+  1   an uncaught throw (its message on standard error), or a file an import names that
+      cannot be loaded or does not parse, unless a budget ends its load
+  2   a syntax error of the script or module the command line names
   3   the step budget
-  4   the memory budget
-  5   a depth limit: frame_depth, reentry_depth or parser_nesting
+  4   the memory budget, also a file an import names that is longer than what the budget
+      has left, which is not read
+  5   a depth limit: an uncaught RangeError or SyntaxError that ends the run and whose
+      message is that of a limit (frame_depth or reentry_depth exceeded, the parse error of
+      parser_nesting, also of an imported file or of eval code)
   6   interrupted (--timeout)
-  64  a usage error, or a file that cannot be read
+  64  a usage error, or a file the command line names that cannot be read or is not UTF-8
   70  an engine fault
 ";
 
@@ -71,6 +81,8 @@ pub struct Options {
 
 pub enum Script {
     File(PathBuf),
+    /// `--module <file>`: the file, run as a module.
+    ModuleFile(PathBuf),
     Source(String),
 }
 
@@ -92,9 +104,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             return Ok(Command::Version);
         }
         let flag = flag.to_string();
-        let value = args
-            .next()
-            .ok_or_else(|| format!("{flag} needs a value"))?
+        let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        if flag == "--module" {
+            set(&mut script, Script::ModuleFile(PathBuf::from(value)))?;
+            continue;
+        }
+        let value = value
             .into_string()
             .map_err(|_| format!("the value of {flag} is not UTF-8"))?;
         match flag.as_str() {
@@ -110,7 +125,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    let script = script.ok_or_else(|| "no script: name a file or give -e <source>".to_string())?;
+    let script = script.ok_or_else(|| {
+        "no script: name a file, give -e <source> or give --module <file>".to_string()
+    })?;
     Ok(Command::Run(Options {
         script,
         limits,
@@ -120,7 +137,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
 
 fn set(script: &mut Option<Script>, new: Script) -> Result<(), String> {
     if script.is_some() {
-        return Err("more than one script: name one file or give one -e <source>".to_string());
+        return Err(
+            "more than one script: name one file, give one -e <source> or one --module <file>"
+                .to_string(),
+        );
     }
     *script = Some(new);
     Ok(())

@@ -12,6 +12,7 @@ section sec-number-objects
 path sec-number-objects test/built-ins/Number/
 section sec-bigint-objects
 path sec-bigint-objects test/built-ins/BigInt/
+omit sec-bigint-objects bigint-bits-limit decision-3
 section sec-math-object
 path sec-math-object test/built-ins/Math/
 section sec-date-objects
@@ -90,13 +91,35 @@ omit sec-createdynamicfunction parser-nesting-limit decision-3
 section sec-ecmascript-function-objects-call-thisargument-argumentslist
 path sec-ecmascript-function-objects-call-thisargument-argumentslist test/language/expressions/call/
 omit sec-ecmascript-function-objects-call-thisargument-argumentslist frame-depth-limit decision-3
+section sec-tail-position-calls
+path sec-tail-position-calls test/language/expressions/call/tco-
+path sec-tail-position-calls test/language/expressions/coalesce/tco-
+path sec-tail-position-calls test/language/expressions/comma/tco-
+path sec-tail-position-calls test/language/expressions/conditional/tco-
+path sec-tail-position-calls test/language/expressions/logical-and/tco-
+path sec-tail-position-calls test/language/expressions/logical-or/tco-
+path sec-tail-position-calls test/language/expressions/tagged-template/tco-
+path sec-tail-position-calls test/language/expressions/tco-pos.js
+path sec-tail-position-calls test/language/statements/block/tco-
+path sec-tail-position-calls test/language/statements/do-while/tco-
+path sec-tail-position-calls test/language/statements/for/tco-
+path sec-tail-position-calls test/language/statements/if/tco-
+path sec-tail-position-calls test/language/statements/labeled/tco.js
+path sec-tail-position-calls test/language/statements/return/tco.js
+path sec-tail-position-calls test/language/statements/switch/tco-
+path sec-tail-position-calls test/language/statements/try/tco-
+path sec-tail-position-calls test/language/statements/while/tco-
+path sec-tail-position-calls test/built-ins/Proxy/revocable/tco-fn-realm.js
+omit sec-tail-position-calls tail-call-in-construct-frame decision-3
+omit sec-tail-position-calls tail-call-through-builtin-callee decision-3
 section sec-applystringornumericbinaryoperator
 path sec-applystringornumericbinaryoperator test/language/expressions/addition/
 omit sec-applystringornumericbinaryoperator string-length-limit decision-3
+omit sec-applystringornumericbinaryoperator bigint-bits-limit decision-3
 section sec-arguments-exotic-objects
 path sec-arguments-exotic-objects test/language/arguments-object/
 section sec-block-level-function-declarations-web-legacy-compatibility-semantics
 path sec-block-level-function-declarations-web-legacy-compatibility-semantics test/annexB/language/function-code/
 path sec-block-level-function-declarations-web-legacy-compatibility-semantics test/annexB/language/global-code/
 path sec-block-level-function-declarations-web-legacy-compatibility-semantics test/annexB/language/eval-code/
-omit sec-block-level-function-declarations-web-legacy-compatibility-semantics var-binding-of-block-functions section-12-slice-18
+omit sec-block-level-function-declarations-web-legacy-compatibility-semantics arguments-named-block-function-in-arrow-function decision-3

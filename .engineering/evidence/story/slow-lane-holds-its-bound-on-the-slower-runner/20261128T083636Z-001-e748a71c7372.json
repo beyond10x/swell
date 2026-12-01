@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T08:36:36Z",
+  "actor": "human:operator",
+  "artifact": "story:slow-lane-holds-its-bound-on-the-slower-runner",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "the forge on a748cd54, the head of pull request 24: the lane's run 46123152025, attempt 1, and the run 46123152125 of check, attempt 1; one run counted of the three the story allows",
+    "reference": "slow-runner: 4 cores, AMD EPYC 7763 64-Core Processor, 16366632 kB, sh is dash; slow-time lane 881.9 of 900, longest part slow-test262 581.6 of 600; slow-time clock 881.9 of 900; slow-time slow-tests 133.6; slow-time test-realm-sizes 140.6; slow-time stack-profiles 26.1; slow-build opt1 167.7 s, lib 62.6 s, collect 121.1 s; check: gate-runner: 4 cores, AMD EPYC 9V74 80-Core Processor; gate-time test-steps 89.4 of 120, cpu 294.3, load 3.78 on 4 cores"
+  }
+}

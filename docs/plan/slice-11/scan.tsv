@@ -825,7 +825,7 @@ test/language/module-code/instn-named-bndng-dflt-fun-named.js	module-linking-and
 test/language/module-code/instn-named-bndng-dflt-gen-anon.js	module-linking-and-evaluation	msyn flag module;mrun flag module;mlink flag module, phase none;	-	msyn,mrun,mlink	failed
 test/language/module-code/instn-named-bndng-dflt-gen-named.js	module-linking-and-evaluation	msyn flag module;mrun flag module;mlink flag module, phase none;	-	msyn,mrun,mlink	failed
 test/language/module-code/instn-named-bndng-dflt-named.js	module-linking-and-evaluation	msyn flag module;mrun flag module;mlink flag module, phase none;	-	msyn,mrun,mlink	failed
-test/language/module-code/instn-named-bndng-dflt-star.js	module-linking-and-evaluation	msyn flag module;mrun flag module;mlink flag module, phase none;	-	msyn,mrun,mlink	failed
+test/language/module-code/instn-named-bndng-dflt-star.js	module-namespace-objects	msyn flag module;mrun flag module;mlink flag module, phase none;	-	msyn,mrun,mlink	failed
 test/language/module-code/instn-named-bndng-fun.js	module-linking-and-evaluation	msyn flag module;mrun flag module;mlink flag module, phase none;	-	msyn,mrun,mlink	failed
 test/language/module-code/instn-named-bndng-gen.js	module-linking-and-evaluation	msyn flag module;mrun flag module;mlink flag module, phase none;	-	msyn,mrun,mlink	failed
 test/language/module-code/instn-named-bndng-let.js	module-linking-and-evaluation	msyn flag module;mrun flag module;mlink flag module, phase none;	-	msyn,mrun,mlink	failed

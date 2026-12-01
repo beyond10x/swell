@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T23:50:13Z",
+  "actor": "human:operator",
+  "artifact": "story:module-linking-and-evaluation",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at 7732f4d7, exit 0 on its first run: 19 test binaries: 2838 passed, 0 failed, 3 ignored; test-collect: 2 test binaries: 2164 passed, 0 failed, 3 ignored; test-faults: 1 test binaries: 3 passed; gate-selftest: 119 passed, 0 failed; host-surface: 54 change(s) since 0.12.0, each named; host-requirements: 224 requirement(s), 224 line(s): 198 test, 26 pending, 0 omitted; gate-time test-steps 76.9 of 120, cpu 247.9, load 13.78 on 32 cores",
+    "reference": "wave/big-3 7732f4d7"
+  }
+}

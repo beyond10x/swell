@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:module-namespace-objects
 kind: story
-status: active
+status: implemented
 title: Module namespace exotic objects, import * as and export * as ns
 summary: The namespace object kind with its eleven internal methods and sorted exports, GetModuleNamespace, namespace import slots and the NAMESPACE binding of ResolveExport; lifts the hold namespace import. Order 5; 70 cases.
 relations:
@@ -29,10 +29,11 @@ scope:
   path: crates/syntax/src/parser/mod.rs
 - confidence: inferred
   path: crates/syntax/src/parser/module.rs
-revision: 12
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:07Z", actor: "human:operator", revision: 11, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:08Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-29T02:01:22Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":1,"review_outcome":2,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -83,3 +84,58 @@ test262. The full run is not the unit's. In one pool job on the build node: `slo
 ## Out of scope
 
 `import()` and the namespace it fulfils with, among them a JSON module's (`story:dynamic-import`); the synthetic kind's exports (`story:json-modules`); `import defer` and deferred namespaces (stage 3, excluded).
+
+## As delivered
+
+Delivered on `impl/namespace` at `1775a65c` (base `1c35ca30`; `66660d4c` the work,
+`81bc18c7` the syntax expectations after the lift of the hold, `1775a65c` one correction),
+after one adversary pass (`review-result:adversary-namespace-pass-1`) and the coordinator's
+read (`review-result:namespace-coordinator-read`). Where the code differs from the text
+above, the code holds, and the stories that build on it read this list:
+
+- Size: 17 files, 2,020 lines added (the text above: about 900), 721 of them under
+  `crates/swell/src` in the first commit; `crates/swell/tests/module_namespaces.rs` holds
+  21 tests (the text above counts 10), `object/module_namespace.rs` 6 library tests.
+- The text above says each arm of the eleven internal methods is read by a test. Three are
+  not and cannot be: the arms of [[GetPrototypeOf]], [[PreventExtensions]] and [[Get]]
+  answer what the ordinary method answers over the namespace's own [[GetOwnProperty]] (the
+  prototype is null, an export is a data property). Each carries a comment that says so.
+- `Agent::get_module_namespace(module) -> Completion<ObjectRef>` makes the object at the
+  first call, keeps it in the record's [[Namespace]] (`NamespaceState`, 16 bytes) and
+  answers the same object after; it makes no host call. The record keeps its namespace
+  alive and the namespace its module (`ModuleNamespace::trace` reports [[Module]] and the
+  key of each export; the module of a resolution is reached from [[Module]] and is not
+  pushed).
+- [[Exports]] is sorted by code units with a merge sort of the unit's own; an index key
+  compares by its decimal digits, which is the code-unit order of its string (`10` before
+  `9`). Each export keeps its resolution beside its name: a read is a binary search and
+  then a read of the binding in the module's environment at each access.
+  [[OwnPropertyKeys]] answers the exports in that order, then `%Symbol.toStringTag%`; an
+  index-like name is not moved to the front.
+- The internal methods, each an arm beside Proxy in `object/mod.rs`: [[GetPrototypeOf]]
+  null, [[SetPrototypeOf]] true for null only, [[IsExtensible]] false,
+  [[PreventExtensions]] true, [[Set]] false; [[GetOwnProperty]], [[DefineOwnProperty]],
+  [[HasProperty]], [[Get]], [[Delete]] and [[OwnPropertyKeys]] through `namespace_*`
+  functions; a Symbol key goes on to the ordinary method. A read of a binding that is not
+  initialised throws a `ReferenceError` through every method that reads a value.
+  `walk_hands_over_to` hands a walk over for a namespace as for a Proxy.
+- Steps and bytes: the list of names with their resolutions and the object's box are
+  charged before they are reserved; the sort spends n steps a pass, [[OwnPropertyKeys]]
+  one step for each export, a lookup one for each probe.
+- A link that a budget ends leaves every module `Unlinked` and keeps a namespace it had
+  made on its module (822 bytes in the adversary's sweep), which the draft allows.
+- `ModuleRecord` is 208 bytes (192 on the base), `ObjectKind` 96 and `ObjectRecord` 208 as
+  on the base; library tests hold the three.
+- The parser no longer holds `namespace import`: `import * as ns from`, `import a, * as ns
+  from` and `export * as ns from` parse. The test files of `crates/syntax/tests/` whose
+  tests went red by the lift joined the unit's writes for the expectations of that hold.
+- The list of cases is 71; the part run reads `passed 844 bound 844 B 773 F 71 R 0`. The
+  one failed run of the part, `verify-dfs.js`, is a case of `story:dynamic-import` that a
+  listed case names; it is outside the bound.
+- Written beyond the text above: `crates/swell/src/module/mod.rs` (the field and two size
+  tests) and `crates/swell/src/module/json.rs` (the `dead_code` expectation on
+  `SyntheticState::exported_names` is gone, the function is called now).
+- CPU seconds of each test alone (user and system, the least of three rounds): the highest
+  single reading 0.290 in the default mode and 0.730 with a collection at every safe point.
+- Not done: the steps of a read for 10,000 exports were not measured;
+  `get_prototype_of_is_exotic` answers false for a namespace, which no script can see.

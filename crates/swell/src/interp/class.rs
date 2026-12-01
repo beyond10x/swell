@@ -51,8 +51,8 @@ pub(super) enum Element {
 
 impl<H: Host> Agent<H> {
     /// The one arm of the run loop for the instructions of classes: it reads the instruction
-    /// again from the running frame (the one before its `pc`, which `Agent::execute_next` has
-    /// moved past it) and sends it to the function of its own below. Not inlined and given no
+    /// again from the running frame (the one before its `pc`, which `Agent::next_instruction`
+    /// has moved past it) and sends it to the function of its own below. Not inlined and given no
     /// argument, so the arm adds nothing to the frame of the loop (`Agent::execute`), which
     /// stays on the Rust stack at every re-entry. Another instruction never reaches it: a fault
     /// of the agent.
@@ -516,7 +516,7 @@ impl<H: Host> Agent<H> {
             SlotValue::Uninitialized => self.store_place(place, SlotValue::Value(value))?,
             SlotValue::Value(_) => return Err(self.this_bound_twice()),
             // The `this` binding never holds a Private Name: a logic error.
-            SlotValue::PrivateName(_) => return Err(self.fault()),
+            SlotValue::PrivateName(_) | SlotValue::Import(_) => return Err(self.fault()),
         }
         Ok(Flow::Next)
     }
@@ -542,7 +542,7 @@ impl<H: Host> Agent<H> {
             SlotValue::Uninitialized => self.set_slot(Some(record), 0, slot, value)?,
             SlotValue::Value(_) => return Err(self.this_bound_twice()),
             // The `this` binding never holds a Private Name: a logic error.
-            SlotValue::PrivateName(_) => return Err(self.fault()),
+            SlotValue::PrivateName(_) | SlotValue::Import(_) => return Err(self.fault()),
         }
         Ok(Flow::Next)
     }
@@ -563,7 +563,7 @@ impl<H: Host> Agent<H> {
         let this = match self.place_state(place)? {
             SlotValue::Value(value) => value,
             SlotValue::Uninitialized => Value::Undefined,
-            SlotValue::PrivateName(_) => return Err(self.fault()),
+            SlotValue::PrivateName(_) | SlotValue::Import(_) => return Err(self.fault()),
         };
         self.top_frame()?.this = this;
         Ok(Flow::Next)

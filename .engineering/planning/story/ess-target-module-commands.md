@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:ess-target-module-commands
 kind: story
-status: active
+status: implemented
 title: The ESS target runs the seven module commands of the model over the Rust interface
 summary: Arms of the conformance target for ParseModule, LoadRequestedModules, FinishLoadingImportedModule, LinkModule, EvaluateModule and the awaited HostLoadImportedModule and AsyncModuleExecutionSettled; a planted-defect test; the floor and maximum of conform-engine set to the measured counts. Order 6; no case.
 relations:
@@ -18,10 +18,11 @@ scope:
   path: conformance/ess/tests/planted_defect.rs
 - confidence: cited
   path: taskfiles/conform-engine.yml
-revision: 8
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T03:55:03Z", actor: "human:operator", revision: 7, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-28T03:55:04Z", actor: "human:operator", revision: 8, executor: "agent:coordinator"}
+- {from: "active", to: "implemented", at: "2026-11-29T04:36:52Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":1,"review_outcome":3,"verification":1}}, executor: "agent:coordinator"}
 ---
 ## Context
 
@@ -72,3 +73,66 @@ test262: no case moves; the story writes no file the runner reads.
 ## Out of scope
 
 A load requested by `import()` with a script or realm referrer, which the model does not state (`spec/domains/host.yaml` line 296, `UNMAPPED`, HOST-65 and HOST-66: the tests of `story:dynamic-import` carry them); `HostEnqueueGenericJob` and `HostEnqueueTimeoutJob` (slice 14); any engine file.
+
+## As delivered
+
+Delivered on `impl/esstarget` at `34fe3c43` (base `11b6b0bc`; `62064344` the work,
+`9dc3f026` and `34fe3c43` two corrections), after two adversary passes
+(`review-result:adversary-esstarget-pass-1`, `review-result:adversary-esstarget-pass-2`)
+and the coordinator's read (`review-result:esstarget-coordinator-read`). Where the code
+differs from the text above, the code holds, and the stories that build on it read this
+list:
+
+- Size: 4 files, 2,243 lines added and 181 removed (the text above sizes the change at
+  about 600 lines); `conformance/ess/src/target.rs` holds 30 unit tests and
+  `conformance/ess/tests/planted_defect.rs` 3. `conform-engine` reads `3 test binaries: 36
+  passed` and `60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported` (16 tests, 18
+  passed and 42 unsupported on the base); the floor is 24 and `ESS_UNSUPPORTED_MAX` 36.
+- A fourth file is written: the crate documentation of `conformance/ess/src/lib.rs` (two
+  stale sentences), by ruling.
+- Not met: the acceptance's "each of the seven commands ... and each of the four events"
+  by a passed scenario. `HostLoadImportedModule`, `FinishLoadingImportedModule`,
+  `ModuleLoadRequested` and `ModuleLoadEnded` are in no step of the suite; unit tests of
+  the target hold them. With ess 0.97.4 synthesis writes no load step and an authored
+  awaited `HostLoadImportedModule` is refused (ESS-AUTHOR-045, ESS-AUTHOR-019); an
+  authored `FinishLoadingImportedModule` with the outcome `no-load` validates and passes,
+  and is not added here. The other five commands and the events `ModuleParsed` and
+  `ModuleStatusChanged` are in `module-with-top-level-await`.
+- The six scenarios that pass anew: `module-with-top-level-await`, the `no-module` case of
+  `LoadRequestedModules`, `LinkModule` and `EvaluateModule`, and `ParseModule` `no-agent`
+  and `no-realm`. Of the 36 unsupported, 27 are synthesized module scenarios whose
+  `ParseModule` runs in a realm of another agent (`Err(ForeignHandle)`, HOST-31: the
+  model's `ParseModule` has no `foreign-realm` guard, and with it synthesis arranges no
+  `parsed`, ESS-SYNTH-003); 2 force a budget on a checkpoint with an empty queue, 2 force
+  `engine-fault` on a checkpoint, and one each: `EvaluateScript` forced to `engine-fault`,
+  `ParseScript` and `ParseModule` forced to `memory-budget`, a checkpoint forced to
+  `interrupted` with no `Interrupt`, an await of `HostPromiseRejectionTracker` the engine
+  did not call.
+- A handle the scenario holds, named with another agent or with one it does not hold, is
+  `unsupported` (HOST-153), for a module and for a load, as for a script (HOST-45). The
+  text above says `no-module` "as `no-script` is answered"; `no-module` and `no-load` are
+  answered only for an id nobody holds, and `no-load` for a load finished before on an
+  agent that is alive.
+- A faulted agent answers `faulted` first: a finish of a held load or of one finished
+  before, and each of the three module commands before it reads whose module it is
+  (HOST-48). An id nobody holds answers `no-load` or `no-module` before that, as in the
+  model. A module command on a faulted agent with the agent's own module answers
+  `faulted`, which the model gives only as a forced outcome; no scenario arranges it.
+- `ConformanceHost` names `type` as a supported import attribute. A request with `type:
+  "json"` is awaited as `requested` with its attributes; its finish with a source text
+  module is `unsupported` (HOST-64) and the request stays held; a request with another
+  key rejects the graph (HOST-58), which is `unsupported`, as is a failed finish's
+  rejection (HOST-61). The target has no command that parses a JSON module.
+- `ParseModule` gives each module its `module_id` as [[HostDefined]]; the load hook
+  records the referrer's id, the specifier and the attributes, and the await of
+  `HostLoadImportedModule` reads that record and makes no call into the agent, so a load
+  recorded before a fault is still `requested`. A request leaves the record only when its
+  await answers `requested`. A request whose referrer is a script or a realm is recorded
+  and never awaited; on this base the parser refuses `import()`, so none arrives, and no
+  test holds it.
+- The await of `AsyncModuleExecutionSettled` makes a checkpoint of its own and then reads
+  the status (`settled` for `Evaluated`), as the text above orders. That checkpoint runs
+  every queued promise job of the agent with no command of the scenario, which the model
+  does not state. The scenario passes over a settle that reads no status.
+- What needs a file under `spec/` is the backlog draft
+  `story:the-module-scenarios-hold-the-settle-and-the-finish`.

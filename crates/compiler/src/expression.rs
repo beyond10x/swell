@@ -62,7 +62,16 @@ pub(crate) enum Target {
         hops: u32,
         slot: u32,
     },
+    /// A call with arguments in non-strict code
+    /// (`#sec-runtime-errors-for-function-call-assignment-targets`): its reference evaluates
+    /// the call, drops the value and throws a `ReferenceError`, so nothing is read or put.
+    Call {
+        call: ExprId,
+    },
 }
+
+/// The message of the `ReferenceError` of a call used as a target.
+const CALL_TARGET: &str = "invalid assignment target: the result of a function call";
 
 impl Target {
     /// How many operand stack entries the evaluated reference takes.
@@ -71,28 +80,45 @@ impl Target {
             Target::Binding(Binding::Global(_) | Binding::Dynamic(_))
             | Target::Member { .. }
             | Target::Private { .. } => 1,
-            Target::Binding(_) => 0,
+            Target::Binding(_) | Target::Call { .. } => 0,
             Target::Index { .. } | Target::SuperNamed { .. } => 2,
             Target::SuperIndex { .. } => 3,
         }
     }
 }
 
-/// The jump to `decided`, taken when the value on top (a copy of the left value, which the jump
-/// consumes) decides a logical operator `op` on its own.
-fn logical_test(
-    op: LogicalOp,
-    decided: u32,
-    span: Span,
-    t: &mut Tasks<'_, '_>,
-) -> Result<(), CompileError> {
-    match op {
-        LogicalOp::And => t.push(Task::Emit(Instruction::JumpIfFalse(decided), span)),
-        LogicalOp::Or => t.push(Task::Emit(Instruction::JumpIfTrue(decided), span)),
-        LogicalOp::Coalesce => {
-            t.push(Task::Emit(Instruction::Null, span))?;
-            t.push(Task::Emit(Instruction::Eq, span))?;
-            t.push(Task::Emit(Instruction::JumpIfFalse(decided), span))
+impl Compiler<'_, '_> {
+    /// The test of a logical operator `op` on the left value on top of the stack: the jump to
+    /// `decided`, with the left value kept, when it decides the operator on its own; otherwise
+    /// the left value is dropped and the run goes on. For `&&` and `||` that is a copy tested by
+    /// ToBoolean. For `??` it is `JumpIfNullish`, a strict test of `undefined` and `null`, not
+    /// `== null`: an Object with [[IsHTMLDDA]] is loosely equal to `null` and is neither
+    /// (`#sec-IsHTMLDDA-internal-slot`; `#sec-binary-logical-operators-runtime-semantics-evaluation`).
+    fn logical_test(
+        &mut self,
+        op: LogicalOp,
+        decided: u32,
+        span: Span,
+        t: &mut Tasks<'_, '_>,
+    ) -> Result<(), CompileError> {
+        match op {
+            LogicalOp::And | LogicalOp::Or => {
+                let jump = if op == LogicalOp::And {
+                    Instruction::JumpIfFalse(decided)
+                } else {
+                    Instruction::JumpIfTrue(decided)
+                };
+                t.push(Task::Emit(Instruction::Dup, span))?;
+                t.push(Task::Emit(jump, span))?;
+                t.push(Task::Emit(Instruction::Pop, span))
+            }
+            LogicalOp::Coalesce => {
+                let nullish = self.label();
+                t.push(Task::Emit(Instruction::JumpIfNullish(nullish), span))?;
+                t.push(Task::Goto(decided, span))?;
+                t.push(Task::Bind(nullish))?;
+                t.push(Task::Emit(Instruction::Pop, span))
+            }
         }
     }
 }
@@ -158,6 +184,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 }),
                 _ => Err(malformed("a private name outside its private record")),
             },
+            // Strict code never gets here with a call: the early check refuses it first.
+            Expr::Call { .. } if !self.strict => Ok(Target::Call { call: e }),
             _ => Err(malformed("an assignment target that is no reference")),
         }
     }
@@ -212,6 +240,14 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 t.push(Task::Expr(*key))?;
                 t.push(Task::Emit(Instruction::SuperBase, span))?;
             }
+            // The call is evaluated, its value dropped, and the throw ends the reference: the
+            // code after it (the right side, the read, the put) is never reached.
+            Target::Call { call } => {
+                let message = self.string(CALL_TARGET)?;
+                t.push(Task::Expr(*call))?;
+                t.push(Task::Emit(Instruction::Pop, span))?;
+                t.push(Task::Emit(Instruction::ThrowReferenceError(message), span))?;
+            }
         }
         Ok(t)
     }
@@ -250,6 +286,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     span,
                 ))?;
             }
+            // Nothing is read: the reference threw.
+            Target::Call { .. } => {}
         }
         Ok(t)
     }
@@ -304,6 +342,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 hops: *hops,
                 slot: *slot,
             },
+            // The reference threw before this is reached.
+            Target::Call { .. } => Instruction::ThrowReferenceError(self.string(CALL_TARGET)?),
             // A `const` binding throws for every assignment, a `let` one before its declaration.
             Target::Binding(Binding::Lexical {
                 at, name, constant, ..
@@ -340,6 +380,19 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Expr::This => t.push(emit(Instruction::This))?,
             // `#sec-meta-properties-runtime-semantics-evaluation`: GetNewTarget.
             Expr::NewTarget => t.push(emit(Instruction::NewTarget))?,
+            // `#sec-import-call-runtime-semantics-evaluation`: EvaluateImportCall evaluates the
+            // specifier, then the options, then makes the promise.
+            Expr::ImportCall { specifier, options } => {
+                t.push(Task::Expr(*specifier))?;
+                if let Some(options) = options {
+                    t.push(Task::Expr(*options))?;
+                }
+                t.push(emit(Instruction::ImportCall {
+                    options: options.is_some(),
+                }))?;
+            }
+            // `#sec-meta-properties-runtime-semantics-evaluation`: ImportMeta.
+            Expr::ImportMeta => t.push(emit(Instruction::ImportMeta))?,
             // `#sec-identifiers-runtime-semantics-evaluation`: ResolveBinding, then GetValue.
             Expr::Identifier(_) => {
                 let instruction = match self.binding(Site::Expr(id))? {
@@ -353,6 +406,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Expr::Null => t.push(emit(Instruction::Null))?,
             Expr::Boolean(true) => t.push(emit(Instruction::True))?,
             Expr::Boolean(false) => t.push(emit(Instruction::False))?,
+            // The BigIntValue of a BigInt literal (`#sec-static-semantics-bigintvalue`), made
+            // once per compilation; each evaluation makes a record of its limbs.
+            Expr::Number(n) if n.bigint => {
+                t.push(emit(Instruction::BigInt(self.bigint(&n.text)?)))?;
+            }
             Expr::Number(n) => {
                 // `#sec-numericvalue`, computed by `swell-num`.
                 let value = numeric_literal(n.text.as_bytes())
@@ -540,9 +598,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Expr::Logical { op, left, right } => {
                 let end = self.label();
                 t.push(Task::Expr(*left))?;
-                t.push(emit(Instruction::Dup))?;
-                logical_test(*op, end, span, &mut t)?;
-                t.push(emit(Instruction::Pop))?;
+                self.logical_test(*op, end, span, &mut t)?;
                 t.push(Task::Expr(*right))?;
                 t.push(Task::Bind(end))?;
             }
@@ -596,9 +652,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                         let keep = self.label();
                         t.append(self.reference(&target, true, span)?)?;
                         t.append(self.get_keeping(&target, span)?)?;
-                        t.push(emit(Instruction::Dup))?;
-                        logical_test(*op, keep, span, &mut t)?;
-                        t.push(emit(Instruction::Pop))?;
+                        self.logical_test(*op, keep, span, &mut t)?;
                         t.push(Task::Expr(*value))?;
                         t.push(emit(self.put(&target)?))?;
                         if r > 0 {
@@ -1680,6 +1734,15 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     t.push(Task::Expr(callee))?;
                 }
             },
+            // The callee is a call in the chain that is open (`a?.()()`): its `?.` jumps to the
+            // end of the chain with its own values on the stack only, so the this value of this
+            // call goes under the function after it (`#sec-optional-chaining-evaluation`: a
+            // short-circuit skips the rest of the chain, this call included).
+            Expr::Call { .. } | Expr::OptionalCall { .. } if !self.chains.is_empty() => {
+                t.push(Task::Expr(callee))?;
+                t.push(Task::Emit(Instruction::Undefined, span))?;
+                t.push(Task::Emit(Instruction::Bury(1), span))?;
+            }
             _ => {
                 t.push(Task::Emit(Instruction::Undefined, span))?;
                 t.push(Task::Expr(callee))?;

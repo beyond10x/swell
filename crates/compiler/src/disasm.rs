@@ -5,6 +5,7 @@
 //!   var "<name>" ...                     the declaredVarNames, when there are any
 //!   declare <function> ...               the functionsToInitialize, when there are any
 //!   lexical let|const "<name>"[ local <n>|env <n>] ...   the top level's lexical names
+//!   annexb <function> "<name>" ...       the Annex B.3.2 candidates of the top code, when any
 //!   template <k> "<cooked>"|undefined ... raw "<raw>" ...   each tagged template site
 //!   <index> <line>:<column> <instruction> <operands>
 //!   catch|finally|pattern <start>..<end> -> <target> items <n> envs <n>[ strict]
@@ -18,6 +19,33 @@
 //! ```
 //!
 //! A function's `<kind>` is `declaration`, `expression`, `getter`, `setter`, `method` or `arrow`.
+//!
+//! The code of a module starts with the lines of its module part ([`crate::bytecode::ModuleCode`]),
+//! one line each, in its order, in place of the first line of a script:
+//!
+//! ```text
+//! module locals <n>[ strict] tla <slot>|-              [[HasTLA]]: the slot of the activation, or -
+//!   slot <i> import|import-namespace|var|function|let|const|class|default "<name>"
+//!            plain|lexical|const                       (on the same line)
+//!   request <i> "<specifier>"[ with "<key>" "<value>" ...]
+//!   import request <r> "<name>"|namespace slot <i>     each ImportEntry
+//!   export "<name>" slot <i>                           each local ExportEntry
+//!   export "<name>" request <r> "<name>"|namespace     each indirect ExportEntry
+//!   export * request <r>                               each star ExportEntry
+//!   declare <function> slot <i>                        each function InitializeEnvironment makes
+//! ```
+//!
+//! The last word of a `slot` line is the mark of the slot's name in the module environment's
+//! table entry, which says how InitializeEnvironment
+//! (`#sec-source-text-module-record-initialize-environment`) makes the binding: `plain` is
+//! created initialized (a `var` to undefined, a function to its function object), so no access
+//! to it is checked; `lexical` is created uninitialized and every access to it is checked until
+//! the body initializes it; `const` is checked as `lexical` is and also immutable, so an
+//! assignment to it throws. A `const` declaration is created uninitialized and initialized by
+//! the body. An import and a namespace import are bound and initialized by InitializeEnvironment
+//! at link time (CreateImportBinding; CreateImmutableBinding and InitializeBinding) and never by
+//! the body; they carry `const` because a read of one is checked (the binding an import
+//! resolves to may be uninitialized) and an assignment to one throws.
 //!
 //! A string constant is written in double quotes, with `"`, `\` and every code unit outside
 //! printable ASCII escaped (`\u{XXXX}`); a Number by `Number::toString`. Instruction and jump
@@ -34,17 +62,35 @@ use core::fmt::Write;
 use swell_num::to_string::number_to_string;
 use swell_syntax::ast::{FunctionKind, Span};
 
-use crate::bytecode::{Code, Handler, HandlerKind, Instruction, Slot, SlotName};
+use crate::bytecode::{
+    Code, Handler, HandlerKind, Instruction, ModuleCode, ModuleImportName, ModuleSlot, Slot,
+    SlotName,
+};
 
 /// The text form of `code`.
 pub fn disassemble(code: &Code) -> String {
     let mut out = String::new();
-    out.push_str("script locals ");
+    out.push_str(if code.module.is_some() {
+        "module locals "
+    } else {
+        "script locals "
+    });
     out.push_str(&code.locals.to_string());
     if code.strict {
         out.push_str(" strict");
     }
-    out.push('\n');
+    match &code.module {
+        Some(module) => {
+            match module.async_slot {
+                Some(slot) => {
+                    let _ = writeln!(out, " tla {slot}");
+                }
+                None => out.push_str(" tla -\n"),
+            }
+            module_part(&mut out, code, module);
+        }
+        None => out.push('\n'),
+    }
     if !code.var_names.is_empty() {
         out.push_str("  var");
         for k in &code.var_names {
@@ -68,6 +114,13 @@ pub fn disassemble(code: &Code) -> String {
             if let Some(at) = l.slot {
                 let _ = write!(out, " {}", slot(at));
             }
+        }
+        out.push('\n');
+    }
+    if !code.annex_b.is_empty() {
+        out.push_str("  annexb");
+        for entry in &code.annex_b {
+            let _ = write!(out, " {} {}", entry.function, string(code, entry.name));
         }
         out.push('\n');
     }
@@ -170,6 +223,83 @@ pub fn disassemble(code: &Code) -> String {
     out
 }
 
+/// The lines of the module part of `code`, in the order of [`ModuleCode`].
+fn module_part(out: &mut String, code: &Code, module: &ModuleCode) {
+    let names = code.scopes.get(module.scope as usize);
+    for (i, kind) in module.slots.iter().enumerate() {
+        let kind = match kind {
+            ModuleSlot::Import => "import",
+            ModuleSlot::NamespaceImport => "import-namespace",
+            ModuleSlot::Var => "var",
+            ModuleSlot::Function => "function",
+            ModuleSlot::Let => "let",
+            ModuleSlot::Const => "const",
+            ModuleSlot::Class => "class",
+            ModuleSlot::Default => "default",
+        };
+        let (name, mark) = match names.and_then(|names| names.get(i)) {
+            Some(name) => (
+                string(code, name.name()),
+                if name.is_constant() {
+                    "const"
+                } else if name.is_lexical() {
+                    "lexical"
+                } else {
+                    "plain"
+                },
+            ),
+            None => (format!("<no name {i}>"), "-"),
+        };
+        let _ = writeln!(out, "  slot {i} {kind} {name} {mark}");
+    }
+    for (i, request) in module.requests.iter().enumerate() {
+        let _ = write!(out, "  request {i} {}", string(code, request.specifier));
+        if !request.attributes.is_empty() {
+            out.push_str(" with");
+            for (key, value) in &request.attributes {
+                let _ = write!(out, " {} {}", string(code, *key), string(code, *value));
+            }
+        }
+        out.push('\n');
+    }
+    let import_name = |name: ModuleImportName| match name {
+        ModuleImportName::Name(k) => string(code, k),
+        ModuleImportName::Namespace => "namespace".to_string(),
+    };
+    for import in &module.imports {
+        let _ = writeln!(
+            out,
+            "  import request {} {} slot {}",
+            import.request,
+            import_name(import.import_name),
+            import.slot
+        );
+    }
+    for export in &module.local_exports {
+        let _ = writeln!(
+            out,
+            "  export {} slot {}",
+            string(code, export.export_name),
+            export.slot
+        );
+    }
+    for export in &module.indirect_exports {
+        let _ = writeln!(
+            out,
+            "  export {} request {} {}",
+            string(code, export.export_name),
+            export.request,
+            import_name(export.import_name)
+        );
+    }
+    for request in &module.star_exports {
+        let _ = writeln!(out, "  export * request {request}");
+    }
+    for f in &module.function_declarations {
+        let _ = writeln!(out, "  declare {} slot {}", f.function, f.slot);
+    }
+}
+
 /// Where a binding lives.
 fn slot(slot: Slot) -> String {
     match slot {
@@ -249,6 +379,26 @@ fn number(code: &Code, k: u32) -> String {
     }
 }
 
+/// The BigInt constant `k` in hexadecimal, as a literal: `0x0n`, `0x1fn`.
+fn bigint(code: &Code, k: u32) -> String {
+    let Some(limbs) = code.bigints.get(k as usize) else {
+        return format!("<no bigint {k}>");
+    };
+    let mut s = String::from("0x");
+    let mut high = limbs.iter().rev();
+    match high.next() {
+        Some(top) => {
+            let _ = write!(s, "{top:x}");
+        }
+        None => s.push('0'),
+    }
+    for limb in high {
+        let _ = write!(s, "{limb:016x}");
+    }
+    s.push('n');
+    s
+}
+
 /// One instruction with its operands.
 fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> String {
     use Instruction as I;
@@ -262,7 +412,8 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
                     .iter()
                     .map(|n| {
                         let mark = if n.is_constant() { "const " } else { "" };
-                        format!("{mark}{}", s(n.name()))
+                        let catch = if n.is_catch_parameter() { "catch " } else { "" };
+                        format!("{catch}{mark}{}", s(n.name()))
                     })
                     .collect()
             })
@@ -271,6 +422,7 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
     };
     match *instruction {
         I::Number(k) => format!("Number {}", number(code, k)),
+        I::BigInt(k) => format!("BigInt {}", bigint(code, k)),
         I::String(k) => format!("String {}", s(k)),
         I::Closure(f) => format!("Closure {f}"),
         I::ArrowClosure(f) => format!("ArrowClosure {f}"),
@@ -331,6 +483,8 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::ArrayLength(n) => format!("ArrayLength {n}"),
         I::Call(n) => format!("Call {n}"),
         I::CallEval(n) => format!("CallEval {n}"),
+        I::TailCall(n) => format!("TailCall {n}"),
+        I::TailCallEval(n) => format!("TailCallEval {n}"),
         I::New(n) => format!("New {n}"),
         I::SuperCall(n) => format!("SuperCall {n}"),
         I::SuperCallKept(n) => format!("SuperCallKept {n}"),
@@ -349,7 +503,15 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::IteratorStep(t) => format!("IteratorStep {t:04}"),
         I::AsyncIteratorStep(t) => format!("AsyncIteratorStep {t:04}"),
         I::AsyncIteratorClose(t) => format!("AsyncIteratorClose {t:04}"),
+        I::DisposeAsyncNext(t) => format!("DisposeAsyncNext {t:04}"),
+        I::AddDisposable(asynchronous) => {
+            format!(
+                "AddDisposable {}",
+                if asynchronous { "async" } else { "sync" }
+            )
+        }
         I::ThrowSyntaxError(k) => format!("ThrowSyntaxError {}", s(k)),
+        I::ThrowReferenceError(k) => format!("ThrowReferenceError {}", s(k)),
         I::NewRegExp { body, flags } => format!("NewRegExp {} {}", s(body), s(flags)),
         I::PushEnv(n) => format!("PushEnv {n}"),
         I::PushNamedEnv(t) => format!("PushNamedEnv {t} {}", names(t)),
@@ -367,6 +529,7 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::ToString => "ToString".to_string(),
         I::Argument(n) => format!("Argument {n}"),
         I::JumpIfNotUndefined(t) => format!("JumpIfNotUndefined {t:04}"),
+        I::JumpIfNullish(t) => format!("JumpIfNullish {t:04}"),
         I::RestArguments(n) => format!("RestArguments {n}"),
         I::PushVarEnv(t) => format!("PushVarEnv {t} {}", names(t)),
         I::PatternGet { depth, name } => format!("PatternGet {depth} {}", s(name)),
@@ -394,6 +557,14 @@ fn text(code: &Code, scopes: &[Vec<SlotName>], instruction: &Instruction) -> Str
         I::AsyncGeneratorReject(n) => format!("AsyncGeneratorReject {n}"),
         I::AsyncDelegateStep(t) => format!("AsyncDelegateStep {t:04}"),
         I::AsyncDelegateYield(n) => format!("AsyncDelegateYield {n}"),
+        I::ImportCall { options } => {
+            if options {
+                "ImportCall options".to_string()
+            } else {
+                "ImportCall".to_string()
+            }
+        }
+        I::AnnexBStore { index } => format!("AnnexBStore {index}"),
         other => format!("{other:?}"),
     }
 }

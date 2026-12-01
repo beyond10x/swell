@@ -7,6 +7,12 @@
 //! the parser bounds by `parser_nesting` (every node records its `depth`, the length of the
 //! longest path from it to a leaf, and the parser refuses a node deeper than the limit).
 //! Every node records its source position.
+//!
+//! A module (16.2, `#sec-modules`, slice 11) is a list of [`ModuleItem`]s beside the arenas: an
+//! ImportDeclaration or ExportDeclaration is a value of its own, not a node, and every statement
+//! a module holds, the declaration of an `export` included, is a node of the statement arena.
+//! The records ParseModule computes from the items (`#sec-parsemodule`: [`ModuleRequest`],
+//! [`ImportEntry`], [`ExportEntry`]) are kept with them in `crate::Module`.
 
 use crate::ledger::HeapBytes;
 use alloc::boxed::Box;
@@ -52,8 +58,13 @@ pub enum NumberForm {
 /// (`#sec-numericvalue`), with `swell-num`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NumberLiteral {
+    /// The source text, separators included; the suffix `n` of a BigInt literal is left off.
     pub text: String,
     pub form: NumberForm,
+    /// A BigInt literal (`NumericLiteral :: DecimalBigIntegerLiteral` and
+    /// `NonDecimalIntegerLiteral BigIntLiteralSuffix`): an integer of the Decimal, Binary, Octal
+    /// or Hex form followed by `n`.
+    pub bigint: bool,
 }
 
 /// A string literal: its `SV` (`#sec-string-literals-static-semantics-sv`) as UTF-16 code units,
@@ -471,6 +482,19 @@ pub enum Expr {
     /// the grammar's [Await] is set: in the parameters or the body of an `async` function or
     /// arrow function.
     Await(ExprId),
+    /// An ImportCall (`#sec-import-calls`), `import ( AssignmentExpression ,opt )` or `import (
+    /// AssignmentExpression , AssignmentExpression ,opt )`: the specifier and, with a second
+    /// argument, the options. A CallExpression, no MemberExpression (`new import(x)` is no
+    /// expression), and no valid assignment target. Held as `dynamic import` until
+    /// `story:dynamic-import`.
+    ImportCall {
+        specifier: ExprId,
+        options: Option<ExprId>,
+    },
+    /// `import.meta`, the MetaProperty ImportMeta (`#sec-meta-properties`): in the Module goal
+    /// only (`#sec-left-hand-side-expressions-static-semantics-early-errors`), and no valid
+    /// assignment target. Held as `import.meta` until `story:import-meta`.
+    ImportMeta,
 }
 
 /// One template string of a `TemplateLiteral` (`#sec-templatestring`), as UTF-16 code units:
@@ -514,18 +538,52 @@ pub struct VarDeclarator {
 
 /// The keyword of a declaration: a `VariableStatement` (`#sec-variable-statement`) or a
 /// `LexicalDeclaration` (`#sec-let-and-const-declarations`), and the same in the head of a `for`
-/// or a `for`-`in`.
+/// or a `for`-`in`; with `using` and `await using`, the UsingDeclaration and the
+/// AwaitUsingDeclaration of `#sec-let-and-const-declarations`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclKind {
     Var,
     Let,
     Const,
+    /// `using BindingList ;`: a lexical, immutable binding whose value is disposed when the
+    /// scope ends.
+    Using,
+    /// `await using BindingList ;`, written where `await` is a keyword: as `Using`, disposed
+    /// with an await.
+    AwaitUsing,
 }
 
 impl DeclKind {
-    /// Whether the declaration is a `let` or a `const` one.
+    /// Whether the declaration is a `let`, `const`, `using` or `await using` one.
     pub fn is_lexical(self) -> bool {
         self != DeclKind::Var
+    }
+
+    /// Whether the declaration is a `const`, `using` or `await using` one: IsConstantDeclaration
+    /// (`#sec-static-semantics-isconstantdeclaration`), whose bindings are immutable and need an
+    /// Initializer outside the head of a for-in or a for-of.
+    pub fn is_constant(self) -> bool {
+        matches!(
+            self,
+            DeclKind::Const | DeclKind::Using | DeclKind::AwaitUsing
+        )
+    }
+
+    /// Whether the declaration is a `using` or an `await using` one.
+    pub fn is_using(self) -> bool {
+        matches!(self, DeclKind::Using | DeclKind::AwaitUsing)
+    }
+
+    /// The keywords of a `using` declaration as the early errors name them: `using` or
+    /// `await using`; `let`, `const` and `var` for the others.
+    pub fn keywords(self) -> &'static str {
+        match self {
+            DeclKind::Var => "var",
+            DeclKind::Let => "let",
+            DeclKind::Const => "const",
+            DeclKind::Using => "using",
+            DeclKind::AwaitUsing => "await using",
+        }
     }
 }
 
@@ -539,6 +597,10 @@ pub enum ForInit {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ForInTarget {
     Var(DeclKind, BindingTarget),
+    /// `var BindingIdentifier Initializer` of a for-in head in non-strict code
+    /// (`#sec-initializers-in-forin-statement-heads`): the name, which is never a pattern, and
+    /// the initializer, evaluated and assigned once before the head's expression.
+    VarInit(BindingTarget, ExprId),
     /// A `LeftHandSideExpression`: an assignment target or an ObjectAssignmentPattern.
     Expression(ExprId),
 }
@@ -583,6 +645,32 @@ pub struct CatchClause {
     pub body: Vec<StmtId>,
 }
 
+/// The parts of a [`Stmt::For`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForStmt {
+    pub init: Option<ForInit>,
+    pub test: Option<ExprId>,
+    pub update: Option<ExprId>,
+    pub body: StmtId,
+}
+
+/// The parts of a [`Stmt::ForIn`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForInStmt {
+    pub target: ForInTarget,
+    pub object: ExprId,
+    pub body: StmtId,
+    pub iteration: IterationKind,
+}
+
+/// The parts of a [`Stmt::Try`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct TryStmt {
+    pub block: Vec<StmtId>,
+    pub handler: Option<CatchClause>,
+    pub finalizer: Option<Vec<StmtId>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
     Block(Vec<StmtId>),
@@ -603,36 +691,25 @@ pub enum Stmt {
         test: ExprId,
         body: StmtId,
     },
-    For {
-        init: Option<ForInit>,
-        test: Option<ExprId>,
-        update: Option<ExprId>,
-        body: StmtId,
-    },
+    /// A `for ( ; ; )` statement, its record boxed so that the node of a `Block` or an `Empty`
+    /// stays small (`docs/design/engine.md`, decision 4).
+    For(Box<ForStmt>),
     /// `for (target in object) body` or `for (target of object) body`: one statement with its
     /// `iteration` kind, whose head declares, binds and assigns alike
-    /// (`#sec-for-in-and-for-of-statements`).
-    ForIn {
-        target: ForInTarget,
-        object: ExprId,
-        body: StmtId,
-        iteration: IterationKind,
-    },
-    /// `continue` with its `LabelIdentifier`, if any.
-    Continue(Option<Name>),
-    /// `break` with its `LabelIdentifier`, if any.
-    Break(Option<Name>),
+    /// (`#sec-for-in-and-for-of-statements`); its record boxed like a `for`'s.
+    ForIn(Box<ForInStmt>),
+    /// `continue` with its `LabelIdentifier`, if any, boxed like the label of a `Labelled`.
+    Continue(Option<Box<Name>>),
+    /// `break` with its `LabelIdentifier`, if any, boxed like the label of a `Labelled`.
+    Break(Option<Box<Name>>),
     Return(Option<ExprId>),
     Switch {
         discriminant: ExprId,
         cases: Vec<SwitchCase>,
     },
     Throw(ExprId),
-    Try {
-        block: Vec<StmtId>,
-        handler: Option<CatchClause>,
-        finalizer: Option<Vec<StmtId>>,
-    },
+    /// A `try` statement, its record boxed like a `for`'s.
+    Try(Box<TryStmt>),
     Debugger,
     FunctionDeclaration(FunctionId),
     /// A ClassDeclaration (`#sec-class-definitions`), its [`Class`] record boxed. It binds its
@@ -642,7 +719,7 @@ pub enum Stmt {
     Class(Box<Class>),
     /// `LabelIdentifier : LabelledItem` (`#sec-labelled-statements`); the item is a statement.
     Labelled {
-        label: Name,
+        label: Box<Name>,
         body: StmtId,
     },
     /// `with ( Expression ) Statement` (`#sec-with-statement`), in non-strict code only.
@@ -696,7 +773,8 @@ pub enum FunctionKind {
 /// (`#sec-strict-mode-code`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Class {
-    /// The BindingIdentifier; a declaration always has one.
+    /// The BindingIdentifier; a declaration has one, but the declaration of `export default`
+    /// (`ClassDeclaration[+Default]`, `#sec-exports`) may not.
     pub name: Option<Name>,
     /// The LeftHandSideExpression of the ClassHeritage, `extends` and it.
     pub heritage: Option<ExprId>,
@@ -826,6 +904,241 @@ impl Class {
     }
 }
 
+/// A ModuleExportName (`#sec-modules`): an IdentifierName, reserved words included, or a
+/// StringLiteral, whose SV must be well-formed UTF-16
+/// (`#sec-module-semantics-static-semantics-early-errors`,
+/// `#sec-static-semantics-isstringwellformedunicode`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModuleExportName {
+    Identifier(Name),
+    /// The SV of the StringLiteral and its position.
+    String {
+        value: Vec<u16>,
+        span: Span,
+    },
+}
+
+impl ModuleExportName {
+    pub fn span(&self) -> Span {
+        match self {
+            ModuleExportName::Identifier(name) => name.span,
+            ModuleExportName::String { span, .. } => *span,
+        }
+    }
+}
+
+/// One entry `AttributeKey : StringLiteral` of a WithClause (`#sec-imports`): the PropName of
+/// its key (an IdentifierName or the SV of a StringLiteral), the SV of its value, and the
+/// position of its key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WithEntry {
+    pub key: Vec<u16>,
+    pub value: Vec<u16>,
+    pub span: Span,
+}
+
+/// The `from ModuleSpecifier` of a declaration, or the ModuleSpecifier of `import "m"`, with
+/// its WithClause: the SV of the specifier, the entries of the clause in source order (none
+/// without a clause and for `with {}`), and the position of the specifier.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FromClause {
+    pub specifier: Vec<u16>,
+    pub with: Vec<WithEntry>,
+    pub span: Span,
+}
+
+/// An ImportSpecifier (`#sec-imports`): the name imported and the ImportedBinding. For
+/// `import { x }` the name is the IdentifierName of the binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportSpecifier {
+    pub imported: ModuleExportName,
+    pub local: Name,
+}
+
+/// An ImportDeclaration (`#sec-imports`): `import ImportClause FromClause WithClause? ;` or
+/// `import ModuleSpecifier WithClause? ;`, the second with no binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportDeclaration {
+    /// The ImportedDefaultBinding.
+    pub default: Option<Name>,
+    /// The ImportedBinding of a NameSpaceImport, `* as name`.
+    pub namespace: Option<Name>,
+    /// The ImportSpecifiers of NamedImports, in source order (`{}` has none).
+    pub named: Vec<ImportSpecifier>,
+    pub from: FromClause,
+    /// From `import` to its `;` or the end of its last token.
+    pub span: Span,
+}
+
+impl ImportDeclaration {
+    /// The BoundNames (`#sec-static-semantics-boundnames`), in source order.
+    pub fn bound_names(&self) -> impl Iterator<Item = &Name> {
+        self.default
+            .iter()
+            .chain(self.namespace.iter())
+            .chain(self.named.iter().map(|s| &s.local))
+    }
+}
+
+/// An ExportSpecifier (`#sec-exports`): `name` or `name as exported`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportSpecifier {
+    /// The first ModuleExportName: a local binding without a FromClause, a name of the other
+    /// module with one.
+    pub local: ModuleExportName,
+    /// The second ModuleExportName, after `as`; `None` when there is none, and the name is
+    /// exported as `local`.
+    pub exported: Option<ModuleExportName>,
+}
+
+impl ExportSpecifier {
+    /// The name the specifier exports: the second ModuleExportName, or the first.
+    pub fn exported(&self) -> &ModuleExportName {
+        self.exported.as_ref().unwrap_or(&self.local)
+    }
+}
+
+/// An ExportDeclaration (`#sec-exports`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExportDeclaration {
+    /// `export * FromClause WithClause? ;`.
+    Star { from: FromClause, span: Span },
+    /// `export * as ModuleExportName FromClause WithClause? ;`.
+    StarAs {
+        name: ModuleExportName,
+        from: FromClause,
+        span: Span,
+    },
+    /// `export NamedExports FromClause WithClause? ;`.
+    NamedFrom {
+        specifiers: Vec<ExportSpecifier>,
+        from: FromClause,
+        span: Span,
+    },
+    /// `export NamedExports ;`, each specifier naming a local binding.
+    Named {
+        specifiers: Vec<ExportSpecifier>,
+        span: Span,
+    },
+    /// `export VariableStatement` or `export Declaration`: the statement of the declaration, a
+    /// statement of the module's body.
+    Declaration(StmtId),
+    /// `export default HoistableDeclaration` or `export default ClassDeclaration`: the
+    /// statement of the declaration, whose name may be absent (`[+Default]`; it then binds
+    /// `*default*`), and the position of `default`.
+    DefaultDeclaration { statement: StmtId, span: Span },
+    /// `export default AssignmentExpression ;`: an expression statement of the module's body
+    /// holding the expression, whose value is bound to `*default*`, and the position of
+    /// `default`.
+    DefaultExpression { statement: StmtId, span: Span },
+}
+
+impl ExportDeclaration {
+    /// The statement of the module's body the declaration holds, if any.
+    pub fn statement(&self) -> Option<StmtId> {
+        match self {
+            ExportDeclaration::Declaration(statement)
+            | ExportDeclaration::DefaultDeclaration { statement, .. }
+            | ExportDeclaration::DefaultExpression { statement, .. } => Some(*statement),
+            ExportDeclaration::Star { .. }
+            | ExportDeclaration::StarAs { .. }
+            | ExportDeclaration::NamedFrom { .. }
+            | ExportDeclaration::Named { .. } => None,
+        }
+    }
+
+    /// The FromClause of the declaration, if it has one: the declaration has one
+    /// ModuleRequest (`#sec-static-semantics-modulerequests`).
+    pub fn from(&self) -> Option<&FromClause> {
+        match self {
+            ExportDeclaration::Star { from, .. }
+            | ExportDeclaration::StarAs { from, .. }
+            | ExportDeclaration::NamedFrom { from, .. } => Some(from),
+            ExportDeclaration::Named { .. }
+            | ExportDeclaration::Declaration(_)
+            | ExportDeclaration::DefaultDeclaration { .. }
+            | ExportDeclaration::DefaultExpression { .. } => None,
+        }
+    }
+}
+
+/// A ModuleItem (`#sec-modules`), in source order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModuleItem {
+    Import(ImportDeclaration),
+    Export(ExportDeclaration),
+    /// A StatementListItem, a statement of the module's body.
+    Stmt(StmtId),
+}
+
+impl ModuleItem {
+    /// The FromClause of an import or export declaration that has one, whose ModuleRequest
+    /// the item contributes to ModuleRequests (`#sec-static-semantics-modulerequests`).
+    pub fn from(&self) -> Option<&FromClause> {
+        match self {
+            ModuleItem::Import(declaration) => Some(&declaration.from),
+            ModuleItem::Export(declaration) => declaration.from(),
+            ModuleItem::Stmt(_) => None,
+        }
+    }
+}
+
+/// An ImportAttribute Record (`#sec-modulerequest-record`): [[Key]] and [[Value]].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ImportAttribute {
+    pub key: Vec<u16>,
+    pub value: Vec<u16>,
+}
+
+/// A ModuleRequest Record (`#sec-modulerequest-record`): [[Specifier]] and [[Attributes]],
+/// sorted by key as WithClauseToAttributes sorts them (`#sec-withclausetoattributes`), each
+/// key once.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ModuleRequest {
+    pub specifier: Vec<u16>,
+    pub attributes: Vec<ImportAttribute>,
+}
+
+/// The [[ImportName]] of an ImportEntry Record (`#sec-importentry-record`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportName {
+    /// The StringValue of the name.
+    Name(String),
+    /// namespace: the request is for the module's namespace object.
+    Namespace,
+}
+
+/// An ImportEntry Record (`#sec-importentry-record`). [[ModuleRequest]] is an index into the
+/// module's requests (`Module::requests`), which hold each ModuleRequest Record once
+/// (ModuleRequestsEqual).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportEntry {
+    pub module_request: usize,
+    pub import_name: ImportName,
+    pub local_name: String,
+}
+
+/// The [[ImportName]] of an ExportEntry Record (`#sec-exportentry-record`) that is not null.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportImportName {
+    /// The StringValue of the name.
+    Name(String),
+    /// namespace: `export * as ns from "mod"`.
+    Namespace,
+    /// all-but-default: `export * from "mod"`.
+    AllButDefault,
+}
+
+/// An ExportEntry Record (`#sec-exportentry-record`). [[ModuleRequest]] is an index into the
+/// module's requests, as for an [`ImportEntry`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportEntry {
+    pub export_name: Option<String>,
+    pub module_request: Option<usize>,
+    pub import_name: Option<ExportImportName>,
+    pub local_name: Option<String>,
+}
+
 /// What scope analysis found for a function body or the script (`src/scope.rs`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scope {
@@ -866,6 +1179,29 @@ pub struct Scope {
     /// themselves (not in a nested function): in non-strict code its `var` names go to a
     /// record outside the parameters' (`#sec-functiondeclarationinstantiation`, step 20).
     pub parameters_contain_direct_eval: bool,
+    /// The function declarations of the body's own code (not a nested function's) that satisfy
+    /// the static half of the test of B.3.2.1, B.3.2.2 and B.3.2.3
+    /// (`#sec-block-level-function-declarations-web-legacy-compatibility-semantics`), in source
+    /// order, one entry for each declaration (a name declared twice has two): the code is
+    /// non-strict, the declaration is a plain `FunctionDeclaration` directly in a Block, a
+    /// `case` or `default` clause or a block of a `try`, replacing it by `var F;` would be no
+    /// early error, and `F` is no parameter name of the function. The run-time half (`F` is not
+    /// `arguments`, no binding of that name exists yet, the global and variable environments of
+    /// script and eval code) is the instantiation's.
+    pub annex_b: Vec<AnnexBFunction>,
+}
+
+/// A function declaration of [`Scope::annex_b`]: a block-level declaration that also gets a
+/// `var` binding of the enclosing function, script or eval code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnnexBFunction {
+    /// The StringValue of its BindingIdentifier, F.
+    pub name: String,
+    /// The function the declaration makes.
+    pub function: FunctionId,
+    /// The `FunctionDeclaration` statement, in a Block, a `case` or `default` clause or a block
+    /// of a `try`.
+    pub statement: StmtId,
 }
 
 /// A `FunctionDeclaration`, `FunctionExpression`, an accessor or method of an object literal, or
@@ -988,6 +1324,26 @@ impl Ast {
     /// only when it runs.
     pub fn is_direct_eval_callee(&self, callee: ExprId) -> bool {
         matches!(self.expr(callee).map(|n| &n.expr), Some(Expr::Identifier(name)) if name == "eval")
+    }
+
+    /// The BoundNames of the declaration statement `s` (`#sec-static-semantics-boundnames`), in
+    /// source order: the names of a `var`, `let` or `const` declaration, or the name of a
+    /// function or class declaration, none when it has none (`export default function () {}`).
+    pub fn declared_names(&self, s: StmtId) -> impl Iterator<Item = &Name> {
+        let statement = self.stmt(s).map(|n| &n.stmt);
+        let declarators: &[VarDeclarator] = match statement {
+            Some(Stmt::Var(_, declarators)) => declarators,
+            _ => &[],
+        };
+        let single = match statement {
+            Some(Stmt::FunctionDeclaration(f)) => self.function(*f).and_then(|f| f.name.as_ref()),
+            Some(Stmt::Class(class)) => class.name.as_ref(),
+            _ => None,
+        };
+        declarators
+            .iter()
+            .flat_map(|d| d.target.names())
+            .chain(single)
     }
 
     /// The number of children of the statement `id`: what a walk pushes for it.
@@ -1202,6 +1558,8 @@ impl HeapBytes for Expr {
         match self {
             Expr::This
             | Expr::NewTarget
+            | Expr::ImportCall { .. }
+            | Expr::ImportMeta
             | Expr::Null
             | Expr::Boolean(_)
             | Expr::Function(_)
@@ -1279,7 +1637,7 @@ impl HeapBytes for ForInit {
 impl HeapBytes for ForInTarget {
     fn heap_bytes(&self) -> usize {
         match self {
-            ForInTarget::Var(_, target) => target.heap_bytes(),
+            ForInTarget::Var(_, target) | ForInTarget::VarInit(target, _) => target.heap_bytes(),
             ForInTarget::Expression(_) => 0,
         }
     }
@@ -1315,19 +1673,17 @@ impl HeapBytes for Stmt {
             Stmt::Class(class) => size_of::<Class>().saturating_add(class.heap_bytes()),
             Stmt::Block(body) => body.heap_bytes(),
             Stmt::Var(_, declarators) => declarators.heap_bytes(),
-            Stmt::For { init, .. } => init.heap_bytes(),
-            Stmt::ForIn { target, .. } => target.heap_bytes(),
-            Stmt::Continue(label) | Stmt::Break(label) => label.heap_bytes(),
+            Stmt::For(f) => size_of::<ForStmt>().saturating_add(f.init.heap_bytes()),
+            Stmt::ForIn(f) => size_of::<ForInStmt>().saturating_add(f.target.heap_bytes()),
+            Stmt::Continue(label) | Stmt::Break(label) => label
+                .as_ref()
+                .map_or(0, |l| size_of::<Name>().saturating_add(l.heap_bytes())),
             Stmt::Switch { cases, .. } => cases.heap_bytes(),
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-            } => block
-                .heap_bytes()
-                .saturating_add(handler.heap_bytes())
-                .saturating_add(finalizer.heap_bytes()),
-            Stmt::Labelled { label, .. } => label.heap_bytes(),
+            Stmt::Try(t) => size_of::<TryStmt>()
+                .saturating_add(t.block.heap_bytes())
+                .saturating_add(t.handler.heap_bytes())
+                .saturating_add(t.finalizer.heap_bytes()),
+            Stmt::Labelled { label, .. } => size_of::<Name>().saturating_add(label.heap_bytes()),
         }
     }
 }
@@ -1351,6 +1707,13 @@ impl HeapBytes for Scope {
             .saturating_add(self.functions.heap_bytes())
             .saturating_add(self.lexical.heap_bytes())
             .saturating_add(self.references.heap_bytes())
+            .saturating_add(self.annex_b.heap_bytes())
+    }
+}
+
+impl HeapBytes for AnnexBFunction {
+    fn heap_bytes(&self) -> usize {
+        self.name.heap_bytes()
     }
 }
 
@@ -1393,6 +1756,136 @@ impl HeapBytes for Function {
     }
 }
 
+impl HeapBytes for ModuleExportName {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ModuleExportName::Identifier(name) => name.heap_bytes(),
+            ModuleExportName::String { value, .. } => value.heap_bytes(),
+        }
+    }
+}
+
+impl HeapBytes for WithEntry {
+    fn heap_bytes(&self) -> usize {
+        self.key
+            .heap_bytes()
+            .saturating_add(self.value.heap_bytes())
+    }
+}
+
+impl HeapBytes for FromClause {
+    fn heap_bytes(&self) -> usize {
+        self.specifier
+            .heap_bytes()
+            .saturating_add(self.with.heap_bytes())
+    }
+}
+
+impl HeapBytes for ImportSpecifier {
+    fn heap_bytes(&self) -> usize {
+        self.imported
+            .heap_bytes()
+            .saturating_add(self.local.heap_bytes())
+    }
+}
+
+impl HeapBytes for ImportDeclaration {
+    fn heap_bytes(&self) -> usize {
+        self.default
+            .heap_bytes()
+            .saturating_add(self.namespace.heap_bytes())
+            .saturating_add(self.named.heap_bytes())
+            .saturating_add(self.from.heap_bytes())
+    }
+}
+
+impl HeapBytes for ExportSpecifier {
+    fn heap_bytes(&self) -> usize {
+        self.local
+            .heap_bytes()
+            .saturating_add(self.exported.heap_bytes())
+    }
+}
+
+impl HeapBytes for ExportDeclaration {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ExportDeclaration::Star { from, .. } => from.heap_bytes(),
+            ExportDeclaration::StarAs { name, from, .. } => {
+                name.heap_bytes().saturating_add(from.heap_bytes())
+            }
+            ExportDeclaration::NamedFrom {
+                specifiers, from, ..
+            } => specifiers.heap_bytes().saturating_add(from.heap_bytes()),
+            ExportDeclaration::Named { specifiers, .. } => specifiers.heap_bytes(),
+            ExportDeclaration::Declaration(_)
+            | ExportDeclaration::DefaultDeclaration { .. }
+            | ExportDeclaration::DefaultExpression { .. } => 0,
+        }
+    }
+}
+
+impl HeapBytes for ModuleItem {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ModuleItem::Import(declaration) => declaration.heap_bytes(),
+            ModuleItem::Export(declaration) => declaration.heap_bytes(),
+            ModuleItem::Stmt(_) => 0,
+        }
+    }
+}
+
+impl HeapBytes for ImportAttribute {
+    fn heap_bytes(&self) -> usize {
+        self.key
+            .heap_bytes()
+            .saturating_add(self.value.heap_bytes())
+    }
+}
+
+impl HeapBytes for ModuleRequest {
+    fn heap_bytes(&self) -> usize {
+        self.specifier
+            .heap_bytes()
+            .saturating_add(self.attributes.heap_bytes())
+    }
+}
+
+impl HeapBytes for ImportName {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ImportName::Name(name) => name.heap_bytes(),
+            ImportName::Namespace => 0,
+        }
+    }
+}
+
+impl HeapBytes for ImportEntry {
+    fn heap_bytes(&self) -> usize {
+        self.import_name
+            .heap_bytes()
+            .saturating_add(self.local_name.heap_bytes())
+    }
+}
+
+impl HeapBytes for ExportImportName {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            ExportImportName::Name(name) => name.heap_bytes(),
+            ExportImportName::Namespace | ExportImportName::AllButDefault => 0,
+        }
+    }
+}
+
+impl HeapBytes for ExportEntry {
+    fn heap_bytes(&self) -> usize {
+        self.export_name
+            .heap_bytes()
+            .saturating_add(self.import_name.heap_bytes())
+            .saturating_add(self.local_name.heap_bytes())
+    }
+}
+
 impl HeapBytes for Ast {
     /// The three arenas by capacity and what their nodes own.
     fn heap_bytes(&self) -> usize {
@@ -1409,12 +1902,19 @@ impl Expr {
         match self {
             Expr::This
             | Expr::NewTarget
+            | Expr::ImportMeta
             | Expr::Identifier(_)
             | Expr::Null
             | Expr::Boolean(_)
             | Expr::Number(_)
             | Expr::String(_)
             | Expr::RegExp(_) => {}
+            Expr::ImportCall { specifier, options } => {
+                f(Child::Expr(*specifier));
+                if let Some(options) = options {
+                    f(Child::Expr(*options));
+                }
+            }
             Expr::Array(elements) => {
                 for e in elements.iter().flatten() {
                     f(Child::Expr(*e));
@@ -1581,12 +2081,13 @@ impl Stmt {
                 f(Child::Expr(*test));
                 f(Child::Stmt(*body));
             }
-            Stmt::For {
-                init,
-                test,
-                update,
-                body,
-            } => {
+            Stmt::For(for_stmt) => {
+                let ForStmt {
+                    init,
+                    test,
+                    update,
+                    body,
+                } = &**for_stmt;
                 match init {
                     Some(ForInit::Var(_, declarators)) => {
                         for d in declarators {
@@ -1609,12 +2110,13 @@ impl Stmt {
                 }
                 f(Child::Stmt(*body));
             }
-            Stmt::ForIn {
-                target,
-                object,
-                body,
-                ..
-            } => {
+            Stmt::ForIn(for_in) => {
+                let ForInStmt {
+                    target,
+                    object,
+                    body,
+                    ..
+                } = &**for_in;
                 match target {
                     ForInTarget::Expression(e) => f(Child::Expr(*e)),
                     ForInTarget::Var(_, t) => {
@@ -1622,6 +2124,7 @@ impl Stmt {
                             f(Child::Expr(e));
                         }
                     }
+                    ForInTarget::VarInit(_, init) => f(Child::Expr(*init)),
                 }
                 f(Child::Expr(*object));
                 f(Child::Stmt(*body));
@@ -1643,11 +2146,12 @@ impl Stmt {
                     list(&case.body, &mut f);
                 }
             }
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-            } => {
+            Stmt::Try(try_stmt) => {
+                let TryStmt {
+                    block,
+                    handler,
+                    finalizer,
+                } = &**try_stmt;
                 list(block, &mut f);
                 if let Some(h) = handler {
                     if let Some(e) = h.param.as_ref().and_then(BindingTarget::pattern) {

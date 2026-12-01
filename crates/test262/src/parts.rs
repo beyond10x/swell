@@ -601,8 +601,11 @@ fn take_runs(
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, escape, part_of, unescape};
+    use super::{Part, PartFile, escape, part_of, part_run_line, read_file, unescape};
+    use crate::count::{Case, Job, Outcome, Record, Run};
+    use crate::front_matter::FrontMatter;
     use std::num::NonZeroUsize;
+    use std::time::Duration;
 
     #[test]
     fn a_part_is_k_of_n() {
@@ -619,6 +622,57 @@ mod tests {
         let three = NonZeroUsize::new(3).unwrap_or(NonZeroUsize::MIN);
         let parts: Vec<usize> = (0..7).map(|i| part_of(i, three)).collect();
         assert_eq!(parts, [1, 2, 3, 1, 2, 3, 1]);
+    }
+
+    /// The run of a refused record goes through the file of a part and comes back refused, and a
+    /// record that is not refused comes back not refused: the file writes `1` or `0` in the
+    /// refused field (`part_run_line`) and the reader reads it (`read_file`). No fixture holds a
+    /// construct the parser refuses, so this is the one test of that path in the parts.
+    #[test]
+    fn a_refused_record_is_written_to_a_part_and_read_back_refused() {
+        let case = Case {
+            path: "test/language/held/refused.js".to_string(),
+            meta: FrontMatter::default(),
+        };
+        let job = Job {
+            index: 0,
+            case: &case,
+            run: Run::NonStrict,
+            slice: "15".to_string(),
+        };
+        let record = |refused| Record {
+            outcome: Outcome::Failed,
+            detail: "refused".to_string(),
+            steps: 7,
+            elapsed: Duration::from_nanos(9),
+            refused,
+            budget: None,
+            panicked: false,
+        };
+        for refused in [true, false] {
+            let written = part_run_line(&job, &record(refused));
+            let fields: Vec<&str> = written.split('\t').collect();
+            assert_eq!(
+                fields.get(8),
+                Some(&if refused { "1" } else { "0" }),
+                "{written}"
+            );
+            let file = PartFile {
+                name: "part.tsv".to_string(),
+                text: format!(
+                    "test262-part\t1/1\tall\t1\ntest262-case\t{}\n{written}\n",
+                    case.path
+                ),
+            };
+            let read = read_file(&file).map_err(|e| e.to_string());
+            let runs = read.map(|read| {
+                read.run_lines
+                    .into_iter()
+                    .map(|(_, run)| run.record)
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(runs, Ok(vec![record(refused)]));
+        }
     }
 
     #[test]

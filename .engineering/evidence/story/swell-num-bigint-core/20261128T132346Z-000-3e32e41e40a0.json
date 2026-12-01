@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T13:23:46Z",
+  "actor": "human:operator",
+  "artifact": "story:swell-num-bigint-core",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the story filter of swell-num --test main on the unit head bf90e790: 121 tests run: 121 passed, 92 skipped in the default mode and at the full count, and --lib 8 passed; each of the 8 mutants of the second correction and of the 9 of the first fails a test by an assertion; the full run on wave/big-3 at 6a09227a, the head with this unit merged: test262 total 53801 8982 7 44812 37230 7580 2, and its 85556 run lines equal byte for byte those of the run before the merge (no engine code calls swell_num::bigint yet)",
+    "reference": "conformance/test262/expected.digest at 5cd28296"
+  }
+}

@@ -13,7 +13,7 @@
 use crate::support;
 
 use support::host::{TestHost, agent_with, global, limits, object, realm, stack_with_room};
-use support::script::{Outcome, define_function, eval, eval_text, parse};
+use support::script::{Outcome, define_function, describe, eval, eval_text, parse};
 use support::stack::{
     BUILTINS_REENTRY, FULL_REENTRY, THROUGH_BUILTINS, deepest, is_range_error_of, on_bounded_stack,
     parse_deep, reach_through, reenter, remember, stack_limits, test_path,
@@ -460,4 +460,152 @@ fn a_stack_test_fails_by_itself_where_no_stack_tests_is_set() {
             );
         }
     }
+}
+
+/// HOST-23: with `bigint_bits` 2^20, `2n ** (2n ** 40n)` throws a `RangeError` and
+/// `last_entry_steps()` reads less than 10,000: the size is refused before computing.
+#[test]
+fn host_23_a_power_too_large_is_refused_before_computing() {
+    let limits = swell::Limits {
+        bigint_bits: 1 << 20,
+        ..limits()
+    };
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    let outcome = eval(
+        &mut agent,
+        &realm,
+        "try { 2n ** (2n ** 40n); } catch (e) { e instanceof RangeError }",
+    );
+    // Read before the outcome is described: describing it is an entry of its own.
+    let steps = agent.last_entry_steps().unwrap();
+    assert_eq!(
+        describe(&mut agent, &realm, outcome),
+        Outcome::Normal("true".to_string())
+    );
+    println!("2n ** (2n ** 40n): {steps} steps");
+    assert!(steps > 0 && steps < 10_000, "{steps} steps");
+}
+
+/// HOST-24: with `bigint_bits` 0, the script `1n + 1n` answers `Throw` of a `RangeError` and
+/// `0n + 0n` answers `Normal(0n)`: a BigInt, which `String` reads as `"0"`.
+#[test]
+fn host_24_bigint_bits_zero_allows_only_zero() {
+    let limits = swell::Limits {
+        bigint_bits: 0,
+        ..limits()
+    };
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &realm, "1n + 1n"),
+        Outcome::Throw("RangeError".to_string())
+    );
+    let HostOutcome::Normal(root) = eval(&mut agent, &realm, "0n + 0n") else {
+        panic!("0n + 0n did not answer Normal");
+    };
+    let value = agent.with_cx(&realm, |cx| cx.get(&root).unwrap()).unwrap();
+    assert!(matches!(value, Value::BigInt(_)), "{value:?}");
+    assert_eq!(
+        eval_text(&mut agent, &realm, "String(0n + 0n)"),
+        Outcome::Normal("\"0\"".to_string())
+    );
+}
+
+/// HOST-24 over every operator: with `bigint_bits` 0 (`docs/design/host-interface.md`: "only
+/// `0n` results"), each operation whose result is 0n answers it, and each whose result is not
+/// throws a RangeError, whatever the lower bound of its operands says (`1n - 1n`, `5n ^ 5n`,
+/// `5n % 5n` have non-zero bounds above and answer 0n; `0n ** 0n` and `~0n` have operands of
+/// 0 bits and throw).
+#[test]
+fn host_24_every_operator_answers_only_zero() {
+    let limits = swell::Limits {
+        bigint_bits: 0,
+        ..limits()
+    };
+    let zero = [
+        "0n + 0n",
+        "0n - 0n",
+        "1n - 1n",
+        "0n * 5n",
+        "5n * 0n",
+        "0n / 5n",
+        "5n / 7n",
+        "5n % 5n",
+        "0n % 5n",
+        "5n >> 3n",
+        "0n << 5n",
+        "0n >> 64n",
+        "0n ** 5n",
+        "0n & 5n",
+        "5n & 2n",
+        "5n ^ 5n",
+        "0n | 0n",
+        "(function () { var x = 1n; x--; return x; })()",
+        "(function () { var x = 0n; x += 0n; return x; })()",
+    ];
+    let thrown = [
+        "1n + 1n",
+        "0n + 1n",
+        "0n - 1n",
+        "~0n",
+        "0n ** 0n",
+        "5n ** 0n",
+        "1n ** 9n",
+        "1n * 1n",
+        "5n / 5n",
+        "7n % 5n",
+        "1n << 0n",
+        "5n >> 1n",
+        "5n & 5n",
+        "5n | 0n",
+        "5n ^ 4n",
+        "(function () { var x = 0n; x++; return x; })()",
+        "(function () { var x = 0n; x--; return x; })()",
+    ];
+    let mut source = String::from(
+        "var r = [];\n\
+         function t(f) { try { var v = f(); r.push(typeof v === \"bigint\" && String(v) === \"0\" ? \"0\" : \"v\" + String(v)); } \
+         catch (e) { r.push(e.name === \"RangeError\" && e.message.indexOf(\"bigint_bits\") >= 0 ? \"R\" : e.name + \":\" + e.message); } }\n",
+    );
+    for form in zero.iter().chain(thrown.iter()) {
+        source.push_str(&format!("t(function () {{ return {form}; }});\n"));
+    }
+    source.push_str("r.join()");
+    let expected: Vec<&str> = zero
+        .iter()
+        .map(|_| "0")
+        .chain(thrown.iter().map(|_| "R"))
+        .collect();
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    assert_eq!(
+        eval_text(&mut agent, &realm, &source),
+        Outcome::Normal(format!("\"{}\"", expected.join(","))),
+        "{zero:?} {thrown:?}"
+    );
+}
+
+/// HOST-23 through the compound assignment and a long exponent made at run time: with
+/// `bigint_bits` 2^20, `x **= 2n ** 40n` throws the RangeError before computing, as the
+/// operator does, in fewer than 10,000 steps.
+#[test]
+fn host_23_through_the_compound_assignment() {
+    let limits = swell::Limits {
+        bigint_bits: 1 << 20,
+        ..limits()
+    };
+    let mut agent = agent_with(limits).unwrap();
+    let realm = realm(&mut agent);
+    let outcome = eval(
+        &mut agent,
+        &realm,
+        "var x = 2n; try { x **= 2n ** 40n; \"none\" } catch (e) { e instanceof RangeError && String(x) }",
+    );
+    let steps = agent.last_entry_steps().unwrap();
+    assert_eq!(
+        describe(&mut agent, &realm, outcome),
+        Outcome::Normal("\"2\"".to_string())
+    );
+    assert!(steps > 0 && steps < 10_000, "{steps} steps");
 }

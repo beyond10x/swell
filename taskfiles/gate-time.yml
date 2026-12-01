@@ -9,7 +9,7 @@ tasks:
       Internal. Starts the clock of the gate's test steps (.out/gate-time/mark, and
       .out/gate-time/start, written here only, whose modification time gate-time-sum compares
       the files of the cargo target directories with, and whose time slow-time-sum reads as the
-      clock of the lane slow, which runs this task first) and writes to .out/gate-time/cpu the PID
+      clock of each job of the lane slow, whose first step slow-open runs this task) and writes to .out/gate-time/cpu the PID
       of this task process and the CPU time, user and system, of every process it has waited
       for: fields cutime and cstime of /proc/<pid>/stat, in clock ticks, and the same ticks to
       .out/gate-time/cpu-mark. A child counts there once it has ended and been waited for, with
@@ -123,8 +123,9 @@ tasks:
       the clock runs makes it fail as well. A tree without
       <dir>/*/deps fails too: the build phase writes it. It reads these directories only: a
       planted script of gate-selftest that builds a crate of its own builds it in a target
-      directory under .out/gate-tests/ (or CARGO_TARGET_DIR), a small crate whose build is part
-      of what the step measures, on the forge as here.
+      directory under .out/gate-tests/ (or CARGO_TARGET_DIR), a small crate; gate-selftest is
+      not a step of the gate now (the lane slow runs it, part slow-gate-selftest, and the gate
+      compares the digest of its sources, gate-selftest-check).
     silent: true
     vars:
       GATE_TIME_BUDGET: '{{.GATE_TIME_BUDGET | default "120"}}'
@@ -253,14 +254,20 @@ tasks:
         exit "$bad"
 
   slow-time-sum:
-    desc: Internal, the last step of the lane slow. Print the lane's seconds and its longest part; fail when a part ran over SLOW_PART_BUDGET (600 s) or the lane over SLOW_LANE_BUDGET (900 s).
+    desc: Internal, the last step of each job of the lane slow. Print the job's seconds and its longest part; fail when a part ran over SLOW_PART_BUDGET (600 s) or the job over SLOW_LANE_BUDGET (900 s).
     summary: |
-      Internal, the last step of the lane slow (task slow; story
+      Internal, the last step of each job of the lane slow (slow-job-test262, slow-job-tests
+      and slow-job-realm-sizes, which task slow runs one after the other; story
       realm-size-lane-within-its-share, point 4). It reads the lines "slow-time <part>
       <seconds>" that gate-time writes with LABEL slow-time to .out/gate-time/steps after each
-      part, and prints "slow-time lane <sum> of <lane bound>, longest part <part> <seconds> of
-      <part bound>". The bounds are the operator's of 2026-11-26: SLOW_LANE_BUDGET, 900 seconds
-      for the lane on the forge, and SLOW_PART_BUDGET, 600 seconds for each of its
+      part of the job (its gate-time-start emptied the file), and prints "slow-time lane <sum>
+      of <lane bound>, longest part <part> <seconds> of <part bound>". With SLOW_JOB (the job's
+      name: test262, tests, realm-sizes) it prints right before that line "slow-job <job>, parts <part> ...",
+      the parts in the order they ran, so a log of the jobs tells which line is whose; without
+      it, nothing more. The bounds are the operator's of 2026-11-26: SLOW_LANE_BUDGET, 900
+      seconds for the lane on the forge, since 2026-12-01 for each of its jobs (the
+      operator's choices, story the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices),
+      and SLOW_PART_BUDGET, 600 seconds for each of its
       parts. The defaults of this task are the one place that holds them; a value given on the
       command line or in the environment replaces one, and gate-vars prints it on the lane's
       first line. It fails, after printing every line, with "slow-time: the part <part> ran
@@ -274,8 +281,8 @@ tasks:
 
       The lane's clock. The sum holds only the parts that have a slow-time line; a step of slow
       without one (added after stack-profiles, or a wait between two parts) is in no sum. So it
-      reads the lane's clock too: .out/gate-time/start, the time gate-time-start wrote as the
-      first step of slow, and prints "slow-time clock <seconds> of <lane bound>, from the lane's
+      reads the lane's clock too: .out/gate-time/start, the time gate-time-start wrote as a
+      first step of the job (slow-open), and prints "slow-time clock <seconds> of <lane bound>, from the lane's
       start in .out/gate-time/start", its seconds from that start to now. It fails with
       "slow-time: the lane ran <clock> s by its clock, over its bound of <lane bound> s; its
       timed parts sum to <sum> s, <clock - sum> s of it in no part's slow-time line" when the
@@ -296,6 +303,7 @@ tasks:
     vars:
       SLOW_LANE_BUDGET: '{{.SLOW_LANE_BUDGET | default "900"}}'
       SLOW_PART_BUDGET: '{{.SLOW_PART_BUDGET | default "600"}}'
+      SLOW_JOB: '{{.SLOW_JOB | default ""}}'
     cmds:
       - |
         [ -f .out/gate-time/steps ] || { echo "slow-time: no file .out/gate-time/steps; gate-time-start and gate-time write it"; exit 1; }
@@ -305,7 +313,7 @@ tasks:
         why=""
         start=$(cat .out/gate-time/start 2>/dev/null) || start=""
         if [ ! -f .out/gate-time/start ]; then
-          why="slow-time: no lane clock .out/gate-time/start; gate-time-start writes it as the first step of task slow"
+          why="slow-time: no lane clock .out/gate-time/start; gate-time-start writes it in the first step of each job of task slow (slow-open)"
         elif ! printf '%s\n' "$start" | grep -Eqx '[0-9]+(\.[0-9]+)?'; then
           why="slow-time: the lane clock .out/gate-time/start holds \"$start\", not a time in seconds"
         else
@@ -317,7 +325,7 @@ tasks:
             clock=$(awk -v a="$start" -v b="$now" 'BEGIN { printf "%.1f", b - a }')
           fi
         fi
-        awk -v lane='{{.SLOW_LANE_BUDGET}}' -v part='{{.SLOW_PART_BUDGET}}' -v clock="$clock" -v why="$why" '
+        awk -v lane='{{.SLOW_LANE_BUDGET}}' -v part='{{.SLOW_PART_BUDGET}}' -v clock="$clock" -v why="$why" -v job={{shellQuote .SLOW_JOB}} '
           BEGIN {
             if (lane !~ /^[0-9]+(\.[0-9]+)?$/) { print "slow-time: SLOW_LANE_BUDGET " lane " is not a number of seconds"; bad = 1 }
             if (part !~ /^[0-9]+(\.[0-9]+)?$/) { print "slow-time: SLOW_PART_BUDGET " part " is not a number of seconds"; bad = 1 }
@@ -330,6 +338,11 @@ tasks:
           END {
             if (bad) exit 1
             if (!n) { print "slow-time: no part was timed in .out/gate-time/steps"; exit 1 }
+            if (job != "") {
+              parts = ""
+              for (i = 1; i <= n; i++) parts = parts " " step[i]
+              printf "slow-job %s, parts%s\n", job, parts
+            }
             printf "slow-time lane %.1f of %s, longest part %s %.1f of %s\n", s, lane, step[longest], secs[longest], part
             if (clock != "") printf "slow-time clock %s of %s, from the lane'\''s start in .out/gate-time/start\n", clock, lane
             for (i = 1; i <= n; i++) {
@@ -357,3 +370,129 @@ tasks:
             exit bad
           }
         ' .out/gate-time/steps
+
+  slow-yardstick-check:
+    desc: Internal, the last step of slow-test262. Print the test262 run's CPU seconds in runs of the yardstick beside it, and fail when they are over SLOW_YARDSTICK_BOUND on the CPU model the bound was read on (SLOW_YARDSTICK_MODEL).
+    summary: |
+      Internal, the last step of slow-test262 (story
+      slow-test262-keeps-room-under-its-bound-on-the-slower-runner). The forge read the part
+      slow-test262 at 624.0 s of its 600 on an AMD EPYC 7763 of 4 cores while the lane read far
+      under its bound here: the CPU seconds of one binary move with the load of a shared machine
+      (the whole count of one runner took 1,101 to 1,620 CPU seconds on the build node on the
+      same code), so neither wall time nor CPU seconds here could tell the code the forge refused
+      from code it would pass. So the test262 run is read against a fixed piece of work that
+      runs beside it and sees the same load, and that the engine has no part in: task test262
+      with TEST262_YARDSTICK=1 (slow-test262 sets it) runs "swell-test262 yardstick" of the
+      release runner it counts with (crates/test262/src/yardstick.rs: integer mixing over a
+      table of 1 MiB, a fixed count of rounds, about half a CPU second, nothing of the engine
+      called) in a loop beside the count (taskfiles/slow-yardstick.sh: one run, then 12 s of
+      sleep, 4 s when the bound below was read; one core at most, its CPU seconds not in the
+      count's) and writes YARDSTICK_FILE
+      (default .out/test262/yardstick): "slow-yardstick <count cpu> <runs> <mean cpu of a run>
+      <lowest> <highest>". A slower engine slows the count and not the yardstick, so the line
+      moves the way the count moves.
+
+      This task prints "slow-yardstick slow-test262 <ratio> of <bound>: test262 <count cpu> cpu
+      s over <mean> cpu s per run of swell-test262 yardstick (<runs> runs, <lowest> to
+      <highest>)", the ratio the count's CPU seconds over a run's mean, and fails, after the
+      line, with "slow-yardstick: the test262 run took <ratio> runs of the yardstick's CPU
+      seconds, over the bound of <bound>" when the ratio, rounded to one decimal, is over
+      SLOW_YARDSTICK_BOUND. The bound is the ratio read on the code the forge read at 624.0 s
+      (286cc708, run 46247667714, with only the runner's subcommand added), scaled by 600 /
+      624.0: on the build node that code read 1093.5 CPU seconds of the count over 0.5716 per
+      run of the yardstick (61 runs, load 7.4 at the start and 17.7 at the end), 1913.1, and
+      1913.1 x 600 / 624.0 is 1839.5; beside a second count of 12 workers it read 2310.4 (load
+      28.8 and 36.2). The joined head of the story's cuts read 1217.4 (load 16.1 and 28.3) and
+      1454.3 beside the same kind of second count (load 33.7 and 37.2); with a spin of 48
+      rounds per dispatched instruction planted it read 1449.5 (load 26.8 and 22.6), 19.1 %
+      over its own lower reading.
+
+      The ratio moves with the load: by 20.8 % between the two readings of 286cc708 and by
+      19.5 % between those of the head, and the mean of a run of the yardstick by up to 27.7 %
+      between readings. The bound is the lower reading, so under load the line errs to red,
+      never to green: at the high load the reading of 286cc708 meets the bound for code the
+      forge would read at 624.0 x 1839.5 / 2310.4 = 496.8 s, so code the forge would pass
+      between that and 600 s can be refused there. A red line is read again at a lower load
+      before it is taken for the code. A change of the yardstick's computation moves the unit:
+      the bound is then read again on 286cc708's code with the new runner picked onto it.
+
+      A run of the yardstick that exited non-zero, or a runner that is no executable
+      ("slow-yardstick failed: <reason>"), prints "slow-yardstick: <reason>" ("slow-yardstick: a
+      run of the yardstick exited <n>") and fails. A reading the machine could not make
+      ("slow-yardstick not read: <reason>": no /proc, no CLK_TCK, no run of the yardstick ended
+      while the count ran, a count that is no whole run) prints "slow-yardstick slow-test262:
+      not read (<reason>); no bound decides" and passes, as gate-cpu does with no entry for its
+      core count. No file, a line of no such form (a reading of other than 6 fields), or a bound
+      that is not a number fails, on every machine. So does a reading of fewer than 8 runs, the
+      floor this task alone holds (floor in its command): after the reading line it prints
+      "slow-yardstick: <runs> runs of the yardstick ended while the test262 run ran, under the
+      floor of 8; a mean of fewer runs is no reading". At 12 s of sleep the build node's count
+      of about 310 s gave 24 runs; 8 leaves room for a count three times as fast, and a loop
+      that stopped early is refused, not read.
+
+      The bound decides only on the CPU model it was read on, SLOW_YARDSTICK_MODEL (default
+      "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz", the build node's). The ratio sets the
+      engine's code against integer mixing over a table of 1 MiB, and how those two kinds of
+      work compare moves from one CPU model to another (the sizes of its caches, what two
+      hardware threads of a core share), so a ratio read on one model says nothing on another;
+      nobody has read it on the forge's models. The check reads this machine's model as task
+      slow-runner does, the first "model name" line of YARDSTICK_CPUINFO (default
+      /proc/cpuinfo). On another model, or when no model can be read, it prints the reading
+      line, then "slow-yardstick slow-test262: the bound <bound> was read on <bound's model>;
+      this machine is <model, or cpu not read>; no bound decides", and passes: there the
+      part's seconds decide (slow-time-sum), and the forge's log carries the ratio of each of
+      its models, from which a bound for them would be read. The planted script
+      tests/gate/slow-yardstick-refuses-a-test262-run-over-its-bound.sh holds the refusal with
+      planted readings, no case run, and gives the model through a cpuinfo file of its own
+      (YARDSTICK_CPUINFO).
+    silent: true
+    vars:
+      SLOW_YARDSTICK_BOUND: '{{.SLOW_YARDSTICK_BOUND | default "1839.5"}}'
+      YARDSTICK_FILE: '{{.YARDSTICK_FILE | default ".out/test262/yardstick"}}'
+      SLOW_YARDSTICK_MODEL: '{{.SLOW_YARDSTICK_MODEL | default "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz"}}'
+      YARDSTICK_CPUINFO: '{{.YARDSTICK_CPUINFO | default "/proc/cpuinfo"}}'
+    cmds:
+      - |
+        file={{shellQuote .YARDSTICK_FILE}}
+        bound={{shellQuote .SLOW_YARDSTICK_BOUND}}
+        model={{shellQuote .SLOW_YARDSTICK_MODEL}}
+        cpuinfo={{shellQuote .YARDSTICK_CPUINFO}}
+        printf '%s\n' "$bound" | grep -Eqx '[0-9]+(\.[0-9]+)?' || { echo "slow-yardstick: SLOW_YARDSTICK_BOUND $bound is not a number"; exit 1; }
+        [ -f "$file" ] || { echo "slow-yardstick: no reading $file; task test262 with TEST262_YARDSTICK=1 writes it"; exit 1; }
+        cpu=$(awk -F ':[ \t]*' '/^model name[ \t]*:/ { print $2; exit }' "$cpuinfo" 2>/dev/null) || cpu=
+        decides=0
+        if [ -z "$cpu" ]; then cpu="cpu not read"; elif [ "$cpu" = "$model" ]; then decides=1; fi
+        floor=8
+        awk -v bound="$bound" -v file="$file" -v model="$model" -v cpu="$cpu" -v decides="$decides" -v floor="$floor" '
+          NR == 1 && /^slow-yardstick not read: / {
+            sub(/^slow-yardstick not read: /, "")
+            printf "slow-yardstick slow-test262: not read (%s); no bound decides\n", $0
+            done = 1
+            exit 0
+          }
+          NR == 1 && /^slow-yardstick failed: / {
+            sub(/^slow-yardstick failed: /, "")
+            printf "slow-yardstick: %s\n", $0
+            done = 1
+            exit 1
+          }
+          NR == 1 && $1 == "slow-yardstick" && NF == 6 && $2 ~ /^[0-9]+(\.[0-9]+)?$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+(\.[0-9]+)?$/ && $4 + 0 > 0 {
+            r = $2 / $4
+            printf "slow-yardstick slow-test262 %.1f of %s: test262 %.1f cpu s over %.4f cpu s per run of swell-test262 yardstick (%d runs, %.4f to %.4f)\n", r, bound, $2, $4, $3, $5, $6
+            done = 1
+            if ($3 + 0 < floor + 0) {
+              printf "slow-yardstick: %d runs of the yardstick ended while the test262 run ran, under the floor of %d; a mean of fewer runs is no reading\n", $3, floor
+              exit 1
+            }
+            if (decides != 1) {
+              printf "slow-yardstick slow-test262: the bound %s was read on %s; this machine is %s; no bound decides\n", bound, model, cpu
+              exit 0
+            }
+            if (sprintf("%.1f", r) + 0 > bound + 0) {
+              printf "slow-yardstick: the test262 run took %.1f runs of the yardstick'\''s CPU seconds, over the bound of %s\n", r, bound
+              exit 1
+            }
+            exit 0
+          }
+          END { if (!done) { printf "slow-yardstick: %s holds no reading of taskfiles/slow-yardstick.sh\n", file; exit 1 } }
+        ' "$file"

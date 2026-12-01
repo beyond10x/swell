@@ -1,0 +1,50 @@
+script locals 0
+  var "t"
+  declare 0 3
+  0000 2:5 ResolveGlobal "t"
+  0001 2:9 Undefined
+  0002 2:9 GetGlobal "outer"
+  0003 2:9 Call 0
+  0004 2:5 PutGlobalRef "t"
+  0005 2:5 Pop
+  0006 4:1 Undefined
+  0007 4:1 GetGlobal "later"
+  0008 4:1 Call 0
+  0009 4:1 StoreCompletion
+  0010 0:0 LoadCompletion
+  0011 0:0 Return
+
+function 0 declaration "outer" length 0 locals 1
+  0000 1:38 Closure 1
+  0001 1:38 SetLocal 0
+  0002 1:38 Pop
+  0003 1:29 Undefined
+  0004 1:29 GetLocal 0
+  0005 1:29 Call 0
+  0006 1:22 Return
+  0007 1:1 Undefined
+  0008 1:1 Return
+
+function 1 declaration "inner" length 0 locals 2
+  0000 1:59 Closure 2
+  0001 1:59 SetLocal 1
+  0002 1:59 Pop
+  0003 1:59 GetLocal 1
+  0004 1:59 SetLocal 0
+  0005 1:59 Pop
+  0006 1:98 Undefined
+  0007 1:98 GetLocal 0
+  0008 1:98 Call 0
+  0009 1:91 Return
+  0010 1:38 Undefined
+  0011 1:38 Return
+
+function 2 declaration "deep" length 0 locals 0
+  0000 1:84 Number 1
+  0001 1:77 Return
+  0002 1:59 Undefined
+  0003 1:59 Return
+
+function 3 declaration "later" length 0 locals 0
+  0000 3:1 Undefined
+  0001 3:1 Return

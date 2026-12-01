@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-28T10:01:05Z",
+  "actor": "human:operator",
+  "artifact": "story:module-syntax-and-early-errors",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:adversary-modsyntax-pass-2",
+    "review": "review-result:adversary-modsyntax-pass-2",
+    "outcome": "fixed"
+  }
+}

@@ -15,7 +15,7 @@ use swell_syntax::ledger::{Ledger, Stop};
 use swell_syntax::{
     EvalContext, Failure, MessageKind, ParseOptions, Script, SyntaxError, message_kind,
     parse_dynamic_async_function, parse_dynamic_function, parse_dynamic_generator_function,
-    parse_eval, parse_eval_with, parse_script,
+    parse_eval, parse_eval_with, parse_module, parse_script,
 };
 
 const LIMIT: u32 = 1_000;
@@ -211,37 +211,6 @@ fn early_error_sources_fail_with_their_message() {
     println!("early-errors: {} file(s)", files.len());
 }
 
-#[test]
-fn refused_sources_name_their_slice() {
-    let files = sources("refused").unwrap();
-    for (path, text) in &files {
-        let (_, result) = header(path, text).unwrap();
-        let expected = quoted(path, &result, "refused").unwrap();
-        let (construct, slice) = expected
-            .rsplit_once(" is not supported before slice ")
-            .unwrap_or_else(|| panic!("{}: not a refusal message: {expected:?}", path.display()));
-        assert!(!construct.is_empty(), "{}", path.display());
-        let slice: u32 = slice
-            .parse()
-            .unwrap_or_else(|_| panic!("{}: slice {slice:?} is no number", path.display()));
-        assert!(
-            (2..=19).contains(&slice),
-            "{}: slice {slice}",
-            path.display()
-        );
-        match parse(text) {
-            Ok(_) => panic!("{}: parsed, expected {expected:?}", path.display()),
-            Err(errors) => assert_eq!(
-                messages(&errors),
-                vec![expected.clone()],
-                "{}",
-                path.display()
-            ),
-        }
-    }
-    println!("refused: {} file(s)", files.len());
-}
-
 /// The constructs a header result `held "<construct>", "<construct>", ...` names, in its
 /// order, or what is wrong with it.
 fn held_constructs(path: &Path, result: &str) -> Result<Vec<String>, String> {
@@ -260,17 +229,48 @@ fn held_constructs(path: &Path, result: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-/// A source under `held/` holds constructs a story of slice 8 parses whole and refuses at the
-/// end of the parse while the construct is a line of `HOLDS` ("Held sources" of
-/// `story:class-syntax-and-early-errors`; the list is empty since
-/// `story:private-fields-and-private-in`, so every held source parses).
+/// Whether the source at `path` is read in the Module goal: its file name starts with
+/// `module-` (`story:module-syntax-and-early-errors`).
+fn is_module_source(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("module-"))
+}
+
+/// `text` parsed in the Module goal with the nesting limit of these tests.
+fn parse_as_module(text: &str) -> Result<swell_syntax::Module, Vec<SyntaxError>> {
+    swell_syntax::parse_module(&units(text), ParseOptions { max_nesting: LIMIT })
+}
+
+/// The checks of a held source of the Module goal none of whose constructs is held any more:
+/// it parses through `parse_module` as written and with a `"use strict";` prologue, as a valid
+/// module does.
+fn module_parses_in_both_modes(path: &Path, text: &str) -> Result<(), String> {
+    for (mode, source) in [
+        ("as written", text.to_string()),
+        ("with \"use strict\"", with_use_strict(text)),
+    ] {
+        if let Err(errors) = parse_as_module(&source) {
+            return Err(format!("{} {mode}: {errors:?}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// A source under `held/` holds constructs a story parses whole and refuses at the end of the
+/// parse while the construct is a line of `HOLDS` ("Held sources" of
+/// `story:class-syntax-and-early-errors`; the holds of slice 8 are lifted since
+/// `story:private-fields-and-private-in`, and slice 11 holds its own from
+/// `story:module-syntax-and-early-errors`).
 /// Its header names each of them, `held "<construct>", ...`, in the order of their first
-/// tokens. The first one that is still a line of [`swell_syntax::HOLDS`] is the one the source
-/// answers, as written and with a `"use strict";` prologue: exactly `<construct> is not
-/// supported before slice <n>`, a refusal of slice n for [`message_kind`]. A source none of
-/// whose constructs is held any more parses as a source under `valid/` does. Every line of
-/// `HOLDS` is named by a header, so a hold without a held source fails. Which construct is
-/// still held is read from the parser's list, never from the fixture.
+/// tokens. A source whose file name starts with `module-` is read in the Module goal, through
+/// `parse_module`; every other one as a Script. The first construct that is still a line of
+/// [`swell_syntax::HOLDS`] is the one the source answers, as written and with a `"use strict";`
+/// prologue: exactly `<construct> is not supported before slice <n>`, a refusal of slice n for
+/// [`message_kind`]. A source none of whose constructs is held any more parses as a source
+/// under `valid/` does, and a module source as a valid module does (through `parse_module`, in
+/// both modes). Every line of `HOLDS` is named by a header, so a hold without a held source
+/// fails. Which construct is still held is read from the parser's list, never from the fixture.
 #[test]
 fn held_sources_answer_their_first_construct_still_held() {
     let files = sources("held").unwrap();
@@ -283,9 +283,14 @@ fn held_sources_answer_their_first_construct_still_held() {
             .iter()
             .find_map(|c| swell_syntax::HOLDS.iter().find(|(h, _)| h == c));
         named.extend(constructs);
+        let in_module = is_module_source(path);
         let Some(&(construct, slice)) = still else {
             parsed += 1;
-            parses_in_both_modes(path, text).unwrap();
+            if in_module {
+                module_parses_in_both_modes(path, text).unwrap();
+            } else {
+                parses_in_both_modes(path, text).unwrap();
+            }
             continue;
         };
         held += 1;
@@ -294,7 +299,12 @@ fn held_sources_answer_their_first_construct_still_held() {
             ("as written", text.to_string()),
             ("with \"use strict\"", with_use_strict(text)),
         ] {
-            let errors = parse(&source).err().unwrap_or_else(|| {
+            let answer = if in_module {
+                parse_as_module(&source).map(|_| ())
+            } else {
+                parse(&source).map(|_| ())
+            };
+            let errors = answer.err().unwrap_or_else(|| {
                 panic!("{} {mode}: parsed, expected {expected:?}", path.display())
             });
             assert_eq!(messages(&errors), expected, "{} {mode}", path.display());
@@ -482,13 +492,11 @@ fn a_private_name_outside_a_class_is_an_early_error_through_every_entry() {
 /// A class is strict mode code from `class` to its `}` and no further (`#sec-strict-mode-code`):
 /// the parser and the walk of the early errors both give the code after a class declaration or
 /// expression the strictness of the code around it. So, through each entry, a source with a
-/// class and, after it, code that only non-strict code admits parses (`None`);
-/// an `if` clause that is a function declaration answers its refusal of slice 18, which
-/// stops the parse at its token, as it does in non-strict code without a class.
+/// class and, after it, code that only non-strict code admits parses (`None`): an `if` clause
+/// or a label before a function declaration (Annex B.3.3 and B.3.1) too.
 #[test]
 fn code_after_a_class_is_not_strict() {
     let parses = None;
-    let if_clause = Some("function declaration as an if clause is not supported before slice 18");
     let mut cases: Vec<(String, Option<&str>)> = Vec::new();
     for class in ["class A {}", "x = class {};", "x = class { m() {} };"] {
         for (tail, message) in [
@@ -497,7 +505,8 @@ fn code_after_a_class_is_not_strict() {
             ("delete x;", parses),
             ("var eval;", parses),
             ("function f(a, a) {}", parses),
-            ("if (a) function f() {}", if_clause),
+            ("if (a) function f() {}", parses),
+            ("L: function f() {}", parses),
         ] {
             cases.push((format!("{class} {tail}"), message));
             cases.push((format!("function g() {{ {class} {tail} }}"), message));
@@ -690,31 +699,21 @@ fn hashbang_comment_only_at_the_start() {
 }
 
 /// `message_kind` tells the three kinds of message apart from the text alone, as a host reads it
-/// from a `SyntaxError` object: every refusal under `refused/` is a refusal of the slice its
-/// header names, every message of a source under `early-errors/` is a grammar or early error,
-/// and the nesting limit is the nesting limit.
+/// from a `SyntaxError` object: a message that names a construct and a slice is a refusal of
+/// that slice (no source is refused any more, so the messages are literal), every message of a
+/// source under `early-errors/` is a grammar or early error, and the nesting limit is the
+/// nesting limit.
 #[test]
 fn message_kind_tells_refusals_from_early_errors() {
-    let refused = sources("refused").unwrap();
-    for (path, text) in &refused {
-        let (_, result) = header(path, text).unwrap();
-        let expected = quoted(path, &result, "refused").unwrap();
-        let slice: u32 = expected
-            .rsplit_once(' ')
-            .and_then(|(_, n)| n.parse().ok())
-            .unwrap_or_else(|| panic!("{}: no slice in {expected:?}", path.display()));
-        let errors = parse(text)
-            .err()
-            .unwrap_or_else(|| panic!("{}: parsed", path.display()));
-        for error in &errors {
-            assert_eq!(
-                message_kind(&error.message),
-                MessageKind::Refusal { slice },
-                "{}: {:?}",
-                path.display(),
-                error.message
-            );
-        }
+    for (text, slice) in [
+        ("using declaration is not supported before slice 15", 15),
+        ("a b is not supported before slice 2", 2),
+    ] {
+        assert_eq!(
+            message_kind(text),
+            MessageKind::Refusal { slice },
+            "{text:?}"
+        );
     }
     let early = sources("early-errors").unwrap();
     let mut messages_seen = 0;
@@ -748,8 +747,7 @@ fn message_kind_tells_refusals_from_early_errors() {
         assert_eq!(message_kind(text), MessageKind::Grammar, "{text:?}");
     }
     println!(
-        "message kinds: {} refused file(s), {} early-error file(s) with {messages_seen} message(s)",
-        refused.len(),
+        "message kinds: {} early-error file(s) with {messages_seen} message(s)",
         early.len()
     );
 }
@@ -1070,6 +1068,7 @@ fn nested(kind: &str, n: usize) -> Option<Vec<u16>> {
         "class_heritage" => ("x = ", "class extends (", "0", ") {}", ";"),
         "class_field" => ("x = ", "class { x = ", "0", " }", ";"),
         "class_static_block" => ("x = ", "class { static { x = ", "0", " } }", ";"),
+        "import_call" => ("x = ", "import(", "0", ")", ";"),
         _ => return None,
     };
     let mut source = units(before);
@@ -1080,7 +1079,7 @@ fn nested(kind: &str, n: usize) -> Option<Vec<u16>> {
     Some(source)
 }
 
-const NESTING_KINDS: [&str; 66] = [
+const NESTING_KINDS: [&str; 67] = [
     "array",
     "paren",
     "block",
@@ -1147,6 +1146,7 @@ const NESTING_KINDS: [&str; 66] = [
     "class_heritage",
     "class_field",
     "class_static_block",
+    "import_call",
 ];
 
 /// The parse entries a source goes through: `parse_script`, `parse_eval` with a non-strict
@@ -1174,7 +1174,9 @@ fn parse_through(entry: Entry, source: &[u16], limit: u32) -> Result<Script, Vec
 /// nesting error alone (`Some(false)`), or fail otherwise (`None`). A source whose one error is
 /// the refusal of a line of [`swell_syntax::HOLDS`] counts as parsed: the parse and the early
 /// errors reached the end of the source before the hold was answered (the parser's rule on
-/// holds; no line of `HOLDS` is left since `story:private-fields-and-private-in`).
+/// holds). `HOLDS` is empty since `story:dynamic-import` lifted `dynamic import`, its last
+/// line, so the kind `import_call` parses through each entry; the rule stays for the holds of
+/// later slices.
 fn admitted(entry: Entry, kind: &str, n: usize, limit: u32) -> Option<bool> {
     let source = nested(kind, n)?;
     let held = |message: &str| {
@@ -1563,17 +1565,107 @@ fn dynamic_function_entry_parses_parameters_and_body_apart() {
         ("eval", "'use strict';"),
         ("", "'use strict'; with (o) {}"),
         ("a b", ""),
-        ("a <!-- x", ""),
         ("", "}"),
         ("", "break;"),
     ] {
         assert!(parsed(p, b).is_err(), "{p:?} {b:?} parsed");
     }
-    let errors = parsed("a <!-- x", "").err().unwrap();
-    assert_eq!(
-        messages(&errors),
-        vec!["HTML-like comment is not supported before slice 18".to_string()]
+    // `#sec-html-like-comments`: `<!--` in the parameter text is a comment to the end of its
+    // line, which the assembled text's line feed before `)` ends.
+    assert!(
+        parsed("a <!-- x", "").is_ok(),
+        "{:?}",
+        parsed("a <!-- x", "")
     );
+}
+
+/// `#sec-html-like-comments` (B.1.1): in a Script `<!--` starts a comment to the end of the line
+/// anywhere, and `-->` does where only white space and comments without a line terminator stand
+/// before it on its line, at the start of the input or after a line terminator or a multi-line
+/// comment that holds one. Each comment ends at its line terminator, which ASI sees.
+#[test]
+fn html_like_comments_are_trivia_of_the_script_goal() {
+    let one_statement = [
+        "x = 1; <!-- a comment",
+        "<!-- a comment\nx = 1;",
+        "x = 1;\n--> a comment",
+        "--> a comment on the first line\nx = 1;",
+        "   --> a comment after white space\nx = 1;",
+        "/* a */ /*b*/--> a comment after single-line comments\nx = 1;",
+        "\u{2029}--> a comment after a line terminator\nx = 1;",
+        "/*\n*/--> a comment after a multi-line comment with a line terminator\nx = 1;",
+        "x = 1; /*\n*/ /* c */ --> a comment",
+        "x = 1;\n  /* c */ --> a comment",
+        "x = 1;\n--> a comment\n",
+        "x = 1; <!-- a comment --> still the comment",
+        "x\n--> a comment\n= 1;",
+    ];
+    for text in one_statement {
+        let script = parse(text).unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert_eq!(script.body.len(), 1, "{text:?}");
+    }
+    // A comment ends at its line terminator: the next line is code.
+    for text in [
+        "x = 1; <!-- a comment\ny = 2;",
+        "x = 1;\n--> a comment\ny = 2;",
+        "--> a comment\nx = 1;\ny = 2;",
+        "x = 1; <!-- a comment\u{2028}y = 2;",
+    ] {
+        let script = parse(text).unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert_eq!(script.body.len(), 2, "{text:?}");
+    }
+    // Elsewhere `-->` is `--` and `>`.
+    for text in [
+        "x = 1; --> a comment",
+        "x = 1; /* c */ --> a comment",
+        "x = 1; <!- a comment",
+        "x = 1; < !-- a comment",
+    ] {
+        let errors = parse(text)
+            .err()
+            .unwrap_or_else(|| panic!("{text:?} parsed"));
+        assert!(
+            errors
+                .iter()
+                .all(|e| message_kind(&e.message) == MessageKind::Grammar),
+            "{text:?}: {errors:?}"
+        );
+    }
+    // The Module goal has neither comment.
+    for text in [
+        "x = 1; <!-- a comment",
+        "x = 1;\n--> a comment",
+        "--> a comment",
+    ] {
+        assert!(
+            parse_module(&units(text), ParseOptions { max_nesting: LIMIT }).is_err(),
+            "{text:?} parsed as a module"
+        );
+    }
+}
+
+/// CreateDynamicFunction (`#sec-createdynamicfunction`, steps 11 to 15) puts a line feed before
+/// the `)` after the parameters and before and after the body, so a `-->` that starts the body
+/// text or follows a line terminator in the parameter text is a comment, and one that follows
+/// other parameter text or `/*` is not.
+#[test]
+fn html_like_comments_in_the_parts_of_a_dynamic_function() {
+    let options = ParseOptions { max_nesting: LIMIT };
+    let parsed = |p: &str, b: &str| parse_dynamic_function(&units(p), &units(b), options);
+    for (p, b) in [
+        ("<!--", ""),
+        ("\n-->", ""),
+        ("a, b <!-- c", "return a"),
+        ("", "<!--"),
+        ("", "-->"),
+        ("", "\n-->"),
+        ("", "x = 1;\n--> c\nreturn x"),
+    ] {
+        assert!(parsed(p, b).is_ok(), "{p:?} {b:?}: {:?}", parsed(p, b));
+    }
+    for (p, b) in [("-->", ""), ("a, /* c */ -->", ""), ("a /* c */ -->", "")] {
+        assert!(parsed(p, b).is_err(), "{p:?} {b:?} parsed");
+    }
 }
 
 /// `#sec-function-calls-runtime-semantics-evaluation`, step 6: a call whose callee, with its
@@ -3517,5 +3609,811 @@ fn contains_arguments_of_eval_code_holds_only_the_tree() {
                 "charge {refuse_at} of {charges}: {ledger:?}"
             );
         }
+    }
+}
+
+/// Annex B.3.3 (`#sec-functiondeclarations-in-ifstatement-statement-clauses`) and B.3.1
+/// (`#sec-labelled-function-declarations`), non-strict code: the clause of an `if` that is a
+/// function declaration is a block of that one declaration, and a labelled function declaration
+/// is the declaration itself, with no `Labelled` node; strict code, a generator or `async`
+/// declaration and a labelled function that is the statement of a loop or an `if` clause stay
+/// `SyntaxError`s, each with its own message.
+#[test]
+fn an_if_clause_function_is_a_block_of_one_declaration_and_a_labelled_one_is_the_declaration() {
+    let script = parse("if (a) function f() {} else function g() {}").unwrap();
+    let Some(Stmt::If {
+        consequent,
+        alternate,
+        ..
+    }) = script.ast.stmt(script.body[0]).map(|n| &n.stmt)
+    else {
+        panic!("not an if statement");
+    };
+    for (clause, name) in [(*consequent, "f"), (alternate.unwrap(), "g")] {
+        let Some(Stmt::Block(list)) = script.ast.stmt(clause).map(|n| &n.stmt) else {
+            panic!("the clause of {name} is no block");
+        };
+        assert_eq!(list.len(), 1, "{name}");
+        let Some(Stmt::FunctionDeclaration(id)) = script.ast.stmt(list[0]).map(|n| &n.stmt) else {
+            panic!("the block of {name} holds no declaration");
+        };
+        let declared = script.ast.function(*id).and_then(|f| f.name.as_ref());
+        assert_eq!(declared.map(|n| n.name.as_str()), Some(name));
+    }
+    let block = script.ast.stmt(*consequent).unwrap();
+    assert_eq!((block.span.start, block.span.end), (7, 22));
+
+    let script = parse("L: M: function f() {}").unwrap();
+    assert_eq!(script.body.len(), 1);
+    assert!(matches!(
+        script.ast.stmt(script.body[0]).map(|n| &n.stmt),
+        Some(Stmt::FunctionDeclaration(_))
+    ));
+    let script = parse("{ L: function f() {} }").unwrap();
+    let Some(Stmt::Block(list)) = script.ast.stmt(script.body[0]).map(|n| &n.stmt) else {
+        panic!("not a block");
+    };
+    assert!(matches!(
+        script.ast.stmt(list[0]).map(|n| &n.stmt),
+        Some(Stmt::FunctionDeclaration(_))
+    ));
+
+    let labelled = "labelled function declaration as the body of a statement";
+    let generator = "generator declaration as the body of a statement";
+    let plain = "function declaration as the body of a statement";
+    for (text, message) in [
+        ("while (0) L: function f() {}", labelled),
+        ("if (a) L: function f() {}", labelled),
+        ("while (0) L: M: function f() {}", labelled),
+        ("if (a) function* g() {}", generator),
+        ("L: function* g() {}", "labelled generator declaration"),
+        (
+            "if (a) async function g() {}",
+            "async function declaration as the body of a statement",
+        ),
+        (
+            "L: async function g() {}",
+            "labelled async function declaration",
+        ),
+        ("while (0) function f() {}", plain),
+        ("\"use strict\"; if (a) function f() {}", plain),
+        (
+            "\"use strict\"; L: function f() {}",
+            "labelled function declaration in strict mode code",
+        ),
+    ] {
+        for entry in ENTRIES {
+            let errors = parse_through(entry, &units(text), LIMIT).err();
+            assert_eq!(
+                errors.as_deref().map(messages),
+                Some(vec![message.to_string()]),
+                "{entry:?} {text:?}"
+            );
+        }
+    }
+}
+
+/// The label of a labelled function declaration is no node of the tree, so the walk of the early
+/// errors never sees it: the parser refuses a label that an enclosing statement of the same
+/// function already holds, with the message `duplicate label <name>` of the walk
+/// (`#sec-labelled-statements-static-semantics-early-errors`). Siblings and a label of an
+/// enclosing function do not clash. (A class body is strict, so a static block never holds a
+/// labelled function.)
+#[test]
+fn a_duplicate_label_before_a_function_declaration_is_a_syntax_error() {
+    for text in [
+        "L: L: function f(){}",
+        "L: { L: function f(){} }",
+        "L: M: L: function f(){}",
+        "L: while (0) { { L: function f(){} } }",
+        "function g() { L: L: function f(){} }",
+        "L: { M: { L: function f(){} } }",
+        "L: { () => { L: M: L: function f(){} } }",
+    ] {
+        for entry in ENTRIES {
+            let errors = parse_through(entry, &units(text), LIMIT).err();
+            let seen = errors.as_deref().map(messages).unwrap_or_default();
+            assert_eq!(
+                seen.first().map(String::as_str),
+                Some("duplicate label L"),
+                "{entry:?} {text:?}: {seen:?}"
+            );
+        }
+    }
+    for text in [
+        "L: function f(){} L: function g(){}",
+        "{ L: function f(){} } { L: function g(){} }",
+        "L: { function g() { L: function f(){} } }",
+        "L: { (function () { L: function f(){} }); }",
+        "L: { () => { L: function f(){} } }",
+        "L: { M: function f(){} }",
+    ] {
+        for entry in ENTRIES {
+            let answer = parse_through(entry, &units(text), LIMIT).map(|_| ());
+            assert_eq!(
+                answer.map_err(|errors| messages(&errors)),
+                Ok(()),
+                "{entry:?} {text:?}"
+            );
+        }
+    }
+}
+
+/// The cases of `story:annexb-if-and-labelled-functions` that read many sources through every entry
+/// of the parser (script, module, eval and the dynamic function entries): the label checks of the
+/// walk for a dropped label, the places a labelled function and an if-clause function may and may
+/// not stand, the duplicate-label rule and its key, the credit of the ledger and the nesting bound.
+mod labelled_functions {
+    use super::{CountingLedger, LIMIT, units};
+    use swell_syntax::{
+        EvalContext, Failure, ParseOptions, parse_dynamic_async_function,
+        parse_dynamic_async_generator_function, parse_dynamic_function,
+        parse_dynamic_generator_function, parse_eval, parse_module, parse_script,
+        parse_script_with,
+    };
+
+    fn script(text: &str) -> Result<(), String> {
+        parse_script(&units(text), ParseOptions { max_nesting: LIMIT })
+            .map(|_| ())
+            .map_err(|e| {
+                e.iter()
+                    .map(|x| x.message.clone())
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            })
+    }
+
+    fn module(text: &str) -> Result<(), String> {
+        parse_module(&units(text), ParseOptions { max_nesting: LIMIT })
+            .map(|_| ())
+            .map_err(|e| {
+                e.iter()
+                    .map(|x| x.message.clone())
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            })
+    }
+
+    fn eval(text: &str) -> Result<(), String> {
+        parse_eval(
+            &units(text),
+            EvalContext::default(),
+            ParseOptions { max_nesting: LIMIT },
+        )
+        .map(|_| ())
+        .map_err(|e| {
+            e.iter()
+                .map(|x| x.message.clone())
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+    }
+
+    fn dynamic(kind: usize, body: &str) -> Result<(), String> {
+        let options = ParseOptions { max_nesting: LIMIT };
+        let (p, b) = (units(""), units(body));
+        let r = match kind {
+            0 => parse_dynamic_function(&p, &b, options),
+            1 => parse_dynamic_generator_function(&p, &b, options),
+            2 => parse_dynamic_async_function(&p, &b, options),
+            _ => parse_dynamic_async_generator_function(&p, &b, options),
+        };
+        r.map(|_| ()).map_err(|e| {
+            e.iter()
+                .map(|x| x.message.clone())
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+    }
+
+    /// Every entry that reads a Script-like source: (name, answer).
+    fn entries(text: &str) -> Vec<(&'static str, Result<(), String>)> {
+        vec![
+            ("script", script(text)),
+            ("module", module(text)),
+            ("eval", eval(text)),
+        ]
+    }
+
+    fn report(wrong: Vec<String>) {
+        assert!(
+            wrong.is_empty(),
+            "{} wrong answer(s):\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
+    /// A label that the walk of the early errors refuses before an empty statement is refused before
+    /// a function declaration too, in each of 25 contexts (generator, async, arrow, method, nested
+    /// and not) and for each of 19 label names, through script, module and eval, and through the four
+    /// dynamic function entries. The label names `yield` and `await` (plain and escaped) are left
+    /// out: the parser drops the label before the walk sees it, and the two checks of the walk for
+    /// them are `story:a-yield-or-await-label-before-a-function-declaration-is-an-early-error`.
+    #[test]
+    fn a_dropped_label_gets_every_label_check_of_the_walk_but_yield_and_await() {
+        let contexts = [
+            "{}",
+            "function g() { {} }",
+            "function* g() { {} }",
+            "async function g() { {} }",
+            "async function* g() { {} }",
+            "x = () => { {} };",
+            "x = async () => { {} };",
+            "function* g() { x = () => { {} }; }",
+            "async function g() { x = async () => { {} }; }",
+            "async function g() { x = () => { {} }; }",
+            "function* g() { function h() { {} } }",
+            "function* g() { x = function () { {} }; }",
+            "async function g() { x = function () { {} }; }",
+            "x = { *m() { {} } };",
+            "x = { async m() { {} } };",
+            "x = { async *m() { {} } };",
+            "x = { get a() { {} } };",
+            "{ {} }",
+            "function* g() { { {} } }",
+            "function* g() { switch (1) { case 1: {} } }",
+            "async function g() { try { {} } catch (e) {} }",
+            "function* g() { if (x) { {} } }",
+            "function* g() { M: {} }",
+            "async function g() { for (;;) { {} } }",
+            "function* g() { for (;;) { {} } }",
+        ];
+        let names = [
+            "let",
+            "static",
+            "implements",
+            "interface",
+            "package",
+            "private",
+            "protected",
+            "public",
+            "enum",
+            "arguments",
+            "eval",
+            "async",
+            "of",
+            "get",
+            "set",
+            "if",
+            "i\\u0066",
+            "null",
+            "this",
+        ];
+        let mut wrong = Vec::new();
+        for context in contexts {
+            for name in names {
+                let plain = context.replace("{}", &format!("{name}: ;"));
+                let function = context.replace("{}", &format!("{name}: function f() {{}}"));
+                let a = entries(&plain);
+                let b = entries(&function);
+                for ((entry, p), (_, f)) in a.iter().zip(b.iter()) {
+                    if p.is_err() && f.is_ok() {
+                        wrong.push(format!("{entry}: `{function}` parses, `{plain}` is {p:?}"));
+                    }
+                }
+            }
+        }
+        // The dynamic entries.
+        for kind in 0..4 {
+            for name in names {
+                let p = dynamic(kind, &format!("{name}: ;"));
+                let f = dynamic(kind, &format!("{name}: function f() {{}}"));
+                if p.is_err() && f.is_ok() {
+                    wrong.push(format!(
+                        "dynamic kind {kind}: `{name}: function f() {{}}` parses, with `;` {p:?}"
+                    ));
+                }
+            }
+        }
+        report(wrong);
+    }
+    /// A labelled function stands where a statement list item stands and nowhere else.
+    #[test]
+    fn a_labelled_function_stands_where_a_statement_list_item_stands_and_nowhere_else() {
+        let must_fail_bodies = [
+            "while (x) {B}",
+            "do {B} while (x)",
+            "for (;;) {B}",
+            "for (x in o) {B}",
+            "for (x of o) {B}",
+            "for (var x in o) {B}",
+            "for (var x of o) {B}",
+            "for (var i = 0; i < 1; i++) {B}",
+            "with (o) {B}",
+            "if (x) {B}",
+            "if (x) ; else {B}",
+            "if (x) {B} else ;",
+            "if (x) {B} else {B}",
+            "if (x) if (y) {B}",
+            "if (x) ; else if (y) ; else {B}",
+            "while (x) M: {B}",
+            "N: while (x) {B}",
+            "N: for (;;) {B}",
+            "N: with (o) {B}",
+            "N: do {B} while (x)",
+            "if (x) N: {B}",
+            "while (x) N: O: {B}",
+        ];
+        let items = [
+            "L: function f() {}",
+            "L: M: function f() {}",
+            "L: M: O: function f() {}",
+        ];
+        let mut wrong = Vec::new();
+        for body in must_fail_bodies {
+            for item in items {
+                let source = body.replace("{B}", item);
+                for (entry, answer) in entries(&source) {
+                    if entry != "module" && answer.is_ok() {
+                        wrong.push(format!("{entry} parses: {source}"));
+                    }
+                }
+                if dynamic(0, &source).is_ok() {
+                    wrong.push(format!("Function body parses: {source}"));
+                }
+            }
+        }
+        let must_parse = [
+            "L: if (x) function f() {}",
+            "L: if (x) function f() {} else function g() {}",
+            "L: M: if (x) function f() {}",
+            "L: function f() {}",
+            "L: M: function f() {}",
+            "function g() { L: function f() {} }",
+            "{ L: function f() {} }",
+            "switch (x) { case 1: L: function f() {} }",
+            "switch (x) { default: L: function f() {} }",
+            "switch (x) { case 1: L: M: function f() {} default: N: function g() {} }",
+            "try { L: function f() {} } catch (e) { L: function f() {} } finally { L: function f() {} }",
+            "x = () => { L: function f() {} };",
+            "x = async () => { L: function f() {} };",
+            "x = { m() { L: function f() {} } };",
+            "L: function f() {} L: function g() {}",
+            "L: ; L: function f() {}",
+            "L: function f() { L: function g() {} }",
+            "L: function f() {} M: function f() {}",
+            "if (x) { L: function f() {} } else { L: function f() {} }",
+            "for (;;) { L: function f() {} break; }",
+            "while (0) { M: L: function f() {} }",
+        ];
+        for source in must_parse {
+            for (entry, answer) in entries(source) {
+                if entry == "module" {
+                    continue;
+                }
+                if let Err(e) = answer {
+                    wrong.push(format!("{entry} fails ({e}): {source}"));
+                }
+            }
+            if let Err(e) = dynamic(0, source) {
+                wrong.push(format!("Function body fails ({e}): {source}"));
+            }
+        }
+        report(wrong);
+    }
+
+    /// The duplicate-label rule: errors that must be found, and sources that must parse.
+    #[test]
+    fn duplicate_labels_before_a_dropped_label_are_found_across_places_and_not_across_functions() {
+        let errors = [
+            "L: { L: function f() {} }",
+            "L: M: L: function f() {}",
+            "L: L: function f() {}",
+            "L: for (;;) { L: function f() {} }",
+            "L: if (x) { L: function f() {} }",
+            "L: switch (x) { case 1: L: function f() {} }",
+            "L: try { L: function f() {} } finally {}",
+            "L: try {} catch (e) { L: function f() {} }",
+            "L: try {} finally { L: function f() {} }",
+            "L: while (0) { L: function f() {} }",
+            "L: do { L: function f() {} } while (0)",
+            "L: with (o) { L: function f() {} }",
+            "L: for (x in o) { L: function f() {} }",
+            "L: for (x of o) { L: function f() {} }",
+            "L: { M: { L: function f() {} } }",
+            "L: { { { L: M: function f() {} } } }",
+            "L: { M: L: function f() {} }",
+            "function g() { L: { L: function f() {} } }",
+            "x = () => { L: { L: function f() {} } };",
+            "L: function f() {} L: { L: function g() {} }",
+            "L: { L: function f() {} L: function g() {} }",
+            "L: { function f() {} L: function g() {} L: function h() {} }",
+            "L: switch (x) { case 1: { L: function f() {} } }",
+            "L: if (x) ; else { L: function f() {} }",
+        ];
+        // sources in which a label of an outer function must not be seen
+        let across = [
+            "L: x = () => { L: function f() {} };",
+            "L: x = () => { L: ; };",
+            "L: x = async () => { L: function f() {} };",
+            "L: x = () => function () { L: function f() {} };",
+            "L: x = () => (function () { L: function f() {} });",
+            "L: x = async () => function () { L: function f() {} };",
+            "L: x = { m() { L: function f() {} } };",
+            "L: x = { get a() { L: function f() {} } };",
+            "L: x = { set a(v) { L: function f() {} } };",
+            "L: x = { *g() { L: function f() {} } };",
+            "L: x = { async m() { L: function f() {} } };",
+            "L: x = { async *m() { L: function f() {} } };",
+            "L: x = function () { L: function f() {} };",
+            "L: x = function* () { L: function f() {} };",
+            "L: x = async function () { L: function f() {} };",
+            "L: function f(a = () => { L: function g() {} }) {}",
+            "L: function f(a = function () { L: function g() {} }) {}",
+            "L: function f() { L: function g() {} }",
+            "L: function f() { L: ; }",
+            "L: x = (a = () => { L: function g() {} }) => 1;",
+            "L: x = async (a = () => { L: function g() {} }) => 1;",
+            "L: x = (a = function () { L: function g() {} }) => 1;",
+            "L: x = ({ a = () => { L: function g() {} } }) => 1;",
+            "L: x = { [(() => { L: function g() {} })()]: 1 };",
+            "L: x = { m(a = () => { L: function g() {} }) {} };",
+            "L: (function () { L: function g() {} })();",
+            "L: M: x = () => { M: function f() {} L: function g() {} };",
+            "L: x = () => { L: () => { L: function f() {} } };",
+            "L: { x = () => { L: function f() {} }; }",
+            "L: x = () => { M: { L: function f() {} } };",
+            "L: x = () => { x = () => { L: function f() {} }; L: function g() {} };",
+            "L: x = () => { x = () => { L: function f() {} }; };",
+            "function h() { L: x = () => { L: function f() {} }; }",
+            "L: x = class { static m() { L: ; } };",
+            "L: x = class { constructor() { L: ; } };",
+        ];
+        // strict code: the error there is the strict one
+        let strict = [
+            "L: x = class { static { L: function f() {} } };",
+            "L: x = class { m() { L: function f() {} } };",
+            "L: x = class extends (() => { L: function f() {} }, Object) {};",
+            "L: x = class { [(() => { L: function f() {} })()] = 1 };",
+            "L: x = class { m() { return () => { L: function f() {} }; } };",
+            "L: x = class { f = () => { L: function g() {} }; };",
+        ];
+        let mut wrong = Vec::new();
+        for source in errors {
+            for (entry, answer) in entries(source) {
+                if entry == "module" {
+                    continue;
+                }
+                match answer {
+                    Ok(()) => wrong.push(format!("{entry} parses: {source}")),
+                    Err(e) if !e.contains("duplicate label") => {
+                        wrong.push(format!("{entry} wrong message ({e}): {source}"));
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        for source in across {
+            for (entry, answer) in entries(source) {
+                if entry == "module" {
+                    continue;
+                }
+                if let Err(e) = answer {
+                    // the base answered the plain function in a way too: only a function-free
+                    // source can say that this error is old
+                    wrong.push(format!("{entry} fails ({e}): {source}"));
+                }
+            }
+        }
+        for source in strict {
+            for (entry, answer) in entries(source) {
+                if entry == "module" {
+                    continue;
+                }
+                match answer {
+                    Ok(()) => wrong.push(format!("{entry} parses: {source}")),
+                    Err(e) if e.contains("duplicate label") => {
+                        wrong.push(format!(
+                            "{entry} duplicate label for strict code ({e}): {source}"
+                        ));
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        report(wrong);
+    }
+
+    /// The if-clause and the Annex B places.
+    #[test]
+    fn an_if_clause_function_stands_in_sloppy_code_and_in_no_other_place() {
+        let must_fail = [
+            "if (x) function* g() {}",
+            "if (x) async function f() {}",
+            "if (x) async function* f() {}",
+            "if (x) class C {}",
+            "if (x) ; else function* g() {}",
+            "if (x) ; else async function f() {}",
+            "if (x) ; else class C {}",
+            "if (x) function f() {} else function* g() {}",
+            "while (x) function f() {}",
+            "do function f() {} while (x)",
+            "for (;;) function f() {}",
+            "for (x in o) function f() {}",
+            "for (x of o) function f() {}",
+            "with (o) function f() {}",
+            "\"use strict\"; if (x) function f() {}",
+            "\"use strict\"; if (x) ; else function f() {}",
+            "function g() { \"use strict\"; if (x) function f() {} }",
+            "function g() { 'use strict'; if (x) ; else function f() {} }",
+            "x = class { m() { if (x) function f() {} } };",
+            "class C { static { if (x) function f() {} } }",
+            "class C { f = () => { if (x) function f() {} }; }",
+            "x = () => { 'use strict'; if (x) function f() {} };",
+            "\"use strict\"; L: function f() {}",
+            "function g() { 'use strict'; L: function f() {} }",
+            "x = class { m() { L: function f() {} } };",
+            "L: function* g() {}",
+            "L: async function f() {}",
+            "L: async function* f() {}",
+            "L: class C {}",
+            "L: let x;",
+            "L: const x = 1;",
+            "if (x) L: function f() {}",
+            "if (x) ; else L: function f() {}",
+            "if (x) function f() {} else L: function g() {}",
+            "if (x) function f() {} function f() {} else ;",
+            "if (x) function f(a, a) { 'use strict'; }",
+            "if (x) function f() {} else",
+            "if (x) function () {}",
+            "if (x) function f(",
+            "{ L: function f() {} let f; }",
+            "{ let f; L: function f() {} }",
+            "{ L: function f() {} class f {} }",
+            "if (x) function f() { break L; }",
+            "if (x) function f() { new.target; super.x; }",
+            "L: function f() { break M; }",
+            "L: function f() {} while (1) { break L; }",
+            "L: function f() {} for (;;) { continue L; }",
+            "L: function f() {} break L;",
+            "L: function f() { break L; }",
+            "L: M: function f() {} while (1) { break M; }",
+            "class C extends (function () { L: function f() {} }, Object) {}",
+            "class C extends (function () { if (x) function f() {} }, Object) {}",
+            "class C { [(function () { L: function f() {} })()]() {} }",
+            "class C { [(() => { if (x) function f() {} })()]() {} }",
+            "x = class { [(() => { L: function f() {} })()] = 1 };",
+            "x = class { static { L: function f() {} } };",
+            "x = class { static { if (x) function f() {} } };",
+        ];
+        let must_parse = [
+            "if (x) function f() {}",
+            "if (x) function f() {} else function g() {}",
+            "if (x) ; else function f() {}",
+            "if (a) if (b) function f() {} else function g() {}",
+            "if (a) if (b) ; else function g() {} else function h() {}",
+            "if (true) function f() { return 1 } else function f() { return 2 }",
+            "if (x) function f() {} else if (y) function g() {} else function h() {}",
+            "if (x) async \n function f() {}",
+            "if (x) function f() {} ; function f() {}",
+            "if (x) function f() {} let f;",
+            "{ if (x) function f() {} let f; }",
+            "{ if (x) function f() {} if (y) function f() {} }",
+            "{ if (x) function f() {} var g; }",
+            "function t() { if (x) function f() {} }",
+            "x = () => { if (x) function f() {} };",
+            "x = { m() { if (x) function f() {} } };",
+            "L: if (x) function f() {} else ;",
+            "switch (x) { case 1: if (y) function f() {} }",
+            "try { if (x) function f() {} } catch (e) { if (x) function f() {} }",
+            "if (x) function f() {} \n function f() {}",
+            "function* g() { if (x) function f() {} }",
+            "async function g() { if (x) function f() {} }",
+            "function* g() { L: function f() {} }",
+            "async function g() { L: function f() {} }",
+            "x = class { m() { function f() {} } };",
+            "x = class { m() { function f() {} } }; L: function g() {}",
+            "if (x) function eval() {}",
+            "if (x) function arguments() {}",
+            "if (x) function yield() {}",
+            "if (x) function await() {}",
+            "if (x) function let() {}",
+            "if (x) function f(a, a) {}",
+            "if (x) function f() { 'use strict'; }",
+            "L: function yield() {}",
+            "L: function await() {}",
+            "L: function f(a, a) {}",
+            "L: function eval() {}",
+            "L: function f() { 'use strict'; }",
+        ];
+        let mut wrong = Vec::new();
+        for source in must_fail {
+            for (entry, answer) in entries(source) {
+                if entry == "module" {
+                    continue;
+                }
+                if answer.is_ok() {
+                    wrong.push(format!("{entry} parses: {source}"));
+                }
+            }
+        }
+        for source in must_parse {
+            for (entry, answer) in entries(source) {
+                if entry == "module" {
+                    continue;
+                }
+                if let Err(e) = answer {
+                    wrong.push(format!("{entry} fails ({e}): {source}"));
+                }
+            }
+        }
+        // a directive of a dynamic function body
+        for body in [
+            "'use strict'; L: function f() {}",
+            "'use strict'; if (x) function f() {}",
+        ] {
+            for kind in 0..4 {
+                if dynamic(kind, body).is_ok() {
+                    wrong.push(format!("dynamic kind {kind} parses: {body}"));
+                }
+            }
+        }
+        // strict direct eval, module and eval of a strict caller
+        for source in ["if (x) function f() {}", "L: function f() {}"] {
+            if module(source).is_ok() {
+                wrong.push(format!("module parses: {source}"));
+            }
+            let strict_eval = parse_eval(
+                &units(source),
+                EvalContext {
+                    strict_caller: true,
+                    ..EvalContext::default()
+                },
+                ParseOptions { max_nesting: LIMIT },
+            );
+            if strict_eval.is_ok() {
+                wrong.push(format!("strict eval parses: {source}"));
+            }
+        }
+        report(wrong);
+    }
+
+    /// The credit of a dropped label (`Parser::label_drop`): after a parse of 1 to 400 dropped labels
+    /// the ledger holds exactly the tree, `Script::charged` and `Script::capacity_bytes()`, and the
+    /// charge is linear in the labels (about twice for twice the labels); after a failed parse it
+    /// holds nothing, and with each charge refused in turn the parse stops with nothing held.
+    #[test]
+    fn dropped_labels_leave_the_ledger_at_the_tree() {
+        let mut wrong = Vec::new();
+        let mut charged = Vec::new();
+        for n in [1usize, 50, 100, 200, 400] {
+            let text: String = (0..n)
+                .map(|i| format!("L{i}: function f{i}() {{}} "))
+                .collect();
+            let mut ledger = CountingLedger::default();
+            match parse_script_with(
+                &units(&text),
+                ParseOptions { max_nesting: LIMIT },
+                &mut ledger,
+            ) {
+                Ok(s) => {
+                    if ledger.held() != s.charged || s.charged != s.capacity_bytes() {
+                        wrong.push(format!(
+                            "n={n}: held {} but the tree charged {} ({ledger:?})",
+                            ledger.held(),
+                            s.charged
+                        ));
+                    }
+                    charged.push(s.charged);
+                }
+                Err(f) => wrong.push(format!("n={n}: {f:?}")),
+            }
+        }
+        // linear: the charge of 400 is about 4x that of 100, and 100 about 2x of 50 (within 15 %)
+        if let [_, c50, c100, c200, c400] = charged[..] {
+            for (a, b) in [(c50, c100), (c100, c200), (c200, c400)] {
+                if !(17..=23).contains(&(b * 10 / a)) {
+                    wrong.push(format!("charge not linear: {a} -> {b}"));
+                }
+            }
+        }
+        // nested labels dropped one after the other
+        for text in [
+            "L0: L1: L2: L3: function f() {}",
+            "L: function f() {} L: function g() {}",
+            "L: M: L: function f() {}",
+            "L: { L: function f() {} }",
+        ] {
+            let mut ledger = CountingLedger::default();
+            let r = parse_script_with(
+                &units(text),
+                ParseOptions { max_nesting: LIMIT },
+                &mut ledger,
+            );
+            match r {
+                Ok(s) => {
+                    if ledger.held() != s.charged || s.charged != s.capacity_bytes() {
+                        wrong.push(format!(
+                            "`{text}`: held {} vs tree {}",
+                            ledger.held(),
+                            s.charged
+                        ));
+                    }
+                }
+                Err(Failure::Errors(_)) => {
+                    if ledger.held() != 0 {
+                        wrong.push(format!("`{text}` failed: held {}", ledger.held()));
+                    }
+                }
+                Err(f) => wrong.push(format!("`{text}`: {f:?}")),
+            }
+            // each charge refused in turn
+            let charges = ledger.charges;
+            for refuse_at in 1..=charges {
+                let mut l = CountingLedger {
+                    refuse_at: Some(refuse_at),
+                    ..CountingLedger::default()
+                };
+                let r =
+                    parse_script_with(&units(text), ParseOptions { max_nesting: LIMIT }, &mut l);
+                if r.is_ok() {
+                    wrong.push(format!("`{text}` charge {refuse_at}/{charges}: parsed"));
+                }
+                drop(r);
+                if l.held() != 0 {
+                    wrong.push(format!(
+                        "`{text}` charge {refuse_at}/{charges}: held {}",
+                        l.held()
+                    ));
+                }
+            }
+        }
+        report(wrong);
+    }
+    /// The nesting bound answers the nesting error, in a thread of the default test stack.
+    #[test]
+    fn the_nesting_bound_holds_with_function_clauses_and_labels() {
+        let mut wrong = Vec::new();
+        for (prefix, suffix) in [
+            ("if (x) ", "function f() {}"),
+            ("if (x) ; else ", "function f() {}"),
+            ("L: ", "function f() {}"),
+            ("if (x) ", ";"),
+            ("L: ", ";"),
+        ] {
+            let mut last_ok: Option<usize> = None;
+            let mut first_err: Option<usize> = None;
+            for k in (1..=1_100usize).step_by(13) {
+                let text = if prefix == "L: " || prefix == "L: M: " {
+                    // distinct labels so that no duplicate is answered
+                    let labels: String = (0..k).map(|i| format!("L{i}: ")).collect();
+                    format!("{labels}{suffix}")
+                } else {
+                    format!("{}{suffix}", prefix.repeat(k))
+                };
+                let source = units(&text);
+                let handle = std::thread::Builder::new()
+                    .stack_size(2 * 1024 * 1024)
+                    .spawn(move || {
+                        parse_script(&source, ParseOptions { max_nesting: LIMIT })
+                            .map(|_| ())
+                            .map_err(|e| e[0].message.clone())
+                    })
+                    .unwrap();
+                match handle.join() {
+                    Ok(Ok(())) => {
+                        last_ok = Some(k);
+                        if first_err.is_some() {
+                            wrong.push(format!("{prefix}{suffix}: ok again at {k}"));
+                        }
+                    }
+                    Ok(Err(m)) => {
+                        if !m.starts_with("nesting deeper than parser_nesting") {
+                            wrong.push(format!("{prefix}{suffix} k={k}: {m}"));
+                        }
+                        if first_err.is_none() {
+                            first_err = Some(k);
+                        }
+                    }
+                    Err(_) => wrong.push(format!("{prefix}{suffix} k={k}: thread died")),
+                }
+                if first_err.is_some_and(|f| k > f + 30) {
+                    break;
+                }
+            }
+            println!("{prefix}{suffix}: last ok {last_ok:?}, first nesting error {first_err:?}");
+        }
+        report(wrong);
     }
 }

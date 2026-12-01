@@ -50,10 +50,8 @@ pub(crate) enum Flow {
 /// does not call it in the library for every replace.
 #[inline]
 fn held_bytes(entries: &[Entry]) -> u64 {
-    entries.iter().fold(0u64, |held, entry| match entry {
-        Entry::Enumerator(enumerator) => held.saturating_add(enumerator.bytes),
-        Entry::Iterator(_) => held.saturating_add(super::for_of::record_bytes()),
-        _ => held,
+    entries.iter().fold(0u64, |held, entry| {
+        held.saturating_add(super::entry_held_bytes(entry))
     })
 }
 
@@ -61,10 +59,40 @@ impl<H: Host> Agent<H> {
     /// Run the frame stack until the frame at index `base` returns or is suspended
     /// (`interp/suspend.rs`), and answer its value; a throw no handler of those frames catches,
     /// or a termination, is the answer instead, with the frames above `base` dropped.
+    ///
+    /// After the safe point the next instruction is read; one of a kind the plain loop runs
+    /// (`interp/plain.rs`) goes to it, which runs the plain instructions from there and answers
+    /// the first one it does not run, read as [`Agent::next_instruction`] reads it. That one is
+    /// charged its step and dispatched here.
     pub(crate) fn run(&mut self, base: usize) -> Completion<Value> {
         loop {
             let flow = match self.safe_point() {
-                Ok(()) => self.step().and_then(|()| self.execute_next()),
+                Ok(()) => {
+                    let next = match self.next_instruction() {
+                        Some((instruction, _)) if self.plain_at(instruction) => {
+                            #[cfg(test)]
+                            let before = self.plain_steps;
+                            let handed = self.run_plain();
+                            #[cfg(test)]
+                            {
+                                self.plain_entries += 1;
+                                if self.plain_steps == before {
+                                    self.plain_idle += 1;
+                                }
+                            }
+                            handed
+                        }
+                        read => read,
+                    };
+                    #[cfg(test)]
+                    if next.is_some() {
+                        self.dispatched += 1;
+                    }
+                    self.step().and_then(|()| match next {
+                        Some((instruction, strict)) => self.execute(instruction, strict),
+                        None => Err(self.fault()),
+                    })
+                }
                 Err(_) => Err(self.fault()),
             };
             let handed = match flow {
@@ -203,14 +231,6 @@ impl<H: Host> Agent<H> {
         Ok(())
     }
 
-    /// Fetch the running frame's next instruction and run it.
-    fn execute_next(&mut self) -> Completion<Flow> {
-        match self.next_instruction() {
-            Some((instruction, strict)) => self.execute(instruction, strict),
-            None => Err(self.fault()),
-        }
-    }
-
     /// The running frame's next instruction, the one [`Frame::instructions`] holds at its
     /// index, and whether its code is strict, with the index moved past it; read in one borrow
     /// of the frame with no call of [`Frame::instructions`]: that function is not generic, so an
@@ -219,7 +239,7 @@ impl<H: Host> Agent<H> {
     /// the code, where the index moves all the same.
     ///
     /// [`Frame::instructions`]: super::frame::Frame::instructions
-    fn next_instruction(&mut self) -> Option<(Instruction, bool)> {
+    pub(super) fn next_instruction(&mut self) -> Option<(Instruction, bool)> {
         let frame = self.interp.frames.last_mut()?;
         let pc = frame.pc;
         let code = &frame.compiled.code;
@@ -308,24 +328,40 @@ impl<H: Host> Agent<H> {
 
     /// The work of [`Agent::replace`] for `count` of one or more.
     fn replace_entries(&mut self, count: usize, value: Value) -> Completion<()> {
+        // An entry that is a value leaves with no call of the drop of an entry and no look at the
+        // bytes it holds; only another entry goes through them.
         let held = match self.interp.frames.last_mut() {
-            Some(frame) => {
-                let at = frame.stack.len().checked_sub(count);
-                match at.and_then(|at| frame.stack.get_mut(at..)) {
-                    Some(removed) => {
-                        let held = held_bytes(removed);
-                        if let Some(lowest) = removed.first_mut() {
-                            *lowest = Entry::Value(value);
+            Some(frame) => match frame.stack.len().checked_sub(count) {
+                Some(at) => {
+                    let mut held = 0u64;
+                    while frame.stack.len() > at.saturating_add(1) {
+                        match frame.stack.pop() {
+                            Some(Entry::Value(_)) | None => {}
+                            Some(entry) => {
+                                held = held.saturating_add(super::entry_held_bytes(&entry));
+                                drop(entry);
+                            }
                         }
-                        for _ in 1..count {
-                            frame.stack.pop();
-                        }
-                        frame.charged = frame.charged.saturating_sub(held);
-                        Some(held)
                     }
-                    None => None,
+                    match frame.stack.get_mut(at) {
+                        Some(Entry::Value(lowest)) => {
+                            *lowest = value;
+                            if held != 0 {
+                                frame.charged = frame.charged.saturating_sub(held);
+                            }
+                            Some(held)
+                        }
+                        Some(lowest) => {
+                            held = held.saturating_add(super::entry_held_bytes(lowest));
+                            *lowest = Entry::Value(value);
+                            frame.charged = frame.charged.saturating_sub(held);
+                            Some(held)
+                        }
+                        None => None,
+                    }
                 }
-            }
+                None => None,
+            },
             None => None,
         };
         match held {
@@ -407,6 +443,7 @@ impl<H: Host> Agent<H> {
             I::True => self.replace(0, Value::Boolean(true)),
             I::False => self.replace(0, Value::Boolean(false)),
             I::Number(index) => self.number_constant(index),
+            I::BigInt(index) => self.bigint_instruction(index),
             I::String(index) => self.string_constant(index),
             I::This => self.this_value(),
             I::NewTarget => self.new_target_value(),
@@ -505,6 +542,8 @@ impl<H: Host> Agent<H> {
             I::ArrayGrow(count) => self.array_grow(count),
             I::CallSpread => self.call_spread(),
             I::CallEvalSpread => self.call_eval_spread(strict),
+            I::TailCallSpread => self.tail_call_spread(),
+            I::TailCallEvalSpread => self.tail_call_eval_spread(strict),
             I::NewSpread => self.new_spread(),
             // ---- derived classes (`interp/class.rs`) ----
             I::GetSuperConstructor
@@ -551,6 +590,8 @@ impl<H: Host> Agent<H> {
             // ---- calls ----
             I::Call(count) => self.call_instruction(count),
             I::CallEval(count) => self.call_eval_instruction(count, strict),
+            I::TailCall(count) => self.tail_call_instruction(count),
+            I::TailCallEval(count) => self.tail_call_eval_instruction(count, strict),
             I::New(count) => self.new_instruction(count),
 
             // ---- control ----
@@ -570,8 +611,16 @@ impl<H: Host> Agent<H> {
             I::AsyncIteratorStep(target) => self.async_iterator_step_instruction(target),
             I::AsyncIteratorClose(target) => self.async_iterator_close_instruction(target),
             I::AsyncIteratorClosed => self.async_iterator_closed_instruction(),
+            // `interp/using.rs`.
+            I::PushResources => self.push_resources_instruction(),
+            I::AddDisposable(asynchronous) => self.add_disposable_instruction(asynchronous),
+            I::DisposeResources => self.dispose_resources_instruction(),
+            I::DisposeAsyncBegin => self.dispose_async_begin_instruction(),
+            I::DisposeAsyncNext(done) => self.dispose_async_next_instruction(done),
+            I::DisposeAsyncResume => self.dispose_async_resume_instruction(),
             I::Throw => self.throw_instruction(),
             I::ThrowSyntaxError(index) => self.throw_syntax_error(index),
+            I::ThrowReferenceError(index) => self.throw_reference_error(index),
             I::Return => self.return_instruction(),
             I::PushEnv(slots) => self.push_env(slots),
             I::PushNamedEnv(table) => self.push_named_env(table),
@@ -611,6 +660,7 @@ impl<H: Host> Agent<H> {
             I::JumpIfNotUndefined(target) => {
                 self.jump_if_not_undefined(target).map(|()| Flow::Next)
             }
+            I::JumpIfNullish(target) => self.jump_if_nullish(target).map(|()| Flow::Next),
             I::RestArguments(slot) => self.rest_arguments(slot).map(|()| Flow::Next),
             I::PushVarEnv(table) => self.push_var_env(table).map(|()| Flow::Next),
             // ---- object patterns (`interp/patterns.rs`) ----
@@ -651,6 +701,11 @@ impl<H: Host> Agent<H> {
             // ---- `yield*` in an async generator (`interp/yield_star.rs`) ----
             I::AsyncDelegateStep(target) => self.async_delegate_step(target),
             I::AsyncDelegateYield(slot) => self.async_delegate_yield(slot),
+            // ---- `import.meta` (`module/import_meta.rs`) ----
+            I::ImportMeta => self.import_meta_instruction(),
+            I::ImportCall { options } => self.import_call_instruction(options),
+            // ---- block-level function declarations of script and eval code (`interp/mod.rs`) ----
+            I::AnnexBStore { index } => self.annex_b_store(index).map(|()| Flow::Next),
         }
     }
 
@@ -670,6 +725,18 @@ impl<H: Host> Agent<H> {
             Some(number) => self.replace(0, Value::Number(number)),
             None => Err(self.fault()),
         }
+    }
+
+    /// `BigInt(k)`: a new BigInt record of the limbs of the constant, by
+    /// [`Agent::bigint_constant`].
+    fn bigint_instruction(&mut self, index: u32) -> Completion<Flow> {
+        let position = usize::try_from(index).unwrap_or(usize::MAX);
+        let compiled = alloc::rc::Rc::clone(&self.top_frame()?.compiled);
+        let Some(limbs) = compiled.code.bigints.get(position) else {
+            return Err(self.fault());
+        };
+        let bigint = self.bigint_constant(limbs)?;
+        self.replace(0, Value::BigInt(bigint))
     }
 
     /// `String(k)`.
@@ -749,7 +816,8 @@ impl<H: Host> Agent<H> {
         let value = self.top_frame()?.locals.get(position).copied();
         match value {
             Some(SlotValue::Value(value)) => self.replace(0, value),
-            Some(SlotValue::Uninitialized | SlotValue::PrivateName(_)) | None => Err(self.fault()),
+            Some(SlotValue::Uninitialized | SlotValue::PrivateName(_) | SlotValue::Import(_))
+            | None => Err(self.fault()),
         }
     }
 
@@ -1082,18 +1150,28 @@ impl<H: Host> Agent<H> {
         self.replace(1, Value::Number(number))
     }
 
-    /// `Negate`.
+    /// `Negate`: the unary `-` operator (`#sec-unary-minus-operator-runtime-semantics-evaluation`),
+    /// Number::unaryMinus or BigInt::unaryMinus of the ToNumeric of the value.
     fn negate(&mut self) -> Completion<Flow> {
         let value = self.peek_value(0)?;
-        let number = self.numeric_number(value)?;
-        self.replace(1, Value::Number(number_unary_minus(number)))
+        let negated = match self.to_numeric(value)? {
+            Value::Number(number) => Value::Number(number_unary_minus(number)),
+            Value::BigInt(bigint) => Value::BigInt(self.bigint_negate(bigint)?),
+            _ => return Err(self.fault()),
+        };
+        self.replace(1, negated)
     }
 
-    /// `BitNot`.
+    /// `BitNot`: the `~` operator (`#sec-bitwise-not-operator-runtime-semantics-evaluation`),
+    /// Number::bitwiseNOT or BigInt::bitwiseNOT of the ToNumeric of the value.
     fn bit_not(&mut self) -> Completion<Flow> {
         let value = self.peek_value(0)?;
-        let number = self.numeric_number(value)?;
-        self.replace(1, Value::Number(number_bitwise_not(number)))
+        let result = match self.to_numeric(value)? {
+            Value::Number(number) => Value::Number(number_bitwise_not(number)),
+            Value::BigInt(bigint) => Value::BigInt(self.bigint_not(bigint)?),
+            _ => return Err(self.fault()),
+        };
+        self.replace(1, result)
     }
 
     /// `Not`.
@@ -1110,15 +1188,17 @@ impl<H: Host> Agent<H> {
         self.replace(1, numeric)
     }
 
-    /// `Increment` (`up` true) and `Decrement`.
+    /// `Increment` (`up` true) and `Decrement` of the value ToNumeric made before: Number::add
+    /// of 1 or BigInt::add of 1n (`#sec-postfix-increment-operator` and beside it).
     fn increment(&mut self, up: bool) -> Completion<Flow> {
         let value = self.peek_value(0)?;
-        let Value::Number(number) = value else {
-            // ToNumeric ran before: no BigInt exists before slice 12.
-            return Err(self.fault());
+        let changed = match value {
+            Value::Number(number) => Value::Number(if up { number + 1.0 } else { number - 1.0 }),
+            Value::BigInt(bigint) => Value::BigInt(self.bigint_increment(bigint, up)?),
+            // ToNumeric ran before.
+            _ => return Err(self.fault()),
         };
-        let changed = if up { number + 1.0 } else { number - 1.0 };
-        self.replace(1, Value::Number(changed))
+        self.replace(1, changed)
     }
 
     /// `InstanceOf`.
@@ -1203,6 +1283,13 @@ impl<H: Host> Agent<H> {
         let message = self.constant_text(index);
         self.count_refusal(&message);
         Err(self.throw_error(ErrorKind::SyntaxError, &message))
+    }
+
+    /// `ThrowReferenceError(k)`: the `ReferenceError` of a call used as a target, message
+    /// String constant `k`.
+    fn throw_reference_error(&mut self, index: u32) -> Completion<Flow> {
+        let message = self.constant_text(index);
+        Err(self.throw_error(ErrorKind::ReferenceError, &message))
     }
 
     /// `Return`.
@@ -1559,14 +1646,6 @@ impl<H: Host> Agent<H> {
         Ok(deleted)
     }
 
-    /// The Number of ToNumeric of `value`: no BigInt exists before slice 12.
-    fn numeric_number(&mut self, value: Value) -> Completion<f64> {
-        match self.to_numeric(value)? {
-            Value::Number(number) => Ok(number),
-            _ => Err(self.fault()),
-        }
-    }
-
     /// `[a, b] -> [r]`: ApplyStringOrNumericBinaryOperator.
     fn binary(&mut self, operator: BinaryOperator) -> Completion<Flow> {
         let [left, right] = self.operands::<2>()?;
@@ -1610,7 +1689,7 @@ impl<H: Host> Agent<H> {
     /// once (`docs/design/engine.md`, "Memory budget"): into a plain list the frame takes over
     /// at once, or, for a call from Rust, into a list charged before it is made
     /// ([`Agent::charged_arguments`]).
-    fn call_instruction(&mut self, count: u32) -> Completion<Flow> {
+    pub(super) fn call_instruction(&mut self, count: u32) -> Completion<Flow> {
         let count = usize::try_from(count).unwrap_or(usize::MAX);
         let function = self.peek_value(count)?;
         let Value::Object(object) = function else {
@@ -1696,7 +1775,7 @@ impl<H: Host> Agent<H> {
     /// replaces the `count + 2` entries of the call; any other function is called as `Call(n)`
     /// calls it. Not inlined, so that the run loop's frame holds none of its locals.
     #[inline(never)]
-    fn call_eval_instruction(&mut self, count: u32, strict: bool) -> Completion<Flow> {
+    pub(super) fn call_eval_instruction(&mut self, count: u32, strict: bool) -> Completion<Flow> {
         let entries = usize::try_from(count)
             .unwrap_or(usize::MAX)
             .saturating_add(2);
@@ -2099,8 +2178,9 @@ mod tests {
     /// The rise of `used()` from before the call of the ECMAScript callee to its first
     /// statement on the base, before the story: 2,032 bytes; 2,048 since
     /// `story:new-target-meta-property` added the frame's NewTarget (`size_of::<Frame>()` from
-    /// 208 to 224 bytes).
-    const CALLEE_RISE: u64 = 2_048;
+    /// 208 to 224 bytes); 2,056 since `story:annexb-function-code-hoisting` added the frame's
+    /// `annex_b` pointer (`size_of::<Frame>()` from 224 to 232 bytes).
+    const CALLEE_RISE: u64 = 2_056;
 
     /// The steps of the four scripts of
     /// [`call_and_new_hold_one_charged_copy_of_their_arguments_across_a_call`] on the base.

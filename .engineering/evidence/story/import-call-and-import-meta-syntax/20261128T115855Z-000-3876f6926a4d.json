@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T11:58:55Z",
+  "actor": "human:operator",
+  "artifact": "story:import-call-and-import-meta-syntax",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at 46286852, exit 0: 19 test binaries: 2645 passed, 0 failed, 1 ignored; gate-time test-steps 44.8 of 120, cpu 324.5; gate-selftest: 119 passed, 0 failed, on the second run of the gate on that head (the first ended with exit 201 on one self-test of the lane slow that no unit touches, slow-collect-a-lane-reads-only-its-own-build: gate-selftest: 118 passed, 1 failed; story:slow-wait-counts-its-bound-in-whole-seconds holds what it left); swell-syntax --lib --test main on the unit head ba00e109: 148 tests run: 148 passed",
+    "reference": "wave/big-3 46286852"
+  }
+}

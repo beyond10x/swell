@@ -47,6 +47,15 @@ pub(crate) fn number_to_int32(number: f64) -> i32 {
     i32::try_from(signed).unwrap_or(0)
 }
 
+/// The array index a Number is the key of ([`Agent::to_property_key`]): an integral Number from
+/// +0 to 2^32 - 2, or -0, whose ToString is "0". `None` for every other Number.
+#[inline]
+pub(crate) fn number_index(number: f64) -> Option<u32> {
+    // A non-negative integer below 2^32 - 1, which the cast keeps exactly; -0 is 0.
+    ((0.0..ARRAY_INDEX_END).contains(&number) && fmath::trunc(number) == number)
+        .then_some(number as u32)
+}
+
 /// ToUint32 (`#sec-touint32`) of a Number.
 pub(crate) fn number_to_uint32(number: f64) -> u32 {
     if !number.is_finite() || number == 0.0 {
@@ -151,8 +160,10 @@ impl<H: Host> Agent<H> {
             Value::Boolean(boolean) => boolean,
             Value::Number(number) => !(number == 0.0 || number.is_nan()),
             Value::String(string) => self.string_length(string)? != 0,
-            Value::Symbol(_) | Value::Object(_) => true,
-            Value::BigInt(_) => return Err(self.fault()),
+            // B.3.6.2 (`#sec-IsHTMLDDA-internal-slot`): false for an Object with [[IsHTMLDDA]].
+            Value::Object(object) => !self.is_html_dda(object)?,
+            Value::Symbol(_) => true,
+            Value::BigInt(bigint) => self.bigint_shape(bigint)?.1 != 0,
         })
     }
 
@@ -197,7 +208,7 @@ impl<H: Host> Agent<H> {
         Ok(swell_num::literal::string_to_number_trimmed(trimmed))
     }
 
-    /// ToNumeric (`#sec-tonumeric`). No BigInt exists before slice 12.
+    /// ToNumeric (`#sec-tonumeric`).
     pub(crate) fn to_numeric(&mut self, value: Value) -> Completion<Value> {
         let primitive = self.to_primitive(value, Some(PreferredType::Number))?;
         if let Value::BigInt(_) = primitive {
@@ -296,7 +307,7 @@ impl<H: Host> Agent<H> {
                 ErrorKind::TypeError,
                 "Cannot convert a Symbol value to a string",
             )),
-            Value::BigInt(_) => Err(self.fault()),
+            Value::BigInt(bigint) => self.bigint_to_string(bigint),
             Value::Object(_) => {
                 let primitive = self.to_primitive(value, Some(PreferredType::String))?;
                 self.to_string(primitive)
@@ -306,8 +317,9 @@ impl<H: Host> Agent<H> {
 
     /// ToObject (`#sec-toobject`), with the prototypes of the current realm. A Symbol makes a
     /// Symbol object whose [[SymbolData]] is the Symbol (`#sec-properties-of-symbol-instances`,
-    /// `story:symbol-constructor-and-well-known-symbols`). No BigInt exists before slice 12, so
-    /// one here is a broken invariant.
+    /// `story:symbol-constructor-and-well-known-symbols`), and a BigInt a BigInt object whose
+    /// [[BigIntData]] is the BigInt (`#sec-properties-of-bigint-instances`,
+    /// `story:bigint-constructor-and-prototype`).
     pub(crate) fn to_object(&mut self, value: Value) -> Completion<ObjectRef> {
         match value {
             Value::Undefined | Value::Null => Err(self.throw_error(
@@ -331,7 +343,12 @@ impl<H: Host> Agent<H> {
                 let prototype = self.current_intrinsic(Intrinsic::SymbolPrototype)?;
                 self.ordinary_object_create(Some(prototype), OrdinaryData::Symbol(symbol))
             }
-            Value::BigInt(_) => Err(self.fault()),
+            // "If arg is a BigInt, return a new BigInt object whose [[BigIntData]] internal slot is
+            // set to arg."
+            Value::BigInt(bigint) => {
+                let prototype = self.current_intrinsic(Intrinsic::BigIntPrototype)?;
+                self.ordinary_object_create(Some(prototype), OrdinaryData::BigInt(bigint))
+            }
             Value::Object(object) => Ok(object),
         }
     }
@@ -343,11 +360,9 @@ impl<H: Host> Agent<H> {
     /// `key_from_string` charges none.
     pub(crate) fn to_property_key(&mut self, value: Value) -> Completion<Key> {
         if let Value::Number(number) = value
-            && (0.0..ARRAY_INDEX_END).contains(&number)
-            && fmath::trunc(number) == number
+            && let Some(index) = number_index(number)
         {
-            // A non-negative integer below 2^32 - 1, which the cast keeps exactly; -0 is 0.
-            return Ok(Key::Index(number as u32));
+            return Ok(Key::Index(index));
         }
         let key = self.to_primitive(value, Some(PreferredType::String))?;
         if let Value::Symbol(symbol) = key {
@@ -430,8 +445,24 @@ impl<H: Host> Agent<H> {
         Ok(length.min(9_007_199_254_740_991.0))
     }
 
+    /// ToIndex (`#sec-toindex`): the integer of `value`, 0 to 2^53 - 1, or a `RangeError`.
+    pub(crate) fn to_index(&mut self, value: Value) -> Completion<u64> {
+        // 1. Let integer be ? ToIntegerOrInfinity(value).
+        let integer = self.to_integer_or_infinity(value)?;
+        // 2. If integer is not in the inclusive interval from 0 to 2^53 - 1, throw a RangeError.
+        if !(0.0..=9_007_199_254_740_991.0).contains(&integer) {
+            return Err(self.throw_error(ErrorKind::RangeError, "the index is out of range"));
+        }
+        // 3. Return integer. The value is an integer in range, so the cast is exact.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "an integer from 0 to 2^53 - 1"
+        )]
+        Ok(integer as u64)
+    }
+
     /// CanonicalNumericIndexString (`#sec-canonicalnumericindexstring`).
-    #[cfg_attr(not(test), expect(dead_code, reason = "typed arrays: slice 13"))]
     pub(crate) fn canonical_numeric_index_string(
         &mut self,
         string: StringRef,

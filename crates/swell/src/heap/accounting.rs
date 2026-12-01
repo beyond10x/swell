@@ -129,7 +129,6 @@ impl<T> ChargedVec<T> {
     }
 
     /// The elements it can hold without growing.
-    #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
         self.list.capacity()
     }
@@ -218,6 +217,18 @@ impl<T> ChargedVec<T> {
 
     #[cfg(not(test))]
     fn note(&mut self) {}
+}
+
+impl ChargedVec<u8> {
+    /// Append `count` zero bytes in room reserved before; `Err(Full)`, with nothing appended,
+    /// when the room is short. No allocation.
+    pub(crate) fn extend_zeroed(&mut self, count: usize) -> Result<(), Full> {
+        if self.list.capacity() - self.list.len() < count {
+            return Err(Full);
+        }
+        self.list.resize(self.list.len() + count, 0);
+        Ok(())
+    }
 }
 
 /// The bytes the heap is charged, its budget, and the bytes charged since the last collection
@@ -442,6 +453,31 @@ impl<H: Host> Agent<H> {
         Ok(())
     }
 
+    /// The charge [`Agent::reserve_vec`] makes for `more` elements of `T` in an empty list, with
+    /// no room reserved: twice nothing, at least 16 and at least `more`; `more` alone when the
+    /// budget refuses that; nothing for `more` of 0. When the budget refuses both, the run ends
+    /// in `Terminated(MemoryBudget)` and nothing stays charged. The bytes are held until the
+    /// answer drops: for a caller that no longer copies through such a list and keeps its
+    /// charge, so that the budget refuses where it did and the most the heap reads stays the
+    /// same.
+    pub(crate) fn hold_as_reserved<T>(&mut self, more: usize) -> Completion<Charge> {
+        let mut charge = Charge::default();
+        if more == 0 {
+            return Ok(charge);
+        }
+        let doubled = more.max(16);
+        if charge
+            .grow(&mut self.heap.accounting, list_bytes::<T>(doubled))
+            .is_err()
+            && charge
+                .grow(&mut self.heap.accounting, list_bytes::<T>(more))
+                .is_err()
+        {
+            return Err(self.terminate(Termination::MemoryBudget));
+        }
+        Ok(charge)
+    }
+
     /// Append `item` to `list`, its room grown first by [`Agent::reserve_vec`].
     pub(crate) fn push_vec<T>(&mut self, list: &mut ChargedVec<T>, item: T) -> Completion<()> {
         self.reserve_vec(list, 1)?;
@@ -470,6 +506,60 @@ impl<H: Host> Agent<H> {
         }
         list.note();
         Ok(list)
+    }
+
+    /// [`Agent::new_charged_vec`] for a request a script makes through an argument (the length
+    /// of a data block): where the budget or the allocator refuses, the answer is
+    /// `Err(OverBudget)` with nothing charged and the run not ended, so the caller can throw a
+    /// `RangeError` and the agent stays `Alive`.
+    pub(crate) fn try_new_charged_vec<T>(
+        &mut self,
+        count: usize,
+    ) -> Result<ChargedVec<T>, OverBudget> {
+        let charge = self.heap.accounting.hold(list_bytes::<T>(count))?;
+        let mut list = ChargedVec {
+            list: Vec::new(),
+            charge,
+            #[cfg(test)]
+            tally: crate::object::string::copies::Tally::default(),
+        };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the room of a new `ChargedVec`, charged by `Accounting::hold` before it is reserved; a refusal drops the list, which gives the charge back"
+        )]
+        if list.list.try_reserve_exact(count).is_err() {
+            return Err(OverBudget);
+        }
+        list.note();
+        Ok(list)
+    }
+
+    /// Room in `list` for exactly `more` elements beyond its length, as
+    /// [`Agent::try_new_charged_vec`] makes it: the growth is charged with [`Charge::grow`]
+    /// before the room is reserved and released again when the allocator refuses; over the budget
+    /// nothing is grown or charged. No termination: the caller throws.
+    pub(crate) fn try_reserve_vec_exact<T>(
+        &mut self,
+        list: &mut ChargedVec<T>,
+        more: usize,
+    ) -> Result<(), OverBudget> {
+        let length = list.list.len();
+        let needed = length.checked_add(more).ok_or(OverBudget)?;
+        if needed <= list.list.capacity() {
+            return Ok(());
+        }
+        let growth = list_bytes::<T>(needed).saturating_sub(list.charge.bytes());
+        list.charge.grow(&mut self.heap.accounting, growth)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the room of a `ChargedVec`, charged by `Charge::grow` before it grows; a refusal releases the growth"
+        )]
+        if list.list.try_reserve_exact(needed - length).is_err() {
+            list.charge.release(growth);
+            return Err(OverBudget);
+        }
+        list.note();
+        Ok(())
     }
 }
 
@@ -544,7 +634,7 @@ mod tests {
         let activations = 257 * size_of::<crate::object::builtin_function::Activation>();
         let frames = 10_000 * size_of::<crate::interp::frame::Frame>();
         let kept = 257 * KEPT_OUTSIDE_A_ROOM * size_of::<Value>();
-        assert_eq!((activations, frames, kept), (22_616, 2_240_000, 41_120));
+        assert_eq!((activations, frames, kept), (22_616, 2_320_000, 41_120));
     }
 
     #[test]

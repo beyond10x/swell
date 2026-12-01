@@ -64,13 +64,15 @@ pub(crate) mod object;
 use alloc::rc::Rc;
 use core::cell::Cell;
 
+use swell_compiler::bytecode::ModuleSlot;
+
 use crate::heap::accounting::ChargedVec;
 use crate::heap::arena::Handle;
 use crate::heap::collect::{Item, Mark};
 use crate::host::Host;
 use crate::host::agent::Agent;
 use crate::host::outcome::{Abrupt, Completion, Termination};
-use crate::interp::frame::SlotValue;
+use crate::interp::frame::{ImportTarget, SlotValue};
 use crate::object::property::{Key, KeyedList, Room, SMALL};
 use crate::script::Compiled;
 use crate::value::{ObjectRef, Value};
@@ -91,7 +93,7 @@ pub(crate) enum NameTable {
 /// The names of a declarative record's slots: a table of the compiled code of a script, which
 /// the script record holds the atoms of.
 pub(crate) struct SlotNames {
-    pub(crate) script: Handle,
+    pub(crate) script: crate::module::ScriptOrModule,
     pub(crate) compiled: Rc<Compiled>,
     pub(crate) table: NameTable,
 }
@@ -108,6 +110,10 @@ pub(crate) enum SlotKind {
     Const,
     /// The own name of a named function expression: immutable, not strict.
     SelfName,
+    /// An import binding of a module environment (`#sec-createimportbinding`): immutable,
+    /// initialized, its value the binding of another module it names, read through
+    /// (`story:module-linking-and-evaluation`).
+    Import,
 }
 
 impl SlotNames {
@@ -143,6 +149,27 @@ impl SlotNames {
             .map(Vec::as_slice)
     }
 
+    /// Whether slot `slot` holds a name of the parameter of a `catch` clause: the record is "the
+    /// Environment Record for a Catch clause" (B.3.4), which EvalDeclarationInstantiation passes
+    /// over. The mark is in the compiled table of names, so a record carries no byte for it.
+    pub(crate) fn is_catch_parameter(&self, slot: u32) -> bool {
+        let NameTable::Scope { template, index } = self.table else {
+            return false;
+        };
+        let code = &self.compiled.code;
+        let scopes = match template {
+            Some(t) => code
+                .functions
+                .get(usize::try_from(t).unwrap_or(usize::MAX))
+                .map(|template| &template.scopes),
+            None => Some(&code.scopes),
+        };
+        scopes
+            .and_then(|scopes| scopes.get(usize::try_from(index).ok()?))
+            .and_then(|names| names.get(usize::try_from(slot).ok()?))
+            .is_some_and(|name| name.is_catch_parameter())
+    }
+
     /// The scan of [`SlotNames::find`], counting the names it compares in `visited`.
     fn scan(&self, key: Key, visited: &mut usize) -> Option<(u32, SlotKind)> {
         let code = &self.compiled.code;
@@ -171,8 +198,23 @@ impl SlotNames {
                     *visited += 1;
                     named(name.name())
                 })?;
+                // An import slot of the module environment is marked `const` in the names; the
+                // code's module part says it is an import (`ModuleCode::slots`). The test runs
+                // in the arm of a constant name only, so a lookup of any other name does the
+                // work it did before imports.
+                let import = || {
+                    t.is_none()
+                        && code.module.as_ref().is_some_and(|module| {
+                            module.scope == index
+                                && module.slots.get(position) == Some(&ModuleSlot::Import)
+                        })
+                };
                 let kind = if name.is_constant() {
-                    SlotKind::Const
+                    if import() {
+                        SlotKind::Import
+                    } else {
+                        SlotKind::Const
+                    }
                 } else if name.is_lexical() {
                     SlotKind::Let
                 } else {
@@ -274,6 +316,14 @@ pub(crate) struct EnvironmentRecord {
     pub(crate) binding_object: Option<ObjectRef>,
 }
 
+/// What an access through an import binding does ([`Agent::through_import`]): a read, or a write
+/// to the binding of the name given, for the message of its `TypeError`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ImportAccess<'n> {
+    Read,
+    Write(&'n str),
+}
+
 /// Where a declarative record binds a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Bound {
@@ -286,6 +336,7 @@ pub(crate) enum Bound {
 impl EnvironmentRecord {
     /// Kind site of the collector: the outer environment, the value of every binding, the
     /// binding object, and the script whose code names the slots.
+    #[inline]
     pub(crate) fn trace(&self, mark: &mut Mark) {
         mark.count("env/mod.rs EnvironmentRecord::trace");
         if let Some(outer) = self.outer {
@@ -302,7 +353,7 @@ impl EnvironmentRecord {
             mark.object(object);
         }
         match &self.names {
-            Some(RecordNames::Slots(names)) => mark.push(Item::Script(names.script)),
+            Some(RecordNames::Slots(names)) => names.script.trace(mark),
             Some(RecordNames::Global(global)) => {
                 for (key, binding) in global.bindings.iter() {
                     key.trace(mark);
@@ -468,6 +519,42 @@ impl<H: Host> Agent<H> {
         match self.slot_state(env, hops, slot)? {
             SlotValue::Value(value) => Ok(value),
             SlotValue::Uninitialized | SlotValue::PrivateName(_) => Err(self.fault()),
+            SlotValue::Import(target) => self.through_import(target, ImportAccess::Read),
+        }
+    }
+
+    /// GetBindingValue and SetMutableBinding of an import binding, whose slot holds `target`
+    /// (`#sec-module-environment-records-getbindingvalue-n-s`, `#sec-createimportbinding`): a
+    /// read answers the target binding as it is now, a `ReferenceError` while it is
+    /// uninitialized; a write is a `TypeError`, since an import binding is immutable and
+    /// initialized (`#sec-declarative-environment-records-setmutablebinding-n-v-s`, step 5; module
+    /// code is strict). Reached only from the arm of `SlotValue::Import` of each reader, out of
+    /// line, so a read that meets no import slot does the work it did before. A target that is
+    /// itself an import slot or a Private Name, or a stale environment, is a broken invariant.
+    #[inline(never)]
+    pub(crate) fn through_import(
+        &mut self,
+        target: ImportTarget,
+        access: ImportAccess<'_>,
+    ) -> Completion<Value> {
+        if let ImportAccess::Write(name) = access {
+            return self.assign_const(name).map(|()| Value::Undefined);
+        }
+        let env = target.environment(self.heap.key);
+        let index = usize::try_from(target.slot).unwrap_or(usize::MAX);
+        let state = self
+            .heap
+            .environments
+            .get(env)
+            .ok()
+            .and_then(|record| record.slots.get(index).copied());
+        match state {
+            Some(SlotValue::Value(value)) => Ok(value),
+            Some(SlotValue::Uninitialized) => {
+                let name = self.slot_name(env, target.slot);
+                Err(self.not_initialized(&name))
+            }
+            Some(SlotValue::Import(_) | SlotValue::PrivateName(_)) | None => Err(self.fault()),
         }
     }
 
@@ -763,7 +850,7 @@ impl<H: Host> Agent<H> {
             Some(Bound::Slot(slot, SlotKind::Mutable | SlotKind::Let)) => {
                 self.set_slot(Some(env), 0, slot, value)
             }
-            Some(Bound::Slot(_, SlotKind::Const | SlotKind::SelfName)) => Ok(()),
+            Some(Bound::Slot(_, SlotKind::Const | SlotKind::SelfName | SlotKind::Import)) => Ok(()),
             Some(Bound::Added(index)) => self.set_added(env, index, value),
             None => Err(self.fault()),
         }
@@ -816,6 +903,9 @@ impl<H: Host> Agent<H> {
                     // A slot that holds a Private Name is named with its `#`, which no lookup
                     // by name asks for: reaching it is a logic error.
                     SlotValue::PrivateName(_) => Err(self.fault()),
+                    SlotValue::Import(target) => {
+                        self.through_import(target, ImportAccess::Read).map(Some)
+                    }
                 },
                 Some(Bound::Added(index)) => self.added_value(env, index).map(Some),
                 None => Ok(None),
@@ -847,16 +937,22 @@ impl<H: Host> Agent<H> {
             NameReference::Declarative(env) => match self.bound(env, key)? {
                 // Steps 3 and 5: an uninitialized binding is a `ReferenceError` (a `let` or
                 // `const` one, or a parameter whose default has not run yet), a `const` one a
-                // `TypeError` in any code.
+                // `TypeError` in any code, and so is an import binding
+                // (`#sec-module-environment-records`), which is immutable and initialized.
                 Some(Bound::Slot(
                     slot,
-                    kind @ (SlotKind::Mutable | SlotKind::Let | SlotKind::Const),
+                    kind @ (SlotKind::Mutable | SlotKind::Let | SlotKind::Const | SlotKind::Import),
                 )) => match (self.slot_state(Some(env), 0, slot)?, kind) {
                     (SlotValue::Uninitialized, _) => {
                         let name = self.key_text(key);
                         Err(self.not_initialized(&name))
                     }
-                    (SlotValue::PrivateName(_), _) => Err(self.fault()),
+                    (SlotValue::Import(target), _) => {
+                        let name = self.key_text(key);
+                        self.through_import(target, ImportAccess::Write(&name))
+                            .map(drop)
+                    }
+                    (SlotValue::PrivateName(_), _) | (_, SlotKind::Import) => Err(self.fault()),
                     (_, SlotKind::Const) => {
                         let name = self.key_text(key);
                         self.assign_const(&name)

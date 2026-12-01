@@ -198,10 +198,10 @@ fn the_count_from_parts_of_the_run_tree_prints_what_the_whole_run_prints() -> Te
 }
 
 #[test]
-fn the_count_from_parts_of_the_refused_tree_prints_what_the_whole_run_prints() -> TestResult {
-    let whole = assert_parts_print_the_whole_run("refused", "refused-tree", &[])?;
+fn the_count_from_parts_of_the_held_tree_prints_what_the_whole_run_prints() -> TestResult {
+    let whole = assert_parts_print_the_whole_run("held", "held-tree", &[])?;
     assert_eq!(whole.code, Some(0), "{}", whole.all());
-    assert_eq!(whole.errors("test262-refused"), ["test262-refused 6"]);
+    assert_eq!(whole.errors("test262-refused"), ["test262-refused 0"]);
     Ok(())
 }
 

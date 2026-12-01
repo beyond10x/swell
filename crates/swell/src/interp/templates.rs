@@ -3,8 +3,9 @@
 //! that the loop's frame holds none of its locals. Written by `story:tagged-templates`.
 //!
 //! The realm's [[TemplateMap]] is kept with the code (`docs/design/engine.md`, decision 4,
-//! "Template objects"): the script record of the running frame's code holds an entry per
-//! tagged template site of the code (`script.rs`, `ScriptRecord::templates`), empty until the
+//! "Template objects"): the script or module record of the running frame's code holds an entry
+//! per tagged template site of the code (`script.rs`, `ScriptRecord::templates`;
+//! `module/mod.rs`, `ModuleRecord::templates`), empty until the
 //! site's first evaluation makes the template object and its `raw` Array; every later
 //! evaluation answers that object and allocates nothing. The Arrays are made in the current
 //! realm, the realm of the frame, which is the record's own. Steps: the instruction's, and at
@@ -28,20 +29,16 @@ impl<H: Host> Agent<H> {
     pub(super) fn template_object(&mut self, site: u32) -> Completion<Flow> {
         let script = self.top_frame()?.script;
         let index = usize::try_from(site).unwrap_or(usize::MAX);
-        let entry = match self.heap.scripts.get(script) {
-            Ok(record) => record.templates.get(index).copied(),
-            Err(_) => None,
-        };
+        let entry = self
+            .templates_of(script)
+            .and_then(|templates| templates.get(index).copied());
         let template = match entry {
             Some(Some(template)) => template,
             Some(None) => {
                 let template = self.make_template_object(index)?;
                 let slot = self
-                    .heap
-                    .scripts
-                    .get_mut(script)
-                    .ok()
-                    .and_then(|record| record.templates.get_mut(index));
+                    .templates_of_mut(script)
+                    .and_then(|templates| templates.get_mut(index));
                 match slot {
                     Some(slot) => *slot = Some(template),
                     None => return Err(self.fault()),

@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T19:00:49Z",
+  "actor": "human:operator",
+  "artifact": "story:module-records-loading-and-module-runs",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "verification",
+    "source": "the unit's runs on the head of its second correction 4544e88d: modules:: 37 of 37 passed in the default mode and with a collection at every safe point, misuse:: 9, the library tests 295, swell-test262 --test main 68, run:: 32, test-stack-profiles 7 passed in release and in stack-debug; the part run of the story's list: passed 1178 bound 1178 B 985 F 193 R 0; the mutants of both passes and of both corrections fail a test by an assertion, one of them (the mark of the loaded modules) only with a collection at every safe point; the coordinator's probe: 12 of the 193 cases each answer one grammar error on the line of the construct; the full run on wave/big-3 at 80819c5d, the head with this unit merged: test262 total 53801 8982 7 44812 37431 7379 2 and test262-slice 11 1281 1833 0 0 1281 348 933 0, against the run before the merge 201 runs pass anew (193 of slice 11, 1 of slice 15, 7 of slice 19) and none fails anew",
+    "reference": "conformance/test262/expected.digest at 80819c5d"
+  }
+}

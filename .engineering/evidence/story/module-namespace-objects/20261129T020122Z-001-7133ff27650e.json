@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T02:01:22Z",
+  "actor": "human:operator",
+  "artifact": "story:module-namespace-objects",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "task check-runner on wave/big-3 at 7fa71511, exit 0 on its first run: 19 test binaries: 2865 passed, 0 failed, 3 ignored; test-collect: 2 test binaries: 2191 passed, 0 failed, 3 ignored; test-faults: 1 test binaries: 3 passed; gate-selftest: 119 passed, 0 failed; host-surface: 54 change(s) since 0.12.0, each named; host-requirements: 224 requirement(s), 224 line(s): 198 test, 26 pending, 0 omitted; gate-time test-steps 43.4 of 120, cpu 324.8, load 8.29 on 32 cores",
+    "reference": "wave/big-3 7fa71511"
+  }
+}
