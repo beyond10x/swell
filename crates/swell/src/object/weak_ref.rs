@@ -254,9 +254,14 @@ impl<H: Host> Agent<H> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+    use core::cell::RefCell;
+
     use crate::host::hooks::test_host::{self, NoHooks};
+    use crate::host::outcome::{Abrupt, Completion};
+    use crate::host::{Cx, HostCall, HostFn};
     use crate::object::ObjectKind;
-    use crate::value::{ObjectRef, Realm, Value};
+    use crate::value::{ObjectRef, PropertyKey, Realm, Value};
     use crate::{Agent, Outcome, Parsed, Root, Source, Termination};
 
     /// Plant the fault "keep a target the sweep freed" in the WeakRef `weak_ref`.
@@ -287,7 +292,9 @@ mod tests {
         let (mut agent, realm) = test_host::agent_with_realm();
         evaluate(&mut agent, &realm, "var s = 0; 0");
         agent.heap.collections = 0;
+        // The state `Cx::request_collection` makes: both flags.
         agent.collect_requested = true;
+        agent.collect_pending = true;
         let done = evaluate(
             &mut agent,
             &realm,
@@ -295,7 +302,133 @@ mod tests {
         );
         assert!(matches!(done, Outcome::Normal(_)));
         assert!(!agent.collect_requested, "the request was served");
+        assert!(!agent.collect_pending, "and it left no flag behind");
         assert_eq!(agent.heap.collections, 1, "one request, many safe points");
+    }
+
+    std::thread_local! {
+        /// The readings of `Heap::collections` that `probe` took, in order.
+        static READINGS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The host function `request`: asks for a collection (`Cx::request_collection`), as
+    /// `$262.gc` does.
+    fn request(cx: &mut Cx<'_, NoHooks>, _call: HostCall<'_>) -> Completion<Value> {
+        cx.request_collection();
+        Ok(Value::Undefined)
+    }
+
+    /// The host function `probe`: reads the count of collections so far.
+    fn probe(cx: &mut Cx<'_, NoHooks>, _call: HostCall<'_>) -> Completion<Value> {
+        let reading = cx.agent.heap.collections;
+        READINGS.with(|readings| readings.borrow_mut().push(reading));
+        Ok(Value::Undefined)
+    }
+
+    /// The global `name`, the host function `steps`.
+    fn define(agent: &mut Agent<NoHooks>, realm: &Realm, name: &str, steps: HostFn<NoHooks>) {
+        let global = agent.global_object(realm).unwrap();
+        agent
+            .with_cx(realm, |cx| {
+                let realm_ref = cx.realm_ref(realm).unwrap();
+                let function = cx
+                    .new_host_function(realm_ref, name, 0, steps, false, None)
+                    .unwrap()
+                    .unwrap();
+                let Value::Object(global) = cx.get(&global).unwrap() else {
+                    panic!("the global object is no object");
+                };
+                let key = PropertyKey::String(cx.new_string(name).unwrap());
+                let set = cx.set(global, key, Value::Object(function), true).unwrap();
+                assert_eq!(set, Ok(true), "{name}");
+            })
+            .unwrap();
+    }
+
+    /// An agent whose realm has `request` and `probe`, warmed up and collected, with the count of
+    /// collections at 0 and the flags clear.
+    fn world() -> (Agent<NoHooks>, Realm) {
+        let (mut agent, realm) = test_host::agent_with_realm();
+        define(&mut agent, &realm, "request", request);
+        define(&mut agent, &realm, "probe", probe);
+        evaluate(&mut agent, &realm, "0");
+        assert!(matches!(agent.collect(), Ok(Outcome::Normal(_))));
+        agent.heap.collections = 0;
+        READINGS.with(|readings| readings.borrow_mut().clear());
+        assert!(!agent.collect_pending && !agent.collect_requested);
+        (agent, realm)
+    }
+
+    /// A request made inside a host function is served at the next safe point of the running
+    /// entry, and at that one only: the reading after the request is one above the one before,
+    /// and the reading after the next safe point is the same. Both flags are clear at the end,
+    /// in every build; the counts are asked of the default build alone (with a collection at
+    /// every safe point the count is the number of safe points).
+    #[test]
+    fn a_requested_collection_runs_at_the_next_safe_point_once() {
+        let (mut agent, realm) = world();
+        let done = evaluate(
+            &mut agent,
+            &realm,
+            "probe(); request(); probe(); var x = 1; x += 1; probe(); 0",
+        );
+        assert!(matches!(done, Outcome::Normal(_)));
+        let readings = READINGS.with(|readings| readings.borrow().clone());
+        assert_eq!(readings.len(), 3);
+        if !cfg!(feature = "collect-every-safe-point") {
+            assert_eq!(readings[1], readings[0] + 1, "the next safe point took it");
+            assert_eq!(readings[2], readings[1], "no second collection for it");
+            assert_eq!(agent.heap.collections, readings[2], "nor at the end");
+        }
+        assert!(!agent.collect_pending && !agent.collect_requested);
+    }
+
+    /// A request made where no safe point follows in the entry (a `with_cx` closure that only
+    /// asks) is served when the entry ends, and the first safe point of the next entry collects
+    /// nothing for it.
+    #[test]
+    fn a_request_no_safe_point_took_is_served_at_the_end_of_the_entry_once() {
+        let (mut agent, realm) = world();
+        agent.with_cx(&realm, |cx| cx.request_collection()).unwrap();
+        assert!(!agent.collect_pending && !agent.collect_requested);
+        let served = agent.heap.collections;
+        if !cfg!(feature = "collect-every-safe-point") {
+            assert_eq!(served, 1, "the end of the entry served it");
+        } else {
+            assert!(served >= 1, "the end of the entry served it");
+        }
+        let done = evaluate(&mut agent, &realm, "0");
+        assert!(matches!(done, Outcome::Normal(_)));
+        if !cfg!(feature = "collect-every-safe-point") {
+            assert_eq!(agent.heap.collections, served, "nothing left for the next");
+        }
+        assert!(!agent.collect_pending && !agent.collect_requested);
+    }
+
+    /// The trigger `collect_pending` had before the request: a run that ended in
+    /// `Terminated(MemoryBudget)` makes the next safe point collect, with no byte threshold
+    /// passed and no request made.
+    #[test]
+    fn a_run_that_ended_on_the_memory_budget_still_collects_at_the_next_safe_point() {
+        let (mut agent, realm) = world();
+        agent
+            .with_cx(&realm, |cx| {
+                let ended = cx.agent.terminate(Termination::MemoryBudget);
+                assert_eq!(ended, Abrupt::Terminated(Termination::MemoryBudget));
+            })
+            .unwrap();
+        assert!(!agent.heap.collection_due(), "no threshold passed");
+        assert!(!agent.collect_requested, "no request made");
+        if !cfg!(feature = "collect-every-safe-point") {
+            assert_eq!(agent.heap.collections, 0, "the end of the entry took none");
+        }
+        let done = evaluate(&mut agent, &realm, "0");
+        assert!(matches!(done, Outcome::Normal(_)));
+        assert!(agent.heap.collections >= 1, "the next safe point collected");
+        if !cfg!(feature = "collect-every-safe-point") {
+            assert_eq!(agent.heap.collections, 1, "one collection");
+        }
+        assert!(!agent.collect_pending && !agent.collect_requested);
     }
 
     /// The test of the handle check: a WeakRef whose target nothing else reaches, with the

@@ -29,7 +29,7 @@ scope:
   path: docs/plan/slice-16/close-later.tsv
 - confidence: cited
   path: docs/plan/slice-16/story-close.cases.txt
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:00:42Z", actor: "human:operator", revision: 12, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-29T22:00:42Z", actor: "human:operator", revision: 13, executor: "agent:coordinator"}
@@ -76,3 +76,41 @@ Precondition: the typed array constructors of slice 13 (`Int32Array`, `Uint32Arr
 ## Out of scope
 
 Any engine, compiler, parser or runner source file (a failing case of a part of `WeakRef` or `FinalizationRegistry` goes back to its owner); the typed array constructors (slice 13); the epic, `AGENTS.md`, `README.md`, `CHANGELOG.md`, `docs/plan/waves.md`, `website/data/status.json` and `conformance/slices-delivered.txt` (the coordinator); `taskfiles/test262.yml`; the design text outside section 12.
+
+## As delivered
+
+Delivered on 2026-12-01 by the unit `close16` (`impl/close16`: `30a913fe`, `47dd95f9` and
+the correction `054075e8`, with the wave branch taken at `32234d50`), read by one adversary
+pass and by the coordinator.
+
+- Every case of the slice passes in every run: `test262-slice 16 97 192 0 0 97 97 0 0`.
+  Before the cases that come in the line read `82 164 0 0 82 82 0 0`.
+- 15 cases (28 runs) of `test/staging/sm/` come in from slice 19, each by a file line of
+  the block; `docs/plan/slice-16/close-into-16.tsv` lists them. Each calls `$262.gc`; five
+  of them failed first on a name of slice 13 (`ArrayBuffer`, `Uint8Array`). Two are
+  `noStrict` and count one run.
+- No case moves to a later slice: `moves.tsv`, `later-parts.tsv` and `close-later.tsv` are
+  unchanged.
+- After this close and the close of slice 15 the line of slice 19 reads `634 1143 0 0 634
+  612 22 0`. Its 22 failing cases are the same before and after; none calls `gc()` or
+  names `WeakRef` or `FinalizationRegistry`.
+- `docs/plan/slice-16/lists.sh` is unchanged and prints `slice 97 lists 97 incoming 0`.
+- No host requirement is pending for slice 16.
+- The determinism corpus (`crates/swell/tests/determinism.rs`) holds 30 items. Item 27
+  drops the host's pins; items 28 and 29 are the entries about `WeakRef` and
+  `FinalizationRegistry`: held values, `deref()` after a collection for a dropped and a
+  kept target, an object and a Symbol, a live Symbol as a target and as a cell,
+  `unregister` for a registered token, an unknown one and on a registry with no cell, and
+  two cleanup jobs kept in one item. The hook keeps each job; the driver runs it and
+  writes a `run_job` line.
+- The first entry makes 50 objects in the default mode and 2 with a collection at every
+  safe point (the story says 5): an entry has 300 steps there, and the entries spend 219
+  and 210.
+- A microtask checkpoint runs between the entry and the driver's collection for the two
+  entries only. The transcript of items 0 to 26 is byte-equal to the one before.
+- The room of the entries is read by a probe (`entries_fit`), not fitted to a size of the
+  realm: the test is green in both modes at 20 sizes from 1 to 1,024 functions.
+- The callbacks of each cleanup job are asserted whole and in registration order. The
+  order of the jobs of one collection is stated by no design text and is not asserted.
+- The story's acceptance names 360 places of the realm; the file holds 519 on the unit's
+  base and the unit changes none.

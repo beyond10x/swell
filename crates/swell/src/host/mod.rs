@@ -1422,6 +1422,7 @@ impl<H: Host> Cx<'_, H> {
     /// collection.
     pub fn request_collection(&mut self) {
         self.agent.collect_requested = true;
+        self.agent.collect_pending = true;
     }
 
     /// NewPromiseCapability(%Promise%) (`#sec-newpromisecapability`) of the current realm of

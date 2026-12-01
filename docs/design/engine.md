@@ -663,11 +663,11 @@ host implements, gives a block function of non-strict code also a `var` binding 
 function, script or eval code, assigned when the declaration is evaluated, and lets one block
 declare a function twice. Item 4 below has the mechanism. Function code, script code and eval
 code are built (`story:annexb-function-code-hoisting`, `story:annexb-global-code-hoisting`,
-`story:annexb-eval-code-hoisting`). The line `omit
+`story:annexb-eval-code-hoisting`). The close of the slice removed the line `omit
 sec-block-level-function-declarations-web-legacy-compatibility-semantics
-var-binding-of-block-functions section-12-slice-18` of `conformance/test262/sections.txt` stays
-until the close of the slice, which removes it and records one omission of its own: a block
-function named `arguments` in an arrow function
+var-binding-of-block-functions section-12-slice-18` of `conformance/test262/sections.txt` and
+recorded one omission under the same section, `arguments-named-block-function-in-arrow-function`:
+a block function named `arguments` in an arrow function
 (`sec-web-compat-functiondeclarationinstantiation`), where the draft's SetMutableBinding would
 make the binding when the declaration is evaluated and a compiler that resolves names ahead reads
 the enclosing function's `arguments`.
@@ -4476,11 +4476,11 @@ The rule:
 | 12 | `bigint` | 391 | 779 |
 | 13 | `binary-data` | 3,206 | 6,361 |
 | 14 | `shared-memory` | 598 | 1,192 |
-| 15 | `iterator-helpers-and-resources` | 1,093 | 2,168 |
-| 16 | `weak-references` | 82 | 164 |
+| 15 | `iterator-helpers-and-resources` | 1,304 | 2,589 |
+| 16 | `weak-references` | 97 | 192 |
 | 17 | `tail-calls` | 35 | 35 |
-| 18 | `annex-b` | 1,138 | 1,459 |
-| 19 | `staging` | 923 | 1,704 |
+| 18 | `annex-b` | 1,201 | 1,571 |
+| 19 | `staging` | 634 | 1,143 |
 | | slices 1 to 19 | 44,931 | 85,794 |
 | 20 | `temporal` (excluded at first) | 4,617 | 9,234 |
 | 21 | `intl402` (excluded at first) | 1,662 | 3,324 |
@@ -4629,6 +4629,20 @@ the same check (`awk -f slices.awk` over this block and the inventory's `meta.ts
 slice `13`): `13 3206 6361`. Every case that comes in leaves slice 19, so slices 1 to 19 still
 hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
 
+Slice 16 had 82 cases and 164 runs by its rules (`dir test/built-ins/WeakRef/ 16`, `dir
+test/built-ins/FinalizationRegistry/ 16`, `feature WeakRef 16`, `feature FinalizationRegistry 16`,
+`feature host-gc-required 16`, and the order of delivery; the 15 cases with `host-gc-required` are
+all under `test/staging/`, which `dir test/staging/ 19` counts in the slice delivered last among
+the slices of their lines, 19). 97 cases and 192 runs are what slice 16 counts after its close: no
+case needs a later slice (the paragraph "Slice 16's cases that need a later slice"), and 15 cases
+(28 runs) come into it from slice 19 by the lines of the paragraph "Slice 16's cases that come in
+from later slices" ("A case that comes into a slice from one delivered later" above). Measured on
+2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
+`test262-slice 16 97 192 0 0 97 97 0 0`, every run passed; the line equals the line of the block
+after "Its output on this document:", which `task test262` compares with the runner's. Every case
+that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases and 85,794 runs and the 22
+lines still sum to 53,801 and 103,360.
+
 Slice 17 had 35 cases and 35 runs by its rules (its one line, `feature tail-call-optimization 17`,
 and the order of delivery); 31 of the cases carry `onlyStrict` and 4 `noStrict`, so each runs once.
 35 cases and 35 runs are what slice 17 counts after its close: no case needs a later slice and no
@@ -4636,6 +4650,38 @@ case comes into it (the paragraph "Slice 17's cases that need a later slice"). M
 2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
 `test262-slice 17 35 35 0 0 35 35 0 0`, every run passed. No case changes its slice, so slices 1 to
 19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 15 had 1,093 cases and 2,168 runs by its rules (its six `dir` lines, its six `feature` lines
+and the order of delivery; the plan of the slice counted 1,094 and 2,170 before the close of slice
+12 took `built-ins/Iterator/prototype/Symbol.iterator/return-val.js`). 1,304 cases and 2,589 runs
+are what slice 15 counts after its close: no case needs a later slice (the paragraph "Slice 15's
+cases that need a later slice"), and 211 cases (421 runs) come into it from slice 19, by the lines
+of the same paragraph ("A case that comes into a slice from one delivered later" above). Measured
+on 2026-11-30 with the slice line of `task test262-expected` on the code of the slice,
+`test262-slice 15 1304 2589 0 0 1304 1304 0 0`, every run passed, and with the same check (`awk -f
+slices.awk` over this block and the inventory's `meta.tsv`, counting slice `15`): `15 1304 2589`.
+Every case that comes in leaves slice 19, so slices 1 to 19 still hold 44,931 cases and 85,794
+runs and the 22 lines still sum to 53,801 and 103,360.
+
+Slice 18 had 1,138 cases and 1,459 runs by its rules (`dir test/annexB/ 18`, its five `feature`
+lines `__proto__`, `__getter__`, `__setter__`, `caller` and `IsHTMLDDA`, the four lines of slice 8's
+close that gave it `private-getter-is-not-a-own-property` and `private-setter-is-not-a-own-property`
+of `expressions/class/elements/` and `statements/class/elements/`, and the order of delivery; the
+closes of slices 5, 7 and 10 had taken 21 cases from the 1,155 of the plan, and the four lines of
+slice 8 gave it 4: 1,155 - 21 + 4). 1,201 cases and 1,571
+runs are what slice 18 counts after its close: no case needs a later slice (the paragraph "Slice
+18's cases that need a later slice"), and 63 cases (112 runs) come into it from slice 19 by the
+lines of the paragraph "Slice 18's cases that come in from later slices" ("A case that comes into a
+slice from one delivered later" above). Measured on 2026-11-30 with the slice line of `task
+test262-expected` on the code of the slice, `test262-slice 18 1201 1571 0 0 1201 1201 0 0`, every
+run passed; the line equals the line of the block after "Its output on this document:", which
+`task test262` compares with the runner's. Every case that comes in leaves slice 19, so slices 1 to
+19 still hold 44,931 cases and 85,794 runs and the 22 lines still sum to 53,801 and 103,360.
+
+The closes of slices 15, 16 and 18 were joined: slice 19 gave 211 cases (421 runs) to slice 15, 15
+cases (28 runs) to slice 16 and 63 cases (112 runs) to slice 18, and counts 634 cases and 1,143
+runs after the three (923 - 211 - 15 - 63 and 1,704 - 421 - 28 - 112); the same 22 of its cases
+fail before and after.
 
 What each slice builds, and the directories it raises most (paths under `test/`, cases):
 
@@ -5648,6 +5694,67 @@ The features of the cases of slice 13 that have no `feature` line of the block a
 `Array.prototype.flatMap` (2) and `array-find-from-last` (2); each such case also carries a
 feature or a directory of slice 13, so none is in the slice by one of them.
 
+**Slice 16's cases that need a later slice.** Measured at the close of slice 16 (2026-11-30,
+`story:slice-16-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the closes of slices 13 and 18
+and the other stories of the slice were merged (`32234d50`, with the files of this close; the run
+before the close was made on `dd56a2c9`, the close of slice 13): none of the 82 cases of slice 16
+fails, in none of its 164 runs. At the start of the slice (`2fd4ca91`, the last full run before the
+first unit of slices 13 to 19) all 82 failed in every run, 164 of 164, since the runner had neither
+`WeakRef` nor `FinalizationRegistry`, and none of the 74,176 runs of all slices that passed then
+fails now. The two story lists (`story-weak-ref.cases.txt` 31 cases, `story-registry.cases.txt` 45)
+and the two guard lists (`guard-collector.cases.txt` 227, `guard-jobs.cases.txt` 643, cases of other
+slices that a collection or a job can change) pass with no failed run; the 4 cases of
+`story-close.cases.txt` (a method of one global called with an instance of the other as `this`, or
+a registry made with a callback that is not callable) and the 2 of `close-slice-13.cases.txt`
+(`built-ins/Map/valid-keys` and `built-ins/Set/valid-values`, which build the four typed arrays of
+slice 13 and then a `WeakRef` as a key) pass in all 12 of their runs. No case of slice 16 needs a
+later slice: no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line (the
+two lines of slice 16, `WeakRef` and `FinalizationRegistry`, stay), and
+`docs/plan/slice-16/close-later.tsv` stays empty.
+
+`conformance/test262/sections.txt` gains no line. The two sections of the slice,
+`sec-weak-ref-objects` and `sec-finalization-registry-objects`, read `complete 29 29 0` and
+`complete 47 47 0`, and no `omit` line names either. The outcomes that the stories deliver and a
+clause of ECMA-262 does not give are the engine's own, not a part a later slice builds: a
+`WeakRef` target stays alive until a checkpoint that returns normally with no code running
+(ClearKeptObjects, `html:perform-a-microtask-checkpoint`), a cleanup job is one entry with one step
+budget, and a collection runs only at the safe points the budgets give (decision 4). No case of
+test262 reaches a limit of them, since every case passes.
+
+**Slice 16's cases that come in from later slices.** 15 cases (28 runs) come into slice 16, by the
+rule "A case that comes into a slice from one delivered later" above, all from slice 19. The run
+before the close shows 5,588 cases that did not pass in every run at the start and pass in every
+run now (3,206 of slice 13, 1,007 of slice 15, 82 of slice 16, 34 of slice 17, 966 of slice 18 and
+293 of slice 19); on the code of this close, 215 cases of slices 14 and 19 pass in every run and
+failed at the start, and none of slice 14. Of the 215, 211 are on `docs/plan/slice-19/
+later-15.cases.txt` (slice 15's close sorts them), 4 are on the lists of the stories of slice 19,
+and 15 are on `later-16.cases.txt`, which holds the 15 cases with the feature `host-gc-required`.
+(The 63 cases of the same 293 that the close of slice 18 took are counted in slice 18 by the block
+of this branch.) Each of the 15 is counted by the block in slice 19 (`dir test/staging/ 19`: the
+feature line `host-gc-required 16` names an earlier slice, so the longer `dir` line of 19 is the
+slice delivered last among their lines), failed at the start (28 of 28 runs) on a missing part of
+slice 16 or of slice 13, passes in every run on the code of the slice, and has no `feature` or
+`flag` line of a slice delivered after 16: the feature is `host-gc-required` (slice 16), the flag
+`noStrict` of 2 of them has no line, and 4 name the include `detachArrayBuffer.js`, a harness file.
+All 15 call `gc()`, the runner's `$262.gc` (`Cx::request_collection`); 3 also name a `WeakMap`, and
+5 failed at the start first on a name of slice 13, `ArrayBuffer` 4 (the three
+`*-arguments-detaching` cases and `typedarray-set-detach`) and `Uint8Array` 1 (`dataview`),
+which slice 13 delivers. The first failure at the start, by case: `the value is not a function`
+10 (`gc` was no function), `ArrayBuffer is not defined` 4 and `Uint8Array is not defined` 1. By
+directory under `test/staging/sm/`: `extensions/` 8, `regress/` 3, `generators/` 2, `object/` 1
+and `statements/` 1. No directory comes in whole, so each case gets a line `dir <file> 16`: 15
+lines, after the lines of slice 18 in the block. All 15 are listed in `docs/plan/slice-16/
+close-into-16.tsv` with the slice they leave (19), the line that takes them, the runner's message
+of their failed run at the start and the part of slice 16 they failed on, and on
+`docs/plan/slice-16/story-close.cases.txt`; each passes in every one of its runs (the close's
+check (4) over that file), and none has a line of `moves.tsv`. The case
+`staging/sm/extensions/recursion.js`, which the paragraph of slice 17 says stays in slice 19, is
+one of the 15: it needs `$262.gc` and nothing of slice 17, and it comes into slice 16 here. No
+case of slice 19 that still fails (22 cases, the same 22 before and after) calls `gc()` or names
+`WeakRef`, `FinalizationRegistry` or `host-gc-required`, so none of them waits for slice 16. Slice
+19 passes 838 cases on the base of this close and 823 after it: the 15 that come in leave it.
+
 **Slice 17's cases that need a later slice.** Measured at the close of slice 17 (2026-11-30,
 `story:slice-17-conformance-close`), with the run lines of the runner on the code of the slice
 (`task test262-expected`, its `runs.tsv`), on the wave branch after
@@ -5731,6 +5838,178 @@ omission is `incomplete` in `expected.txt`: the line is `test262-section sec-tai
 incomplete 35 35 2`. The `[[Call]]` section
 `sec-ecmascript-function-objects-call-thisargument-argumentslist` holds the 6 cases of `call/tco-`
 as well, and reads `92 92 1`.
+
+**Slice 15's cases that need a later slice.** Measured at the close of slice 15 (2026-11-30,
+`story:slice-15-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+were merged (`6781c115`; the run before the close was made on `4d53363b`, which differs from it in
+tests and documents only: no file under `crates/*/src`): none of the 1,093 cases of slice 15
+fails, in none of its 2,168 runs. At the start of the slice (`2fd4ca91`, the last full run before
+the first unit of slices 13 to 19) 1,007 of the 1,093 failed in at least one run, 2,003 of 2,168
+runs, and none of them with a refusal of the runner: no `Iterator` helper, `DisposableStack`,
+`AsyncDisposableStack`, `SuppressedError`, `Symbol.dispose` or `using` declaration existed. None
+of the 74,176 runs of all slices that passed then fails now. No case of slice 15 needs a later
+slice: no case moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line, and
+every line of `docs/plan/slice-15/close-later.tsv` is settled by its case passing. Those are the
+11 joint cases that need the methods of two stories (`Iterator/concat/result-is-iterator-helper`,
+which needs `concat` and `map`, and the ten `this-does-not-have-internal-*state-*` cases of
+`DisposableStack` and `AsyncDisposableStack`, each of which constructs the other stack): all 22
+of their runs failed at the start and pass now. The 122 cases of
+`docs/plan/slice-15/held.cases.txt`, which the parser refused with the grammar's `unexpected
+token` at the start (233 runs, none passing), then held with the message of the hold until the two
+run stories lifted the holds of `using` and `await using`, pass in all 233 runs, and no failed run
+of the whole run ends in `unexpected token`. Each of the ten story lists and the two
+guard lists passes with no run that failed, regressed or is missing; `lists.sh` over the run
+before the close prints `slice 1093 lists 1093 incoming 0`. The 86 cases of slice 15 that passed
+at the start (7 of them the lookahead cases of `using` and `await using`) still pass.
+
+211 cases (421 runs) come into slice 15, by the rule "A case that comes into a slice from one
+delivered later" above. The run before the close shows 5,588 cases that did not pass in every run
+at the start and pass in every run now: 3,206 of slice 13 (the close of slice 13), 1,007 of
+slice 15, 34 of slice 17, and 1,341 of slices 16, 18 and 19 (82, 966 and 293). Of the 1,341,
+1,049 are on a story list of their own slice (80 of 16, 965 of 18, 4 of 19), and none of them
+fails at the start on a part of slice 15. The other 292 are on no story list of their slice: 211
+are the cases of `docs/plan/slice-19/later-15.cases.txt`, 78 of slice 19 are on `later-16` (15)
+and `later-18` (63), 2 are of slice 16 (`docs/plan/slice-16/close-slice-13.cases.txt`) and 1 is of
+slice 18. The 211 of `later-15.cases.txt` (all its lines) are counted by the block in slice 19
+(`dir test/staging/ 19`), fail in at least one run at the start on a missing part of slice 15
+(117 with `ReferenceError: Iterator is not defined`, 27 with the parse error `unexpected token`
+at the name after `using` or `await using`, and 67 on a missing method, property or global of
+`Iterator`, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError` or `Symbol.dispose`),
+pass in every run on the code of the slice, and have no `feature` or `flag` line of a slice
+delivered after 15 (their features are `iterator-helpers` 164 and `explicit-resource-management`
+47, slice 15, `Symbol.iterator` 7 and `Symbol`, slice 6, and `globalThis` 2, no line; their flags
+`async` 31, slice 10, and `module` 1, slice 11).
+Their text, and the harness files they include, hold no token of `later-parts.tsv` of slice 14,
+16 or 18. By directory under `test/staging/`: `sm/Iterator/` 164 (`prototype/` 136, `from/` 20 and
+8 files), by part of the slice 164 `Iterator` helpers, and `explicit-resource-management/` 47
+(`await using` 24, `AsyncDisposableStack` 12, `DisposableStack` 7, `using` 3 and
+`Symbol/dispose/prop-desc` 1). Six directories have every one of their cases coming in, and each
+gets one line: `dir test/staging/sm/Iterator/from/ 15`, `prototype/drop/` (3 cases), `prototype/
+flatMap/` (8), `prototype/map/` (20), `prototype/take/` (4) and `prototype/toArray/` (10), in all
+65 cases; each of the other 146 cases gets a line `dir <file> 15`: 152 lines in all. All 211 are
+listed in `docs/plan/slice-15/close-into-15.tsv` with the slice they leave (19), the line that
+takes them, the runner's message of their first failed run at the start and the part of slice 15
+they failed on; each passes in every one of its runs (the close's check (4) over that file), and
+none has a line of `moves.tsv`. The 16 other cases of `test/staging/sm/Iterator/` and
+`test/staging/explicit-resource-management/` stay in slice 19 with no line: 12 passed at the start
+already (`explicit-resource-management/Symbol/dispose/cross-realm` and the five
+`async-disposable-stack-*-on-disposed-stack` and `-disposed-getter` cases, and
+`sm/Iterator/prototype/` `every`, `find`, `forEach` and `some` `fn-not-callable-throws`,
+`reduce/empty-iterator-without-initial-value-throws` and `take-drop-throw-eagerly-on-non-integer`),
+so the rule, which takes a case that failed at the start, does not name them; 4 carry the feature
+`IsHTMLDDA`, slice 18 (`sm/Iterator/prototype/every`, `filter`, `find` and `some`
+`coerce-result-to-boolean`), so a line `dir <file> 15` would count them in 18 and not in 15. The
+81 other candidates (of the 292) stay in their slice with no line: 24 by a feature or a flag of
+slice 16 or 18 (`host-gc-required` 15, `IsHTMLDDA` 7 and `WeakRef` 2; the 4 above are among
+them; `Map/valid-keys` and `Set/valid-values` of slice 16 fail at the start on `Int32Array`, slice
+13, and carry `WeakRef`), and 57 of `later-18.cases.txt` that fail at the start on a part of slice
+13 or 18 (`__proto__`, the `__define[GS]etter__` and `RegExp.prototype.compile` forms, a
+block-level function in Annex B, an `ArrayBuffer` or typed array that was missing) and on no part
+of slice 15: the two that name an iterator (`sm/String/matchAll` and `sm/Symbol/toStringTag`)
+name the iterators of strings, regular expressions and collections, not `Iterator`. Slice 19
+passes 901 cases on the base of this close and 690 after it: the 211 that come in leave it.
+
+`conformance/test262/sections.txt` gains no line. The outcomes that the stories of the slice
+deliver and a clause of ECMA-262 does not give are limits of the agent's budgets, decision 3: a
+helper round, a stack method and the loop of a disposal are charged to the step budget, and an
+`Iterator.prototype.toArray` or a `chunks` or `windows` buffer of an endless iterator, or a stack
+that takes resources without end, ends in `Terminated(MemoryBudget)` where the clause lets the
+list grow; `chunks` and `windows` take a size up to 2^32 - 1, as the clause says, and the buffer
+grows to that size and no further; `take` and `drop` have no limit of swell's own (NaN, a value
+above 2^53 - 1 and a negative integer are a `RangeError`, as the draft says). No case of test262
+reaches one of them, since every case of the slice passes, and the file holds the two sections
+of the stacks only (`sec-disposablestack-objects` and `sec-asyncdisposablestack-objects`, each
+with every case passing) and none for `Iterator`, `SuppressedError` or `using`, so no `omit`
+line is decided here. The features of the cases of slice 15 that have no `feature` line of the
+block are `globalThis` (13 cases, and 2 of those that come in) and `cross-realm` (8); each such
+case also carries `iterator-helpers` or `explicit-resource-management`, so none is in the slice by
+one of them. `Iterator.prototype.join` stays excluded (`exclude Iterator.prototype.join stage3`
+in the block, `exclude Iterator.prototype.join stage3 decision-1` in `features.txt`): its 18
+files under `test/built-ins/Iterator/prototype/join/` are in no count.
+
+**Slice 18's cases that need a later slice.** Measured at the close of slice 18 (2026-11-30,
+`story:slice-18-conformance-close`), with the run lines of the runner on the code of the slice
+(`task test262-expected`, its `runs.tsv`), on the wave branch after the other stories of the slice
+were merged (`6781c115`, with the files of this close; the run before the close, the base run, was
+made on `4d53363b`, the close of slice 13): none of the 1,138 cases of slice 18 fails, in none of
+its 1,459 runs. At the start of the slice (`2fd4ca91`, the last full run before the first unit of
+slices 13 to 19) 966 of the 1,138 failed, 1,263 of the 1,459 runs; 172 passed. None of the 74,176
+runs of all slices that passed then fails now. No case of slice 18 needs a later slice: no case
+moves, `conformance/test262/moves.tsv` and `later-parts.tsv` gain no line. `docs/plan/slice-18/
+close-later.tsv` keeps its one line, as a list: `annexB/built-ins/TypedArrayConstructors/from/
+iterator-method-emulates-undefined` needs `$262.IsHTMLDDA` (`story:annexb-html-dda`) and the typed
+arrays of slice 13; it counts in slice 18 and passes in both modes since slice 13 is delivered (the
+base run and this run: 2 runs, both `Passed`; at the start both failed on `Float64Array is not
+defined`). Slice 13 is delivered before 18, so no line of `moves.tsv` could move it.
+
+A real `caller` is not built. `f.caller` of a non-strict function is an own property with the value
+`undefined` (`story:annexb-function-caller`): a real value (the nearest non-strict calling
+function, else `null`) is a non-standard extension that hands a callee a reference to its caller,
+ECMA-262 asks for none and test262 asserts none. 13 cases of slice 19 assert another value
+(`staging/sm/extensions/{censor-strict-caller,function-caller-skips-eval-frames,function-properties,
+arguments-property-access-in-function}`, `Function/function-caller-restrictions` and
+`regress/{regress-577648-1,regress-577648-2,regress-584355,regress-586482-1..5}`). 12 of them fail
+on the code of slice 18 (`regress-584355` in both modes, so 13 failed runs) and stay slice 19's,
+which excludes them by name. `regress/regress-586482-5` passes with `undefined` and comes into
+slice 18 by the paragraph below.
+
+`conformance/test262/sections.txt` loses one line and gains one. The omission `omit
+sec-block-level-function-declarations-web-legacy-compatibility-semantics
+var-binding-of-block-functions section-12-slice-18` is removed: slice 18 builds the part (B.3.2 for
+function, script and eval code, the three `path` lines above it stay and the section's cases are
+run, not omitted). The section is still `incomplete`, `test262-section
+sec-block-level-function-declarations-web-legacy-compatibility-semantics incomplete 781 781 1`,
+because of the one omission that slice 18 records,
+`arguments-named-block-function-in-arrow-function`,
+under the same section: in an arrow function, which has no binding `arguments` of its own, a block
+function named `arguments` is not stored when its declaration is evaluated, where SetMutableBinding
+in `sec-web-compat-functiondeclarationinstantiation` (B.3.2.1) would make the binding there; the
+compiler resolves names ahead, so the arrow reads the enclosing function's `arguments`. The test
+`block_function_tables::a_block_function_named_arguments_in_an_arrow_function_is_not_stored` pins it
+and no case of test262 reaches it. It is a standing deviation of decision 3 (the item "The `var`
+binding of B.3.2"), not a part that a later slice delivers, so its decision is `decision-3`. The
+file has no `section` line for `sec-web-compat-functiondeclarationinstantiation`, which would need
+paths of its own, and the three paths of the section of B.3.2 already hold its cases.
+
+**Slice 18's cases that come in from later slices.** 63 cases (112 runs) come into slice 18, by the
+rule "A case that comes into a slice from one delivered later" above, all from slice 19. The base run
+shows 5,588 cases that did not pass in every run at the start and pass in every run now: 3,206 of
+slice 13, 1,007 of slice 15, 82 of slice 16, 34 of slice 17, 966 of slice 18 (the stories of the
+slice) and 293 of slice 19. Of the 293, 211 are on `docs/plan/slice-19/later-15.cases.txt` and 15 on
+`later-16.cases.txt` (the closes of slices 15 and 16 sort them; none of the 226 names a part of
+slice 18), 4 are on the lists of the stories of slice 19, and 63 are on `later-18.cases.txt`, which
+holds the 77 cases of slice 19 that use a token of slice 18 (`.__proto__`, an Annex B method, a
+block function, `IsHTMLDDA`). Each of the 63 is counted by the block in slice 19 (`dir test/staging/
+19`), failed in every run at the start (112 of 112) on a missing part of slice 18, passes in every
+run on the code of the slice, and has no `feature` or `flag` line of a slice delivered after 18: the
+features are `IsHTMLDDA` (slice 18; 6 cases), with `iterator-helpers` (slice 15) in 4 of them, and
+the flag `noStrict` (14 cases, one run each) has no line. The first failure at the start, by case:
+`the value is not a function` 18, an assertion on a missing property or value 16, `Cannot use a
+property of undefined` 9, a counted refusal of the parser or its "not supported before slice 18" 8,
+a `ReferenceError` for `ArrayBuffer` or `Int8Array` 6 (a part of slice 13, which slice 13's close
+left in slice 19 because the case needs a part of slice 18 as well), a `ReferenceError` for another
+name 3, `Cannot convert undefined or null to object` 2 and the `TypeError` "'caller', 'callee' and
+'arguments' may not be accessed" 1. By the part of slice 18 they use: `__proto__` 26 (the accessor of
+`Object.prototype`, the `__proto__` of an object literal and of a destructuring pattern; 7 of the
+26 also name a part of slice 13, `ArrayBuffer` or the typed arrays through
+`sm/non262-TypedArray-shell.js`), a method of B.2 by name 17 (`RegExp.prototype.compile` 9,
+`__defineGetter__` and `__defineSetter__` 6, `substr` 2 and `Date.prototype.setYear` 1), a function
+declaration in a block, an `if` clause or a label 14 (B.3.2 to B.3.5) and `IsHTMLDDA` 6. By
+directory under `test/staging/sm/`: `lexical-environment/` 9, `RegExp/` 8, `regress/` 8, `extensions/` 7,
+`Function/` 5, `Iterator/prototype/{every,filter,find,some}/` 4,
+`expressions/` 3, `TypedArray/` 3, `Date/` 2, `generators/` 2, `object/` 2, `Proxy/` 2, `syntax/` 2,
+and 1 each of `class/`, `misc/`, `statements/`, `strict/`, `String/` and `Symbol/`. No directory
+comes in whole, so each case gets a line `dir <file> 18`: 63 lines. All 63 are listed in
+`docs/plan/slice-18/close-into-18.tsv` with the slice they leave (19), the line that takes them, the
+runner's message of their failed run at the start and the part of slice 18 they failed on; each
+passes in every one of its runs (the close's check (4) over that file), and none has a line of
+`moves.tsv`. The 14 others of the 77 stay in slice 19, failing: the 12 cases of the real `caller`
+above (their 13 runs), and `lexical-environment/block-scoped-functions-annex-b-arguments` and
+`regress/regress-602621`, two cases of a block function named `arguments`, which the reread of the
+Annex B cases of slice 19 takes. `regress/regress-586482-5`, the thirteenth of the `caller` cases,
+is one of the 63 (`noStrict`, one run). Slice 19 passes 901 cases on the base of this close and 838
+after it: the 63 that come in leave it, and the same 22 cases fail before and after.
 
 ```swell-slices
 order delivery 1,2,3,6,5,7,10,4,9,8,11,12,13,14,15,16,17,18,19,20,21
@@ -8148,6 +8427,236 @@ dir test/staging/sm/extensions/typedarray-copyWithin-arguments-detaching.js 13
 dir test/staging/sm/extensions/typedarray-subarray-of-subarray.js 13
 dir test/staging/sm/generators/iterator-next-non-object.js 13
 dir test/staging/sm/object/values-entries-typedarray.js 13
+dir test/staging/explicit-resource-management/Symbol/dispose/prop-desc.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-adopt-and-defer-not-callable.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-adopt.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-async-dispose-symbol-throws.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-constructor-and-prototype.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-defer.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose-async-resolved-by-undefined.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose-on-disposed-stack.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose-sync-calls.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose-throws-suppressed-error.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-dispose.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-move.js 15
+dir test/staging/explicit-resource-management/async-disposable-stack-use.js 15
+dir test/staging/explicit-resource-management/async-disposal-from-sync-method-returning-a-promise.js 15
+dir test/staging/explicit-resource-management/await-using-dispose-method-throws-after-await.js 15
+dir test/staging/explicit-resource-management/await-using-dispose-method-throws.js 15
+dir test/staging/explicit-resource-management/await-using-in-async-function-call-with-await.js 15
+dir test/staging/explicit-resource-management/await-using-in-async-function-call-without-await.js 15
+dir test/staging/explicit-resource-management/await-using-in-async-generator-body.js 15
+dir test/staging/explicit-resource-management/await-using-in-block.js 15
+dir test/staging/explicit-resource-management/await-using-in-for-in-statement.js 15
+dir test/staging/explicit-resource-management/await-using-in-for-of-statement.js 15
+dir test/staging/explicit-resource-management/await-using-in-for-statement.js 15
+dir test/staging/explicit-resource-management/await-using-in-top-level-module.js 15
+dir test/staging/explicit-resource-management/await-using-mixed-async-throws.js 15
+dir test/staging/explicit-resource-management/await-using-mixed-sync-throws.js 15
+dir test/staging/explicit-resource-management/await-using-mixed-throws-suppressed-error-from-sync-and-async-disposals.js 15
+dir test/staging/explicit-resource-management/await-using-mixed-throws-suppressed-error.js 15
+dir test/staging/explicit-resource-management/await-using-throws-from-symbol-dispose.js 15
+dir test/staging/explicit-resource-management/await-using-throws-suppressed-error-from-disposals.js 15
+dir test/staging/explicit-resource-management/await-using-throws-suppressed-error-from-try-and-disposal.js 15
+dir test/staging/explicit-resource-management/await-using-throws-suppressed-error-of-undefined.js 15
+dir test/staging/explicit-resource-management/await-using-user-code-throws-after.js 15
+dir test/staging/explicit-resource-management/await-using-user-code-throws-before.js 15
+dir test/staging/explicit-resource-management/await-using-with-no-async-dispose-method.js 15
+dir test/staging/explicit-resource-management/await-using-with-sync-dispose-method.js 15
+dir test/staging/explicit-resource-management/call-dispose-methods.js 15
+dir test/staging/explicit-resource-management/disposable-stack-adopt-and-defer.js 15
+dir test/staging/explicit-resource-management/disposable-stack-constructor-and-prototype.js 15
+dir test/staging/explicit-resource-management/disposable-stack-dispose-return-undefined.js 15
+dir test/staging/explicit-resource-management/disposable-stack-disposed-getter.js 15
+dir test/staging/explicit-resource-management/disposable-stack-move.js 15
+dir test/staging/explicit-resource-management/disposable-stack-re-entry.js 15
+dir test/staging/explicit-resource-management/disposable-stack-use-and-dispose.js 15
+dir test/staging/explicit-resource-management/exception-handling.js 15
+dir test/staging/explicit-resource-management/mixed-call-dispose-methods.js 15
+dir test/staging/explicit-resource-management/using-with-null-or-undefined.js 15
+dir test/staging/sm/Iterator/constructor-subclassable.js 15
+dir test/staging/sm/Iterator/constructor-throw-when-called-directly.js 15
+dir test/staging/sm/Iterator/constructor-throw-without-new.js 15
+dir test/staging/sm/Iterator/constructor.js 15
+dir test/staging/sm/Iterator/from/ 15
+dir test/staging/sm/Iterator/iterator.js 15
+dir test/staging/sm/Iterator/length.js 15
+dir test/staging/sm/Iterator/name.js 15
+dir test/staging/sm/Iterator/proto.js 15
+dir test/staging/sm/Iterator/prototype/drop/ 15
+dir test/staging/sm/Iterator/prototype/every/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/every/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/every/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/every/fn-throws-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/every/length.js 15
+dir test/staging/sm/Iterator/prototype/every/name.js 15
+dir test/staging/sm/Iterator/prototype/every/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/every/proxy.js 15
+dir test/staging/sm/Iterator/prototype/every/return-true-if-all-match.js 15
+dir test/staging/sm/Iterator/prototype/every/short-circuit-on-false.js 15
+dir test/staging/sm/Iterator/prototype/every/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/every/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/filter/length.js 15
+dir test/staging/sm/Iterator/prototype/filter/name.js 15
+dir test/staging/sm/Iterator/prototype/find/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/find/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/find/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/find/fn-throws-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/find/length.js 15
+dir test/staging/sm/Iterator/prototype/find/name.js 15
+dir test/staging/sm/Iterator/prototype/find/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/find/proxy.js 15
+dir test/staging/sm/Iterator/prototype/find/return-undefined-if-none-match.js 15
+dir test/staging/sm/Iterator/prototype/find/short-circuit-on-match.js 15
+dir test/staging/sm/Iterator/prototype/find/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/find/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/flatMap/ 15
+dir test/staging/sm/Iterator/prototype/forEach/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/forEach/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/forEach/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/forEach/fn-throws-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/forEach/forEach.js 15
+dir test/staging/sm/Iterator/prototype/forEach/length.js 15
+dir test/staging/sm/Iterator/prototype/forEach/name.js 15
+dir test/staging/sm/Iterator/prototype/forEach/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/forEach/proxy.js 15
+dir test/staging/sm/Iterator/prototype/forEach/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/forEach/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/generator-methods-throw-on-iterator-helpers.js 15
+dir test/staging/sm/Iterator/prototype/iterator-helper-methods-throw-on-generators.js 15
+dir test/staging/sm/Iterator/prototype/iterator-helpers-from-other-global.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-from-other-global.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-handle-empty-iterators.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-interleaved.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-closed-on-call-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-closed-on-yield-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-not-closed-on-next-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-not-closed-on-value-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-iterator-returns-done-generator-finishes.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-multiple-return-close-iterator-once.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-pass-through-lastValue.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-pass-value-through-chain.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-proxy-accesses.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-reentry-not-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-return-closes-iterator.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-return-new-iterator-result.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-eagerly-on-next-non-callable.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-eagerly-on-non-callable.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-eagerly-on-non-iterator.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-next-done-throws.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-next-not-object.js 15
+dir test/staging/sm/Iterator/prototype/lazy-methods-throw-on-reentry.js 15
+dir test/staging/sm/Iterator/prototype/map/ 15
+dir test/staging/sm/Iterator/prototype/reduce/accumulator-set-to-initial-value.js 15
+dir test/staging/sm/Iterator/prototype/reduce/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/reduce/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/reduce/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/reduce/iterator-empty-return-initial-value.js 15
+dir test/staging/sm/Iterator/prototype/reduce/iterator-next-return-non-object-throws.js 15
+dir test/staging/sm/Iterator/prototype/reduce/left-associative.js 15
+dir test/staging/sm/Iterator/prototype/reduce/length.js 15
+dir test/staging/sm/Iterator/prototype/reduce/name.js 15
+dir test/staging/sm/Iterator/prototype/reduce/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/reduce/no-initial-value-set-accumulator-to-first-value.js 15
+dir test/staging/sm/Iterator/prototype/reduce/proxy.js 15
+dir test/staging/sm/Iterator/prototype/reduce/reduce.js 15
+dir test/staging/sm/Iterator/prototype/reduce/reducer-not-callable-throws.js 15
+dir test/staging/sm/Iterator/prototype/reduce/reducer-throws-iterator-closed.js 15
+dir test/staging/sm/Iterator/prototype/reduce/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/reduce/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/some/check-fn-after-getting-iterator.js 15
+dir test/staging/sm/Iterator/prototype/some/descriptor.js 15
+dir test/staging/sm/Iterator/prototype/some/error-from-correct-realm.js 15
+dir test/staging/sm/Iterator/prototype/some/fn-throws-close-iterator.js 15
+dir test/staging/sm/Iterator/prototype/some/length.js 15
+dir test/staging/sm/Iterator/prototype/some/name.js 15
+dir test/staging/sm/Iterator/prototype/some/next-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/some/proxy.js 15
+dir test/staging/sm/Iterator/prototype/some/return-false-if-none-match.js 15
+dir test/staging/sm/Iterator/prototype/some/short-circuit-on-true.js 15
+dir test/staging/sm/Iterator/prototype/some/this-not-iterator-throws.js 15
+dir test/staging/sm/Iterator/prototype/some/value-throws-iterator-not-closed.js 15
+dir test/staging/sm/Iterator/prototype/take-drop-throw-eagerly-on-negative.js 15
+dir test/staging/sm/Iterator/prototype/take/ 15
+dir test/staging/sm/Iterator/prototype/toArray/ 15
+dir test/staging/sm/Date/prototype-is-not-a-date.js 18
+dir test/staging/sm/Date/setTime-argument-shortcircuiting.js 18
+dir test/staging/sm/Function/function-name-for.js 18
+dir test/staging/sm/Function/function-name-property.js 18
+dir test/staging/sm/Function/function-toString-builtin-name.js 18
+dir test/staging/sm/Function/function-toString-builtin.js 18
+dir test/staging/sm/Function/has-instance-jitted.js 18
+dir test/staging/sm/Iterator/prototype/every/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/filter/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/find/coerce-result-to-boolean.js 18
+dir test/staging/sm/Iterator/prototype/some/coerce-result-to-boolean.js 18
+dir test/staging/sm/Proxy/proxy-__proto__.js 18
+dir test/staging/sm/Proxy/regress-bug950407.js 18
+dir test/staging/sm/RegExp/compile-lastIndex.js 18
+dir test/staging/sm/RegExp/constructor-ordering.js 18
+dir test/staging/sm/RegExp/flags-param-handling.js 18
+dir test/staging/sm/RegExp/match-local-tolength-recompilation.js 18
+dir test/staging/sm/RegExp/prototype.js 18
+dir test/staging/sm/RegExp/replace-compile-elembase.js 18
+dir test/staging/sm/RegExp/replace-compile.js 18
+dir test/staging/sm/RegExp/replace-local-tolength-recompilation.js 18
+dir test/staging/sm/String/matchAll.js 18
+dir test/staging/sm/Symbol/toStringTag.js 18
+dir test/staging/sm/TypedArray/from_surfaces.js 18
+dir test/staging/sm/TypedArray/has-property-op.js 18
+dir test/staging/sm/TypedArray/of.js 18
+dir test/staging/sm/class/methodsPrototype.js 18
+dir test/staging/sm/expressions/destructuring-object-__proto__-1.js 18
+dir test/staging/sm/expressions/destructuring-object-__proto__-2.js 18
+dir test/staging/sm/expressions/nullish-coalescing.js 18
+dir test/staging/sm/extensions/__proto__.js 18
+dir test/staging/sm/extensions/array-inherited-__proto__.js 18
+dir test/staging/sm/extensions/destructuring-for-inof-__proto__.js 18
+dir test/staging/sm/extensions/es5ish-defineGetter-defineSetter.js 18
+dir test/staging/sm/extensions/getOwnPropertyNames-__proto__.js 18
+dir test/staging/sm/extensions/mutable-proto-special-form.js 18
+dir test/staging/sm/extensions/regress-469625-01.js 18
+dir test/staging/sm/generators/runtime.js 18
+dir test/staging/sm/generators/yield-star-throw-htmldda.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-eval.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-if.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-label.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-notapplicable.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-parameter.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-same-name.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-with.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b.js 18
+dir test/staging/sm/lexical-environment/block-scoped-functions-deprecated-redecl.js 18
+dir test/staging/sm/misc/explicit-undefined-optional-argument.js 18
+dir test/staging/sm/object/defineGetter-defineSetter.js 18
+dir test/staging/sm/object/getter-name.js 18
+dir test/staging/sm/regress/regress-428366.js 18
+dir test/staging/sm/regress/regress-452189.js 18
+dir test/staging/sm/regress/regress-503860.js 18
+dir test/staging/sm/regress/regress-554955-5.js 18
+dir test/staging/sm/regress/regress-571014.js 18
+dir test/staging/sm/regress/regress-586482-5.js 18
+dir test/staging/sm/regress/regress-593256.js 18
+dir test/staging/sm/regress/regress-665355.js 18
+dir test/staging/sm/statements/for-in-with-declaration.js 18
+dir test/staging/sm/strict/strict-function-statements.js 18
+dir test/staging/sm/syntax/declaration-forbidden-in-label.js 18
+dir test/staging/sm/syntax/linefeed-at-eof-in-unterminated-string-or-template.js 18
+dir test/staging/sm/extensions/ArrayBuffer-slice-arguments-detaching.js 16
+dir test/staging/sm/extensions/DataView-construct-arguments-detaching.js 16
+dir test/staging/sm/extensions/DataView-set-arguments-detaching.js 16
+dir test/staging/sm/extensions/dataview.js 16
+dir test/staging/sm/extensions/recursion.js 16
+dir test/staging/sm/extensions/regress-650753.js 16
+dir test/staging/sm/extensions/typedarray-set-detach.js 16
+dir test/staging/sm/extensions/weakmap.js 16
+dir test/staging/sm/generators/gen-with-call-obj.js 16
+dir test/staging/sm/generators/iteration.js 16
+dir test/staging/sm/object/clear-dictionary-accessor-getset.js 16
+dir test/staging/sm/regress/regress-1507322-deep-weakmap.js 16
+dir test/staging/sm/regress/regress-592556-c35.js 16
+dir test/staging/sm/regress/regress-596103.js 16
+dir test/staging/sm/statements/for-in-with-gc-and-unvisited-deletion.js 16
 dir test/built-ins/Number/ 4
 dir test/built-ins/Math/ 4
 dir test/built-ins/Date/ 4
@@ -8627,11 +9136,11 @@ Its output on this document:
 12 391 779
 13 3206 6361
 14 598 1192
-15 1093 2168
-16 82 164
+15 1304 2589
+16 97 192
 17 35 35
-18 1138 1459
-19 923 1704
+18 1201 1571
+19 634 1143
 20 4617 9234
 21 1662 3324
 x-stage3 2591 5008

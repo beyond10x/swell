@@ -56,6 +56,8 @@
 //!
 //! [`Heap::put_dense_in_room`]: crate::heap::Heap::put_dense_in_room
 
+use alloc::vec::Vec;
+
 use swell_compiler::bytecode::Instruction;
 
 use super::frame::{Entry, SlotValue};
@@ -91,6 +93,28 @@ pub(super) fn is_plain(instruction: Instruction) -> bool {
             | Instruction::LoopJump(_)
             | Instruction::PutIndex
     )
+}
+
+/// Take the top entry off the stack, which the plain loop has read as a value: a value is
+/// dropped with no call of the drop of an entry (the glue of an entry is a function of its own,
+/// with the variants that hold boxes), and any other entry is dropped as it is.
+#[inline(always)]
+fn discard_top(stack: &mut Vec<Entry>) {
+    match stack.pop() {
+        Some(Entry::Value(_)) | None => {}
+        Some(other) => drop(other),
+    }
+}
+
+/// Write `value` over `entry`, which the plain loop has read as a value: in place, with no call
+/// of the drop of the entry it replaces.
+#[inline(always)]
+fn overwrite_value(entry: &mut Entry, value: Value) {
+    if let Entry::Value(slot) = entry {
+        *slot = value;
+    } else {
+        *entry = Entry::Value(value);
+    }
 }
 
 impl<H: Host> Agent<H> {
@@ -221,7 +245,7 @@ impl<H: Host> Agent<H> {
                 }
                 Instruction::Pop => match stack.last() {
                     Some(Entry::Value(_)) => {
-                        stack.pop();
+                        discard_top(stack);
                         next
                     }
                     _ => break instruction,
@@ -281,9 +305,9 @@ impl<H: Host> Agent<H> {
                         Instruction::StrictEq => left == right,
                         _ => left != right,
                     };
-                    stack.pop();
+                    discard_top(stack);
                     if let Some(lowest) = stack.last_mut() {
-                        *lowest = Entry::Value(Value::Boolean(result));
+                        overwrite_value(lowest, Value::Boolean(result));
                     }
                     next
                 }
@@ -291,7 +315,7 @@ impl<H: Host> Agent<H> {
                     let when = matches!(instruction, Instruction::JumpIfTrue(_));
                     match stack.last() {
                         Some(&Entry::Value(Value::Boolean(truth))) => {
-                            stack.pop();
+                            discard_top(stack);
                             if truth == when { at(target) } else { next }
                         }
                         _ => break instruction,
@@ -332,9 +356,10 @@ impl<H: Host> Agent<H> {
                     {
                         *plain_puts += 1;
                     }
-                    stack.truncate(at_object.saturating_add(1));
+                    discard_top(stack);
+                    discard_top(stack);
                     if let Some(lowest) = stack.last_mut() {
-                        *lowest = Entry::Value(value);
+                        overwrite_value(lowest, value);
                     }
                     next
                 }

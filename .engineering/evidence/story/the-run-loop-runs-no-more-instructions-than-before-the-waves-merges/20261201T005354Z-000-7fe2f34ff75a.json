@@ -1,0 +1,14 @@
+{
+  "at": "2026-12-01T00:53:54Z",
+  "actor": "human:operator",
+  "artifact": "story:the-run-loop-runs-no-more-instructions-than-before-the-waves-merges",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:runloop-coordinator-read",
+    "review": "review-result:runloop-coordinator-read",
+    "outcome": "no-op"
+  }
+}

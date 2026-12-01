@@ -102,6 +102,71 @@ Every number below comes from the gate, `task check`, on the released commit.
   a request made by a module's body is answered with that module as its referrer. The whole
   run reads `test262 total 53801 8982 7 44812 38370 6440 2`: 38,370 of the 44,812 cases that
   run pass.
+- The close of slice 12, `bigint` (`story:slice-12-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 12 391 779 0 0 391 391 0 0`, and `12` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 10 cases (19
+  runs) that failed at the start of the slice and pass now come in, 1 from slice 15 and 9 of
+  `test/staging/` from slice 19 (`docs/plan/slice-12/close-into-12.tsv`). No host requirement
+  is pending for the slice.
+- The close of slice 17, `tail-calls` (`story:slice-17-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 17 35 35 0 0 35 35 0 0`, and `17` is in
+  `conformance/slices-delivered.txt`. No case moves to a later slice and none comes in. The
+  conformance statement has two omission lines for `sec-tail-position-calls`: a builtin as
+  the callee of a tail call, and a tail call in a frame made by `new`.
+- The close of slice 13, `binary-data` (`story:slice-13-conformance-close`): every case of
+  the slice passes in every run, `test262-slice 13 3206 6361 0 0 3206 3206 0 0`, and `13` is
+  in `conformance/slices-delivered.txt`. No case of the slice needs a later slice, so
+  `conformance/test262/moves.tsv` gains no line. 140 cases (273 runs) of `test/staging/` that
+  failed at the start of the slice and pass now come into slice 13 from slice 19 by 134
+  lines of the block (`docs/plan/slice-13/close-into-13.tsv`): the cases of
+  `test/staging/sm/ArrayBuffer/` and `test/staging/sm/DataView/` and 132 single files, whose
+  features name `TypedArray`, the float arrays, `uint8array-base64` and `Symbol` only. The
+  table of section 12 moves by them: slice 13 3,206 cases and 6,361 runs, slice 19 923 and
+  1,704; the sums do not move. The conformance statement gains no omission line for the
+  slice. Two host requirements of the slice, HOST-11 and HOST-122, are delivered and none is
+  pending.
+- The close of slice 18, `annex-b` (`story:slice-18-conformance-close`): every case of the
+  slice passes in every run, `test262-slice 18 1201 1571 0 0 1201 1201 0 0`, and `18` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 63 cases (112
+  runs) of `test/staging/sm/` that failed at the start of the slice and pass now come into
+  slice 18 from slice 19, each by a file line of the block
+  (`docs/plan/slice-18/close-into-18.tsv`); by the part of the slice they use: `__proto__`
+  26, an Annex B method 17, a block function, `if` or label 14, `IsHTMLDDA` 6. The table of
+  section 12 moves by them: slice 18 1,201 cases and 1,571 runs, slice 19 860 and 1,592; the
+  sums do not move. The conformance statement loses the omission
+  `var-binding-of-block-functions` and gains one,
+  `arguments-named-block-function-in-arrow-function`: in an arrow function a block function
+  named `arguments` is not stored when its declaration is evaluated. A real `caller` is not
+  built: `f.caller` of a non-strict function is `undefined`, and the 12 cases of
+  `test/staging/sm/` that need a value stay in slice 19.
+- The close of slice 15, `iterator-helpers-and-resources`
+  (`story:slice-15-conformance-close`): every case of the slice passes in every run,
+  `test262-slice 15 1304 2589 0 0 1304 1304 0 0`, and `15` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice; the 11 cases
+  that call the methods of two stories pass in their 22 runs. 211 cases (421 runs) of
+  `test/staging/` that failed at the start of the slice and pass now come into slice 15 from
+  slice 19 by 152 lines of the block (`docs/plan/slice-15/close-into-15.tsv`): 164 cases of
+  `sm/Iterator/` and 47 of `explicit-resource-management/` (`await using` 24,
+  `AsyncDisposableStack` 12, `DisposableStack` 7, `using` 3, `Symbol.dispose` 1). The table
+  of section 12 moves by them and by the close of slice 18: slice 15 1,304 cases and 2,589
+  runs, slice 19 649 and 1,171; the sums do not move. The conformance statement gains no
+  omission line for the slice; `Iterator.prototype.join` stays excluded as a stage 3
+  proposal. Four host requirements of the slice, HOST-280 to HOST-283, have a test and none
+  is pending.
+- The close of slice 16, `weak-references` (`story:slice-16-conformance-close`): every case
+  of the slice passes in every run, `test262-slice 16 97 192 0 0 97 97 0 0`, and `16` is in
+  `conformance/slices-delivered.txt`. No case of the slice needs a later slice. 15 cases (28
+  runs) of `test/staging/sm/` that call `$262.gc` come into slice 16 from slice 19 by the
+  lines of the block (`docs/plan/slice-16/close-into-16.tsv`). The table of section 12 moves
+  by them: slice 16 97 cases and 192 runs, slice 19 634 and 1,143; the sums do not move. The
+  conformance statement gains no omission line for the slice (`sec-weak-ref-objects`
+  `complete 29 29 0`, `sec-finalization-registry-objects` `complete 47 47 0`), and no host
+  requirement is pending for it. The determinism corpus
+  (`crates/swell/tests/determinism.rs`) gains two entries about `WeakRef` and
+  `FinalizationRegistry`: the hook keeps each cleanup job, the driver runs it, and two runs
+  of the corpus compare the held values, `deref()` after a collection, `unregister` and the
+  jobs. The room of the entries is read by a probe, so the test holds at any size of the
+  realm (read at 20 sizes from 1 to 1,024 functions).
 - `Reflect`, the first story of the ninth slice (`#sec-reflect-object`): the global `Reflect`,
   an ordinary object of `%Object.prototype%` with its 13 functions in the order of their
   clauses (`apply`, `construct`, `defineProperty`, `deleteProperty`, `get`,
@@ -1374,6 +1439,21 @@ Every number below comes from the gate, `task check`, on the released commit.
   time). `test/staging/sm/regress/regress-610026.js` (4,194,303 blocks) passes under the 512 MiB
   of the test262 runner (`story:a-script-of-millions-of-statements-fits-the-memory-budget`).
 
+
+- The run loop runs the instructions it ran 43 engine merges earlier in the unreleased work
+  (`story:the-run-loop-runs-no-more-instructions-than-before-the-waves-merges`,
+  `story:a-requested-collection-costs-the-safe-point-no-second-flag-read`). With the
+  entries of the operand stack that hold a box (`using`), the drop of an entry became a
+  function of its own, called for every value that left the stack; the branch ran 1.82 to
+  4.56 % more instructions on five benchmark scripts than 43 engine merges before (one
+  process each under valgrind's cachegrind, "I refs", release build of the shell). A
+  value now leaves the stack, or is written over, with no such call
+  (`Agent::truncate_stack`, `Agent::replace_entries`, the plain loop), and
+  `Agent::safe_point` reads one flag: a request of the host for a collection
+  (`Cx::request_collection`) sets `collect_pending`. Against the commit before those
+  merges: are-we-fast-yet Towers +0.29 %, Richards -0.82 %, Bounce -1.42 %; bench-v8
+  Richards -1.13 %, DeltaBlue -1.67 %. No answer and no charge of steps or bytes moves.
+  The timed rows of the benchmark files are not measured again for this change.
 
 ### Fixed
 

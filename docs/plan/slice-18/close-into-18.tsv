@@ -1,0 +1,63 @@
+test/staging/sm/Date/prototype-is-not-a-date.js	19	dir test/staging/sm/Date/prototype-is-not-a-date.js 18	threw Test262Error: Expected SameValue(«undefined», «[object Object]») to be true	__proto__
+test/staging/sm/Date/setTime-argument-shortcircuiting.js	19	dir test/staging/sm/Date/setTime-argument-shortcircuiting.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/Function/function-name-for.js	19	dir test/staging/sm/Function/function-name-for.js 18	counted refusal: 1 refusal(s)	block function or label
+test/staging/sm/Function/function-name-property.js	19	dir test/staging/sm/Function/function-name-property.js 18	threw TypeError: Cannot use a property of undefined	__proto__
+test/staging/sm/Function/function-toString-builtin-name.js	19	dir test/staging/sm/Function/function-toString-builtin-name.js 18	threw TypeError: Cannot use a property of undefined	__proto__
+test/staging/sm/Function/function-toString-builtin.js	19	dir test/staging/sm/Function/function-toString-builtin.js 18	threw Test262Error: Conforms to NativeFunction Syntax: "undefined"	__proto__
+test/staging/sm/Function/has-instance-jitted.js	19	dir test/staging/sm/Function/has-instance-jitted.js 18	threw Test262Error: Expected SameValue(«0», «10000») to be true	__proto__
+test/staging/sm/Iterator/prototype/every/coerce-result-to-boolean.js	19	dir test/staging/sm/Iterator/prototype/every/coerce-result-to-boolean.js 18	threw TypeError: the value is not a function	IsHTMLDDA
+test/staging/sm/Iterator/prototype/filter/coerce-result-to-boolean.js	19	dir test/staging/sm/Iterator/prototype/filter/coerce-result-to-boolean.js 18	threw TypeError: the value is not a function	IsHTMLDDA
+test/staging/sm/Iterator/prototype/find/coerce-result-to-boolean.js	19	dir test/staging/sm/Iterator/prototype/find/coerce-result-to-boolean.js 18	threw TypeError: the value is not a function	IsHTMLDDA
+test/staging/sm/Iterator/prototype/some/coerce-result-to-boolean.js	19	dir test/staging/sm/Iterator/prototype/some/coerce-result-to-boolean.js 18	threw TypeError: the value is not a function	IsHTMLDDA
+test/staging/sm/Proxy/proxy-__proto__.js	19	dir test/staging/sm/Proxy/proxy-__proto__.js 18	threw TypeError: Cannot use a property of undefined	__proto__
+test/staging/sm/Proxy/regress-bug950407.js	19	dir test/staging/sm/Proxy/regress-bug950407.js 18	threw ReferenceError: ArrayBuffer is not defined	__proto__
+test/staging/sm/RegExp/compile-lastIndex.js	19	dir test/staging/sm/RegExp/compile-lastIndex.js 18	threw Test262Error: Expected SameValue(«true», «false») to be true	Annex B method
+test/staging/sm/RegExp/constructor-ordering.js	19	dir test/staging/sm/RegExp/constructor-ordering.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/RegExp/flags-param-handling.js	19	dir test/staging/sm/RegExp/flags-param-handling.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/RegExp/match-local-tolength-recompilation.js	19	dir test/staging/sm/RegExp/match-local-tolength-recompilation.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/RegExp/prototype.js	19	dir test/staging/sm/RegExp/prototype.js 18	threw Test262Error: Actual [Symbol(Symbol.match), Symbol(Symbol.matchAll), Symbol(Symbol.replace), Symbol(Symbol.search), Symbol(Symbol.split), constructor, dotAll, exec, flags, global, hasIndices, ignoreCase, multiline, source, sticky, test, toString, unicode, unicodeSets] and expected [Symbol(Symbol.match), Symbol(Symbol.matchAll), Symbol(Symbol.replace), Symbol(Symbol.search), Symbol(Symbol.split), compile, constructor, dotAll, exec, flags, global, hasIndices, ignoreCase, multiline, source, sticky, test, toString, unicode, unicodeSets] should have the same contents. 	Annex B method
+test/staging/sm/RegExp/replace-compile-elembase.js	19	dir test/staging/sm/RegExp/replace-compile-elembase.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/RegExp/replace-compile.js	19	dir test/staging/sm/RegExp/replace-compile.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/RegExp/replace-local-tolength-recompilation.js	19	dir test/staging/sm/RegExp/replace-local-tolength-recompilation.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/String/matchAll.js	19	dir test/staging/sm/String/matchAll.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/Symbol/toStringTag.js	19	dir test/staging/sm/Symbol/toStringTag.js 18	threw TypeError: Cannot convert undefined or null to object	__proto__
+test/staging/sm/TypedArray/from_surfaces.js	19	dir test/staging/sm/TypedArray/from_surfaces.js 18	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	__proto__
+test/staging/sm/TypedArray/has-property-op.js	19	dir test/staging/sm/TypedArray/has-property-op.js 18	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	__proto__
+test/staging/sm/TypedArray/of.js	19	dir test/staging/sm/TypedArray/of.js 18	sm/non262-TypedArray-shell.js: threw ReferenceError: Int8Array is not defined	__proto__
+test/staging/sm/class/methodsPrototype.js	19	dir test/staging/sm/class/methodsPrototype.js 18	threw TypeError: Cannot convert undefined or null to object	__proto__
+test/staging/sm/expressions/destructuring-object-__proto__-1.js	19	dir test/staging/sm/expressions/destructuring-object-__proto__-1.js 18	threw Test262Error: Expected SameValue(«undefined», «[object Object]») to be true	__proto__
+test/staging/sm/expressions/destructuring-object-__proto__-2.js	19	dir test/staging/sm/expressions/destructuring-object-__proto__-2.js 18	threw Test262Error: Expected SameValue(«undefined», «[object Object]») to be true	__proto__
+test/staging/sm/expressions/nullish-coalescing.js	19	dir test/staging/sm/expressions/nullish-coalescing.js 18	threw Error: expected undefined but got number	IsHTMLDDA
+test/staging/sm/extensions/__proto__.js	19	dir test/staging/sm/extensions/__proto__.js 18	threw Test262Error: Expected SameValue(«"undefined"», «"object"») to be true	__proto__
+test/staging/sm/extensions/array-inherited-__proto__.js	19	dir test/staging/sm/extensions/array-inherited-__proto__.js 18	threw Test262Error: Expected SameValue(«undefined», «») to be true	__proto__
+test/staging/sm/extensions/destructuring-for-inof-__proto__.js	19	dir test/staging/sm/extensions/destructuring-for-inof-__proto__.js 18	threw Test262Error: Expected SameValue(«undefined», «0») to be true	__proto__
+test/staging/sm/extensions/es5ish-defineGetter-defineSetter.js	19	dir test/staging/sm/extensions/es5ish-defineGetter-defineSetter.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/extensions/getOwnPropertyNames-__proto__.js	19	dir test/staging/sm/extensions/getOwnPropertyNames-__proto__.js 18	threw Test262Error: should have gotten __proto__ as a property of Object.prototype (got these properties: constructor,hasOwnProperty,propertyIsEnumerable,toString,isPrototypeOf,toLocaleString,valueOf) Expected SameValue(«false», «true») to be true	__proto__
+test/staging/sm/extensions/mutable-proto-special-form.js	19	dir test/staging/sm/extensions/mutable-proto-special-form.js 18	threw TypeError: Cannot use a property of undefined	__proto__
+test/staging/sm/extensions/regress-469625-01.js	19	dir test/staging/sm/extensions/regress-469625-01.js 18	threw Test262Error: Expected a TypeError to be thrown but no exception was thrown at all	__proto__
+test/staging/sm/generators/runtime.js	19	dir test/staging/sm/generators/runtime.js 18	threw TypeError: Cannot use a property of undefined	__proto__
+test/staging/sm/generators/yield-star-throw-htmldda.js	19	dir test/staging/sm/generators/yield-star-throw-htmldda.js 18	threw Test262Error: Expected SameValue(«true», «false») to be true	IsHTMLDDA
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-eval.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-eval.js 18	threw ReferenceError: q is not defined	block function
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-if.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-if.js 18	parse: refused: SyntaxError: function declaration as an if clause is not supported before slice 18 (15:5)	block function or label
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-label.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-label.js 18	counted refusal: 1 refusal(s)	block function or label
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-notapplicable.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-notapplicable.js 18	threw ReferenceError: x is not defined	block function
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-parameter.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-parameter.js 18	parse: refused: SyntaxError: function declaration as an if clause is not supported before slice 18 (15:13)	block function or label
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-same-name.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-same-name.js 18	threw Test262Error: Expected SameValue(«"outer"», «"inner"») to be true	block function
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b-with.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b-with.js 18	threw TypeError: Cannot use a property of undefined	block function
+test/staging/sm/lexical-environment/block-scoped-functions-annex-b.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-annex-b.js 18	threw ReferenceError: f is not defined	block function
+test/staging/sm/lexical-environment/block-scoped-functions-deprecated-redecl.js	19	dir test/staging/sm/lexical-environment/block-scoped-functions-deprecated-redecl.js 18	parse: refused: SyntaxError: labelled function declaration is not supported before slice 18 (28:6)	block function or label
+test/staging/sm/misc/explicit-undefined-optional-argument.js	19	dir test/staging/sm/misc/explicit-undefined-optional-argument.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/object/defineGetter-defineSetter.js	19	dir test/staging/sm/object/defineGetter-defineSetter.js 18	threw TypeError: Cannot use a property of undefined	Annex B method
+test/staging/sm/object/getter-name.js	19	dir test/staging/sm/object/getter-name.js 18	threw TypeError: Cannot use a property of undefined	__proto__
+test/staging/sm/regress/regress-428366.js	19	dir test/staging/sm/regress/regress-428366.js 18	threw TypeError: Cannot use a property of undefined	__proto__
+test/staging/sm/regress/regress-452189.js	19	dir test/staging/sm/regress/regress-452189.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/regress/regress-503860.js	19	dir test/staging/sm/regress/regress-503860.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/regress/regress-554955-5.js	19	dir test/staging/sm/regress/regress-554955-5.js 18	threw Test262Error: Expected SameValue(«"number"», «"function"») to be true	block function
+test/staging/sm/regress/regress-571014.js	19	dir test/staging/sm/regress/regress-571014.js 18	threw ReferenceError: ArrayBuffer is not defined	__proto__
+test/staging/sm/regress/regress-586482-5.js	19	dir test/staging/sm/regress/regress-586482-5.js 18	threw TypeError: 'caller', 'callee' and 'arguments' may not be accessed	__proto__
+test/staging/sm/regress/regress-593256.js	19	dir test/staging/sm/regress/regress-593256.js 18	threw TypeError: the value is not a function	Annex B method
+test/staging/sm/regress/regress-665355.js	19	dir test/staging/sm/regress/regress-665355.js 18	threw ReferenceError: ArrayBuffer is not defined	__proto__
+test/staging/sm/statements/for-in-with-declaration.js	19	dir test/staging/sm/statements/for-in-with-declaration.js 18	counted refusal: 1 refusal(s)	block function or label
+test/staging/sm/strict/strict-function-statements.js	19	dir test/staging/sm/strict/strict-function-statements.js 18	counted refusal: 1 refusal(s)	block function or label
+test/staging/sm/syntax/declaration-forbidden-in-label.js	19	dir test/staging/sm/syntax/declaration-forbidden-in-label.js 18	counted refusal: 1 refusal(s)	block function or label
+test/staging/sm/syntax/linefeed-at-eof-in-unterminated-string-or-template.js	19	dir test/staging/sm/syntax/linefeed-at-eof-in-unterminated-string-or-template.js 18	threw TypeError: the value is not a function	Annex B method

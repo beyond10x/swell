@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T20:52:44Z",
+  "actor": "human:operator",
+  "artifact": "story:the-tests-that-read-the-realms-room-hold-at-every-size-of-the-realm",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:adversary-realmroom-pass-2",
+    "review": "review-result:adversary-realmroom-pass-2",
+    "outcome": "fixed"
+  }
+}

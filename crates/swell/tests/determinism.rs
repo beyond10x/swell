@@ -54,6 +54,10 @@ struct Transcript {
     hook_calls: usize,
     /// The modules of the graph ([`Parse::RefusedOnce`]) the load hook refused once.
     refused: Vec<&'static str>,
+    /// The cleanup jobs the hook was given and the driver has not run yet, each with its number.
+    jobs: Vec<(u64, Job)>,
+    /// How many cleanup jobs the hook was given in all: the number of the next one.
+    enqueued: u64,
 }
 
 impl Transcript {
@@ -235,14 +239,20 @@ fn host_enqueue_timeout_job(cx: &mut HookCx<'_, Scripted>, job: Job, millisecond
     );
 }
 
+/// Keeps the job, in the order the hook is called, and writes its kind and its number: the
+/// driver ([`run_item`]) runs the kept jobs in that order after the collection that made them.
 fn host_enqueue_finalization_registry_cleanup_job(cx: &mut HookCx<'_, Scripted>, job: Job) {
+    let host = cx.host_mut().state_mut::<Transcript>();
+    let number = host.enqueued;
+    host.enqueued += 1;
     Transcript::hook(
-        cx.host_mut().state_mut::<Transcript>(),
+        host,
         format!(
-            "host_enqueue_finalization_registry_cleanup_job {:?}",
+            "host_enqueue_finalization_registry_cleanup_job {:?} job {number}",
             job.kind()
         ),
     );
+    host.jobs.push((number, job));
 }
 
 /// HostPromiseRejectionTracker: writes the operation, the promise's state and what it settled
@@ -623,9 +633,60 @@ const SQUARES: &str = if cfg!(feature = "collect-every-safe-point") {
     "var a = []; for (var i = 0; i < 50; i++) a.push(i * i); print(a.map(function (x) { return x % 7; }).join(''));"
 };
 
+/// The script that drops the host's pins, the item before the two [`WEAK_ENTRIES`]: the driver's
+/// collection after it frees them, so that the arena of objects has their slots for the entries
+/// ([`entries_fit`] reads that the room is enough).
+const RELEASE_PINS: &str = "pin = null;";
+
+/// The two scripts of the corpus about weak references, and the number of objects the first
+/// makes: 50 (2,235 steps of the first script, 1,314 of the second, in an entry of 40,000); 2
+/// with the feature `collect-every-safe-point` (219 and 210 steps of the 300 an entry has
+/// there, [`corpus_limits`]).
+///
+/// The first makes that many objects, holds each with a `WeakRef` and registers it in a
+/// `FinalizationRegistry` with a held value (its number), makes a Symbol and registers it the
+/// same way, holds an object and registers it with an unregister token, drops all but that
+/// object, and prints what `unregister` answers for the token that was registered (`true`, then
+/// `false` for the same token again) and for one that was not (`false`). The driver
+/// ([`run_item`]) then clears the kept list with a checkpoint, as a host does after a task,
+/// collects, and runs the cleanup job the collection made: the callback prints each held value.
+/// The second prints what `unregister` answers for a token on a registry that holds no cell
+/// (`false`), what `deref()` answers for each of those `WeakRef`s after that collection (`gone`
+/// for a dropped target, its `typeof` for a kept one), and registers a cell in the first
+/// registry and two in a registry of its own, whose targets nothing holds, besides a cell for a
+/// Symbol that a global holds, which has a `WeakRef` too: the driver's collection empties the
+/// three cells, so that two cleanup jobs are kept in one item and run, and the callback of the
+/// registry of its own writes what `deref()` answers for the Symbol's `WeakRef` (`symbol`), so
+/// that a live Symbol is read after a collection, as a target and as a cell (it is not cleaned
+/// up).
+macro_rules! weak_entries {
+    ($objects:literal) => {
+        (
+            $objects,
+            concat!(
+                "var wrs = [], kept = {}, tok = {}; var fa = new FinalizationRegistry(function (held) { print('cleanup', held); }); (function () { for (var i = 0; i < ",
+                $objects,
+                "; i++) { var o = {}; wrs.push(new WeakRef(o)); fa.register(o, i); } var s = Symbol('dropped'); wrs.push(new WeakRef(s)); fa.register(s, 'sym'); wrs.push(new WeakRef(kept)); fa.register(kept, 'kept', tok); })(); print('unregister', fa.unregister(tok), fa.unregister(tok), fa.unregister({}));"
+            ),
+            "var wl, live = Symbol('live'); wl = new WeakRef(live); var fb = new FinalizationRegistry(function (held) { print('cleanup', held, typeof wl.deref()); }); print('unregister empty', fb.unregister(tok)); print('deref', wrs.map(function (w) { var v = w.deref(); return v === undefined ? 'gone' : typeof v; }).join()); (function () { fa.register({}, 'a-late'); fb.register({}, 'b0'); fb.register(Symbol('b1'), 'b1'); fa.register(live, 'live'); })();",
+        )
+    };
+}
+
+/// [`weak_entries`] at the size of the mode: the objects of the first script, the first script
+/// and the second.
+const WEAK_ENTRIES: (usize, &str, &str) = if cfg!(feature = "collect-every-safe-point") {
+    weak_entries!(2)
+} else {
+    weak_entries!(50)
+};
+
 /// The corpus: slice 1 scripts over the interpreter, the builtins, the budgets and the bounds,
 /// and the host functions above; each is run in this order in one agent, so that later scripts
-/// see what earlier ones left.
+/// see what earlier ones left. The last three are [`RELEASE_PINS`] and the two
+/// [`WEAK_ENTRIES`]: they come after the loop that keeps its objects, so that the probe of
+/// [`keeping_loop_budget`] does not run them and the budget and the free slots it finds are what
+/// the scripts before them left; [`entries_fit`] runs them in a probe of their own.
 const CORPUS: &[&str] = &[
     "1 + 1;",
     "var o = { b: 1, a: 2, 10: 3, 2: 4 }; o.c = 5; delete o.b; var keys = []; for (var k in o) keys.push(k); print(keys.join());",
@@ -654,7 +715,14 @@ const CORPUS: &[&str] = &[
     "'use strict'; var r; try { undefined_variable = 1; } catch (e) { r = e.name; } print(r);",
     "print([1, [2, [3, [4]]]].join(';'), Array.isArray([]), Array.isArray({}));",
     "var e = new RangeError('r'); print(e.toString(), Object.prototype.toString.call(e), Object.prototype.toString.call([]));",
+    RELEASE_PINS,
+    WEAK_ENTRIES.1,
+    WEAK_ENTRIES.2,
 ];
+
+/// The index of the first of the two [`WEAK_ENTRIES`] in [`CORPUS`], the items that [`run_item`]
+/// follows with a microtask checkpoint.
+const FIRST_WEAK_ENTRY: usize = CORPUS.len() - 2;
 
 /// The limits of the corpus but its memory budget, which [`corpus_setup`] finds: small enough
 /// that the endless scripts reach their budgets fast (`fib(15)` takes about 27,000 steps). In
@@ -748,7 +816,7 @@ struct CorpusSetup {
 /// parse: the loop never reached the budget, and the corpus lost `StepBudget`, `frame_depth`
 /// and `errors 1`.
 ///
-/// How it is measured, in two probe agents under [`corpus_limits`]:
+/// How it is measured, in probe agents under [`corpus_limits`]:
 /// 1. The free slots ([`pins_leaving_free_slots`]): the host keeps one object at a time until
 ///    the arena grows, and once more if fewer than [`FREE_OBJECT_SLOTS`] were free; `pins` is
 ///    the number of objects that leaves exactly that many free. Every corpus agent keeps that
@@ -766,10 +834,21 @@ struct CorpusSetup {
 ///    the arena's growth from 512 to 1,024 slots (109,280 bytes) at 377,284, a budget of
 ///    431,924.
 ///
+/// 3. The room of the entries ([`entries_fit`]): a probe agent runs the whole corpus under that
+///    budget and those pins, and the last three items, which drop the pins and make the weak
+///    references, must end normally. When they do not (the arena of objects has fewer free
+///    slots than they need, which happens at a size of the realm where the slots free at the
+///    start are few: 400 functions, 2 pins in the collect mode), the probes run again with a
+///    `reserve` of 64, 128, ... 2,048 slots more that the pins give once dropped
+///    ([`pins_leaving_free_slots`]); at the sizes of the lane the first try ends them normally
+///    and nothing changes. The room is read, never fitted to a size of the realm.
+///
 /// What it costs: the pins are made by the host, with no safe point ([`pin_objects`]), and
 /// marking them adds little (one run of the corpus in the collect mode took 1.6 CPU seconds
-/// with 213 pins and without); the second probe runs 19 of the 27 scripts of the corpus, the
-/// costly ones among them. On 2026-11-24 the test took 6.1 CPU seconds in the collect mode at
+/// with 213 pins and without); the second probe runs 19 of the 29 scripts of the corpus, the
+/// costly ones among them (the entries come after the loop and the third probe runs all of
+/// them once).
+/// On 2026-11-24 the test took 6.1 CPU seconds in the collect mode at
 /// the realm of `76aa4fc` and 6.4 to 6.9 at that story's, against 3.4 to 4.0 for the test of
 /// `76aa4fc` at its realm (a budget of the realm's charge plus a constant, and no probe).
 fn corpus_setup() -> CorpusSetup {
@@ -781,41 +860,69 @@ fn corpus_setup() -> CorpusSetup {
         let pins = words.next().unwrap();
         return CorpusSetup { limits, pins };
     }
-    let pins = pins_leaving_free_slots(limits);
-    limits.memory_bytes = keeping_loop_budget(CorpusSetup { limits, pins });
-    CorpusSetup { limits, pins }
+    let mut reserve = 0;
+    loop {
+        let mut limits = limits;
+        let pins = pins_leaving_free_slots(limits, reserve);
+        limits.memory_bytes = keeping_loop_budget(CorpusSetup { limits, pins });
+        let setup = CorpusSetup { limits, pins };
+        if entries_fit(setup) {
+            return setup;
+        }
+        assert!(
+            reserve < 2048,
+            "the three last items of the corpus do not end normally with {pins} kept objects"
+        );
+        reserve = (reserve * 2).max(64);
+    }
 }
 
 /// How many objects the host of a corpus agent keeps so that [`FREE_OBJECT_SLOTS`] slots of the
-/// arena of objects are free when the corpus starts, read in a probe agent: [`pin_objects`]
-/// keeps one object per call; the call that raises `heap_bytes()` by more than
-/// [`DOUBLING_FLOOR`] grew the arena, so the objects before it filled the free slots.
-fn pins_leaving_free_slots(limits: Limits) -> u64 {
+/// arena of objects are free when the corpus starts, and the pins, once dropped, give at least
+/// `reserve` slots more, read in a probe agent: [`pin_objects`] keeps one object per call; the
+/// call that raises `heap_bytes()` by more than [`DOUBLING_FLOOR`] grew the arena, so the
+/// objects before it filled it, and the first such count of at least [`FREE_OBJECT_SLOTS`] and
+/// `reserve` together, less [`FREE_OBJECT_SLOTS`], is the answer. With a `reserve` of 0 that is
+/// the slots free at the start, less [`FREE_OBJECT_SLOTS`], or the slots of the arena after its
+/// next growth when fewer than [`FREE_OBJECT_SLOTS`] were free.
+fn pins_leaving_free_slots(limits: Limits, reserve: u64) -> u64 {
     let (mut agent, realm) = corpus_agent_with(CorpusSetup { limits, pins: 0 });
     let roots = PinRoots::new(&mut agent, &realm);
     let mut before = agent.heap_bytes().unwrap();
-    let mut growths = Vec::new();
     for kept in 1..=1_u64 << 17 {
         pin_objects(&mut agent, &realm, &roots, 1);
         let after = agent.heap_bytes().unwrap();
-        if after.saturating_sub(before) > DOUBLING_FLOOR {
-            // The kept objects before this one filled the arena.
-            growths.push(kept - 1);
-            match growths[..] {
-                [free] if free >= FREE_OBJECT_SLOTS => return free - FREE_OBJECT_SLOTS,
-                // Fewer were free: count on to the next growth, where every slot is taken.
-                [_] => {}
-                [_, full] => {
-                    return full
-                        .checked_sub(FREE_OBJECT_SLOTS)
-                        .expect("the arena grew twice within FREE_OBJECT_SLOTS objects");
-                }
-                _ => unreachable!(),
-            }
+        // The kept objects before this one filled the arena.
+        let filled = kept - 1;
+        if after.saturating_sub(before) > DOUBLING_FLOOR && filled >= FREE_OBJECT_SLOTS + reserve {
+            return filled - FREE_OBJECT_SLOTS;
         }
         before = after;
     }
     panic!("no growth of the arena of objects in 131,072 objects");
+}
+
+/// Whether the three last items of the corpus ([`RELEASE_PINS`] and the two [`WEAK_ENTRIES`])
+/// end normally, and every cleanup job they make with them, in a probe agent that runs the
+/// corpus under `setup`: the entries need slots in the arena of objects and bytes of the budget,
+/// which the budget of [`keeping_loop_budget`] leaves above the loop that keeps its objects
+/// only as far as the pins, once dropped, and the slots the earlier scripts left give, and that
+/// moves with every object a realm gains. The probe may run the entries, since the test finds
+/// a difference between two runs, not a leak of them.
+fn entries_fit(setup: CorpusSetup) -> bool {
+    let (mut agent, realm) = corpus_agent(setup);
+    for index in 0..CORPUS.len() {
+        run_item(&mut agent, &realm, index);
+    }
+    let lines = &agent.host().state::<Transcript>().lines;
+    let ends_normally = |index: usize| {
+        let wanted = format!("{index}: normal ");
+        lines.iter().any(|line| line.starts_with(&wanted))
+    };
+    (CORPUS.len() - 3..CORPUS.len()).all(ends_normally)
+        && lines
+            .iter()
+            .all(|line| !line.contains(": run_job ") || line.contains(": run_job normal;"))
 }
 
 /// The brand of the objects [`pin_objects`] makes.
@@ -1049,7 +1156,16 @@ fn collect_text(agent: &mut Agent<Scripted>, realm: &Realm) -> String {
 
 /// Run the corpus item `index` in `agent` and write what it did: the parse, the outcome, the
 /// steps and heap bytes the entry left, and a collection's report. The steps are read before
-/// the outcome is: reading it is an entry of its own.
+/// the outcome is: reading it is an entry of its own. For the two [`WEAK_ENTRIES`] (the items
+/// from [`FIRST_WEAK_ENTRY`]) a microtask checkpoint runs between the entry and the collection,
+/// as a host's does after each task: it empties the kept list (ClearKeptObjects), so that the
+/// collection can clear a `WeakRef` whose target nothing else holds; it is written only when it
+/// does not return normally. It runs for no other item: its own safe point collects, and the
+/// collection report of an item before them would no longer show what that item left. After the
+/// collection the driver
+/// runs every cleanup job the hook kept, in the order it was given them, and writes a line for
+/// each: `run_job normal`, `run_job throw <text>` or `run_job terminated <reason>`, and the
+/// steps the job spent.
 fn run_item(agent: &mut Agent<Scripted>, realm: &Realm, index: usize) {
     let source = CORPUS.get(index).copied().unwrap_or("");
     let (outcome, steps, bytes) = match agent
@@ -1085,6 +1201,13 @@ fn run_item(agent: &mut Agent<Scripted>, realm: &Realm, index: usize) {
             format!("errors {}: {}", messages.len(), messages.join(" / "))
         }
     };
+    if index >= FIRST_WEAK_ENTRY {
+        let checkpoint = agent.perform_microtask_checkpoint().unwrap();
+        if let Err(shown) = outcome_text(agent, realm, checkpoint) {
+            let lines = &mut agent.host_mut().state_mut::<Transcript>().lines;
+            lines.push(format!("{index}: checkpoint {shown}"));
+        }
+    }
     let report = collect_text(agent, realm);
     agent
         .host_mut()
@@ -1093,6 +1216,22 @@ fn run_item(agent: &mut Agent<Scripted>, realm: &Realm, index: usize) {
         .push(format!(
             "{index}: {line}; steps {steps}; heap {bytes}; collect {report}"
         ));
+    let jobs = std::mem::take(&mut agent.host_mut().state_mut::<Transcript>().jobs);
+    for (number, job) in jobs {
+        let outcome = agent.run_job(job).unwrap();
+        let steps = agent.last_entry_steps().unwrap();
+        let shown = match outcome_text(agent, realm, outcome) {
+            Ok(()) => "normal".to_string(),
+            Err(shown) => shown,
+        };
+        agent
+            .host_mut()
+            .state_mut::<Transcript>()
+            .lines
+            .push(format!(
+                "{index}: job {number}: run_job {shown}; steps {steps}"
+            ));
+    }
 }
 
 /// The transcripts of two agents with equal limits and seeds that run the corpus in one
@@ -1157,6 +1296,99 @@ fn child_transcript(child: std::process::Child) -> String {
     }
 }
 
+/// What the two [`WEAK_ENTRIES`] left in a transcript, so that a transcript that equals
+/// another is also one that holds the claims the epic asks the corpus to compare: the held value
+/// of each cleanup callback (the callbacks print it), `deref()` after the collection for a
+/// dropped target and a kept one, an object and a Symbol alike, `unregister` for a token that
+/// was registered, for one that was not and on a registry with no cell, a live Symbol that is
+/// neither cleared as a target nor cleaned up as a cell, and the cleanup jobs the driver ran,
+/// each, in the order the hook was given them.
+///
+/// The callbacks of one job run in registration order (`host-interface.md`): the callbacks
+/// between two `run_job` lines are those of one job, and the callbacks of each job are asserted
+/// whole and in order. The order in which the jobs of one collection are handed to the host is
+/// not stated by the design and is not asserted here: the two runs of the test compare it.
+fn weak_references_are_read(lines: &[&str]) {
+    let at = |wanted: &str| {
+        lines
+            .iter()
+            .position(|line| *line == wanted)
+            .unwrap_or_else(|| {
+                panic!(
+                    "the transcript has no line {wanted:?}:\n{}",
+                    lines.join("\n")
+                )
+            })
+    };
+    let dropped = "gone,".repeat(WEAK_ENTRIES.0 + 1);
+    at(&format!("print deref {dropped}object"));
+    at("print unregister true false false");
+    at("print unregister empty false");
+    let mut callbacks: Vec<&str> = Vec::new();
+    let mut jobs: Vec<Vec<&str>> = Vec::new();
+    for line in lines {
+        if let Some(held) = line.strip_prefix("print cleanup ") {
+            callbacks.push(held);
+        } else if line.contains(": run_job ") {
+            jobs.push(std::mem::take(&mut callbacks));
+        }
+    }
+    assert!(callbacks.is_empty(), "a callback ran outside a job");
+    let numbers: Vec<String> = (0..WEAK_ENTRIES.0)
+        .map(|number| number.to_string())
+        .collect();
+    let mut first: Vec<&str> = numbers.iter().map(String::as_str).collect();
+    first.push("sym");
+    for expected in [
+        first,
+        vec!["a-late"],
+        // The callback writes `typeof wl.deref()` after the held value: the live Symbol is
+        // answered, and its cell, in the registry of `a-late`, is not cleaned up.
+        vec!["b0 symbol", "b1 symbol"],
+    ] {
+        assert!(
+            jobs.contains(&expected),
+            "no job whose callbacks run exactly {expected:?}, in this order: {jobs:?}"
+        );
+    }
+    assert_eq!(jobs.len(), 3, "the jobs of the corpus: {jobs:?}");
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.starts_with("print cleanup kept")
+                || line.starts_with("print cleanup live")),
+        "no callback for the cell of an object that lives, which was unregistered besides, or of a \
+         Symbol that lives"
+    );
+    let hooked: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.starts_with("hook host_enqueue_finalization_registry_cleanup_job "))
+        .collect();
+    let ran: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.contains(": run_job "))
+        .collect();
+    assert!(
+        hooked.len() >= 3 && hooked.len() == ran.len(),
+        "the hook kept {} jobs and the driver ran {}:\n{}",
+        hooked.len(),
+        ran.len(),
+        lines.join("\n")
+    );
+    for (number, (hook, run)) in hooked.iter().zip(&ran).enumerate() {
+        assert!(
+            hook.ends_with(&format!("FinalizationRegistryCleanup job {number}")),
+            "{hook}"
+        );
+        assert!(
+            run.contains(&format!(": job {number}: run_job normal; steps ")),
+            "the job {number} runs in the order the hook was given them, and normally: {run}"
+        );
+    }
+}
+
 /// HOST-133: the corpus run by two agents with equal limits and seeds in one process, and by
 /// child processes ([`host_133_children`]), gives the same transcript of hook calls, host
 /// function calls, outcomes, `last_entry_steps()`, `heap_bytes()` and collection reports, byte
@@ -1200,6 +1432,7 @@ fn host_133_same_calls_same_hooks_same_outcomes() {
             "the corpus reaches {expected:?}:\n{a}"
         );
     }
+    weak_references_are_read(&lines);
     for (child, transcript) in children.into_iter().map(child_transcript).enumerate() {
         assert_eq!(transcript, a, "child process {child} and this one");
     }

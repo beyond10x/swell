@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The tests that read the realm's room hold at every size of the realm
 summary: 'The lane slow is red on the wave branch: 4 of the 8 runs of test-realm-sizes, 8 failures, and more with each unit that adds to the realm; the tests hold budgets fitted to one size of the realm. One unit makes them read the realm''s share from their own agent.'
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T05:20:51Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-11-30T05:20:51Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -144,3 +144,25 @@ and by the coordinator.
   `story:the-bindings-realm-ceiling-counts-records-and-holds-at-every-size-of-the-realm`.
 - The collect rule keeps 652 tests (651 before): the slot-reuse test of the private-name
   evals.
+
+Round 2, delivered on 2026-11-30 (`impl/realmroom`: the head `72dc23c0`, merged as
+`5b2d8a69`; the correction `6640cbbb`, the head `5f115b5d` with the wave branch taken at
+`c344e704`), read by a second adversary pass and by the coordinator.
+
+- The cause: with every unit of slice 13 the realm holds 519 places, and five tests were
+  red at a size of the lane `test-realm-sizes`.
+- 21 tests in 17 files under `crates/swell/tests/` changed; no engine source. The lane
+  reads `realm-sizes: 0 run(s) red` at its sizes (4, 11, 17, 38, 64, 128, 200), and the
+  tests are green at k = 1 to 40, 100, 200, 300, 400, 512 and 1,024.
+- After the second pass: the two tests that read `live_bytes()` of the await using scopes
+  and of `filter` and `map` also check that six runs of a new agent reuse their slots; no
+  test runs the measured work before its reading (the band test of base64 takes its room
+  from free slots the host leaves and from a probe agent; the two `filter` tests make
+  their garbage with `slice`); the four sweeps of `typed_array_from_of.rs` assert that
+  they reach a refusal and a completion.
+- Four tests claim "nothing stays charged" and not the reuse of slots; their doc comments
+  say so (`builtins_weak_ref_checkpoints`, `using_scope_exits`, `builtins_map_and_set`,
+  `builtins_function`).
+- Not proven: the two reuse checks under the mutant at the other sizes of the lane.
+- Three older tests that miss a planted fault are a backlog draft:
+  `story:three-budget-tests-miss-a-balanced-charge-a-double-charge-and-a-small-overshoot`.
