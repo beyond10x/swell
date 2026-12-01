@@ -646,13 +646,19 @@ fn full_counts() -> bool {
     std::env::var("SWELL_FULL_COUNTS").is_ok_and(|value| value == "1")
 }
 
-/// The count of cases of a generated test: `full` in the lane `slow`, `sample` with a collection
-/// at every safe point (each case then costs about a second and a half), `gate` otherwise. The
-/// sample still reads the same code; the default mode, which the gate runs, keeps the count that
-/// finds a wrong byte.
-fn count(full: u32, gate: u32, sample: u32) -> u32 {
+/// The count of cases of a generated test: `full` in the lane `slow` (`SWELL_FULL_COUNTS=1`),
+/// `full_collect` in the lane's build with a collection at every safe point (each case there costs
+/// 0.05 to 0.07 CPU seconds at opt-level 1, and a test stays under 2.5 CPU seconds at its full
+/// count), `sample` with a collection at every safe point in the gate (each case then costs about
+/// a second and a half), `gate` otherwise. The smaller counts still read the same code; the
+/// default mode, which the gate and the lane run, keeps the count that finds a wrong byte.
+fn count(full: u32, full_collect: u32, gate: u32, sample: u32) -> u32 {
     if full_counts() {
-        full
+        if cfg!(feature = "collect-every-safe-point") {
+            full_collect
+        } else {
+            full
+        }
     } else if cfg!(feature = "collect-every-safe-point") {
         sample
     } else {
@@ -678,10 +684,11 @@ fn check_model(seed: u32, body: &str, expect_prefix: &str) {
 /// `slice` into a view of one buffer with the same element type equals the clause's byte loop
 /// (a model written in the script), for every element size, with the result before, at and
 /// behind the range read, and `start` and `end` in and out of the array: 200 cases in the gate,
-/// 270 in the lane `slow`, 1 with a collection at every safe point.
+/// 270 in the lane `slow` (27 with a collection at every safe point), 1 with a collection at every
+/// safe point in the gate.
 #[test]
 fn slice_of_one_type_over_one_buffer_equals_the_byte_loop() {
-    let cases = count(270, 200, 1);
+    let cases = count(270, 27, 200, 1);
     // At 200 cases the result goes behind the range read in some of them (that is the point).
     let prefix = if cases >= 200 {
         format!("ok {cases} true")
@@ -700,10 +707,11 @@ fn slice_of_one_type_over_one_buffer_equals_the_byte_loop() {
 
 /// `slice` into a view of one buffer with another element type equals the clause's element loop,
 /// for pairs of types of one size and of two sizes, Number and BigInt: 200 cases in the gate,
-/// 270 in the lane `slow`, 1 with a collection at every safe point.
+/// 270 in the lane `slow` (27 with a collection at every safe point), 1 with a collection at every
+/// safe point in the gate.
 #[test]
 fn slice_of_two_types_over_one_buffer_equals_the_element_loop() {
-    let cases = count(270, 200, 1);
+    let cases = count(270, 27, 200, 1);
     check_model(
         4_711,
         &format!(
@@ -718,11 +726,12 @@ fn slice_of_two_types_over_one_buffer_equals_the_element_loop() {
 /// Generated scenarios of `slice` and `subarray` (resizable and fixed buffers, a shrink, a
 /// growth or a detach in a `valueOf` and in the species constructor, results of every shape)
 /// reach no engine fault: each scenario ends in a value, a `TypeError` or a `RangeError`, and
-/// the agent goes on. Five seeds of 40 scenarios in the gate, of 150 in the lane `slow`, of 1 (one seed)
-/// with a collection at every safe point.
+/// the agent goes on. Five seeds of 40 scenarios in the gate, of 150 in the lane `slow` (7 with a
+/// collection at every safe point; the five seeds stay), of 1 (one seed) with a collection at every
+/// safe point in the gate.
 #[test]
 fn slice_and_subarray_reach_no_engine_fault_in_generated_scenarios() {
-    let scenarios = count(150, 40, 1);
+    let scenarios = count(150, 7, 40, 1);
     let seeds = if cfg!(feature = "collect-every-safe-point") && !full_counts() {
         1
     } else {

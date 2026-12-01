@@ -21,11 +21,18 @@ fn text(of: &str) -> Outcome {
 }
 
 /// How many cases a test that runs a model runs: `default` in the default mode, `collect` with a
-/// collection at every safe point (each builtin call then walks the whole heap), and `full` in
-/// the lane `slow` (`SWELL_FULL_COUNTS=1`, either mode).
-fn count(default: usize, collect: usize, full: usize) -> usize {
+/// collection at every safe point (each builtin call then walks the whole heap), `full` in the
+/// lane `slow` (`SWELL_FULL_COUNTS=1`) in the default mode, and `full_collect` in the lane's build
+/// with a collection at every safe point: a test stays under 2.5 CPU seconds alone at its full
+/// count, and there a case costs 0.01 to 0.08 CPU seconds at opt-level 1. Where a test has no
+/// `full_collect` of its own it passes its `full`.
+fn count(default: usize, collect: usize, full: usize, full_collect: usize) -> usize {
     if std::env::var("SWELL_FULL_COUNTS").is_ok_and(|value| value == "1") {
-        full
+        if cfg!(feature = "collect-every-safe-point") {
+            full_collect
+        } else {
+            full
+        }
     } else if cfg!(feature = "collect-every-safe-point") {
         collect
     } else {
@@ -531,7 +538,7 @@ fn opt_lit(o: Option<&str>) -> String {
 fn run_base64_cases(cases: &[Case]) {
     let mut agent = agent_with(big_limits()).unwrap();
     let realm = new_realm(&mut agent);
-    for batch in cases.chunks(count(150, 8, 150)) {
+    for batch in cases.chunks(count(150, 8, 150, 150)) {
         let mut src = String::from(PRELUDE);
         src.push_str("var cases = [");
         for (s, a, l, t) in batch {
@@ -626,22 +633,24 @@ out.join('\\n')");
 /// `fromBase64` and `setFromBase64`, in both alphabets and the three modes of `lastChunkHandling`,
 /// against the model on random Strings: tokens of the alphabet, padding, whitespace and junk, and
 /// valid texts with up to three edits, each with a target of random length. 500 cases in the
-/// default mode, 20 with a collection at every safe point, 2,100 in the lane `slow`.
+/// default mode, 20 with a collection at every safe point, 2,100 in the lane `slow` (140 with a
+/// collection at every safe point there).
 #[test]
 fn the_base64_decoders_match_a_model_of_the_clause_on_random_strings() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    let cases = gen_base64_cases(&mut rng, count(500, 20, 2100));
+    let cases = gen_base64_cases(&mut rng, count(500, 20, 2100, 140));
     run_base64_cases(&cases);
 }
 
 /// The same against the model on Strings of `A` of the lengths `2^k - 1` and `2^k` for each k up
 /// to n, each with targets of the exact size of the decode and of 3 more: n is 9
 /// (lengths to 512) in the default mode and in the lane `slow`, and 2 with a collection at every
-/// safe point.
+/// safe point; in the lane's build with a collection at every safe point n is 6 (lengths to 64),
+/// since the lengths 256 and 512 alone cost 2.2 and 4.5 CPU seconds there.
 #[test]
 fn the_base64_decoders_match_a_model_on_strings_of_each_length_to_512() {
     let mut cases = vec![];
-    for n in 0..=count(9, 2, 9) as u32 {
+    for n in 0..=count(9, 2, 9, 6) as u32 {
         for len in [(1usize << n) - 1, 1 << n] {
             let s = units(&"A".repeat(len));
             for t in [len / 4 * 3, len / 4 * 3 + 3] {
@@ -656,12 +665,14 @@ fn the_base64_decoders_match_a_model_on_strings_of_each_length_to_512() {
 /// bits of a final chunk of 2 or 3 characters, with and without `=` after it (the target is 0
 /// bytes, so `setFromBase64` answers at once and `fromBase64` is the one read). All 64 sextets in
 /// the default mode and in the lane `slow`; 2 of them (0, which has no extra bits, and 42, which
-/// has them in each chunk shape) with a collection at every safe point.
+/// has them in each chunk shape) with a collection at every safe point; 13 of them (every fifth,
+/// 0 to 60: the low two bits take all four values) in the lane's build with a collection at every
+/// safe point.
 #[test]
 fn the_final_sextet_of_a_base64_text_matches_a_model_in_the_three_modes() {
     let mut cases = vec![];
     // Every last sextet before padding: the extra bits of a final chunk of 2 or 3 characters.
-    for (i, c) in STD.iter().enumerate().step_by(count(1, 42, 1)) {
+    for (i, c) in STD.iter().enumerate().step_by(count(1, 42, 1, 5)) {
         let c = char::from(*c);
         let first = char::from(STD[(i * 7) % 64]);
         for last in ["strict", "loose", "stop-before-partial"] {
@@ -682,7 +693,8 @@ fn the_final_sextet_of_a_base64_text_matches_a_model_in_the_three_modes() {
 
 /// `fromHex` and `setFromHex` against the model on random Strings of hexits of both cases, junk
 /// and an odd length, each with a target of random length. 200 cases in the default mode, 20 with
-/// a collection at every safe point, 1,500 in the lane `slow`.
+/// a collection at every safe point, 1,500 in the lane `slow` (170 with a collection at every
+/// safe point there).
 #[test]
 fn the_hex_decoders_match_a_model_of_the_clause() {
     let mut rng = Rng(0xDEAD_BEEF_1234_5678);
@@ -698,7 +710,7 @@ fn the_hex_decoders_match_a_model_of_the_clause() {
         0xFF,
     ];
     let mut cases: Vec<(Vec<u16>, usize)> = vec![];
-    while cases.len() < count(200, 20, 1500) {
+    while cases.len() < count(200, 20, 1500, 170) {
         let n = rng.below(12);
         let mut s: Vec<u16> = (0..n)
             .map(|_| {
@@ -717,7 +729,7 @@ fn the_hex_decoders_match_a_model_of_the_clause() {
     }
     let mut agent = agent_with(big_limits()).unwrap();
     let realm = new_realm(&mut agent);
-    for batch in cases.chunks(count(200, 10, 200)) {
+    for batch in cases.chunks(count(200, 10, 200, 200)) {
         let mut src = String::from(PRELUDE);
         src.push_str("var cases = [");
         for (s, t) in batch {
@@ -769,19 +781,20 @@ out.join('\\n')");
 /// `toHex` against the model on random bytes of each length from 0 to 20, and back through
 /// `fromBase64` (`strict` with padding, `loose` without) and `fromHex` of the upper-case text:
 /// 1 array of each length in the default mode, 1 of each fourth length (0, 4, 8, ...) with a
-/// collection at every safe point, 8 of each length in the lane `slow`.
+/// collection at every safe point, 8 of each length in the lane `slow` (1 of each length, 0 to 20,
+/// with a collection at every safe point there).
 #[test]
 fn the_encoders_match_a_model_and_round_trip_through_the_decoders() {
     let mut rng = Rng(0x0123_4567_89AB_CDEF);
     let mut agent = agent_with(big_limits()).unwrap();
     let realm = new_realm(&mut agent);
     let mut rt: Vec<Vec<u8>> = vec![];
-    for len in (0..=20).step_by(count(1, 4, 1)) {
-        for _ in 0..count(1, 1, 8) {
+    for len in (0..=20).step_by(count(1, 4, 1, 1)) {
+        for _ in 0..count(1, 1, 8, 1) {
             rt.push((0..len).map(|_| rng.below(256) as u8).collect());
         }
     }
-    for batch in rt.chunks(count(60, 6, 60)) {
+    for batch in rt.chunks(count(60, 6, 60, 60)) {
         let mut src = String::from(PRELUDE);
         src.push_str("var cases = [");
         for b in batch {
@@ -1289,10 +1302,10 @@ fn the_memory_budget_refuses_the_text_of_an_encoder_and_its_string_each_in_its_b
 /// String, a bad padding, an odd hex length and a bad option) give back what they charged: after
 /// a round of them, a second round of the same size leaves the heap and the live bytes where the
 /// first left them. 100 iterations in the default mode, 20 with a collection at every safe
-/// point, 1,000 in the lane `slow`.
+/// point, 1,000 in the lane `slow` (250 with a collection at every safe point there).
 #[test]
 fn error_paths_give_the_charge_back() {
-    let iter = count(100, 20, 1000);
+    let iter = count(100, 20, 1000, 250);
     let template = "
 var s = 'AAAA'.repeat(200) + '!';
 var n = 0;
@@ -1358,7 +1371,7 @@ fn a_step_budget_in_the_middle_of_a_decode_gives_the_charge_back() {
         assert_eq!(agent.state(), AgentState::Alive);
         let mut readings = vec![];
         for _pass in 0..3 {
-            for _ in 0..count(rounds / 12, rounds / 20, rounds) {
+            for _ in 0..count(rounds / 12, rounds / 20, rounds, rounds) {
                 assert_eq!(
                     eval_text(&mut agent, &realm, call),
                     Outcome::Terminated(Termination::StepBudget)
