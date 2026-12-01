@@ -818,11 +818,12 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
 
 ## The gate's numbers
 
-`slot --timeout 30m task check-runner` on 2026-12-01, on `wave/big-3` at `6a01dd4a`, the
-head with slices 13, 15, 16 and 18 delivered and the unit on the run loop's instructions
-merged (the commit after it changes this section only), on the pool's build node, load
-6.62 on 32 cores. Every check passed and the run exited 0: the test steps took 17.9 s of
-their 120 (232.7 CPU seconds, of them `test` 168.5 and `test-collect` 54.3; 32 cores
+`slot --timeout 30m task check-runner` on 2026-12-01, on `wave/big-3` at `820f862f`, the
+head with slices 13, 15, 16 and 18 delivered and the units on the run loop's instructions
+and on the lane's tests of slice 13 merged (the commit after it changes this section only),
+on the pool's build node, load
+5.66 on 32 cores. Every check passed and the run exited 0: the test steps took 17.9 s of
+their 120 (232.6 CPU seconds, of them `test` 168.5 and `test-collect` 54.2; 32 cores
 have no entry in the table of CPU seconds, so the `gate-cpu` line prints no bound). The
 step `test` runs in two runs since
 `story:gate-test-steps-hold-the-budget-on-the-slower-runner`, 3,708 tests at opt-level 1
@@ -831,7 +832,10 @@ test steps (the line `build-tests opt-level 1`). Since
 `story:the-gate-test-steps-keep-room-under-their-budget-on-the-forge` the planted scripts
 run in the lane `slow` and the gate compares the digest of their sources, and since
 `story:the-gate-test-steps-end-within-their-budget-on-a-loaded-node` the step
-`test-collect` runs the 719 tests its rule keeps. On `23a06a16`, the head of this pull
+`test-collect` runs the 719 tests its rule keeps. The lane `slow` on `820f862f`, one pool
+job on the node, read `slow-time lane 448.8 of 900, longest part slow-test262 173.9 of 600`;
+on `a9ccf58a`, pushed without that run, the forge's lane ended red in `slow-tests` (run
+46558548797, AMD EPYC 7763, `slow-time slow-test262 565.8`). On `23a06a16`, the head of this pull
 request before both stories, the forge's runner of 4 cores took 128.9 s of the 120, of
 them `test` 39.9, `test-collect` 37.2 and the planted scripts 41.2 (436.9 CPU seconds;
 run 46310840395, AMD EPYC 7763), and the lane `slow` read 833.1 s of its 900 there,
@@ -891,7 +895,7 @@ the 3,018 tests its filter leaves out as ignored:
 
 ```
 runner-env-check: check-runner sets CI=true GITHUB_ACTIONS=true CARGO_TERM_COLOR=always CARGO_INCREMENTAL=0: CI and GITHUB_ACTIONS as the runner sets them, and the 2 variable(s) .github/workflows/check.yml sets for task check
-python-check: no Python file among 4263 file(s)
+python-check: no Python file among 4266 file(s)
 kill-check: no kill with two dashes after its signal operand in 212 file(s)
 forbid-unsafe-check: 10 crate root(s), each with #![forbid(unsafe_code)]
 libm-check: no forbidden call under 301 file(s)
@@ -918,10 +922,10 @@ bench-schema-check: 3 result file(s) hold to bench/schema/swell-bench-1.json
 test-main: 9 crate(s) with tests, each with one integration-test binary and its tests/main.rs as generated
 test-binaries-check: 19 test executables, 9 integration-test binaries in 9 packages, none with a .debug_ section
 build-tests: Finished `test` profile [unoptimized] target(s) in 0.01s
-build-tests opt-level 1: Finished `collect` profile [optimized] target(s) in 0.01s
-build-collect: Finished `collect` profile [optimized] target(s) in 0.01s
+build-tests opt-level 1: Finished `collect` profile [optimized] target(s) in 1m 00s
+build-collect: Finished `collect` profile [optimized] target(s) in 1m 00s
 build-collect: 10 test executables in target/collect/deps, none with a .debug_ section
-build-faults: Finished `test` profile [unoptimized] target(s) in 0.01s
+build-faults: Finished `test` profile [unoptimized] target(s) in 17.46s
 build-conform-engine: Finished `test` profile [unoptimized] target(s) in 0.04s
 build-conform-engine: Finished `dev` profile [unoptimized] target(s) in 0.04s
 build-test262-runner: Finished `release` profile [optimized] target(s) in 0.00s
@@ -929,12 +933,12 @@ gate-runner: 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 64772600 k
 test: swell::main 2887 at opt-level 1, 131 at opt-level 0
 test: 3708 tests at opt-level 1, 592 at opt-level 0
 19 test binaries: 4300 passed, 0 failed, 3 ignored
-gate-time test 8.2
+gate-time test 8.3
 test-doc: 8 test suites: 27 passed, 0 failed, 0 ignored
 gate-time test-doc 3.1
 test-collect: 2 test binaries: 719 passed, 0 failed, 2707 ignored
 test-collect: the rule kept 719 tests, COLLECT_GATE_COUNT holds 719
-gate-time test-collect 2.8
+gate-time test-collect 2.7
 test-faults: 1 test binaries: 3 passed, 0 failed, 3018 ignored
 gate-time test-faults 0.2
 conform-engine: 3 test binaries: 39 passed, 0 failed, 0 ignored
@@ -960,13 +964,13 @@ test262: 288 lines of conformance/test262/expected.txt; sources digest 3dabd9f62
 gate-time test262-check 0.1
 test262-moves: 2031 case(s) moved, 3:78 4:337 5:278 6:694 7:60 8:378 9:29 10:83 11:4 12:64 13:22 18:4; slices 1 to 19: 44931 85794
 gate-time test262-moves-check 1.6
-gate-selftest-check: 336 sources of the planted scripts (tests/gate/sources.txt); digest 6eeda6e33b167a30389fb2b9f22c3bea289013f19fcb6a33b6a08b108d42066e equals tests/gate/selftest.digest
+gate-selftest-check: 336 sources of the planted scripts (tests/gate/sources.txt); digest ea74c7e63bb0cb868e130a011db00cac5edead410ca84170350715b73295b7e6 equals tests/gate/selftest.digest
 workflow: 29 line(s) of tests/gate/sources.txt in each of the 2 paths block(s) of ./.github/workflows/slow.yml
 gate-time gate-selftest-check 0.1
-gate-time test-steps 17.9 of 120, cpu 232.7, load 6.62 on 32 cores
+gate-time test-steps 17.9 of 120, cpu 232.6, load 5.66 on 32 cores
 gate-time yardstick 3.4 s: conform-engine 1.8 and test262-moves-check 1.6
-gate-cpu test-steps 232.7, no bound for 32 cores: test 168.5, test-doc 3.7, test-collect 54.3, test-faults 0.2, conform-engine 4.2, test262-check 0.1, test262-moves-check 1.6, gate-selftest-check 0.1
-gate-time: no file of 358 under target/*/deps changed while the test steps ran
+gate-cpu test-steps 232.6, no bound for 32 cores: test 168.5, test-doc 3.7, test-collect 54.2, test-faults 0.2, conform-engine 4.2, test262-check 0.1, test262-moves-check 1.6, gate-selftest-check 0.1
+gate-time: no file of 387 under target/*/deps changed while the test steps ran
 ```
 
 The refusal ceiling is `SPEC_REFUSALS_MAX` in `taskfiles/spec.yml` (41); a change to `spec/`
