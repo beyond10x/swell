@@ -7,7 +7,7 @@ title: The lane slow fits its bound on the slower runner with seventeen slices
 summary: On the forge's slower runner model the lane slow reads over its 900 s after waves big-3 and big-4. Its CPU seconds on 4 cores are measured by part, build and run, and work is cut until the lane, scaled to that model, reads at most 800 s.
 relations:
 - depends_on: story:the-lane-slow-installs-every-tool-the-gate-installs
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -163,6 +163,33 @@ Second round, on the operator's choice, delivered on 2026-12-01 by the unit `lan
   `slow-test262` start with `test262-fetch`, and `slow-fetch-check` in `forge-check` refuses a
   job that runs a task reading the checkout before it is fetched
   (`review-result:selftestfetch-coordinator-read`).
+
+Third round, on the operator's choice of a third job, delivered on 2026-12-01 by the unit
+`lane3` (`impl/lane3` at `e31589c8`, on the base `cd566f6e`), read by the coordinator
+(`review-result:lane3-coordinator-read`):
+
+- The job of the realm sizes has two parts: slow-realm-sizes-build (a wrapper task that
+  runs build-realm-sizes) and test-realm-sizes, each with its own slow-time line, so the
+  builds and the 21 runs each stay under the part's 600 s; on the forge the runs alone read
+  332.2 s and the builds of the profile collect 375 s in the job of the tests. A wrapper, not
+  build-realm-sizes itself, because test-realm-sizes calls build-realm-sizes too and
+  slow-jobs-check would count the part twice.
+- build-realm-sizes has run: once (so test-realm-sizes' own call does nothing in the job)
+  and builds the test profile in the background beside its two builds of the profile collect.
+- task slow runs the jobs in the order tests, realm-sizes, test262 (the brief lists test262
+  first): the job that holds the planted scripts runs last, so a plain run before the digest
+  is written runs six of the seven parts before it stops at the digest check. The workflow
+  keeps its order (test262, tests, realm-sizes); the forge runs the jobs side by side.
+- tests/gate/slow-collect-builds-beside-the-lane-and-ends-with-it.sh case 3a follows the
+  order (the lane fails in the job of the tests) and gains 3a' (the job of test262 alone) and
+  case 7 (the job of the realm sizes makes exactly the three builds test-realm-sizes reads).
+- tests/gate/slow-fetch-check-...sh case 1 and 3: with the planted scripts in the job of
+  test262, after slow-test262's fetch, gate-selftest without its own fetch passes with the
+  committed workflow; the refusal is shown with a planted workflow whose job of the realm
+  sizes runs slow-gate-selftest.
+- On 4 CPUs of the build node, the node shared (load 88 to 90 at two starts): the job of
+  the tests 388.6 s, the job of the realm sizes 372.7 s, the job of test262 258.0 s. The
+  forge's lines of the three jobs follow with the push.
 
 ## The operator's choice
 
