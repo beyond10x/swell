@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The run loop runs no more instructions than before the merges of the wave
 summary: The wave head runs 1.8 to 4.6 % more instructions than a commit 43 engine merges before it; three merges add them in the run loop (the operand stack entries of using, the dispatch that left the inlined form, the typed array test of indexed access). The loop is brought back to within 1 %.
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T00:25:18Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T00:25:19Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -130,4 +130,19 @@ Delivered on 2026-12-01 by the unit `runloop` (`impl/runloop`: `8b79f0d8`, `ec36
   every one of its 85,556 runs, the stack tests pass in both profiles.
 - The story names no test and the unit adds none: the count is held by the gate step of
   `story:the-gate-holds-the-instruction-count-of-two-short-scripts` once it is built.
-- No adversary pass was run.
+- One adversary pass, asked for by the session that decides for the operator, looked for a
+  box of an entry left unfreed, freed twice, or credited twice or not at all: green, three
+  notes, each infeasible. The drop is skipped only for an entry that is a value, which
+  holds no box (`interp/mod.rs` `truncate_stack`, `interp/dispatch.rs` `replace_entries`,
+  `interp/plain.rs` `discard_top` and `overwrite_value`). Five planted mutants fail tests
+  that existed before the unit: a missing or a double credit fails six, among them
+  `using_scope_exits::the_heap_returns_after_every_way_out_of_a_scope`. The recursion
+  that holds every scope open ends in `MemoryBudget` at the same depth on the base and on
+  the head. The 60 cases of the pass are not committed: several run 5 to 9 s, over the
+  bound of a test, and the existing tests fail every mutant.
+- One memory check on the build node: the release shell of `c13e7cf9` under valgrind's
+  memcheck over a script that leaves a `using` scope in 15 ways, 100,000 times each
+  (1,900,000 disposer calls, counted by the script). Definitely, indirectly and possibly
+  lost: 0 bytes. 39,606,360 allocations, 39,606,358 frees; 548 bytes in 2 blocks are in
+  use at exit, the same as after 1,000 rounds. The shell built before the unit reads the
+  same 402,360 allocations and 402,358 frees at 1,000 rounds.
