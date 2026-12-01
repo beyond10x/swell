@@ -7,7 +7,7 @@ title: The lane slow fits its bound on the slower runner with seventeen slices
 summary: On the forge's slower runner model the lane slow reads over its 900 s after waves big-3 and big-4. Its CPU seconds on 4 cores are measured by part, build and run, and work is cut until the lane, scaled to that model, reads at most 800 s.
 relations:
 - depends_on: story:the-lane-slow-installs-every-tool-the-gate-installs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -189,3 +189,13 @@ Acceptance of the second round:
 - The static check red on two planted `slow.yml` files: a part in neither job, a part in both.
 - On the forge, both jobs' lines `slow-time lane <s> of 900` on the head of the pull request
   that holds the unit, with the runner's model, each under 900.
+
+On 2026-12-01 at 10:10 CET the operator chose a third job, after the forge read the job of the
+tests on `cd55c76e` at about 971 s from its start to its failure (run 46609860831, AMD EPYC
+7763: `slow-tests` 480.0, of it 375 s waiting for the background builds, `test-realm-sizes`
+332.2, `slow-test-collect` 42.5, `stack-profiles` 43.2, the planted scripts about 70): the
+lane runs as three jobs, test262 with the planted scripts and the stack profiles; `slow-tests`
+and `slow-test-collect` with their builds; `test-realm-sizes` with its own builds. Each job
+keeps the bound of 900 s and each part 600 s. The acceptance above holds per job; the
+static check holds three jobs; the estimate on 4 CPUs of the build node is no longer the
+proof: the forge's lines of all three jobs are.
