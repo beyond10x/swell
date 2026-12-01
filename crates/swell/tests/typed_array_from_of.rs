@@ -875,10 +875,14 @@ fn from_and_of_have_the_shape_the_spec_gives_them() {
 
 /// Past `reentry_depth` the answer is a `RangeError`, on the stack the limits promise: seven
 /// eighths of `Limits::min_stack_bytes()`, in a child process (the test thread's own 2 MiB
-/// holds fewer than 256 re-entries).
+/// holds fewer than 256 re-entries). With a collection at every safe point the limit is 50 and
+/// the shallow nesting 20: the collector traces every activation at every safe point, so the
+/// cost grows with the square of the depth, and the test at 256 took 9.7 CPU seconds alone in
+/// that mode (1.7 at 50); a test stays under 2.5 CPU seconds. The nesting past
+/// the limit still re-enters through `from` and `of` at each level.
 #[test]
 fn nesting_past_the_reentry_limit_is_a_range_error_not_a_fault() {
-    let stack = stack_with_room(limits());
+    let stack = stack_with_room(nesting_limits());
     on_bounded_stack(
         test_path!("nesting_past_the_reentry_limit_is_a_range_error_not_a_fault"),
         stack,
@@ -887,18 +891,33 @@ fn nesting_past_the_reentry_limit_is_a_range_error_not_a_fault() {
     .unwrap();
 }
 
+/// The limits of the test above: `reentry_depth` 256, and 50 with a collection at every safe point.
+fn nesting_limits() -> swell::Limits {
+    let mut limits = limits();
+    if collect_mode() {
+        limits.reentry_depth = 50;
+    }
+    limits
+}
+
 fn beyond_the_reentry_limit() {
-    let mut agent = agent_with(limits()).unwrap();
+    let mut agent = agent_with(nesting_limits()).unwrap();
     let realm = new_realm(&mut agent);
-    let script = wrap(
+    let shallow = if collect_mode() { 20 } else { 50 };
+    let script = wrap(&format!(
         r#"
-        function nest(d) { return Int8Array.from([1], function () { return d > 0 ? nest(d - 1)[0] + 1 : 0; }); }
-        function nestOf(d) { return Int8Array.of({ valueOf() { return d > 0 ? nestOf(d - 1)[0] + 1 : 0; } }); }
-        return [E(() => nest(2000)), E(() => nestOf(2000)), E(() => nest(50)), E(() => nestOf(50))].join('|');"#,
-    );
+        function nest(d) {{ return Int8Array.from([1], function () {{ return d > 0 ? nest(d - 1)[0] + 1 : 0; }}); }}
+        function nestOf(d) {{ return Int8Array.of({{ valueOf() {{ return d > 0 ? nestOf(d - 1)[0] + 1 : 0; }} }}); }}
+        return [E(() => nest(2000)), E(() => nestOf(2000)), E(() => nest({shallow})), E(() => nestOf({shallow}))].join('|');"#
+    ));
     let got = eval_text(&mut agent, &realm, &script);
     assert_eq!(agent.state(), AgentState::Alive);
-    assert_eq!(got, text("throws RangeError|throws RangeError|50|50"));
+    assert_eq!(
+        got,
+        text(&format!(
+            "throws RangeError|throws RangeError|{shallow}|{shallow}"
+        ))
+    );
 }
 
 #[test]
