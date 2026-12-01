@@ -101,8 +101,12 @@ tasks:
       of 120 s.
 
       First stack-modules-check: each test of STACK_TESTS lies in a module of STACK_MODULES.
-      Then, for <profile> release and stack-debug, "cargo rustc --locked --color never --profile
-      <profile> -p swell --test main --message-format json-render-diagnostics -- --cfg
+      Then, for <profile> release and stack-debug, both at once (two build directories, so
+      neither waits for the other's lock; one after the other, the lane's 4 cores sat mostly
+      idle for both: 31.3 s of wall for 31.5 CPU seconds on 4 cores of the build node, story
+      the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices), with each exit
+      status in .out/build-stack-profiles-<profile>.status, "cargo rustc --locked --color
+      never --profile <profile> -p swell --test main --message-format json-render-diagnostics -- --cfg
       test_modules=\"<module>\" ..." with one --cfg per module of STACK_MODULES. cargo rustc
       passes the arguments after -- to the test target alone, so the library swell and its
       dependencies build as in any other build of the profile: the release build of swell is
@@ -137,11 +141,15 @@ tasks:
         libdir=$(rustc --print target-libdir)
         [ -n "$triple" ] && [ -n "$libdir" ] || { echo "build-stack-profiles: rustc names no host triple or library directory"; exit 1; }
         for profile in release stack-debug; do
+          rm -f ".out/build-stack-profiles-$profile.binaries.json" ".out/build-stack-profiles-$profile.status"
+          { cargo rustc --locked --color never --profile "$profile" -p swell --test main --message-format json-render-diagnostics -- "$@" > ".out/build-stack-profiles-$profile.json" 2> ".out/build-stack-profiles-$profile.log"; echo $? > ".out/build-stack-profiles-$profile.status"; } &
+        done
+        wait
+        for profile in release stack-debug; do
           log=.out/build-stack-profiles-$profile.log
           json=.out/build-stack-profiles-$profile.json
           meta=.out/build-stack-profiles-$profile.binaries.json
-          rm -f "$meta"
-          if ! cargo rustc --locked --color never --profile "$profile" -p swell --test main --message-format json-render-diagnostics -- "$@" > "$json" 2> "$log"; then
+          if [ "$(cat ".out/build-stack-profiles-$profile.status" 2>/dev/null)" != 0 ]; then
             cat "$log"
             echo "build-stack-profiles: the build of the test binary of swell in the profile $profile failed"
             exit 1
