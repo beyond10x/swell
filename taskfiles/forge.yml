@@ -9,17 +9,153 @@ vars:
 
 tasks:
   forge-check:
-    desc: Fail when the gate's compiler or check-runner's variables differ from what the forge's runner has, or when the release workflow and its documents disagree; runs toolchain-check, runner-env-check and release-targets-check.
+    desc: Fail when the gate's compiler or check-runner's variables differ from what the forge's runner has, when the lane's workflow installs fewer tools than the gate's, or when the release workflow and its documents disagree; runs toolchain-check, workflow-tools-check, runner-env-check and release-targets-check.
     summary: |
       The local gate equals the forge (the organization's rule of that name; story
-      local-gate-equals-forge). Runs toolchain-check, then runner-env-check, then
+      local-gate-equals-forge). Runs toolchain-check, then workflow-tools-check (story
+      the-lane-slow-installs-every-tool-the-gate-installs), then runner-env-check, then
       release-targets-check (story releases-ship-static-binaries); each prints its line, and
       the first that fails stops it. Reads no build output and builds nothing.
     silent: true
     cmds:
       - task: toolchain-check
+      - task: workflow-tools-check
       - task: runner-env-check
       - task: release-targets-check
+
+  workflow-tools-check:
+    desc: Fail when a step "Install ..." of check.yml is not a step of slow.yml with the same name, env and run.
+    summary: |
+      Fail when the lane's workflow installs fewer tools than the gate's (story
+      the-lane-slow-installs-every-tool-the-gate-installs). The lane slow runs planted scripts
+      that call the tools the gate installs; a tool its workflow does not install fails there on
+      the forge only, where the build node has every tool installed. Every step of
+      CHECK_WORKFLOW (default .github/workflows/check.yml) whose name starts with "Install "
+      must be a step of SLOW_WORKFLOW (default .github/workflows/slow.yml) with the same name,
+      the same env and the same run (the keys if, id and the like may differ: check.yml skips an
+      install for a change that is only planning or site, the lane never does).
+
+      Both files are read as text, under the key steps:, with awk; nothing of the forge is
+      called. A step is a line "- <key>:" at the indent of the first one; its keys stand two
+      columns right of the dash; the lines of env and run are the lines of their blocks, blank
+      lines inside included, compared as written after the key's indent.
+
+      A step the lane lacks is named as "workflow-tools-check: <slow>: lacks the step "<name>"
+      that <check>:<line> has". An env or run that differs is named as "workflow-tools-check:
+      <slow>:<line>: the step "<name>" differs in env|run from <check>:<line>: <slow text>
+      against <check text>" (the first line that differs; "nothing" where a block is shorter).
+      A missing file, and a CHECK_WORKFLOW with no step "Install ..." fail too. It prints
+      "workflow-tools-check: <n> install step(s) of <check> are in <slow> with the same name,
+      env and run". tests/gate/workflow-tools-check-refuses-a-lane-without-a-tool-of-the-gate.sh
+      holds it.
+    silent: true
+    vars:
+      CHECK_WORKFLOW: '{{.CHECK_WORKFLOW | default ".github/workflows/check.yml"}}'
+      SLOW_WORKFLOW: '{{.SLOW_WORKFLOW | default ".github/workflows/slow.yml"}}'
+    env:
+      CHECK_WORKFLOW: '{{.CHECK_WORKFLOW}}'
+      SLOW_WORKFLOW: '{{.SLOW_WORKFLOW}}'
+    cmds:
+      - |
+        for f in "$CHECK_WORKFLOW" "$SLOW_WORKFLOW"; do
+          [ -f "$f" ] || { echo "workflow-tools-check: $f is missing"; exit 1; }
+        done
+        awk '
+          function close_step(  k, i, n) {
+            if (open && name ~ /^Install /) {
+              for (k = 1; k <= 2; k++) {
+                n = cnt[k]
+                while (n > 0 && txt[k, n] == "") n--
+                cnt[k] = n
+              }
+              if (!((f, name) in seen)) {
+                seen[f, name] = 1
+                nsteps[f]++
+                order[f, nsteps[f]] = name
+                at[f, name] = namenr
+                for (k = 1; k <= 2; k++) {
+                  size[f, name, k] = cnt[k]
+                  for (i = 1; i <= cnt[k]; i++) { body[f, name, k, i] = txt[k, i]; nr[f, name, k, i] = lnr[k, i] }
+                }
+              }
+            }
+            open = 0; name = ""; cnt[1] = 0; cnt[2] = 0; key = 0
+          }
+          function keyline(s, nrn,  k, v) {
+            key = 0
+            if (match(s, /^[A-Za-z_-]+:/) == 0) return
+            k = substr(s, 1, RLENGTH - 1)
+            v = substr(s, RLENGTH + 1)
+            sub(/^[ \t]+/, "", v)
+            if (k == "name") {
+              gsub(/^["\047]|["\047]$/, "", v)
+              name = v; namenr = nrn
+            } else if (k == "env" || k == "run") {
+              key = (k == "env") ? 1 : 2
+              if (v != "") { cnt[key]++; txt[key, cnt[key]] = v; lnr[key, cnt[key]] = nrn }
+            }
+          }
+          FNR == 1 { close_step(); f++; file[f] = FILENAME; instep = 0; sind = -1 }
+          {
+            line = $0
+            sub(/[ \t\r]+$/, "", line)
+            ind = line; sub(/[^ ].*$/, "", ind); ind = length(ind)
+            text = substr(line, ind + 1)
+          }
+          !instep {
+            if (line ~ /^ *steps:$/) instep = 1
+            next
+          }
+          line == "" { if (key) { cnt[key]++; txt[key, cnt[key]] = ""; lnr[key, cnt[key]] = FNR }; next }
+          text ~ /^#/ && ind <= sind + 2 { next }
+          sind < 0 && text ~ /^- / { sind = ind }
+          ind < sind || (ind == sind && text !~ /^- /) { close_step(); instep = 0; next }
+          ind == sind && text ~ /^- / {
+            close_step(); open = 1
+            keyline(substr(text, 3), FNR)
+            next
+          }
+          !open { next }
+          ind == sind + 2 { keyline(text, FNR); next }
+          ind > sind + 2 && key {
+            cnt[key]++
+            txt[key, cnt[key]] = substr(line, sind + 3)
+            lnr[key, cnt[key]] = FNR
+          }
+          END {
+            close_step()
+            if (f != 2) { print "workflow-tools-check: awk read " f " file(s), not 2"; exit 1 }
+            chk = file[1]; slw = file[2]
+            if (nsteps[1] == 0) { print "workflow-tools-check: " chk " has no step whose name starts with \"Install \""; exit 1 }
+            bad = 0
+            for (s = 1; s <= nsteps[1]; s++) {
+              nm = order[1, s]
+              if (!((2, nm) in seen)) {
+                print "workflow-tools-check: " slw ": lacks the step \"" nm "\" that " chk ":" at[1, nm] " has"
+                bad++
+                continue
+              }
+              for (k = 1; k <= 2; k++) {
+                a = size[2, nm, k]; b = size[1, nm, k]
+                n = (a > b) ? a : b
+                for (i = 1; i <= n; i++) {
+                  x = (i <= a) ? body[2, nm, k, i] : "nothing"
+                  y = (i <= b) ? body[1, nm, k, i] : "nothing"
+                  if (x != y || i > a || i > b) {
+                    sx = (i <= a) ? nr[2, nm, k, i] : at[2, nm]
+                    sy = (i <= b) ? nr[1, nm, k, i] : at[1, nm]
+                    sub(/^[ \t]+/, "", x); sub(/^[ \t]+/, "", y)
+                    print "workflow-tools-check: " slw ":" sx ": the step \"" nm "\" differs in " ((k == 1) ? "env" : "run") " from " chk ":" sy ": " x " against " y
+                    bad++
+                    break
+                  }
+                }
+              }
+            }
+            if (bad) exit 1
+            print "workflow-tools-check: " nsteps[1] " install step(s) of " chk " are in " slw " with the same name, env and run"
+          }
+        ' "$CHECK_WORKFLOW" "$SLOW_WORKFLOW"
 
   release-targets-check:
     desc: Fail when the release workflow does not build the release's seven targets, a musl and a Windows binary with the C runtime linked in and checked so, or when docs/releasing.md or website/docs/embedding.md names or counts other archives than it builds.
