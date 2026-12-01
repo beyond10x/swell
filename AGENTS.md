@@ -284,6 +284,9 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
   a workflow names a compiler, when the toolchain step of `.github/workflows/check.yml` lacks a
   component or target that `rust-toolchain.toml` names (`clippy`, `llvm-tools`;
   `x86_64-unknown-none`) or reads no value from that file's `components` or `targets` key, when
+  a step `Install ...` of `.github/workflows/check.yml` is not a step of
+  `.github/workflows/slow.yml` with the same name, `env` and `run` (`workflow-tools-check`: the
+  planted scripts run in the lane and call the tools the gate installs), when
   `GATE_RUNNER_ENV` differs from the variables of `.github/workflows/check.yml`, or when
   `.github/workflows/release-build.yml` is not the release's seven targets (`RELEASE_TARGETS`
   of `taskfiles/forge.yml`) built and checked with the C runtime linked in on musl and Windows,

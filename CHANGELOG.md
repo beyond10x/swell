@@ -1467,6 +1467,14 @@ Every number below comes from the gate, `task check`, on the released commit.
 - The workflow of the shared source gates (`.github/workflows/shared-gates.yml`) is pinned at
   the revision of the gates that scans a candidate in batches; the earlier one refused the
   pull request of the wave for its size.
+- The lane `slow` installs `ess` on the forge, as the gate does
+  (`story:the-lane-slow-installs-every-tool-the-gate-installs`): the planted script
+  `suite-refuses-a-refusal-count-above-the-ceiling` calls it, and since the planted scripts
+  run in the lane its workflow lacked the step, so the lane ended `gate-selftest: 161 passed,
+  1 failed` on the forge and passed on the build node. A new static check of the gate,
+  `workflow-tools-check` (a part of `forge-check`), fails when a step `Install ...` of
+  `.github/workflows/check.yml` is not a step of `.github/workflows/slow.yml` with the same
+  name, `env` and `run`.
 ### Fixed
 
 - The lane's background build of the profile collect ends with the lane on the forge too:
