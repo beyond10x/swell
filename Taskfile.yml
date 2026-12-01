@@ -458,6 +458,15 @@ tasks:
       (crates/swell/src/heap/collect.rs, option_env!), the tests when they run; every build and
       run of this task sets it.
 
+      The order (story the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices):
+      first the work of the test profile, which no background build of the lane uses, while
+      those builds of the profile collect still run (cargo holds a profile's build directory
+      locked, and a list or run of the profile collect waits for the lane's build): the build
+      opt0, then the collect mode's tests of the stack rule (its lines, its two nextest
+      configurations and its run at opt-level 0); then the default mode, the library part of
+      the collect mode and the collect mode's tests printed "other", each of the profile
+      collect after the build it reads.
+
       The default mode (story slow-lane-holds-its-bound-on-the-slower-runner, step 2) runs in
       two parts split as the gate's step test splits the workspace: the task test-split, with
       the run's filter (those terms and "(binary_id(swell::main) &
@@ -626,36 +635,7 @@ tasks:
         rm -f .out/slow-tests.status .out/slow-tests-opt1.status .out/slow-tests-collect.status .out/slow-tests-collect-lib.status .out/slow-tests-collect-opt1.status
       - |
         {{.SLOW_WAIT}}
-        if [ '{{.SLOW_COLLECT}}' = lane ]; then slow_wait opt1 '{{.TEST_OPT1_ARGS}}'; else built opt1 '{{.TEST_OPT1_ARGS}}'; fi
         built opt0 '--workspace --locked --profile default'
-        exe={{shellQuote .TASK_EXE}}
-        case $exe in /*) ;; */*) exe={{shellQuote .USER_WORKING_DIR}}/$exe ;; esac
-        "$exe" test-split SPLIT_RUN=slow-tests SPLIT_FILTER="$(cat .out/slow-tests.filter)" SPLIT_ARGS='--workspace --locked --profile default' SPLIT_OPT1_TARGETS= SPLIT_EXCLUDE= SPLIT_FULL_COUNTS=1 SPLIT_BUILT_BY='the background build opt1 of slow-collect-start or this task, and its build opt0,' || exit 1
-        filter=$(cat .out/slow-tests.filter)
-        rm -f .out/slow-tests-opt1-junit.xml target/nextest/default/junit.xml
-        if [ -s .out/slow-tests-list-opt1.txt ]; then
-          status=0
-          {{.NO_STACK_TESTS}}=1 SWELL_FULL_COUNTS=1 cargo nextest run {{.TEST_OPT1_ARGS}} --config-file "$(pwd)/.out/slow-tests-opt1-nextest.toml" -E "$filter" > .out/slow-tests-opt1.log 2>&1 || status=$?
-          echo "$status" > .out/slow-tests-opt1.status
-          if [ -f target/nextest/default/junit.xml ]; then cp target/nextest/default/junit.xml .out/slow-tests-opt1-junit.xml; fi
-        fi
-        if [ -s .out/slow-tests-list-opt0.txt ]; then
-          status=0
-          SWELL_FULL_COUNTS=1 cargo nextest run --workspace --locked --profile default --config-file "$(pwd)/.out/slow-tests-opt0-nextest.toml" -E "$filter" > .out/slow-tests.log 2>&1 || status=$?
-          echo "$status" > .out/slow-tests.status
-        fi
-      - task: nextest-report
-        if: '[ -f .out/slow-tests-opt1.status ]'
-        vars: {STEP: slow-tests, PREFIX: 'slow-tests opt-level 1: ', LOG: .out/slow-tests-opt1.log, STATUS: .out/slow-tests-opt1.status, JUNIT: .out/slow-tests-opt1-junit.xml, MIN_PASSED: '1'}
-      - task: nextest-report
-        if: '[ -f .out/slow-tests.status ]'
-        vars: {STEP: slow-tests, PREFIX: 'slow-tests opt-level 0: ', LOG: .out/slow-tests.log, STATUS: .out/slow-tests.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1'}
-      - |
-        {{.SLOW_WAIT}}
-        bad=0
-        if [ -f .out/slow-tests-opt1.status ]; then compiled .out/slow-tests-opt1.log 'slow-tests opt-level 1' 'the build opt1 (slow-collect-start in the lane, this task run alone)' || bad=1; fi
-        if [ -f .out/slow-tests.status ]; then compiled .out/slow-tests.log 'slow-tests opt-level 0' 'the build opt0 of this task' || bad=1; fi
-        exit "$bad"
       - |
         swell=$(cat .out/slow-tests-collect.filter)
         lib=$(cat .out/slow-tests-collect.lib)
@@ -699,6 +679,46 @@ tasks:
           fi
         done
       - |
+        swell=$(cat .out/slow-tests-collect.filter)
+        [ -n "$swell" ] || exit 0
+        status=0
+        SWELL_FULL_COUNTS=1 cargo nextest run --locked -p swell --features collect-every-safe-point --config-file "$(pwd)/.out/slow-tests-collect-not-other-nextest.toml" --profile default -E "$swell" > .out/slow-tests-collect.log 2>&1 || status=$?
+        echo "$status" > .out/slow-tests-collect.status
+      - task: nextest-report
+        if: '[ -f .out/slow-tests-collect.status ]'
+        vars: {STEP: slow-tests-collect, PREFIX: 'slow-tests collect-every-safe-point: ', LOG: .out/slow-tests-collect.log, STATUS: .out/slow-tests-collect.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1'}
+      - |
+        {{.SLOW_WAIT}}
+        if [ '{{.SLOW_COLLECT}}' = lane ]; then slow_wait opt1 '{{.TEST_OPT1_ARGS}}'; else built opt1 '{{.TEST_OPT1_ARGS}}'; fi
+        exe={{shellQuote .TASK_EXE}}
+        case $exe in /*) ;; */*) exe={{shellQuote .USER_WORKING_DIR}}/$exe ;; esac
+        "$exe" test-split SPLIT_RUN=slow-tests SPLIT_FILTER="$(cat .out/slow-tests.filter)" SPLIT_ARGS='--workspace --locked --profile default' SPLIT_OPT1_TARGETS= SPLIT_EXCLUDE= SPLIT_FULL_COUNTS=1 SPLIT_BUILT_BY='the background build opt1 of slow-collect-start or this task, and its build opt0,' || exit 1
+        filter=$(cat .out/slow-tests.filter)
+        rm -f .out/slow-tests-opt1-junit.xml target/nextest/default/junit.xml
+        if [ -s .out/slow-tests-list-opt1.txt ]; then
+          status=0
+          {{.NO_STACK_TESTS}}=1 SWELL_FULL_COUNTS=1 cargo nextest run {{.TEST_OPT1_ARGS}} --config-file "$(pwd)/.out/slow-tests-opt1-nextest.toml" -E "$filter" > .out/slow-tests-opt1.log 2>&1 || status=$?
+          echo "$status" > .out/slow-tests-opt1.status
+          if [ -f target/nextest/default/junit.xml ]; then cp target/nextest/default/junit.xml .out/slow-tests-opt1-junit.xml; fi
+        fi
+        if [ -s .out/slow-tests-list-opt0.txt ]; then
+          status=0
+          SWELL_FULL_COUNTS=1 cargo nextest run --workspace --locked --profile default --config-file "$(pwd)/.out/slow-tests-opt0-nextest.toml" -E "$filter" > .out/slow-tests.log 2>&1 || status=$?
+          echo "$status" > .out/slow-tests.status
+        fi
+      - task: nextest-report
+        if: '[ -f .out/slow-tests-opt1.status ]'
+        vars: {STEP: slow-tests, PREFIX: 'slow-tests opt-level 1: ', LOG: .out/slow-tests-opt1.log, STATUS: .out/slow-tests-opt1.status, JUNIT: .out/slow-tests-opt1-junit.xml, MIN_PASSED: '1'}
+      - task: nextest-report
+        if: '[ -f .out/slow-tests.status ]'
+        vars: {STEP: slow-tests, PREFIX: 'slow-tests opt-level 0: ', LOG: .out/slow-tests.log, STATUS: .out/slow-tests.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1'}
+      - |
+        {{.SLOW_WAIT}}
+        bad=0
+        if [ -f .out/slow-tests-opt1.status ]; then compiled .out/slow-tests-opt1.log 'slow-tests opt-level 1' 'the build opt1 (slow-collect-start in the lane, this task run alone)' || bad=1; fi
+        if [ -f .out/slow-tests.status ]; then compiled .out/slow-tests.log 'slow-tests opt-level 0' 'the build opt0 of this task' || bad=1; fi
+        exit "$bad"
+      - |
         {{.SLOW_WAIT}}
         lib=$(cat .out/slow-tests-collect.lib)
         [ -n "$lib" ] || exit 0
@@ -715,15 +735,6 @@ tasks:
       - task: nextest-report
         if: '[ -f .out/slow-tests-collect-lib.status ]'
         vars: {STEP: slow-tests-collect-lib, PREFIX: 'slow-tests collect-every-safe-point library: ', LOG: .out/slow-tests-collect-lib.log, STATUS: .out/slow-tests-collect-lib.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1'}
-      - |
-        swell=$(cat .out/slow-tests-collect.filter)
-        [ -n "$swell" ] || exit 0
-        status=0
-        SWELL_FULL_COUNTS=1 cargo nextest run --locked -p swell --features collect-every-safe-point --config-file "$(pwd)/.out/slow-tests-collect-not-other-nextest.toml" --profile default -E "$swell" > .out/slow-tests-collect.log 2>&1 || status=$?
-        echo "$status" > .out/slow-tests-collect.status
-      - task: nextest-report
-        if: '[ -f .out/slow-tests-collect.status ]'
-        vars: {STEP: slow-tests-collect, PREFIX: 'slow-tests collect-every-safe-point: ', LOG: .out/slow-tests-collect.log, STATUS: .out/slow-tests-collect.status, JUNIT: target/nextest/default/junit.xml, MIN_PASSED: '1'}
       - |
         {{.SLOW_WAIT}}
         swell=$(cat .out/slow-tests-collect.filter)

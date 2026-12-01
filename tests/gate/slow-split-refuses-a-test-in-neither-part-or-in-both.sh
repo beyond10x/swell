@@ -23,7 +23,9 @@
 #    SWELL_FULL_COUNTS=1, and the part at opt-level 1 of test-realm-sizes with the guard
 #    SWELL_NO_STACK_TESTS=1.
 # 1. A test in neither part: the list of slow-tests at opt-level 1 drops deep::runs_on_any_stack.
-#    task slow-tests fails, naming it "in neither run", and the stub ran no test.
+#    task slow-tests fails, naming it "in neither run", and the stub ran no test of the
+#    split (no run of the default mode and none of the profile collect); the collect mode's
+#    stack tests, which slow-tests runs in the test profile before the split, may have run.
 # 2. A test in both parts: the list of test-realm-sizes at opt-level 1 adds the room test on a
 #    bounded stack. task test-realm-sizes fails, naming it "in both runs", and the stub ran no
 #    test.
@@ -171,7 +173,8 @@ if STUB_DROP='swell::main deep::runs_on_any_stack' go neither slow-tests; then
 fi
 grep -qxF 'slow-tests: swell::main deep::runs_on_any_stack is in neither run' "$dir/neither.out" ||
   fail "task slow-tests did not name the test in neither part ($dir/neither.out)"
-! grep -q '^run ' "$dir/stub-neither.log" || fail "task slow-tests ran tests although a test is in neither part ($dir/stub-neither.log)"
+! grep -q -e '^run profile=collect ' -e '^run profile=[a-z0-9-]* features=none ' "$dir/stub-neither.log" ||
+  fail "task slow-tests ran tests of the split although a test is in neither part ($dir/stub-neither.log)"
 
 # 2. A test in both parts of test-realm-sizes's default mode.
 plant both

@@ -32,7 +32,9 @@
 # - STUB_BUILD=fail|hang: a build (--no-run) in the profile collect whose arguments hold the
 #   word STUB_BUILD_MATCH (any, when it is empty) prints "error: planted build failure" and
 #   exits 3, or writes its process number to STUB_DIR/build.pid and sleeps 120 s;
-#   STUB_BUILD_SECS: every build sleeps that long before its Finished line;
+#   STUB_BUILD_SECS: every build in the profile collect sleeps that long before its Finished
+#   line (a build of the test profile does not, so the lane's foreground build opt0 takes none
+#   of the seconds a script gives the background builds);
 # - STUB_COMPILE=<profile>: a run in that profile whose arguments hold the word
 #   STUB_COMPILE_MATCH (any, when it is empty) prints a cargo Compiling line first;
 # - STUB_COMPILE_LIST=<profile>: a list in that profile prints a Compiling line on stderr;
@@ -97,7 +99,7 @@ if [ "$cmd" = run ] && [ "$norun" = 1 ]; then
       esac
     fi
   fi
-  [ -n "${STUB_BUILD_SECS:-}" ] && sleep "$STUB_BUILD_SECS"
+  [ "$profile" = collect ] && [ -n "${STUB_BUILD_SECS:-}" ] && sleep "$STUB_BUILD_SECS"
   echo "build end $env_ args: $*" >> "$log"
   echo "    Finished \`$profile\` profile [unoptimized] target(s) in 0.00s" >&2
   exit 0

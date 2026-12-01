@@ -15,7 +15,8 @@
 # (swell-num: only the runs at opt-level 1 of the default modes name that package).
 # 1. The default mode of slow-tests at opt-level 1 compiles: task slow-tests fails with
 #    "slow-tests opt-level 1: compiled 1 crate(s), which ... builds before the run: swell
-#    (.out/slow-tests-opt1.log)" and runs nothing of the collect mode.
+#    (.out/slow-tests-opt1.log)" and runs nothing of the collect mode in the profile collect
+#    (its stack tests run in the test profile before the default mode).
 # 2. Its part at opt-level 0 compiles (the run of --workspace in the test profile): the same with
 #    "slow-tests opt-level 0: compiled 1 crate(s)".
 # 3. The library's run of the collect mode compiles (--lib): task slow-tests fails with
@@ -26,7 +27,8 @@
 #    before the runs" and "realm-sizes: 1 run(s) red".
 # 5. The list of slow-tests' part at opt-level 1 compiles (STUB_COMPILE_LIST=collect): task
 #    slow-tests fails with "slow-tests: the list compiled 1 crate(s), which ... builds before
-#    it: swell (.out/slow-tests-list-opt1.txt.log)" and runs no test.
+#    it: swell (.out/slow-tests-list-opt1.txt.log)" and runs no test of the split and none of
+#    the profile collect (the collect mode's stack tests ran before the split).
 # 6. The list of test-realm-sizes' part at opt-level 1 compiles: task test-realm-sizes
 #    REALM_SIZES=4 fails with "realm-sizes: the list compiled 1 crate(s), which the task
 #    build-realm-sizes builds before it: swell (.out/realm-sizes-list-opt1.txt.log)" and runs
@@ -114,7 +116,7 @@ go clean '' '' test-realm-sizes REALM_SIZES=4 || fail "task test-realm-sizes exi
 if go opt1 collect swell-num slow-tests; then fail "task slow-tests exited 0 with a Compiling line in its run at opt-level 1 ($dir/opt1.out)"; fi
 grep -q '^slow-tests opt-level 1: compiled 1 crate(s), which .* builds before the run: swell (\.out/slow-tests-opt1\.log)$' "$dir/opt1.out" ||
   fail "task slow-tests did not name the Compiling line of .out/slow-tests-opt1.log ($dir/opt1.out)"
-! grep -q '^run .*features=collect-every-safe-point' "$dir/stub-opt1.log" || fail "task slow-tests ran the collect mode after a run at opt-level 1 that compiled ($dir/stub-opt1.log)"
+! grep -q '^run profile=collect features=collect-every-safe-point' "$dir/stub-opt1.log" || fail "task slow-tests ran the collect mode after a run at opt-level 1 that compiled ($dir/stub-opt1.log)"
 
 # 2. The default mode at opt-level 0 compiles.
 if go opt0 test --workspace slow-tests; then fail "task slow-tests exited 0 with a Compiling line in its run at opt-level 0 ($dir/opt0.out)"; fi
@@ -136,7 +138,8 @@ grep -qxF 'realm-sizes: 1 run(s) red' "$dir/realm.out" || fail "task test-realm-
 if STUB_COMPILE_LIST=collect go list '' '' slow-tests; then fail "task slow-tests exited 0 with a Compiling line in the list of its part at opt-level 1 ($dir/list.out)"; fi
 grep -q '^slow-tests: the list compiled 1 crate(s), which .* builds before it: swell (\.out/slow-tests-list-opt1\.txt\.log)$' "$dir/list.out" ||
   fail "task slow-tests did not name the Compiling line of .out/slow-tests-list-opt1.txt.log ($dir/list.out)"
-! grep -q '^run ' "$dir/stub-list.log" || fail "task slow-tests ran tests after a list that compiled ($dir/stub-list.log)"
+! grep -q -e '^run profile=collect ' -e '^run profile=[a-z0-9-]* features=none ' "$dir/stub-list.log" ||
+  fail "task slow-tests ran tests of the split or of the profile collect after a list that compiled ($dir/stub-list.log)"
 
 # 6. The list of test-realm-sizes' part at opt-level 1 compiles: the same, naming build-realm-sizes.
 if STUB_COMPILE_LIST=collect go realmlist '' '' test-realm-sizes REALM_SIZES=4; then fail "task test-realm-sizes exited 0 with a Compiling line in the list of its part at opt-level 1 ($dir/realmlist.out)"; fi
