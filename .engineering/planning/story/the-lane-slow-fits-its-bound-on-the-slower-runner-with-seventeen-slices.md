@@ -7,7 +7,7 @@ title: The lane slow fits its bound on the slower runner with seventeen slices
 summary: On the forge's slower runner model the lane slow reads over its 900 s after waves big-3 and big-4. Its CPU seconds on 4 cores are measured by part, build and run, and work is cut until the lane, scaled to that model, reads at most 800 s.
 relations:
 - depends_on: story:the-lane-slow-installs-every-tool-the-gate-installs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -150,6 +150,13 @@ Second round, on the operator's choice, delivered on 2026-12-01 by the unit `lan
   not parts.
 - On 4 CPUs of the build node, with the factor 1.336: the job of test262 279.4 s, the job of
   the tests 707.4 s, both under 800. The forge's lines follow with the push.
+- A forge defect after the merge (`9afbff1f`, run 46600822757): the job of the tests failed
+  14 s after its start, before any test, when two cargo calls installed the components of
+  `rust-toolchain.toml` at once (`could not rename` on `rust-std-x86_64-unknown-none`). The
+  unit `rustupwarm` (`impl/rustupwarm` at `f37c9f92`): `slow-open` calls `rustc --version`
+  alone first, both jobs' toolchain steps install `llvm-tools` and the target, and
+  `slow-proxy-check` in `forge-check` refuses a job whose first cargo call has no such call
+  before it (`review-result:rustupwarm-coordinator-read`).
 
 ## The operator's choice
 
