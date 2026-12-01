@@ -1440,6 +1440,21 @@ Every number below comes from the gate, `task check`, on the released commit.
   of the test262 runner (`story:a-script-of-millions-of-statements-fits-the-memory-budget`).
 
 
+- The run loop runs the instructions it ran 43 engine merges earlier in the unreleased work
+  (`story:the-run-loop-runs-no-more-instructions-than-before-the-waves-merges`,
+  `story:a-requested-collection-costs-the-safe-point-no-second-flag-read`). With the
+  entries of the operand stack that hold a box (`using`), the drop of an entry became a
+  function of its own, called for every value that left the stack; the branch ran 1.82 to
+  4.56 % more instructions on five benchmark scripts than 43 engine merges before (one
+  process each under valgrind's cachegrind, "I refs", release build of the shell). A
+  value now leaves the stack, or is written over, with no such call
+  (`Agent::truncate_stack`, `Agent::replace_entries`, the plain loop), and
+  `Agent::safe_point` reads one flag: a request of the host for a collection
+  (`Cx::request_collection`) sets `collect_pending`. Against the commit before those
+  merges: are-we-fast-yet Towers +0.29 %, Richards -0.82 %, Bounce -1.42 %; bench-v8
+  Richards -1.13 %, DeltaBlue -1.67 %. No answer and no charge of steps or bytes moves.
+  The timed rows of the benchmark files are not measured again for this change.
+
 ### Fixed
 
 - The lane's background build of the profile collect ends with the lane on the forge too:
