@@ -36,8 +36,8 @@ tasks:
       Fail when a job of the lane's workflow installs fewer tools than the gate's (story
       the-lane-slow-installs-every-tool-the-gate-installs). The lane slow runs planted scripts
       that call the tools the gate installs; a tool its workflow does not install fails there on
-      the forge only, where the build node has every tool installed. The lane runs as two jobs,
-      each on a runner of its own (the operator's choice of 2026-12-01, story
+      the forge only, where the build node has every tool installed. The lane runs as three jobs,
+      each on a runner of its own (the operator's choices of 2026-12-01, story
       the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices), so every step of
       CHECK_WORKFLOW (default .github/workflows/check.yml) whose name starts with "Install "
       must be a step of each job of SLOW_WORKFLOW (default .github/workflows/slow.yml) with the
@@ -188,17 +188,19 @@ tasks:
   slow-jobs-check:
     desc: Fail when the jobs of slow.yml do not run, together, each part of task slow exactly once.
     summary: |
-      The lane slow runs as two jobs of .github/workflows/slow.yml (the operator's choice of
+      The lane slow runs as three jobs of .github/workflows/slow.yml (the operator's choices of
       2026-12-01, story the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices),
-      each running one task of task slow (slow-job-test262, slow-job-tests). A part that no job
+      each running one task of task slow (slow-job-test262, slow-job-tests,
+      slow-job-realm-sizes). A part that no job
       runs is a check the forge never makes, with every job green; a part that two jobs run
       costs its seconds twice and puts its time on a clock it was taken off. So the jobs of
       SLOW_WORKFLOW (default .github/workflows/slow.yml) must run, together, each part of task
       LANE_TASK (default slow) exactly once.
 
       A part is a task that a task calls right before a call of gate-time with LABEL slow-time
-      (the part's line "slow-time <step> <seconds>"): slow-test262, slow-tests,
-      slow-test-collect, test-realm-sizes, test-stack-profiles and slow-gate-selftest. The parts
+      (the part's line "slow-time <step> <seconds>"): slow-test262, test-stack-profiles,
+      slow-gate-selftest, slow-tests, slow-test-collect, slow-realm-sizes-build and
+      test-realm-sizes. The parts
       of a task are the parts it calls and those of every task it calls, a task: or defer: of
       its cmds, at any depth (a call deeper than 20 is not followed), each as often as it is
       called. The tasks are read from Taskfile.yml and taskfiles/*.yml (TASK_FILES), the flat
@@ -670,7 +672,7 @@ tasks:
       would install them from the file when cargo first runs, as it did here; the inputs make
       the forge's install the same, in its toolchain step, whatever its rustup does. slow.yml
       (components: clippy, llvm-tools and targets: x86_64-unknown-none in each of its jobs, as
-      check.yml; the two jobs of the lane start cargo calls together, which is why
+      check.yml; two jobs of the lane start two cargo calls together, which is why
       slow-proxy-check holds that slow-open calls the proxy alone first) and release-build.yml
       (targets: the release target of its matrix, no task) are not compared: neither runs a
       step that needs llvm-tools or x86_64-unknown-none, and rustup installs both from the file

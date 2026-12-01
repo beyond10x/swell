@@ -1,5 +1,5 @@
 #!/bin/sh
-# The lane slow runs as two jobs (the operator's choice of 2026-12-01, story
+# The lane slow runs as three jobs (the operator's choices of 2026-12-01, story
 # the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices): task slow runs the
 # task of each job one after the other in one task process, as the forge runs each job on a
 # runner of its own. Each job starts its own clock (gate-time-start) and ends with its own
@@ -8,16 +8,17 @@
 # which job it is: "slow-job <job>, parts <part> ...".
 # No part runs: as slow-time-refuses-a-clock-of-another-run.sh, in a directory of its own whose
 # Taskfile.yml includes taskfiles/gate-time.yml.
-#   1. A task lane of the planted Taskfile.yml calls the tasks job-a (one timed part, part-a)
-#      and job-b (two, part-b1 and part-b2), each of them gate-time-start, its parts' gate-time
-#      lines with LABEL slow-time and slow-time-sum with SLOW_JOB a or b. It exits 0 and prints
-#      two lines "slow-time lane ...", the first right after "slow-job a, parts part-a", the
-#      second right after "slow-job b, parts part-b1 part-b2" (the second job's sum holds no
-#      line of the first), and two lines "slow-time clock ...".
+#   1. A task lane of the planted Taskfile.yml calls the tasks job-a (one timed part, part-a),
+#      job-b (two, part-b1 and part-b2) and job-c (one, part-c), each of them gate-time-start,
+#      its parts' gate-time lines with LABEL slow-time and slow-time-sum with SLOW_JOB a, b or c.
+#      It exits 0 and prints three lines "slow-time lane ...", the first right after "slow-job
+#      a, parts part-a", the second right after "slow-job b, parts part-b1 part-b2", the third
+#      right after "slow-job c, parts part-c" (a later job's sum holds no line of an earlier
+#      one), and three lines "slow-time clock ...".
 #   2. slow-time-sum without SLOW_JOB prints no line "slow-job ...", as a lane of one job did.
 #   3. A job-b whose part-b1 is planted over the part bound (SLOW_PART_BUDGET=0.5 and a part
-#      of 1 s) fails in job b after job a passed: the first job's line is printed, and the
-#      second job's refusal names part-b1.
+#      of 1 s) fails in job b after job a passed: the first job's line is printed, the
+#      second job's refusal names part-b1, and job c does not run.
 # Run from the repository root: sh tests/gate/slow-time-sums-each-job-on-its-own-clock.sh
 unset CI GITHUB_ACTIONS FORCE_COLOR CLICOLOR_FORCE CARGO_TARGET_DIR SLOW_LANE_BUDGET SLOW_PART_BUDGET SLOW_JOB
 export NO_COLOR=1 CARGO_TERM_COLOR=never
@@ -37,28 +38,31 @@ lane=$(awk -F '"' '/SLOW_LANE_BUDGET:.*default/ { print $2; exit }' taskfiles/ga
 printf "version: '3'\n\nincludes:\n  gate:\n    taskfile: %s\n    flatten: true\n" "$(pwd)/taskfiles/gate-time.yml" > "$dir/run/Taskfile.yml" ||
   fail "cannot write the planted Taskfile.yml"
 printf '%s\n' '' 'tasks:' \
-  '  lane:' '    cmds:' '      - task: job-a' '      - task: job-b' \
+  '  lane:' '    cmds:' '      - task: job-a' '      - task: job-b' '      - task: job-c' \
   '  job-a:' '    cmds:' '      - task: gate-time-start' '      - task: gate-time' \
   '        vars: {STEP: part-a, LABEL: slow-time}' '      - task: slow-time-sum' '        vars: {SLOW_JOB: a}' \
   '  job-b:' '    cmds:' '      - task: gate-time-start' '      - sleep {{.B1_SECS | default "0"}}' '      - task: gate-time' \
   '        vars: {STEP: part-b1, LABEL: slow-time}' '      - task: gate-time' \
   '        vars: {STEP: part-b2, LABEL: slow-time}' '      - task: slow-time-sum' '        vars: {SLOW_JOB: b}' \
+  '  job-c:' '    cmds:' '      - task: gate-time-start' '      - task: gate-time' \
+  '        vars: {STEP: part-c, LABEL: slow-time}' '      - task: slow-time-sum' '        vars: {SLOW_JOB: c}' \
   '  alone:' '    cmds:' '      - task: gate-time-start' '      - task: gate-time' \
   '        vars: {STEP: part-a, LABEL: slow-time}' '      - task: slow-time-sum' >> "$dir/run/Taskfile.yml" ||
   fail "cannot write the planted lane"
 t() { task -d "$dir/run" "$@"; }
 
-# 1. Two jobs in one task process: two sums, each after its job's line.
-t lane > "$dir/lane.out" 2>&1 || fail "a lane of two jobs in one task process was refused ($dir/lane.out)"
-[ "$(grep -c '^slow-time lane ' "$dir/lane.out")" = 2 ] || fail "the lane of two jobs did not print two lines \"slow-time lane ...\" ($dir/lane.out)"
-[ "$(grep -c '^slow-time clock ' "$dir/lane.out")" = 2 ] || fail "the lane of two jobs did not print two lines \"slow-time clock ...\" ($dir/lane.out)"
+# 1. Three jobs in one task process: three sums, each after its job's line.
+t lane > "$dir/lane.out" 2>&1 || fail "a lane of three jobs in one task process was refused ($dir/lane.out)"
+[ "$(grep -c '^slow-time lane ' "$dir/lane.out")" = 3 ] || fail "the lane of three jobs did not print three lines \"slow-time lane ...\" ($dir/lane.out)"
+[ "$(grep -c '^slow-time clock ' "$dir/lane.out")" = 3 ] || fail "the lane of three jobs did not print three lines \"slow-time clock ...\" ($dir/lane.out)"
 awk '
-  /^slow-time lane / { n++; if (n == 1 && prev == "slow-job a, parts part-a") a = 1; if (n == 2 && prev == "slow-job b, parts part-b1 part-b2") b = 1 }
+  /^slow-time lane / { n++; if (n == 1 && prev == "slow-job a, parts part-a") a = 1; if (n == 2 && prev == "slow-job b, parts part-b1 part-b2") b = 1; if (n == 3 && prev == "slow-job c, parts part-c") c = 1 }
   { prev = $0 }
-  END { exit !(a && b) }
-' "$dir/lane.out" || fail "the lines \"slow-time lane ...\" do not come right after \"slow-job a, parts part-a\" and \"slow-job b, parts part-b1 part-b2\" ($dir/lane.out)"
+  END { exit !(a && b && c) }
+' "$dir/lane.out" || fail "the lines \"slow-time lane ...\" do not come right after \"slow-job a, parts part-a\", \"slow-job b, parts part-b1 part-b2\" and \"slow-job c, parts part-c\" ($dir/lane.out)"
 grep -qE "^slow-time lane [0-9]+\\.[0-9] of $lane, longest part part-a " "$dir/lane.out" || fail "job a's sum names no longest part part-a ($dir/lane.out)"
 grep -qE "^slow-time lane [0-9]+\\.[0-9] of $lane, longest part part-b[12] " "$dir/lane.out" || fail "job b's sum names no longest part of its own ($dir/lane.out)"
+grep -qE "^slow-time lane [0-9]+\\.[0-9] of $lane, longest part part-c " "$dir/lane.out" || fail "job c's sum names no longest part part-c ($dir/lane.out)"
 
 # 2. No SLOW_JOB: no slow-job line.
 t alone > "$dir/alone.out" 2>&1 || fail "a lane of one job was refused ($dir/alone.out)"
@@ -73,5 +77,6 @@ grep -q '^slow-job a, parts part-a$' "$dir/over.out" || fail "job a printed no l
 grep -qE '^slow-time: the part part-b1 ran [0-9]+\.[0-9] s, over the bound of 0.5 s for a part$' "$dir/over.out" ||
   fail "job b's refusal did not name part-b1 ($dir/over.out)"
 ! grep -q '^slow-time: the part part-a ' "$dir/over.out" || fail "job a's part was refused at 0.5 s; the planted part-a ran over it, the case does not show job b's own sum ($dir/over.out)"
+! grep -q '^slow-job c, ' "$dir/over.out" || fail "job c ran after job b failed ($dir/over.out)"
 
 echo "$name: ok"

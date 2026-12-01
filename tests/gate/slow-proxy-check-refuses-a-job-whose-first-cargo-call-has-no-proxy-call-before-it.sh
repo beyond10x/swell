@@ -13,12 +13,13 @@
 # TASK_FILES (default Taskfile.yml taskfiles/*.yml) and SLOW_WORKFLOW (default the committed
 # file); here copies under .out/gate-tests/<name>/.
 #   0. the committed tree passes and prints its line,
-#   1. a copy of Taskfile.yml whose slow-open lacks the proxy call is refused, naming both jobs,
-#      each with its first cargo call (in build-test262-runner for the job of test262, in
-#      slow-collect-start for the job of the tests) and the missing call,
+#   1. a copy of Taskfile.yml whose slow-open lacks the proxy call is refused, naming the three
+#      jobs, each with its first cargo call (in build-test262-runner for the job of test262, in
+#      slow-collect-start for the job of the tests, in build-realm-sizes for the job of the
+#      realm sizes) and the missing call,
 #   2. a copy of the workflow whose job of test262 runs task build-test262-runner (a task
 #      whose first command is a cargo call) in place of task slow-job-test262 is refused,
-#      naming that task and not the other job,
+#      naming that task and neither other job,
 #   3. a copy of Taskfile.yml with a cargo call planted before the proxy call in slow-open is
 #      refused: the order, not the presence, is what is held.
 # Run from the repository root:
@@ -52,12 +53,14 @@ job_of() {
 # 0. The committed tree.
 task -d . slow-proxy-check > "$dir/committed.out" 2>&1 ||
   fail "slow-proxy-check refused the committed tree ($dir/committed.out)"
-grep -q "^slow-proxy-check: the 2 job(s) of $committed call the toolchain's proxy (rustc --version) before their first cargo call: " "$dir/committed.out" ||
-  fail "slow-proxy-check printed no line \"the 2 job(s) of $committed call the toolchain's proxy (rustc --version) before their first cargo call: ...\" ($dir/committed.out)"
+grep -q "^slow-proxy-check: the 3 job(s) of $committed call the toolchain's proxy (rustc --version) before their first cargo call: " "$dir/committed.out" ||
+  fail "slow-proxy-check printed no line \"the 3 job(s) of $committed call the toolchain's proxy (rustc --version) before their first cargo call: ...\" ($dir/committed.out)"
 tests_job=$(job_of "$committed" "task slow-job-tests")
 [ -n "$tests_job" ] || fail "no job of $committed runs task slow-job-tests; the planted copies below would not differ"
 t262_job=$(job_of "$committed" "task slow-job-test262")
 [ -n "$t262_job" ] || fail "no job of $committed runs task slow-job-test262; the planted copies below would not differ"
+realm_job=$(job_of "$committed" "task slow-job-realm-sizes")
+[ -n "$realm_job" ] || fail "no job of $committed runs task slow-job-realm-sizes; the planted copies below would not differ"
 grep -qxF '      - rustc --version' Taskfile.yml ||
   fail "Taskfile.yml has no command \"- rustc --version\" at the indent of a task's cmds; the planted copies below would not differ"
 
@@ -76,6 +79,8 @@ grep -qF "slow-proxy-check: $committed: the job $t262_job runs task slow-job-tes
   fail "slow-proxy-check did not name the job $t262_job and its first cargo call in build-test262-runner ($dir/missing.out)"
 grep -qF "slow-proxy-check: $committed: the job $tests_job runs task slow-job-tests, whose first cargo call (task slow-collect-start:" "$dir/missing.out" ||
   fail "slow-proxy-check did not name the job $tests_job and its first cargo call in slow-collect-start ($dir/missing.out)"
+grep -qF "slow-proxy-check: $committed: the job $realm_job runs task slow-job-realm-sizes, whose first cargo call (task build-realm-sizes:" "$dir/missing.out" ||
+  fail "slow-proxy-check did not name the job $realm_job and its first cargo call in build-realm-sizes ($dir/missing.out)"
 grep -qF "comes before any call of the toolchain's proxy alone (rustc --version)" "$dir/missing.out" ||
   fail "slow-proxy-check did not name the missing proxy call ($dir/missing.out)"
 
@@ -87,8 +92,10 @@ if task -d . slow-proxy-check SLOW_WORKFLOW="$workflow" > "$dir/run.out" 2>&1; t
 fi
 grep -qF "slow-proxy-check: $workflow: the job $t262_job runs task build-test262-runner, whose first cargo call (task build-test262-runner:" "$dir/run.out" ||
   fail "slow-proxy-check did not name the job $t262_job running task build-test262-runner ($dir/run.out)"
-! grep -qF "the job $tests_job runs" "$dir/run.out" ||
-  fail "slow-proxy-check named the job $tests_job, which still opens with the proxy call ($dir/run.out)"
+for other in "$tests_job" "$realm_job"; do
+  ! grep -qF "the job $other runs" "$dir/run.out" ||
+    fail "slow-proxy-check named the job $other, which still opens with the proxy call ($dir/run.out)"
+done
 
 # 3. The proxy call after a cargo call: a cargo call planted as the first command of slow-open.
 awk '
