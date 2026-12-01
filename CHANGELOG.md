@@ -1482,6 +1482,15 @@ Every number below comes from the gate, `task check`, on the released commit.
   (172.6 to 134.7 s on 4 CPUs of the build node), and `build-stack-profiles` builds its two
   profiles at once. No run and no count of the lane changes. Measured there, the lane needs
   about 2,630 CPU seconds; on the forge's slower runner model it is still over its 900 s.
+- The lane `slow` runs as two jobs of `.github/workflows/slow.yml`
+  (`story:the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices`, the
+  operator's choice): `slow-job-test262`, test262 with the build of its runner, and
+  `slow-job-tests`, every other part; each has its own clock and line `slow-time lane <s> of
+  900`, and `task slow` runs both one after the other. `forge-check` refuses a `slow.yml`
+  whose jobs do not run each part of `task slow` once (`slow-jobs-check`), and
+  `workflow-tools-check` holds every install step in each job. The lane builds `lib` and
+  `collect` of the profile collect in one cargo call. On 4 CPUs of the build node the jobs
+  read 209.1 and 529.5 s.
 
 ### Fixed
 
