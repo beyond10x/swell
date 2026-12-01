@@ -11,6 +11,17 @@ Every number below comes from the gate, `task check`, on the released commit.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-01
+
+Ten more delivery slices pass every case of test262 they hold in every run: 4 numbers and
+dates, 8 classes, 9 collections, proxy and reflect, 11 modules, 12 BigInt, 13 binary data, 15
+iterator helpers and resources (`using`), 16 weak references, 17 tail calls and 18 Annex B;
+17 of 19 are delivered (`conformance/slices-delivered.txt`). 44,310 of the 44,812 selected
+test262 cases pass, up from 25,943 in 0.12.0 (`test262 total 53801 8982 7 44812 44310 502
+0`). Open: slice 14, shared memory and `Atomics` (`test262-slice 14 598 1192 112 7 479 0 479
+0`), and slice 19, the staging tests (`test262-slice 19 634 1143 0 0 634 612 22 0`). The host
+interface changes; "Host interface" below names each change.
+
 ### Added
 
 - `Math.random`, a story of the fourth slice: each realm holds a xoshiro256** generator
@@ -3105,7 +3116,8 @@ language; it is a small part of the standard, and the limits below say how small
   `swell = { git = "https://github.com/beyond10x/swell", tag = "0.1.0" }`.
 - Measured on x86_64 Linux with rustc 1.99.1 only.
 
-[Unreleased]: https://github.com/beyond10x/swell/compare/0.12.0...HEAD
+[Unreleased]: https://github.com/beyond10x/swell/compare/0.13.0...HEAD
+[0.13.0]: https://github.com/beyond10x/swell/releases/tag/0.13.0
 [0.12.0]: https://github.com/beyond10x/swell/releases/tag/0.12.0
 [0.11.0]: https://github.com/beyond10x/swell/releases/tag/0.11.0
 [0.10.0]: https://github.com/beyond10x/swell/releases/tag/0.10.0
