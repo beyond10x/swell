@@ -288,8 +288,27 @@ tasks:
       test-opt1-vars-check and test-opt1-profile-check with STEP slow (the refusals of a
       caller's value that task slow's summary names), then gate-time-start, which starts the
       job's clock, and slow-runner.
+
+      Before all of that, one call of the toolchain's proxy alone, "rustc --version", with no
+      other cargo or rustc call beside it. rust-toolchain.toml names a component (llvm-tools)
+      and a target (x86_64-unknown-none) that the forge's toolchain step does not install
+      (the dtolnay step of slow.yml installs the channel with the components it is given);
+      rustup's proxy downloads what is missing at the first call of a tool of the toolchain.
+      In the job of the tests the first calls were the background builds of slow-collect-start
+      and the foreground cargo of slow-tests, started within a second: two proxies downloaded
+      the same component at once and the job failed 14 s after its start with "could not
+      rename 'downloaded' file" (forge run 46600822757; before the lane was two jobs, the
+      first cargo call was build-test262-runner, alone). The call is alone, so the download
+      happens once, before any job step starts a build, and a download that fails stops the
+      job there with the proxy's own message. It makes no network request when the toolchain
+      is complete, as on the build node and here. slow-proxy-check (taskfiles/forge.yml, a
+      step of forge-check) holds that each task a job of slow.yml runs calls it before its
+      first cargo call;
+      tests/gate/slow-proxy-check-refuses-a-job-whose-first-cargo-call-has-no-proxy-call-before-it.sh
+      holds the check.
     silent: true
     cmds:
+      - rustc --version
       - task: gate-vars
       - task: test-opt1-vars-check
         vars: {STEP: slow}
