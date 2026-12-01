@@ -7,7 +7,7 @@ title: The lane slow fits its bound on the slower runner with seventeen slices
 summary: On the forge's slower runner model the lane slow reads over its 900 s after waves big-3 and big-4. Its CPU seconds on 4 cores are measured by part, build and run, and work is cut until the lane, scaled to that model, reads at most 800 s.
 relations:
 - depends_on: story:the-lane-slow-installs-every-tool-the-gate-installs
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -124,3 +124,35 @@ acceptance is not reached; the story stays active.
 - What stands against the acceptance: the lane needs about 2,630 CPU seconds, 657 s at 4
   fully busy CPUs of the node, and its ceiling there is 599 s with the smaller factor. The
   cuts the text above allows do not close that; what follows is the operator's choice.
+
+## The operator's choice
+
+On 2026-12-01 at 07:37 CET the operator chose that the lane `slow` runs as two jobs of
+`.github/workflows/slow.yml`, after the unit `lanefit` measured the lane at about 2,630 CPU
+seconds on 4 CPUs of the build node, 657 s at 4 busy CPUs against a ceiling of 599 s there,
+and the forge's lane on `aae2f819` read `slow-time lane 1050.7 of 900` (run 46588737286, Intel
+Xeon Platinum 8573C) with every part passing. This is the operator's exception to the
+organization's rule "adding shards is not a fix", for this lane: the other ways were a larger
+runner (money), moving parts off the forge, or waiting for speed work.
+
+What changes for the second round of this story:
+
+- The lane is two jobs: one runs the test262 part with the build of its runner, the other runs
+  every other part (the background builds of the profile collect, `slow-tests`,
+  `slow-test-collect`, `test-realm-sizes`, the stack profiles and the planted scripts). Each
+  job has its own clock and prints its own line `slow-time lane <s> of 900`; the bound of 900 s
+  holds per job, the bound of 600 s per part stays.
+- `task slow` runs both jobs one after the other, so the lane on the build node and the forge
+  run the same tasks.
+- A static check of the gate refuses a `slow.yml` whose two jobs do not run, together, every
+  part of the lane once each, and a job of `slow.yml` without an install step of `check.yml`.
+
+Acceptance of the second round:
+
+- On 4 CPUs of the build node each job, times the factor of item 1 (1.336), reads at most
+  800 s; the jobs' lines of that run in the report.
+- `slot --timeout 30m task slow` exits 0 on the unit's head and prints both jobs' lines, and
+  `slot --timeout 30m task check-runner` exits 0 with the gate's counts unchanged.
+- The static check red on two planted `slow.yml` files: a part in neither job, a part in both.
+- On the forge, both jobs' lines `slow-time lane <s> of 900` on the head of the pull request
+  that holds the unit, with the runner's model, each under 900.
