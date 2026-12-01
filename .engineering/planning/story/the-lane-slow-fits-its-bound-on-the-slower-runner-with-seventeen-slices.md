@@ -7,7 +7,7 @@ title: The lane slow fits its bound on the slower runner with seventeen slices
 summary: On the forge's slower runner model the lane slow reads over its 900 s after waves big-3 and big-4. Its CPU seconds on 4 cores are measured by part, build and run, and work is cut until the lane, scaled to that model, reads at most 800 s.
 relations:
 - depends_on: story:the-lane-slow-installs-every-tool-the-gate-installs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T04:00:09Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -157,6 +157,12 @@ Second round, on the operator's choice, delivered on 2026-12-01 by the unit `lan
   alone first, both jobs' toolchain steps install `llvm-tools` and the target, and
   `slow-proxy-check` in `forge-check` refuses a job whose first cargo call has no such call
   before it (`review-result:rustupwarm-coordinator-read`).
+- A second forge defect (`cd55c76e`, run 46609860831): two planted scripts failed in the job of
+  the tests for want of the pinned test262 checkout, which only the job of test262 fetched.
+  The unit `selftestfetch` (`impl/selftestfetch` at `081fa77e`): `gate-selftest` and
+  `slow-test262` start with `test262-fetch`, and `slow-fetch-check` in `forge-check` refuses a
+  job that runs a task reading the checkout before it is fetched
+  (`review-result:selftestfetch-coordinator-read`).
 
 ## The operator's choice
 
