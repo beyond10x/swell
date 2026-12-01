@@ -50,11 +50,8 @@ pub(crate) enum Flow {
 /// does not call it in the library for every replace.
 #[inline]
 fn held_bytes(entries: &[Entry]) -> u64 {
-    entries.iter().fold(0u64, |held, entry| match entry {
-        Entry::Enumerator(enumerator) => held.saturating_add(enumerator.bytes),
-        Entry::Iterator(_) => held.saturating_add(super::for_of::record_bytes()),
-        Entry::Resources(_) => held.saturating_add(super::using::resources_bytes()),
-        _ => held,
+    entries.iter().fold(0u64, |held, entry| {
+        held.saturating_add(super::entry_held_bytes(entry))
     })
 }
 
