@@ -5,7 +5,7 @@ kind: story
 status: active
 title: The run loop runs no more instructions than before the merges of the wave
 summary: The wave head runs 1.8 to 4.6 % more instructions than a commit 43 engine merges before it; three merges add them in the run loop (the operand stack entries of using, the dispatch that left the inlined form, the typed array test of indexed access). The loop is brought back to within 1 %.
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T00:25:18Z", actor: "human:operator", revision: 2, executor: "agent:coordinator"}
 - {from: "proposed", to: "active", at: "2026-12-01T00:25:19Z", actor: "human:operator", revision: 3, executor: "agent:coordinator"}
@@ -109,3 +109,25 @@ and of `determinism::`; `cargo clippy -p swell --all-targets --locked -- -D warn
 `cargo fmt --all -- --check` exit 0; `sh taskfiles/test-main.sh check` exits 0; `task
 libm-check` exits 0. `task test262` on the head prints the 22 slice lines of the design
 with no run that passed on the base failing.
+
+## As delivered
+
+Delivered on 2026-12-01 by the unit `runloop` (`impl/runloop`: `8b79f0d8`, `ec366596` and
+`fea250a7`, on the base `552cbd70`), read by the coordinator.
+
+- The five scripts run at most 0.29 % more instructions than at `edc4ae6c`, four of them
+  fewer: are-we-fast-yet Towers +0.29 %, Richards -0.82 %, Bounce -1.42 %; bench-v8
+  Richards -1.13 %, DeltaBlue -1.67 %. On the base they ran 1.82 to 4.56 % more.
+- One cause carried the bound: the drop of an entry of the operand stack is a function of
+  its own since three variants hold a box, and it was called for every value that left
+  the stack. `Agent::truncate_stack`, `Agent::replace_entries` and the plain loop now take
+  a value off, or write over one, with no such call.
+- The two other steps of the story's scan are not touched: the dispatch is a function of
+  its own (`Agent::run` is about 13,000 bytes), and the reads and writes by index call the
+  typed array test.
+- No answer, no charge of steps or bytes and no frame of the native stack moves: 3,479
+  tests pass in the default mode, the full run of test262 reads the base's outcome for
+  every one of its 85,556 runs, the stack tests pass in both profiles.
+- The story names no test and the unit adds none: the count is held by the gate step of
+  `story:the-gate-holds-the-instruction-count-of-two-short-scripts` once it is built.
+- No adversary pass was run.
