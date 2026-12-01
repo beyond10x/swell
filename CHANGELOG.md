@@ -1475,6 +1475,14 @@ Every number below comes from the gate, `task check`, on the released commit.
   `workflow-tools-check` (a part of `forge-check`), fails when a step `Install ...` of
   `.github/workflows/check.yml` is not a step of `.github/workflows/slow.yml` with the same
   name, `env` and `run`.
+- Two parts of the lane `slow` take less wall time on 4 cores
+  (`story:the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices`, which
+  stays open): `slow-tests` does the work of the test profile before it waits for the
+  background builds of the profile collect, so its lists no longer wait for that build's lock
+  (172.6 to 134.7 s on 4 CPUs of the build node), and `build-stack-profiles` builds its two
+  profiles at once. No run and no count of the lane changes. Measured there, the lane needs
+  about 2,630 CPU seconds; on the forge's slower runner model it is still over its 900 s.
+
 ### Fixed
 
 - The lane's background build of the profile collect ends with the lane on the forge too:
