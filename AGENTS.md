@@ -821,12 +821,13 @@ and as secure as possible. "As soon as we mark it complete, it's complete as to 
 
 ## The gate's numbers
 
-`slot --timeout 30m task check-runner` on 2026-12-01, on `wave/big-3` at `4f5acca8`, the
+`slot --timeout 30m task check-runner` on 2026-12-01, on `wave/big-3` at `0e7386e9`, the
 head with slices 13, 15, 16 and 18 delivered, `main` merged and the units on the run
-loop's instructions, on the lane's tests of slice 13, on the lane's tools and on the lane's
-bound merged (the commit after it changes this section only), on the pool's build node, load
-8.56 on 32 cores. Every check passed and the run exited 0: the test steps took 17.8 s of
-their 120 (232.2 CPU seconds, of them `test` 168.1 and `test-collect` 54.1; 32 cores
+loop's instructions, on the lane's tests of slice 13, on the lane's tools and on the
+lane's bound (two rounds) merged (the commit after it changes this section only), on
+the pool's build node, load
+9.69 on 32 cores. Every check passed and the run exited 0: the test steps took 18.3 s of
+their 120 (216.5 CPU seconds, of them `test` 156.6 and `test-collect` 50.0; 32 cores
 have no entry in the table of CPU seconds, so the `gate-cpu` line prints no bound). The
 step `test` runs in two runs since
 `story:gate-test-steps-hold-the-budget-on-the-slower-runner`, 3,708 tests at opt-level 1
@@ -835,14 +836,15 @@ test steps (the line `build-tests opt-level 1`). Since
 `story:the-gate-test-steps-keep-room-under-their-budget-on-the-forge` the planted scripts
 run in the lane `slow` and the gate compares the digest of their sources, and since
 `story:the-gate-test-steps-end-within-their-budget-on-a-loaded-node` the step
-`test-collect` runs the 719 tests its rule keeps. The lane `slow` on `4f5acca8`, one pool
-job on the node, read `slow-time lane 304.2 of 900, longest part slow-test262 172.9 of 600`.
-On `a9ccf58a`, pushed without that run, the forge's lane ended red in `slow-tests` (run
-46558548797, AMD EPYC 7763, `slow-time slow-test262 565.8`); on `e4def195` it ended red in
-the planted scripts, 866 s after its start, because its workflow did not install `ess` (run
-46569426457, Intel Xeon 6975P-C, `slow-time slow-test262 373.7`, `slow-tests 214.7`,
-`test-realm-sizes 190.4`). The lane does not yet fit its 900 s on the forge's runner of 4
-cores (`story:the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices`).
+`test-collect` runs the 719 tests its rule keeps. The lane `slow` runs as two jobs since
+2026-12-01; on `0e7386e9`, one pool job on the node, they read `slow-time lane 173.9 of
+900, longest part slow-test262 173.9 of 600` (`slow-job-test262`) and `slow-time lane 252.2
+of 900, longest part slow-tests 142.1 of 600` (`slow-job-tests`). On `a9ccf58a`, pushed
+without a run of the lane, the forge's lane ended red in `slow-tests` (run 46558548797, AMD
+EPYC 7763, `slow-time slow-test262 565.8`); on `e4def195` it ended red in the planted
+scripts, which need `ess` that its workflow did not install (run 46569426457); on
+`aae2f819`, still one job, every part passed and the lane read `slow-time lane 1050.7 of
+900` (run 46588737286, Intel Xeon Platinum 8573C).
 On `23a06a16`, the head of this pull
 request before both stories, the forge's runner of 4 cores took 128.9 s of the 120, of
 them `test` 39.9, `test-collect` 37.2 and the planted scripts 41.2 (436.9 CPU seconds;
@@ -903,16 +905,17 @@ the 3,018 tests its filter leaves out as ignored:
 
 ```
 runner-env-check: check-runner sets CI=true GITHUB_ACTIONS=true CARGO_TERM_COLOR=always CARGO_INCREMENTAL=0: CI and GITHUB_ACTIONS as the runner sets them, and the 2 variable(s) .github/workflows/check.yml sets for task check
-python-check: no Python file among 4273 file(s)
-kill-check: no kill with two dashes after its signal operand in 213 file(s)
+python-check: no Python file among 4279 file(s)
+kill-check: no kill with two dashes after its signal operand in 217 file(s)
 forbid-unsafe-check: 10 crate root(s), each with #![forbid(unsafe_code)]
 libm-check: no forbidden call under 301 file(s)
-nostd-build: Finished `dev` profile [unoptimized] target(s) in 0.00s
+nostd-build: Finished `dev` profile [unoptimized] target(s) in 0.02s
 nostd-build: 6 libraries for x86_64-unknown-none: swell swell_compiler swell_num swell_regexp swell_syntax swell_unicode
 nostd-symbols: 6 libraries, 68 object(s), 13000 undefined symbol(s): 12805 Rust's own, 62 memory functions, 133 compiler runtime routines; none from a C library or the system
 Cargo.lock: 9 package(s), none from outside this repository
 toolchain-check: rustc 1.99.1, the channel rust-toolchain.toml pins; 6 workflow file(s), none names a compiler; .github/workflows/check.yml installs the 2 component(s) and 1 target(s) rust-toolchain.toml names
-workflow-tools-check: 3 install step(s) of .github/workflows/check.yml are in .github/workflows/slow.yml with the same name, env and run
+workflow-tools-check: 3 install step(s) of .github/workflows/check.yml are in each of the 2 job(s) of .github/workflows/slow.yml with the same name, env and run
+slow-jobs-check: the 2 job(s) of .github/workflows/slow.yml run the 6 part(s) of task slow once each: test262: slow-test262; tests: slow-tests slow-test-collect test-realm-sizes test-stack-profiles slow-gate-selftest
 release-targets-check: 7 target(s) in .github/workflows/release-build.yml, the release's targets; musl and Windows built with +crt-static and their linking checked; docs/releasing.md and website/docs/embedding.md name each archive and no other, and docs/releasing.md counts 7 archives and 8 assets
 nextest-check: ./.config/nextest.toml: every test is terminated by 60 s at the latest; 24 task file(s): 4 step(s) through cargo-nextest, no cargo test but doc tests
 test262 2a1ade303f72d3de80565c921d685222405c32ce: present and checked
@@ -931,28 +934,28 @@ bench-schema-check: 3 result file(s) hold to bench/schema/swell-bench-1.json
 test-main: 9 crate(s) with tests, each with one integration-test binary and its tests/main.rs as generated
 test-binaries-check: 19 test executables, 9 integration-test binaries in 9 packages, none with a .debug_ section
 build-tests: Finished `test` profile [unoptimized] target(s) in 0.01s
-build-tests opt-level 1: Finished `collect` profile [optimized] target(s) in 0.01s
-build-collect: Finished `collect` profile [optimized] target(s) in 1m 00s
+build-tests opt-level 1: Finished `collect` profile [optimized] target(s) in 1m 09s
+build-collect: Finished `collect` profile [optimized] target(s) in 1m 01s
 build-collect: 10 test executables in target/collect/deps, none with a .debug_ section
 build-faults: Finished `test` profile [unoptimized] target(s) in 0.01s
-build-conform-engine: Finished `test` profile [unoptimized] target(s) in 0.09s
+build-conform-engine: Finished `test` profile [unoptimized] target(s) in 0.04s
 build-conform-engine: Finished `dev` profile [unoptimized] target(s) in 0.04s
 build-test262-runner: Finished `release` profile [optimized] target(s) in 0.00s
 gate-runner: 32 cores, Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz, 64772600 kB, sh is bash
 test: swell::main 2887 at opt-level 1, 131 at opt-level 0
 test: 3708 tests at opt-level 1, 592 at opt-level 0
 19 test binaries: 4300 passed, 0 failed, 3 ignored
-gate-time test 8.0
+gate-time test 8.5
 test-doc: 8 test suites: 27 passed, 0 failed, 0 ignored
-gate-time test-doc 3.1
+gate-time test-doc 3.2
 test-collect: 2 test binaries: 719 passed, 0 failed, 2707 ignored
 test-collect: the rule kept 719 tests, COLLECT_GATE_COUNT holds 719
-gate-time test-collect 2.6
+gate-time test-collect 2.8
 test-faults: 1 test binaries: 3 passed, 0 failed, 3018 ignored
-gate-time test-faults 0.3
+gate-time test-faults 0.2
 conform-engine: 3 test binaries: 39 passed, 0 failed, 0 ignored
   60 scenarios: 24 passed, 0 failed, 0 error, 36 unsupported
-gate-time conform-engine 2.0
+gate-time conform-engine 1.8
 test262-refused 0
 test262 total 53801 8982 7 44812 44310 502 0
 test262: 221 directory lines sum to the total
@@ -973,12 +976,12 @@ test262: 288 lines of conformance/test262/expected.txt; sources digest 3dabd9f62
 gate-time test262-check 0.1
 test262-moves: 2031 case(s) moved, 3:78 4:337 5:278 6:694 7:60 8:378 9:29 10:83 11:4 12:64 13:22 18:4; slices 1 to 19: 44931 85794
 gate-time test262-moves-check 1.6
-gate-selftest-check: 337 sources of the planted scripts (tests/gate/sources.txt); digest c1f9c1ece4218933889fa204802b06545f1dba068713bd7c01bde89465066524 equals tests/gate/selftest.digest
+gate-selftest-check: 341 sources of the planted scripts (tests/gate/sources.txt); digest ce87713743ff92dc8392028b13136f84525a0958aae3c1a296a27781d97978de equals tests/gate/selftest.digest
 workflow: 29 line(s) of tests/gate/sources.txt in each of the 2 paths block(s) of ./.github/workflows/slow.yml
 gate-time gate-selftest-check 0.1
-gate-time test-steps 17.8 of 120, cpu 232.2, load 8.56 on 32 cores
-gate-time yardstick 3.6 s: conform-engine 2.0 and test262-moves-check 1.6
-gate-cpu test-steps 232.2, no bound for 32 cores: test 168.1, test-doc 3.6, test-collect 54.1, test-faults 0.2, conform-engine 4.3, test262-check 0.1, test262-moves-check 1.6, gate-selftest-check 0.1
+gate-time test-steps 18.3 of 120, cpu 216.5, load 9.69 on 32 cores
+gate-time yardstick 3.4 s: conform-engine 1.8 and test262-moves-check 1.6
+gate-cpu test-steps 216.5, no bound for 32 cores: test 156.6, test-doc 3.7, test-collect 50.0, test-faults 0.2, conform-engine 4.2, test262-check 0.1, test262-moves-check 1.6, gate-selftest-check 0.1
 gate-time: no file of 387 under target/*/deps changed while the test steps ran
 ```
 
