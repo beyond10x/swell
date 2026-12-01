@@ -2312,6 +2312,15 @@ tasks:
       digest of those sources to tests/gate/selftest.digest when every script passed. The gate
       runs gate-selftest-check in its place, which compares that digest.
 
+      Its first step is test262-fetch (story
+      the-lane-slow-fits-its-bound-on-the-slower-runner-with-seventeen-slices, forge run
+      46609860831): two planted scripts read the pinned test262 checkout at
+      .cache/test262/<commit>, which a runner has only after a task fetched it. Before the lane
+      was two jobs, slow-test262 fetched it ahead of the scripts in the same job; the job of the
+      tests ran them without it and they failed. Any run of the scripts has the checkout now,
+      here, by hand, in the digest task and in any job of the lane; slow-fetch-check
+      (taskfiles/forge.yml) holds that this first step stays.
+
       Each GATE_SELFTEST_DIR/<name>.sh (default tests/gate) runs with sh from the root and
       works under .out/gate-tests/<name>/. They run GATE_SELFTEST_JOBS at a time (default 4: most
       of them wait on files and on cargo's one lock of target/ rather than on a CPU, and four keep
@@ -2363,6 +2372,7 @@ tasks:
       GATE_SELFTEST_JOBS: '{{.GATE_SELFTEST_JOBS | default "4"}}'
       GATE_SELFTEST_TREE: '{{.GATE_SELFTEST_TREE | default "."}}'
     cmds:
+      - task: test262-fetch
       - mkdir -p .out/gate-tests
       - |
         GATE_SELFTEST_DIR={{shellQuote .GATE_SELFTEST_DIR}}

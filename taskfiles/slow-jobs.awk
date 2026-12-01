@@ -1,9 +1,10 @@
-# The reader of task slow-jobs-check and of task slow-proxy-check (taskfiles/forge.yml); their
-# summaries say what each holds. Variables: slow, the workflow file (named on the command line
-# last); lane, the task whose parts the jobs of the workflow must run, together, once each
-# (slow-jobs-check); mode, "proxy" for slow-proxy-check (default: the parts of the lane). Every
-# other file named on the command line is a task file (Taskfile.yml, taskfiles/*.yml). POSIX
-# awk only.
+# The reader of task slow-jobs-check, of task slow-proxy-check and of task slow-fetch-check
+# (taskfiles/forge.yml); their summaries say what each holds. Variables: slow, the workflow file
+# (named on the command line last); lane, the task whose parts the jobs of the workflow must run,
+# together, once each (slow-jobs-check); mode, "proxy" for slow-proxy-check, "fetch" for
+# slow-fetch-check with needs, the tasks that read the pinned test262 checkout, and fetch_task,
+# the task that fetches it (default: the parts of the lane). Every other file named on the
+# command line is a task file (Taskfile.yml, taskfiles/*.yml). POSIX awk only.
 
 function unquote(s) {
   sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s)
@@ -164,9 +165,78 @@ function proxy_end(  jj, j, r, t, bad, list) {
   exit 0
 }
 
+# fcall(task, depth): a call of a task while a job's steps are walked for slow-fetch-check. The
+# call of fetch_task sets fetched. A call of a task of needs (the tasks that read the pinned
+# test262 checkout) before that is a defect of the job, unless the first step of the task is the
+# call of fetch_task itself. A call is followed where it stands.
+function fcall(name, depth,  needed) {
+  if (name == fetch_task) { fetched = 1; return }
+  if (!fetched && (name in isneed) && seq[name, 1] != fetch_task) bad_need[curjob, name] = 1
+  fwalk(name, depth + 1)
+}
+
+# fwalk(task, depth): the steps of task in the order they run. A shell command is read line by
+# line outside comment lines and lines of echo and printf: the word after "task" or after
+# "$exe" (the task binary a task runs itself with, as slow-gate-selftest does) that names a
+# task is a call of it.
+function fwalk(name, depth,  k, s, n, ls, i, l, m, w, x) {
+  if (depth > 20) return
+  for (k = 1; k <= nseq[name]; k++) {
+    s = seq[name, k]
+    if (substr(s, 1, 1) != "\002") { fcall(s, depth); continue }
+    n = split(substr(s, 2), ls, "\n")
+    for (i = 1; i <= n; i++) {
+      l = ls[i]
+      sub(/^[ \t]+/, "", l); sub(/[ \t]+$/, "", l)
+      if (l == "" || l == "|" || l ~ /^#/ || l ~ /^(echo|printf)[ \t]/) continue
+      gsub(/"\$exe"/, "$exe", l)
+      gsub(/"[^"]*"/, "Q", l)
+      gsub(/\047[^\047]*\047/, "Q", l)
+      gsub(/[;&|({]/, " ; ", l)
+      sub(/^[ \t]+/, "", l)
+      m = split(l, w, /[ \t]+/)
+      for (x = 1; x < m; x++)
+        if ((w[x] == "task" || w[x] == "$exe") && (x == 1 || w[x - 1] ~ /^(;|then|do|else|exec)$/) && (w[x + 1] in istask)) fcall(w[x + 1], depth)
+    }
+  }
+}
+
+# slow-fetch-check: each job runs the tasks of needs only after it called fetch_task. Variables:
+# needs, the words of the tasks that read the checkout; fetch_task (default test262-fetch).
+function fetch_end(  jj, j, r, t, bad, list, m, w, x, c, found, nneed) {
+  bad = 0
+  if (fetch_task == "") fetch_task = "test262-fetch"
+  nneed = split(needs, w, /[ \t]+/)
+  for (x = 1; x <= nneed; x++) if (w[x] != "") {
+    if (!(w[x] in istask)) { print "slow-fetch-check: the task " w[x] " (SLOW_NEEDS_TEST262) is in no task file"; bad = 1 }
+    isneed[w[x]] = 1
+  }
+  if (!(fetch_task in istask)) { print "slow-fetch-check: no task " fetch_task " in the task files"; bad = 1 }
+  if (njobs == 0) { print "slow-fetch-check: " slow " has no job"; exit 1 }
+  list = ""
+  for (jj = 1; jj <= njobs; jj++) {
+    j = jobs[jj]
+    curjob = j; fetched = 0
+    for (r = 1; r <= nrun[j]; r++) {
+      t = run[j, r]
+      if (!(t in istask)) { print "slow-fetch-check: " slow ": the job " j " runs task " t ", which no task file has"; bad = 1; continue }
+      fcall(t, 0)
+    }
+    for (x = 1; x <= nneed; x++) if ((c = w[x]) != "" && ((j, c) in bad_need)) {
+      print "slow-fetch-check: " slow ": the job " j " runs task " c ", which reads the pinned test262 checkout, before any call of task " fetch_task " (the checkout is not there on a runner that has not fetched it; task " c " must start with the call, or the job must make it before)"
+      bad = 1
+    }
+    list = list (list == "" ? "" : "; ") j (fetched ? ": fetched" : ": no fetch")
+  }
+  if (bad) exit 1
+  print "slow-fetch-check: the " njobs " job(s) of " slow " fetch the pinned test262 checkout (task " fetch_task ") before each task that reads it: " list " (the tasks that read it: " needs ")"
+  exit 0
+}
+
 END {
   close_item()
   if (mode == "proxy") proxy_end()
+  if (mode == "fetch") fetch_end()
   bad = 0
   if (!(lane in istask)) { print "slow-jobs-check: no task " lane " in the task files"; exit 1 }
   ref = "\001" lane
